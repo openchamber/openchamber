@@ -223,7 +223,7 @@ priv fn opencode_program(config: Access) -> OpencodeProgram
 // The server a bundle starts runs in Node, a program of its own runs itself.
 priv fn opencode_node(config: Access, path: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !path.replace("\\", "/").ends_with("/serve.mjs") { return "" }
-    let beside = "${std.path.parent(path) ?? ""}/node"
+    let beside = "${std.path.parent(path.replace("\\", "/")) ?? ""}/${if std.os.target() is .Windows { "node.exe" } else { "node" }}"
     if program_runs(beside) { return beside }
     program_runtime(config, "node")
 }

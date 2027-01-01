@@ -15,7 +15,7 @@ priv struct ExtPin {
 
 priv fn ext_pin() -> ExtPin needs { std.sys.Env } {
     let limit = std.num.parse_f64((std.sys.Env.var("OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES") ?? "").trim()) ?? 0.0
-    let temp = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? "/tmp"
+    let temp = if std.os.target() is .Windows { ext_windows_temp() } else { std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? "/tmp" }
     ExtPin {
         policy: occapabilities.ExtensionPin.capture(),
         upload_max: if limit >= 1.0 { std.num.min(limit, 1099511627776.0).to_u64() } else { 52428800 },
@@ -23,6 +23,12 @@ priv fn ext_pin() -> ExtPin needs { std.sys.Env } {
         env: std.sys.Env.snapshot(),
         temp: if temp.len() > 1 && temp.ends_with("/") { temp[0..temp.len() - 1].clone() } else { temp },
     }
+}
+
+// Node's os.tmpdir().
+priv fn ext_windows_temp() -> str needs { std.sys.Env } {
+    for name in ["TEMP", "TMP"] { if std.sys.Env.var(name) is .Some(path) { if !path.is_empty() { return ocdirlock.wire(path) } } }
+    "${ocdirlock.wire(std.sys.Env.var("SystemRoot") ?? std.sys.Env.var("windir") ?? "C:/Windows")}/temp"
 }
 
 priv struct ExtGrant { grant: str, id: str, until: u64 }

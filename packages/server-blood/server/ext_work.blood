@@ -42,7 +42,7 @@ priv fn ext_work_folder(req: http.Request) -> str needs { std.sys.Fs } {
     if query_values(req, "machineOnly") == ["1"] { return "" }
     let named = request_folder(req)
     if named.is_empty() || !ocext.is_dir(named) { return "" }
-    occonfig.real(named)
+    ocext.real(named) ?? named
 }
 
 priv fn ext_work_text(body: std.json.Value, key: str, max: u64) -> Option<str> {

@@ -1,0 +1,45 @@
+namespace ocext
+
+priv fn there() -> bool { std.os.target() is .Windows }
+
+// `extensions.json` as the old server left it on Windows.
+priv fn saved(root: str) -> str {
+    let name = std.json.encode(root)
+    let out = "{\"paths\":[$name],\"installedIds\":{$name:\"demo\"},\"sources\":{$name:\"zip\"},\"guestFolders\":{\"demo\":[\"C:\\\\work\\\\a b\"]}"
+    "$out,\"serviceSocketOverrides\":{\"demo\":{\"x\":\"C:\\\\run\\\\x.sock\"}}}"
+}
+
+test "the store of the old server keeps its folders" {
+    if !there() { return }
+    let store = parse_store(saved("c:\\data\\extensions\\demo"))?
+    let root = "C:/data/extensions/demo"
+    assert strings(field(store, "paths")) == [root]
+    for key in ["installedIds", "sources"] { assert names(field(store, key)) == [root] }
+    assert strings(field(field(store, "guestFolders"), "demo")) == ["C:/work/a b"]
+    assert text(field(field(store, "serviceSocketOverrides"), "demo"), "x") == "C:\\run\\x.sock"
+    let doc = std.json.Value.parse(store_text(store))?
+    assert strings(field(doc, "paths")) == ["C:\\data\\extensions\\demo"]
+    for key in ["installedIds", "sources"] { assert names(field(doc, key)) == ["C:\\data\\extensions\\demo"] }
+    assert strings(field(field(doc, "guestFolders"), "demo")) == ["C:\\work\\a b"]
+    assert parse_store(store_text(store)) == .Some(store)
+}
+
+test "a share and a device keep their spelling" {
+    for path in ["\\\\srv\\share\\a", "\\\\.\\pipe\\docker_engine", "a\\b", ""] { assert native_windows(path) == path && ocdirlock.windows_wire(path) == path }
+    assert native_windows("C:/a/b c") == "C:\\a\\b c"
+}
+
+test "a package on Windows is read by its stored name" {
+    if !there() { return }
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocext-windows")?
+        defer tmp.close_quiet()
+        let root = real(folder_of(ocdirlock.wire(tmp.join("x")?)))?
+        assert ocdirlock.absolute(root) && is_dir(root) && is_dir(native(root)) && package_root(native(root)) == .Some(root)
+        std.sys.Fs.make_dir_all("$root/ui")?
+        std.sys.Fs.write_text("$root/ui/index.html", "<p>")?
+        assert asset_path(native(root), "ui/index.html") == .Some("$root/ui/index.html")
+        for path in ["ui\\index.html", "../index.html", "C:/Windows/win.ini", "ui"] { assert asset_path(root, path).is_none() }
+        assert expand_home("~\\ui\\index.html", root) == "$root/ui/index.html" && expand_home("~/ui", root) == "$root/ui"
+    }
+}

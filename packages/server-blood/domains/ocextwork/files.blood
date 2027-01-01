@@ -153,7 +153,9 @@ priv fn canonicalize_pattern(pattern: str, home: str) -> Result<str, FileFault> 
     .Ok("${canonical[0..cut]}/${std.text.join(rest, "/")}")
 }
 
-priv fn is_inside(candidate: str, root: str) -> bool {
+priv fn is_inside(given: str, folder: str) -> bool {
+    let candidate = to_posix(given)
+    let root = to_posix(folder)
     if candidate == root { return true }
     if root.ends_with("/") { return candidate.starts_with(root.clone()) }
     candidate.starts_with("$root/")

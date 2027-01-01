@@ -49,7 +49,30 @@ pub fn parse_store(raw: str) -> Option<std.json.Value> {
         if !has(v, key) { continue }
         out.push(key, if key == "storageIds" { kept(field(v, key)) { x => if is_uuid(x.as_str() ?? "") { .Some(x.clone()) } else { .None } } } else { field(v, key) })
     }
-    .Some(out.finish())
+    .Some(if std.os.target() is .Windows { spelled(out.finish()) { path => ocdirlock.windows_wire(path) } } else { out.finish() })
+}
+
+// The store with another spelling of every folder it names.
+pub fn spelled(store: std.json.Value, to: str -> str) -> std.json.Value {
+    let out = std.json.object()
+    for key in names(store) {
+        let v = field(store, key)
+        if key == "paths" { out.push(key, respelled(v, to)); continue }
+        if key != "installedIds" && key != "sources" && key != "gitOrigins" && key != "portableSources" && key != "guestFolders" {
+            out.push(key, v)
+            continue
+        }
+        let rows = std.json.object()
+        for name in names(v) { if key == "guestFolders" { rows.push(name, respelled(field(v, name), to)) } else { rows.push(to(name), field(v, name)) } }
+        out.push(key, rows.finish())
+    }
+    out.finish()
+}
+
+priv fn respelled(rows: std.json.Value, to: str -> str) -> std.json.Value {
+    let out: Vec<str> = []
+    for row in strings(rows) { out.push(to(row)) }
+    string_list(out)
 }
 
 priv fn kept(v: std.json.Value, check: std.json.Value -> Option<std.json.Value>) -> std.json.Value {
@@ -103,7 +126,8 @@ pub fn store_text(store: std.json.Value) -> str {
     }
     filled(mut out, "portableSources", registered)
     for key in ["syncApprovals", "importedApprovals", "pendingSyncRemovals"] { filled(mut out, key, section(store, key)) }
-    "${std.json.format_pretty(occonfig.plain(out.finish()).encode()) ?? "{}"}\n"
+    let done = if std.os.target() is .Windows { spelled(out.finish()) { path => native_windows(path) } } else { out.finish() }
+    "${std.json.format_pretty(occonfig.plain(done).encode()) ?? "{}"}\n"
 }
 
 priv fn filled(mut out: std.json.ObjectBuilder, key: str, value: std.json.Value) { if value.len() > 0 { out.push(key, value) } }
