@@ -22,6 +22,11 @@ export const tool = (sessionID: string, action: string, parameters: Record<strin
   return { method: 'POST', path: '/api/openchamber/agent-tool', as: 'none', headers: { authorization: 'Bearer {{agentToken}}' },
     body: { tool: action === 'report.send' ? 'openchamber_report' : 'openchamber', input: { action, ...parameters }, sessionID, messageID: message, contextDirectory: '/p/project', callID: `call_scene${calls}` }, ...rest };
 };
+// A squad member proves itself with the claim OpenCode keeps with its chat.
+export const member = (sessionID: string, action: string, parameters: Record<string, Json> = {}): Ask => {
+  const ask = tool(sessionID, action, parameters);
+  return { ...ask, body: { ...ask.body as Record<string, Json>, poolFence: `{{fence_${sessionID}}}` } };
+};
 export const callback = (where: string, body: Json, more: Partial<Ask> = {}): Ask => ({ method: 'POST', path: `/api/openchamber/agent-tool/${where}`, as: 'none', headers: { authorization: 'Bearer {{agentToken}}' }, body, ...more });
 export const start = (id: string): Step => ({ opencode: { do: 'start', id } });
 export const end = (id: string, text?: string, outcome?: 'succeeded' | 'failed' | 'interrupted'): Step => ({ opencode: { do: 'end', id, ...(text === undefined ? {} : { text }), ...(outcome ? { outcome } : {}) } });

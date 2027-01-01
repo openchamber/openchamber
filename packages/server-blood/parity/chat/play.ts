@@ -287,7 +287,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const kept = new Map<string, string>();
   // What the server gave to the OpenCode it started.
   const agentToken = () => String(fieldOf(JSON.parse(readFileSync(path.join(root, 'tmp/opencode-env.json'), 'utf8')) as Json, 'env.OPENCHAMBER_AGENT_TOOL_TOKEN') ?? 'missing');
-  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken() : kept.get(name) ?? `missing-${name}`);
+  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken()
+    // What proves a squad member, as OpenCode keeps it with the chat.
+    : name.startsWith('fence_') ? String(fieldOf(stub.chats.get(name.slice(6)) as Json | undefined, 'metadata.openchamber.poolFence') ?? 'missing') : kept.get(name) ?? `missing-${name}`);
   const marks = new Map<string, string>();
   const tablesNow = (): Record<string, Json> => {
     const file = path.join(root, 'data/openchamber.sqlite');

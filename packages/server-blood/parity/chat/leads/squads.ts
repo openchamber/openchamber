@@ -1,16 +1,17 @@
 // Squads: making, work, reports, messages, stopping and what a restart keeps.
-import { BRIEF, L, end, report, scene, tool, user } from './kit.ts';
+import { BRIEF, L, end, member, scene, tool, user } from './kit.ts';
 import type { Json } from '../../model.ts';
 
 const files = { [`data/leads/${L}.md`]: BRIEF };
 const give = { outcome: 'The parser reads files', authority: 'You choose the library' };
-const keep = { squad: 'squadId' };
+const keep = { squad: 'data.squadId' };
 const settings = { approvedModels: ['stub/alpha'] };
 const W = (n: number) => `ses_stub0000000${n}`;
-const create = (squad: Record<string, Json>, more = {}) => tool(L, 'squad.create', { title: 'Parser squad', approvedModels: ['stub/alpha'], squad: { goal: 'Ship the parser', ...squad }, ...more }, { keep });
+const create = (squad: Record<string, Json>, more = {}) => tool(L, 'squad.create', { title: 'Parser squad', approvedModels: ['stub/alpha', 'stub/beta'], squad: { goal: 'Ship the parser', ...squad }, ...more }, { keep });
 const task = (key: string, more: Record<string, Json> = {}) => ({ key, title: `Task ${key}`, ...give, role: 'execute', ...more });
 const roles = [{ name: 'execute', model: 'stub/alpha' }, { name: 'verify', model: 'stub/beta' }];
 const on = (action: string, more: Record<string, Json> = {}) => tool(L, `squad.${action}`, { squadId: '{{squad}}', ...more });
+const report = (id: string, state: string, more: Record<string, Json> = {}) => member(id, 'report.send', { state, summary: `Summary of ${state}`, ...more });
 const board = tool(L, 'lead.board');
 
 export const scenes = [
@@ -22,8 +23,8 @@ export const scenes = [
     report(W(2), 'done', { outcome: 'pass', evidence: ['It reads'] }), end(W(2), 'Read'), { sleep: 3000 }, report(W(1), 'done', { evidence: ['It reads'], result: { conclusion: 'met' } }), end(W(1), 'Concluded'), { sleep: 4000 }, board, on('result'), on('enqueue', give), { sleep: 1500 }, on('status')], { files, settings }),
   scene('squad-question', [create({ roles, tasks: [task('a')] }), { sleep: 1500 }, report(W(1), 'needs-decision', { question: 'JSON?' }), end(W(1), 'Asked'), { sleep: 3000 }, board, on('status', { all: true }), on('answer', { squad: { key: 'a', answer: 'Yes' } }), { sleep: 2000 }, report(W(1), 'done', { outcome: 'pass', evidence: ['ok'] }), end(W(1), 'Done'), { sleep: 4000 }, board], { files, settings }),
   scene('squad-acceptance', [create({ roles, tasks: [task('a', { acceptance: 'Reads a file', requireAcceptance: true }), task('b', { dependencyConditions: { a: 'accepted' } })] }), { sleep: 1500 }, report(W(1), 'done', { outcome: 'pass', evidence: ['ok'] }), end(W(1), 'Done'), { sleep: 3000 }, board, on('rework', { squad: { key: 'a', reason: 'Show proof' } }), { sleep: 2000 }, report(W(1), 'done', { outcome: 'pass', evidence: ['proof'] }), end(W(1), 'Again'), { sleep: 3000 }, on('accept', { squad: { key: 'a', reason: 'Good' } }), { sleep: 2000 }, on('status', { all: true })], { files, settings }),
-  scene('squad-verify', [create({ roles, tasks: [task('a'), task('check', { role: 'verify', verifies: 'a' })] }), { sleep: 1500 }, report(W(1), 'done', { outcome: 'pass', evidence: ['ok'] }), end(W(1), 'Done'), { sleep: 2500 }, report(W(2), 'done', { outcome: 'fail', findings: ['It loses lines'], evidence: ['log'] }), end(W(2), 'Bad'), { sleep: 3000 }, on('status', { all: true })], { files, settings }),
-  scene('squad-messages', [create({ roles, tasks: [task('a'), task('b')] }), { sleep: 2000 }, on('message', { text: 'Hello all' }), on('message', { squad: { to: { task: 'a' }, text: 'Hello a' } }), tool(W(1), 'squad.message', { squad: { to: { task: 'b' }, text: 'Hi b' } }), tool(W(1), 'squad.messages', {}), on('messages'), on('knowledge', { squad: { knowledge: ['The file is big'] } }), tool(W(2), 'squad.knowledge', { squad: { query: 'big' } }), on('knowledge'), { sleep: 2000 }, tool(W(1), 'squad.status'), tool(W(1), 'session.create', give)], { files, settings }),
+  scene('squad-verify', [create({ roles, tasks: [task('a'), task('check', { role: 'verify', verifies: 'a' })] }), { sleep: 1500 }, report(W(1), 'done', { outcome: 'pass', evidence: ['ok'] }), end(W(1), 'Done'), { sleep: 2500 }, report(W(2), 'done', { outcome: 'fail', findings: [{ id: 'lines', title: 'Lost lines', detail: 'It loses lines' }], evidence: ['log'] }), end(W(2), 'Bad'), { sleep: 3000 }, on('status', { all: true })], { files, settings }),
+  scene('squad-messages', [create({ roles, tasks: [task('a'), task('b')] }), { sleep: 2000 }, on('message', { text: 'Hello all' }), on('message', { squad: { to: { task: 'a' }, text: 'Hello a' } }), member(W(1), 'squad.message', { squad: { to: { task: 'b' }, text: 'Hi b' } }), member(W(1), 'squad.messages', {}), on('messages'), on('knowledge', { squad: { knowledge: ['The file is big'] } }), member(W(2), 'squad.knowledge', { squad: { query: 'big' } }), on('knowledge'), { sleep: 2000 }, member(W(1), 'squad.status'), tool(W(1), 'session.create', give)], { files, settings }),
   scene('squad-pause-stop', [create({ limit: 1, roles, tasks: [task('a'), task('b')] }), { sleep: 1500 }, on('pause'), on('status', { all: true }), on('resume'), on('resolve', { squad: { key: 'b', decision: 'cancel', reason: 'No need' } }), on('configure', { squad: { limit: 3, title: 'New title' } }), on('stop'), { sleep: 2500 }, on('status', { all: true }), on('resume'), board], { files, settings }),
   scene('squad-failed', [create({ roles, tasks: [task('a')] }), { sleep: 1500 }, end(W(1), 'Broke', 'failed'), { sleep: 6000 }, on('status', { all: true }), board, on('resolve', { squad: { key: 'a', decision: 'retry', reason: 'Again' } }), { sleep: 2000 }, on('status', { all: true })], { files, settings }),
   scene('squad-restart', [create({ limit: 1, roles, tasks: [task('a'), task('b', { dependsOn: ['a'] })] }), { sleep: 1500 }, { restart: 'kill' }, { sleep: 2000 }, on('status', { all: true }), report(W(1), 'done', { outcome: 'pass', evidence: ['ok'] }), end(W(1), 'Done'), { sleep: 4000 }, { restart: 'stop' }, { sleep: 3000 }, on('status', { all: true }), report(W(2), 'done', { outcome: 'pass', evidence: ['ok'] }), end(W(2), 'Done'), { sleep: 4000 }, board, on('result')], { files, settings }),

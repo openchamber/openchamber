@@ -9,7 +9,7 @@ const board = tool(L, 'lead.board');
 const N = 'ses_stub00000001';
 
 export const scenes = [
-  scene('work-done', [start(L), create(), board, tool(L, 'lead.team'), user('lead.boardView', { sessionId: L }), report(N, 'done', { checks: [{ claim: 'Parses', result: 'passed', how: 'Ran it', by: 'me' }], remaining: 'Docs' }), end(N, 'The parser reads files now.'), { sleep: 3000 }, end(L, 'Handed over'), sent(`/api/session/${L}/`), board,
+  scene('work-done', [start(L), create(), board, tool(L, 'lead.team'), user('lead.boardView', { sessionId: L }), report(N, 'done', { checks: [{ claim: 'Parses', result: 'passed', how: 'Ran it', by: 'me' }], remaining: 'Docs' }), report(N, 'done'), end(N, 'The parser reads files now.'), { sleep: 3000 }, end(L, 'Handed over'), sent(`/api/session/${L}/`), board,
     tool(L, 'lead.board', { item: N }), tool(L, 'lead.board', { item: 'finished' }), tool(L, 'lead.board', { judged: [N] }), board, user('lead.boardView', { sessionId: L }), user('lead.overview', { sessionId: L }), tool(L, 'session.list', { mine: true }), { sleep: 3000 }], { files }),
   scene('work-refused', [create({}, {}), tool(L, 'session.create', { title: 'x', ownWork: true }), tool(L, 'session.create', { ...give, ownWork: false }), tool(L, 'session.create', { prompt: 'Just a chat' }), tool(L, 'session.create', { ...give, wakeOnDone: 'x' }), tool(L, 'session.create', { ...give, model: 'stub/nothing' }), tool(L, 'session.create', { ...give, agent: 'nobody' }), tool(L, 'session.create', { outcome: 'x' }), tool(L, 'session.create', { ...give, directory: '/p/other' })], { files }),
   scene('work-idle-lead', [create(), end(N, 'All done without a report'), sent(`/api/session/${L}/`), { sleep: 1000 }, board, tool(L, 'lead.board', { item: N })], { files }),
