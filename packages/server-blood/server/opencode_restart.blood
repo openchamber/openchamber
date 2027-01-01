@@ -354,8 +354,12 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if !duplex_prepare(mut next) { return .Err(fault) }
         let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
         next.config = text
-        let begun: Option<ocprocess.Child> = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, file, program_variables(config, binary), mark)
-        if move begun is .Some(child) {
+        let begun = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, file, program_variables(config, binary), mark)
+        let ready: Option<ocprocess.Child> = match move begun {
+            .Ok(child) => .Some(move child),
+            .Err(e) => { fault = OpencodeFault { why: opencode_unstarted(binary, e) }; .None },
+        }
+        if move ready is .Some(child) {
             let pid = child.pid()
             let why = opencode_begun(config, mut child, halted)
             if why.is_empty() { return .Ok(move child) }
@@ -367,6 +371,17 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if !fault.again { break }
     }
     .Err(fault)
+}
+
+// Node words a process the system refused the same way.
+priv fn opencode_unstarted(binary: str, fault: ocprocess.Error) -> str {
+    match fault {
+        .Refused { kind } => "spawn $binary ${(std.os.Errno { code: io_code(kind) }).name()}",
+        .Profile => "OpenCode launch failed: its folder in the profile is in use or not private",
+        .Invalid => "OpenCode launch failed: $binary or its profile cannot be used",
+        .Entropy => "OpenCode launch failed: no random numbers",
+        _ => "OpenCode launch failed: $binary could not be prepared",
+    }
 }
 
 // Where and with what the program runs.

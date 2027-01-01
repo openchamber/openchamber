@@ -1,9 +1,19 @@
 #include "sherpa-onnx/c-api/c-api.h"
 #include "frontend.hpp"
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+
+#ifdef _WIN32
+#define OC_KOKORO_API __declspec(dllexport)
+#else
+#define OC_KOKORO_API
+#endif
 
 namespace {
 using Engine = std::unique_ptr<const SherpaOnnxOfflineTts, decltype(&SherpaOnnxDestroyOfflineTts)>;
@@ -26,11 +36,25 @@ std::mutex speaking;
 
 bool phonemizer() {
     std::call_once(init, [&] {
+#ifdef _WIN32
+        HMODULE module = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(&phonemizer), &module)) return;
+        wchar_t file[32768];
+        const DWORD length = GetModuleFileNameW(module, file, 32768);
+        if (!length || length >= 32768) return;
+        const auto data = std::filesystem::path(file).parent_path().parent_path() / L"data";
+        if (!std::filesystem::is_regular_file(data / L"espeak-ng-data" / L"phondata")) return;
+        const std::string root = data.u8string();
+        initialized = PiperPhonemizeInitialize(root.c_str()) > 0;
+#else
         Dl_info info{};
         if (!dladdr(reinterpret_cast<void *>(&phonemizer), &info) || !info.dli_fname) return;
         const auto data = std::filesystem::canonical(info.dli_fname).parent_path().parent_path() / "data";
         if (!std::filesystem::is_regular_file(data / "espeak-ng-data/phondata")) return;
         initialized = PiperPhonemizeInitialize(data.c_str()) > 0;
+#endif
     });
     return initialized;
 }
@@ -39,7 +63,7 @@ bool phonemizer() {
 
 // The files and the order of work are those of sherpa-tts.ts. An exception
 // ends the worker with its reason on stderr, which is what the server reports.
-extern "C" uint64_t oc_kokoro_open(const char *kind, const char *dir, const char *file, int32_t threads) noexcept {
+extern "C" OC_KOKORO_API uint64_t oc_kokoro_open(const char *kind, const char *dir, const char *file, int32_t threads) noexcept {
     const std::string base(dir), model = base + "/" + file, tokens = base + "/tokens.txt", voices = base + "/voices.bin";
     auto voice = std::make_unique<Voice>();
     voice->kokoro = std::strcmp(kind, "kokoro") == 0;
@@ -71,7 +95,7 @@ extern "C" uint64_t oc_kokoro_open(const char *kind, const char *dir, const char
 
 // `language` names the script rules of a Kokoro speaker, or is empty for a
 // voice that has only its own. Returns the number of samples plus one.
-extern "C" uint64_t oc_kokoro_generate(uint64_t handle, const char *text, int32_t speaker, const char *language) noexcept {
+extern "C" OC_KOKORO_API uint64_t oc_kokoro_generate(uint64_t handle, const char *text, int32_t speaker, const char *language) noexcept {
     auto voice = reinterpret_cast<Voice *>(static_cast<uintptr_t>(handle));
     kokoro::Sentences sentences;
     {
@@ -99,7 +123,7 @@ extern "C" uint64_t oc_kokoro_generate(uint64_t handle, const char *text, int32_
 }
 
 // Hands over the samples and returns their rate.
-extern "C" uint64_t oc_kokoro_copy(uint64_t handle, float *out, uint64_t n) noexcept {
+extern "C" OC_KOKORO_API uint64_t oc_kokoro_copy(uint64_t handle, float *out, uint64_t n) noexcept {
     auto voice = reinterpret_cast<Voice *>(static_cast<uintptr_t>(handle));
     int rate = SherpaOnnxOfflineTtsSampleRate(voice->engine.get());
     if (voice->audio) {
@@ -111,7 +135,7 @@ extern "C" uint64_t oc_kokoro_copy(uint64_t handle, float *out, uint64_t n) noex
 }
 
 // American English phonemes of one word as code points. Zero is a failure.
-extern "C" uint64_t oc_kokoro_word(const char *text, uint64_t bytes, uint32_t *out, uint64_t cap) try {
+extern "C" OC_KOKORO_API uint64_t oc_kokoro_word(const char *text, uint64_t bytes, uint32_t *out, uint64_t cap) try {
     if (!bytes || bytes > 4096 || std::memchr(text, 0, bytes) || !phonemizer()) return 0;
     std::lock_guard lock(speaking);
     std::unique_ptr<PiperPhonemizeResult, decltype(&PiperPhonemizeDestroyResult)> result(
