@@ -23,6 +23,8 @@ priv struct SpaceWatch {
     named: Set<str> = Set.new(),
     // One notice a second about the terminals of a space, and whether another waits.
     terminals: Map<str, (u64, bool)> = Map.new(),
+    // What may be worth a notice: the space, the folder and the event.
+    priv news: Vec<(str, str, std.json.Value)> = [],
 }
 
 priv const SPACE_SECOND: u64 = 1000000000
@@ -193,7 +195,12 @@ priv fn space_heard(mut watch: SpaceWatch, mut p: Pages, mut index: SpaceIndex, 
             if note.path != SPACE_EVENTS { return space_control_heard(mut watch, mut p, mut index, id, event, now, mut said) }
             if field_text(event, "type") == "openchamber:space-progress" { said.push("dropped an event of space $id: space_progress_from_space"); return "" }
             let code = space_event_take(mut index, space_hosts(p, space_event_chats(event) ?? []), id, event)
-            if code.is_empty() { space_inject(mut p, id, event, now / 1000000); return "" }
+            if code.is_empty() {
+                space_inject(mut p, id, event, now / 1000000)
+                let folder = field_text(space_at(event, "location"), "directory")
+                if watch.news.len() < 512 { watch.news.push((id.clone(), if folder.is_empty() { space_event_folder(index, id, event) } else { folder }, event)) }
+                return ""
+            }
             if code != "space_event_outside_root" || !space_event_home(event) { said.push("dropped an event of space $id: $code") }
         },
         _ => {},
@@ -380,7 +387,7 @@ priv fn space_start(config: Access, hub: SpaceHub) needs { SpaceSide, std.sys.Pr
 
 priv fn space_closed(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool { pages.with_mutex { mut p => p.dispatch_closed } }
 
-priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub)
+priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
     defer SpaceIO.shutdown()
     let watch = std.sync.Mutex.new(SpaceWatch {})
@@ -427,6 +434,8 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 for ask in pages.with_mutex({ mut p => std.mem.take(mut p.space_jobs) }) { let _ = asks.send(ask.clone()) }
                 for task in hub.shared.with_mutex({ mut s => std.mem.take(mut s.jobs) }) { let _ = tasks.send(task.clone()) }
                 space_tell_windows(hub, pages, watch)
+                let news = watch.with { mut w => std.mem.take(mut w.news) }
+                if !news.is_empty() && push_enabled(config) { space_notices(news, queue, bells) }
                 let now = std.sys.Clock.now()
                 if on && now >= look {
                     look = now + 2 * SPACE_SECOND

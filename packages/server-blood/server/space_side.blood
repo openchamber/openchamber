@@ -148,6 +148,12 @@ priv fn space_reach_plain(config: Access, hub: SpaceHub, id: str) -> Vec<str>
     provide { SpaceFinder(config) } { space_reach(hub, id)? }
 }
 
+priv fn space_inside_ask(config: Access, hub: SpaceHub, id: str, method: str, path: str, body: str, seconds: u64, limit: u64) -> SpaceAnswer
+    needs { SpaceIO, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let argv = space_reach_plain(config, hub, id)?
+    space_inside_answer(SpaceInsideAsk { ID: id.clone(), Argv: argv, Method: method.clone(), Path: path.clone(), Body: body.clone(), Seconds: seconds, Limit: limit })?
+}
+
 priv fn space_project_paths(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
     let out: Vec<str> = []
     let rows = space_at(limit_settings(config), "projects")
@@ -203,8 +209,7 @@ priv layer SpaceFacts(config: Access, hub: SpaceHub): SpaceSide
     fn stored_login(integration: str) -> bool { !space_at(space_keys_stored(space_credentials_now(config), "oauth"), integration).is_null() }
     fn variable(name: str) -> str { occapabilities.found(config.shell_env, name) ?? "" }
     fn inside(id: str, method: str, path: str, body: str, seconds: u64, limit: u64) -> SpaceAnswer fails { SpaceFault } {
-        let argv = space_reach_plain(config, hub, id)?
-        space_inside_answer(SpaceInsideAsk { ID: id.clone(), Argv: argv, Method: method.clone(), Path: path.clone(), Body: body.clone(), Seconds: seconds, Limit: limit })?
+        space_inside_ask(config, hub, id, method, path, body, seconds, limit)?
     }
     fn outside(method: str, path: str, body: str) -> SpaceAnswer fails { SpaceFault } {
         let lost = space_fault("opencode_unreachable", "OpenCode on this computer did not answer")

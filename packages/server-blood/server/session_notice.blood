@@ -32,6 +32,8 @@ priv struct NoticeEvent {
     // The message a finished turn answered, and the turn. See node_push.blood.
     priv message: str = "",
     priv turn: str = "",
+    // The isolated space the session lives in.
+    priv space: str = "",
 }
 
 priv struct AgentNotices {
@@ -185,7 +187,7 @@ priv fn notice_directory(root: str, payload: std.json.Value, directory: str, pla
     if directory == "global" { placement.clone() } else { directory.clone() }
 }
 
-priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, folder: str = "") {
+priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, folder: str = "", space: str = "") {
     if q.stopped { return }
     let kind = push_text(payload,"type")
     let data = push_get(payload,"data")
@@ -215,7 +217,7 @@ priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, fol
         _ => {},
     }
     q.agent.seq += 1
-    let event = NoticeEvent { kind: "", event: push_text(payload,"id"), session: id.clone(), at: now, seq: q.agent.seq,
+    let event = NoticeEvent { kind: "", space: space.clone(), event: push_text(payload,"id"), session: id.clone(), at: now, seq: q.agent.seq,
         directory: if folder.is_empty() { push_text(push_get(payload,"location"),"directory").trim() } else { folder.clone() } }
     match kind {
         "session.execution.succeeded" | "session.idle" | "session.execution.failed" => {
@@ -274,17 +276,25 @@ priv fn notice_stale(q: QueueOwner, event: NoticeEvent) -> bool {
     !event.cause.is_empty() && q.agent.handled.contains("${event.session}:${event.cause}")
 }
 
-priv fn notice_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
+priv fn notice_loop(config: Access, hub: SpaceHub, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Stdio, std.sys.Process, std.sys.Random, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
     while !queue.with_mutex({ mut q => q.stopped }) {
         let now = machine_time()
         let next = queue.with_mutex { mut q => notice_next(mut q,now) }
         if next is .Some(event) {
-            notice_run(config,event,queue)
+            if event.space.is_empty() { notice_run(config,event,queue) } else { space_notice(config,hub,event,queue) }
             continue
         }
         bells_rest(bells,.Notice,!queue.with_mutex({ mut q => notice_calls(q,machine_time()) }),50000000)
     }
+}
+
+// An isolated space has no folder on this computer, only its own server speaks for its chats.
+priv fn notice_scope(launch: Access, event: NoticeEvent) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+    if event.space.is_empty() { return chat_work_scope(launch,event.directory,event.session) }
+    let scope = launch.clone()
+    scope.root = event.directory.clone()
+    .Some(scope)
 }
 
 priv fn notice_link(session: std.json.Value) -> std.json.Value { push_get(push_get(session,"metadata"),"openchamber") }
@@ -354,19 +364,19 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
     let turned = !event.turn.is_empty() && event.header.is_empty() && (event.kind == "ready" || event.kind == "error")
     if turned {
-        let .Some(scope) = chat_work_scope(launch,event.directory,event.session) else { return }
+        let .Some(scope) = notice_scope(launch,event) else { return }
         if event.kind == "ready" && notice_paused(scope,event.session) { return }
         queue.with_mutex { mut q => via_begin(mut q,event) }
     }
     if queue.with_mutex({ mut q => notice_stale(q,event) }) { return }
     // Notification reads use the same live grant as the chat itself, even
     // when the profile has no durable per-project message queue.
-    let .Some(config) = chat_work_scope(launch,event.directory,event.session) else { return }
+    let .Some(config) = notice_scope(launch,event) else { return }
     // A file that cannot be read may hold "notifications off".
     let .Some(settings) = assist_settings(config) else { return }
     let off = match event.kind { "ready" | "review" | "goal" => "notifyOnCompletion", "error" => "notifyOnError", _ => "notifyOnQuestion" }
     // A turn that waits for the user or looks done has a switch of its own.
-    let chosen = event.kind == "ready" && event.header != "completion" && !event.step.id.is_empty() && assist_notices(settings)
+    let chosen = event.space.is_empty() && event.kind == "ready" && event.header != "completion" && !event.step.id.is_empty() && assist_notices(settings)
     if push_get(settings,off) == .Bool(false) && !chosen { return }
     if event.kind == "review" {
         let texts = review_texts(notice_locale(push_text(settings,"locale")))
@@ -423,8 +433,8 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
         }
         if soon { return }
     }
-    let notice = notice_compose(config,event,session,settings,owner)
-    if config.root != launch.root && !project_paths(launch).contains(config.root) { return }
+    let notice = notice_compose(config,event,session,settings,owner,space_notice_about(launch,config,event,settings))
+    if event.space.is_empty() && config.root != launch.root && !project_paths(launch).contains(config.root) { return }
     notice_send(event,settings,notice,queue)
 }
 

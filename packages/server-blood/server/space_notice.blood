@@ -1,0 +1,69 @@
+namespace server
+
+priv fn space_notices(news: Vec<(str, str, std.json.Value)>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>) needs { std.sys.Clock } {
+    queue.with_mutex { mut q =>
+        for (id, folder, event) in news {
+            notice_observe(mut q, event, machine_time(), folder, id)
+            push_enqueue(mut q, event)
+        }
+    }
+    bells_ring(bells, .Notice)
+}
+
+// The folder of a chat whose event does not name one.
+priv fn space_event_folder(index: SpaceIndex, id: str, event: std.json.Value) -> str {
+    let chats = space_event_chats(event) ?? return ""
+    let list = index.lists.get_cloned(id) ?? return ""
+    for chat in chats { for row in list.rows { if field_text(row, "id") == chat { return field_text(space_at(row, "location"), "directory") } } }
+    "/spaces/$id"
+}
+
+// The requests behind a notice go to the server inside the space. One notice asks one thing at a time.
+priv layer SpaceWay(config: Access, hub: SpaceHub, id: str): http.Client
+    needs { http.Client, http.ClientStubCtrl, SpaceIO, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let past = (req.url.find("://") ?? 0) + 3
+        let rest = req.url[std.num.min(past, req.url.len())..req.url.len()].clone()
+        let path = rest[(rest.find("/") ?? rest.len())..rest.len()].clone()
+        let body = match req.body { .Json { data } | .Text { data } => data.clone(), _ => "" }
+        http.ClientStubCtrl.clear_routes()
+        let reply = match (try space_inside_ask(config, hub, id, req.method.name(), path, body, 5, 4194304)) {
+            .Ok(answer) => http.StubReply.Ok { status: answer.status.to_u16(), body: std.bytes.of_str(answer.body) },
+            .Err(_) => http.StubReply.Ok { status: 503, body: std.bytes.of_str("") },
+        }
+        http.ClientStubCtrl.add_route(http.StubRoute { matcher: .Any, reply })
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } { http.Client.read_body(mut handle, max_bytes)? }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> { http.Client.execute_all(reqs, max_in_flight) }
+}
+
+priv fn space_notice(config: Access, hub: SpaceHub, event: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Stdio, ocrepo.Native, SpaceIO } {
+    provide { http.Client.Stub(http.ClientStubConfig { routes: [] }) } {
+        provide { SpaceWay(config, hub, event.space) } { notice_run(config, event, queue) }
+    }
+}
+
+// What a notice says about a chat in a space. It names the open project, whose work the space holds.
+priv fn space_notice_about(launch: Access, scope: Access, event: NoticeEvent, settings: std.json.Value) -> Option<NoticeAway>
+    needs { std.sys.Fs, std.os.Libc, http.Client, ocrepo.Native } {
+    if event.space.is_empty() { return .None }
+    let about = NoticeAway { reply: if event.text.is_empty() && (event.kind == "ready" || event.kind == "error") { notice_reply(scope, event.session, event.step.id) } else { "" } }
+    let active = field_text(settings, "activeProjectId")
+    let rows = space_at(settings, "projects")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if !active.is_empty() && field_text(row, "id") != active { continue }
+        let path = field_text(row, "path")
+        let label = field_text(row, "label").trim()
+        about.project = if label.is_empty() { notice_folder(path) } else { label }
+        about.worktree = path.clone()
+        let place = launch.clone()
+        place.root = path
+        about.branch = notice_branch(place)
+        break
+    }
+    .Some(about)
+}

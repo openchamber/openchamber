@@ -90,3 +90,14 @@ test "a fault inside is named as the old server names it" {
     assert away == 503 && name == "place_unreachable" && text == "The machine is away"
     assert space_reach_denied(space_fault("docker_failed","boom")).2 == "The server inside the space could not be reached: boom"
 }
+
+test "a finished answer in a space asks for a notice and names its space" {
+    let queue = std.sync.Shared.new_mutex(notice_probe())
+    defer queue.release_mutex()
+    let bells = bells_new(.None)
+    defer bells.release()
+    let folder = "/spaces/$SPACE_ONE/app"
+    space_notices([(SPACE_ONE.clone(), folder, space_json("{\"id\":\"e1\",\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"ses_a\"}}"))], queue, bells)
+    let next = queue.with_mutex { mut q => notice_next(mut q, machine_time()) }
+    assert next is .Some(event) && event.space == SPACE_ONE && event.directory == folder && event.kind == "ready" && event.session == "ses_a"
+}

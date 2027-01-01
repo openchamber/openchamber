@@ -178,9 +178,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 }
             }
             let spaces = fork {
-                space_loop(config,pages,spaces_hub)
+                space_loop(config,pages,spaces_hub,queue,bells)
             }
-            let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
+            let pushes = fork { provide { NativeOffers } { push_loop(config,spaces_hub,queue,bells) } }
             let carried = fork { via_loop(config,pages,queue,bells) }
             let heard_env = so_cli_env()
             let heard = fork { provide { std.sys.Env.Fixed(heard_env.clone()) } { via_hub_loop(config,pages,queue,bells) } }
