@@ -180,7 +180,8 @@ if (first === '--part') {
   // A desktop profile may not sit in a temporary folder.
   const root = mkdtempSync(path.join(homedir(), '.oc-desktop-host-'));
   const start = (name: Part, kind: string, home: string, target = 0) => {
-    for (const folder of ['', 'data', 'project', 'dist']) mkdirSync(path.join(home, folder), { recursive: true, mode: 0o700 });
+    // The server makes its own profile.
+    for (const folder of ['', 'project', 'dist']) mkdirSync(path.join(home, folder), { recursive: true, mode: 0o700 });
     writeFileSync(path.join(home, 'dist/index.html'), '<!doctype html><title>stand</title>');
     const child = fork(import.meta.filename, ['--part', name, kind, first, second, home, String(target)], {
       execPath: '/usr/bin/node', stdio: ['ignore', 'ignore', process.env.VERBOSE ? 'inherit' : 'ignore', 'ipc'],

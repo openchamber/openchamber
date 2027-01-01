@@ -112,7 +112,7 @@ priv fn web_package(c: LocalCatalog, doc: std.json.Value, path: str, id: str, uu
     pin.directory = path.clone()
     if pin.id != id || !local_check(pin) { return .None }
     let data_dir = "${c.profile}/guest-data/$id"
-    if !local_absent(data_dir) && private_directory(data_dir).path.is_empty() { return .None }
+    if !local_absent(data_dir) && durable_pin(data_dir).path.is_empty() { return .None }
     if !local_absent("${c.profile}/guest-storage/$id.json.pending") { return .None }
     let storage = if uuid.is_empty() {
         let hex = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)

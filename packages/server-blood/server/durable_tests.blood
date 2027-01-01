@@ -16,3 +16,28 @@ test "OpenCode gets the library path of the person and not the one of the server
     let out = durable_variables("/home/me", given)
     assert out == [("HOME", "/home/me"), ("OPENCODE_CLIENT", "openchamber"), ("LD_LIBRARY_PATH", "/opt/cuda/lib")]
 }
+
+test "a profile opens in folders the old server opened" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-profile-parents")?
+        defer tmp.close_quiet()
+        let base = std.sys.Fs.resolve(tmp.path())?
+        // A home kept with umask 002, and a ~/.config that lives elsewhere.
+        std.sys.Fs.create_dir_mode("$base/dotfiles", 0o777)?
+        let shared = std.os.DirFd.open_dir("$base/dotfiles")?
+        defer shared.close_quiet()
+        std.os.fchmod(shared.raw_fd(), 0o775)?
+        std.os.symlink("dotfiles", "$base/config")?
+        let real = durable_real("$base/config/openchamber", true)
+        assert real == "$base/dotfiles/openchamber"
+        let dir = std.os.DirFd.open_dir(real)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o755)?
+        let pin = durable_pin(real, true)
+        assert pin.path == real
+        assert (std.sys.stat_mode(dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?) & 0o7777) == 0o700
+        assert durable_pin(real) == pin
+        assert durable_real("$base/missing", false) == ""
+    }
+}

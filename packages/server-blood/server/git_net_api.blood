@@ -374,9 +374,9 @@ priv fn git_ssh_local(original: Access, body: std.json.Value, mut candidates: Ma
         if length > 1024 { return plain_json(400, bad) }
     }
     let config = git_binding_scope(original)
-    let home = std.sys.Env.var("HOME") ?? ""
+    let home = host_home()
     if !home.is_empty() { config.git_live.home = home.clone(); config.git_live.xdg = home.clone() }
-    let available = std.os.target() is .Linux && original.git_store && original.supervised.is_none()
+    let available = original.git_store && original.supervised.is_none()
     if !available { return private_json(501, r#"{"code":"RUNTIME_UNSUPPORTED","error":"Managed SSH inventory is unavailable"}"#) }
     let phrase = field_text(body,"passphrase")
     let result: Option<str> = if operation == "inventory" { sb_inventory(config.profile.path,.Some(config.clone())) }

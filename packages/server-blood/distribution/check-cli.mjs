@@ -84,4 +84,43 @@ export async function checkCli(root, version, env) {
     }
   }
   console.log('Protected CLI restart: password retained, missing file refused before stop, replacement file accepted');
+  if (!windows) await checkAddresses(exe, cwd, local);
+}
+
+// People put the address into their shell profile or a service, and the server must start with all of them.
+async function checkAddresses(exe, cwd, base) {
+  const password = randomBytes(16).toString('hex');
+  const { OPENCHAMBER_UI_PASSWORD: _, OPENCHAMBER_HOST: __, ...open } = base;
+  const run = (env, ...args) => spawnSync(exe, [...args, '--json'], { cwd, env, encoding: 'utf8', timeout: 45000 });
+  for (const [host, args, env, dial] of [
+    ['0.0.0.0', [], { OPENCHAMBER_HOST: '0.0.0.0', OPENCHAMBER_UI_PASSWORD: password }, '127.0.0.1'],
+    ['localhost', [], { OPENCHAMBER_HOST: ' localhost ' }, 'localhost'],
+    ['0.0.0.0', ['--host', '0.0.0.0'], { OPENCHAMBER_UI_PASSWORD: password }, '127.0.0.1'],
+    ['::', ['--host=::'], { OPENCHAMBER_UI_PASSWORD: password }, '127.0.0.1'],
+    ['0.0.0.0', ['--lan'], { OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN: 'true' }, '127.0.0.1'],
+  ]) {
+    const caller = { ...open, ...env };
+    const started = run(caller, 'serve', ...args);
+    assert.equal(started.status, 0, `${host}: ${started.stdout}${started.stderr}`);
+    const { port } = JSON.parse(started.stdout);
+    try {
+      const reach = async () => {
+        const health = await fetch(`http://${dial}:${port}/health`, { signal: AbortSignal.timeout(5000) });
+        await health.body?.cancel();
+        assert.equal(health.status, 200, host);
+        assert.equal(JSON.parse(run(open, 'status').stdout).instances[0].bindHost, host);
+      };
+      await reach();
+      // The address belongs to the launch, not to the shell that restarts it.
+      const again = run({ ...caller, OPENCHAMBER_HOST: '' }, 'restart');
+      assert.equal(again.status, 0, `${host}: ${again.stdout}${again.stderr}`);
+      await reach();
+    } finally {
+      assert.equal(run(open, 'stop').status, 0);
+    }
+  }
+  for (const env of [{}, { OPENCHAMBER_UI_PASSWORD: '  ' }]) {
+    assert.equal(run({ ...open, ...env }, 'serve', '--host', '0.0.0.0').status, 4);
+  }
+  console.log('Native CLI: every form of the listening address starts, answers and survives a restart');
 }

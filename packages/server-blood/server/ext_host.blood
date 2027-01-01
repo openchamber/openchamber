@@ -18,7 +18,7 @@ priv fn ext_pin() -> ExtPin needs { std.sys.Env } {
     let temp = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? "/tmp"
     ExtPin {
         policy: occapabilities.ExtensionPin.capture(),
-        upload_max: if limit >= 1.0 && limit <= 52428800.0 { limit.to_u64() } else { 52428800 },
+        upload_max: if limit >= 1.0 { std.num.min(limit, 1099511627776.0).to_u64() } else { 52428800 },
         inline: std.sys.Env.var("OPENCHAMBER_GUEST_FRAME_INLINE") == .Some("1"),
         env: std.sys.Env.snapshot(),
         temp: if temp.len() > 1 && temp.ends_with("/") { temp[0..temp.len() - 1].clone() } else { temp },
@@ -38,6 +38,7 @@ priv struct ExtState {
     services: ExtServices = ExtServices {},
     panels: ExtPanels = ExtPanels {},
     duties: ExtDuties = ExtDuties {},
+    room: ExtRoom = ExtRoom {},
     channels: ExtChannels = ExtChannels {},
     // Viewers of a panel that ended, until their sockets have said so.
     ended_sights: Map<str, ExtSight> = Map.new(),

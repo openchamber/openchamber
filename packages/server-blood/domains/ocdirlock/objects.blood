@@ -134,6 +134,19 @@ pub fn windows_private(fd: std.os.BorrowedFd) -> bool {
     false
 }
 
+// The profile folder may inherit access entries from its volume or home. Only
+// explicit entries outside the user, SYSTEM and Administrators are refused.
+pub fn windows_profile(fd: std.os.BorrowedFd) -> bool {
+    if std.os.target() is .Windows { return std.os.with_win32_handle(fd) { handle => native_trusted(handle, 4) } == .Some(1) }
+    false
+}
+
+// Gives a directory a protected DACL inherited by new children. True elsewhere.
+pub fn protect(path: str) -> bool {
+    if std.os.target() is .Windows { return native_protect(std.bytes.of_str(path)) == 0 }
+    true
+}
+
 // Only for an open directory in a no-follow walk. Check the drive root too.
 pub fn windows_guarded(fd: std.os.BorrowedFd, leaf: bool) -> bool {
     if !(std.os.target() is .Windows) { return false }

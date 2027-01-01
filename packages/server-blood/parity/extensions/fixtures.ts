@@ -2,7 +2,7 @@
 // Every key, token and URL is invented.
 import { deflateRawSync } from 'node:zlib';
 
-export type Files = Record<string, string | { text: string; mode?: number }>;
+export type Files = Record<string, string | { text: string; mode?: number; hours?: number }>; // `hours`: how long ago the file and its folder were written
 
 const html = (script: string) => `<!doctype html>\n<html><head><link rel="stylesheet" href="style.css"></head><body><h1>Guest</h1><script src="${script}"></script></body></html>\n`;
 const page = (body: string) => `<!doctype html>\n<html><body>${body}</body></html>\n`;
@@ -81,11 +81,24 @@ const server = http.createServer(async (req, res) => {
     } catch (error) { send(502, { error: String(error) }); }
     return;
   }
+  if (url.pathname === '/callback-big') {
+    // No length is named beforehand, so the host learns the size only while it reads.
+    const size = Number(url.searchParams.get('size'));
+    const out = http.request(String(process.env.OPENCHAMBER_HOST_CALLBACK_URL) + '/service/call', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'transfer-encoding': 'chunked' } }, async (answer) => {
+      send(200, { status: answer.statusCode, body: (await bodyOf(answer)).toString('utf8').slice(0, 300) });
+    });
+    out.on('error', () => send(200, { cut: true }));
+    const text = '{"method":"nope","input":{"pad":"' + 'x'.repeat(size - 36) + '"}}';
+    for (let at = 0; at < text.length; at += 65536) out.write(text.slice(at, at + 65536));
+    out.end();
+    return;
+  }
   if (url.pathname === '/crash') {
     send(200, { bye: true });
     setTimeout(() => process.exit(3), 30);
     return;
   }
+  if (url.pathname === '/hang') { setTimeout(() => send(200, { late: true }), 25_000).unref(); return; }
   if (url.pathname === '/slow') { await new Promise((done) => setTimeout(done, 300)); send(200, { slow: true }); return; }
   if (url.pathname === '/make') {
     const size = Number(url.searchParams.get('size') || '0');
@@ -120,6 +133,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/surface/frame') {
+    if (fs.existsSync('/p/tmp/still')) return;
     if (url.searchParams.get('nothing') === '1') { res.writeHead(204); res.end(); return; }
     res.writeHead(200, { 'content-type': 'image/png', 'x-surface-seq': '1', 'x-surface-width': '2', 'x-surface-height': '2', 'x-surface-title': 'Panel' });
     res.end(Buffer.from([137, 80, 78, 71, 1, 2, 3]));

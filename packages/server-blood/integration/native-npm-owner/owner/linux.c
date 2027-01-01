@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <netdb.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -78,6 +79,12 @@ static int owned(const char *path) {
         !lstat(path, &s) && S_ISDIR(s.st_mode) && !(s.st_mode & 077) && s.st_uid == geteuid();
 }
 
+static int real_directory(const char *path) {
+    char actual[PATH_MAX];
+    struct stat s;
+    return realpath(path, actual) && !strcmp(path, actual) && !lstat(path, &s) && S_ISDIR(s.st_mode);
+}
+
 int32_t npmio_directory(const char *p, uint64_t n) {
     char path[PATH_MAX];
     return text(path, sizeof(path), p, n) && owned(path);
@@ -103,20 +110,12 @@ int32_t npmio_init(const char *r, uint64_t nr, const char *p, uint64_t np, int32
     const char *token = getenv("OPENCHAMBER_LOCAL_TOKEN");
     if (!token || !*token || strpbrk(token, "\r\n") || getenv("OPENCHAMBER_HANDOFF") ||
         !text(root, sizeof(root), r, nr) || !text(path, sizeof(path), p, np) ||
-        !owned(path) || !strcmp(root, path)) return 0;
+        !(registry ? real_directory(path) : owned(path)) || !strcmp(root, path)) return 0;
     global_npm = registry;
     if (registry) {
 #ifdef __linux__
-        // The global scope may be 0755. Every ancestor must still be
-        // controlled by this user or root. The CLI must point here.
-        char dir[PATH_MAX], actual[PATH_MAX];
-        if (!realpath(root,actual) || strcmp(root,actual) || access(root,W_OK)) return 0;
-        strcpy(dir, root);
-        while (*dir) {
-            if (lstat(dir,&s) || !S_ISDIR(s.st_mode) || (s.st_mode & 022) ||
-                (s.st_uid && s.st_uid != geteuid())) return 0;
-            *strrchr(dir,'/') = 0;
-        }
+        // Whoever may run npm install -g here may also run this package.
+        if (!real_directory(root) || access(root,W_OK)) return 0;
 #else
         return 0;
 #endif
@@ -125,8 +124,7 @@ int32_t npmio_init(const char *r, uint64_t nr, const char *p, uint64_t np, int32
     profilefd = open(path, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (rootfd < 0 || profilefd < 0) return 0;
     if (registry) {
-        if (fstatat(rootfd,"web",&active,AT_SYMLINK_NOFOLLOW) || !S_ISDIR(active.st_mode) ||
-            active.st_uid != geteuid() || (active.st_mode & 022)) return 0;
+        if (fstatat(rootfd,"web",&active,AT_SYMLINK_NOFOLLOW) || !S_ISDIR(active.st_mode)) return 0;
     } else if (fstatat(rootfd, "owner.json", &s, AT_SYMLINK_NOFOLLOW) ||
         !S_ISREG(s.st_mode) || s.st_uid != geteuid() || (s.st_mode & 077) || s.st_nlink != 1) return 0;
     struct sigaction action = {.sa_handler = shutdown_requested};
@@ -608,6 +606,52 @@ int32_t npmio_stop(void) {
     return 1;
 }
 
+// The address of the launch as the server names it, a URL host.
+static char listen_host[280];
+
+// The port of a readiness line, 0 for any other text.
+static unsigned listening(const char *line) {
+    const char start[] = "Listening on http://";
+    if (strncmp(line,start,sizeof(start)-1)) return 0;
+    line += sizeof(start)-1;
+    const char *port = strrchr(line,':');
+    if (!port || port == line || (size_t)(port-line) >= sizeof(listen_host) ||
+        strspn(port+1,"0123456789") != strlen(port+1) || strlen(port+1) > 5) return 0;
+    unsigned bound = (unsigned)strtoul(port+1,NULL,10);
+    if (!bound || bound > 65535) return 0;
+    snprintf(listen_host,sizeof(listen_host),"%.*s",(int)(port-line),line);
+    return bound;
+}
+
+uint64_t npmio_address(char *out, uint64_t cap) {
+    size_t n = strlen(listen_host);
+    if (!n || n > cap) return 0;
+    memcpy(out,listen_host,n);
+    return n;
+}
+
+// The server this process started, on the one address it listens on.
+static int dial(uint64_t port) {
+    char host[sizeof(listen_host)], service[16];
+    size_t n = strlen(listen_host);
+    int wrapped = n > 2 && *listen_host == '[';
+    snprintf(host,sizeof(host),"%.*s",(int)(wrapped ? n-2 : n),listen_host+wrapped);
+    if (!strcmp(host,"0.0.0.0") || !strcmp(host,"::")) strcpy(host,"127.0.0.1");
+    snprintf(service,sizeof(service),"%llu",(unsigned long long)port);
+    struct addrinfo hints = {.ai_socktype=SOCK_STREAM}, *list = NULL;
+    if (getaddrinfo(host,service,&hints,&list) || !list) return -1;
+#ifdef __APPLE__
+    int fd = socket(list->ai_family,SOCK_STREAM,0);
+#else
+    int fd = socket(list->ai_family,SOCK_STREAM | SOCK_CLOEXEC,0);
+#endif
+    struct timeval limit = {5,0};
+    if (fd >= 0 && (setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&limit,sizeof(limit)) ||
+        connect(fd,list->ai_addr,list->ai_addrlen))) { close(fd); fd = -1; }
+    freeaddrinfo(list);
+    return fd;
+}
+
 uint64_t npmio_start(const char *p, uint64_t np, const char *v, uint64_t nv, uint64_t port, int32_t mode) {
     char pkg[PATH_MAX], version[128], path[PATH_MAX], arg[16], line[256];
     if (closing || server > 0 || !text(pkg,sizeof(pkg),p,np) || np+32 >= sizeof(pkg) ||
@@ -660,10 +704,8 @@ uint64_t npmio_start(const char *p, uint64_t np, const char *v, uint64_t nv, uin
                 }
                 if (n < sizeof(line) && !memchr(line,0,n)) {
                     line[n] = 0;
-                    unsigned bound;
-                    char extra;
-                    if (sscanf(line,"Listening on http://127.0.0.1:%5u%c",&bound,&extra) == 1 &&
-                        bound && bound <= 65535 && (!port || port == bound)) return bound;
+                    unsigned bound = listening(line);
+                    if (bound && (!port || port == bound)) return bound;
                 }
                 n = 0;
             }
@@ -683,12 +725,7 @@ uint64_t npmio_probe(uint64_t port, char *out, uint64_t cap) {
         "Authorization: Bearer %s\r\nConnection: close\r\nAccept: application/json\r\n\r\n",
         (unsigned long long)port,getenv("OPENCHAMBER_LOCAL_TOKEN"));
     if (size <= 0 || (size_t)size >= sizeof(request)) return 0;
-    struct sockaddr_in addr = {.sin_family=AF_INET,.sin_port=htons(port),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
-#ifdef __APPLE__
-    int fd = socket(AF_INET,SOCK_STREAM,0);
-#else
-    int fd = socket(AF_INET,SOCK_STREAM | SOCK_CLOEXEC,0);
-#endif
+    int fd = dial(port);
     if (fd < 0) return 0;
 #ifdef __APPLE__
     int on = 1, flags = 0;
@@ -697,11 +734,9 @@ uint64_t npmio_probe(uint64_t port, char *out, uint64_t cap) {
 #else
     int flags = MSG_NOSIGNAL;
 #endif
-    struct timeval limit = {5,0};
     int64_t deadline = now()+5000;
     size_t total = 0;
-    if (!setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&limit,sizeof(limit)) &&
-        !connect(fd,(struct sockaddr *)&addr,sizeof(addr)) && send(fd,request,size,flags)==size) {
+    if (send(fd,request,size,flags)==size) {
         while (!closing && total+1 < cap) {
             struct pollfd p = {fd,POLLIN,0};
             int left = (int)(deadline-now());

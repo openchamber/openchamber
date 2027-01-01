@@ -58,6 +58,19 @@ func processAlive(pid int) bool {
 	return err == nil && status == uint32(windows.WAIT_TIMEOUT)
 }
 
+func processCreatedMillis(pid int) (int64, bool) {
+	h, err := windows.OpenProcess(query, false, uint32(pid))
+	if err != nil {
+		return 0, false
+	}
+	defer windows.CloseHandle(h)
+	var created, exit, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exit, &kernel, &user) != nil {
+		return 0, false
+	}
+	return (created.Nanoseconds() - 116444736000000000) / 1000000, true
+}
+
 type systemInfo struct {
 	Runtime string `json:"runtime"`
 	PID     int    `json:"pid"`
@@ -122,13 +135,19 @@ func loadLegacy(i installation, native map[int]bool) []liveLocator {
 			removeLegacyFiles(legacyRecord{pidPath: pidPath, jsonPath: jsonPath})
 			continue
 		}
-		if !processAlive(pid) {
-			removeLegacyFiles(legacyRecord{pidPath: pidPath, jsonPath: jsonPath})
-			continue
-		}
 		var rec legacyRecord
 		if raw, err := os.ReadFile(jsonPath); err == nil {
 			json.Unmarshal(raw, &rec)
+		}
+		alive := processAlive(pid)
+		if alive && rec.StartedAt > 0 {
+			if created, ok := processCreatedMillis(pid); ok && created > rec.StartedAt+5000 {
+				alive = false
+			}
+		}
+		if !alive {
+			removeLegacyFiles(legacyRecord{pidPath: pidPath, jsonPath: jsonPath})
+			continue
 		}
 		rec.pidPath, rec.jsonPath = pidPath, jsonPath
 		rec.Port = port

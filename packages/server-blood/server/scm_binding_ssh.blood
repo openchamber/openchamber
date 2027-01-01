@@ -14,7 +14,7 @@ priv fn sb_keys(profile: str) -> Option<std.json.Value> needs { std.sys.Fs, std.
             let credential = field_text(row,"passphraseCredentialId")
             if !credential.starts_with("cred_") || !safe_id(credential) { return .None }
         }
-        if !ocgitnet.valid_id(id) || !ids.insert(id) || !field_text(row,"privateKeyPath").starts_with("/") ||
+        if !ocgitnet.valid_id(id) || !ids.insert(id) || !ocdirlock.rooted(field_text(row,"privateKeyPath")) ||
             !fp.starts_with("SHA256:") || (fp.len() != 50 && fp.len() != 51) ||
             row.len() != (if row.get_view("passphraseCredentialId").is_some() { 4 } else { 3 }) { return .None }
     }
@@ -29,9 +29,9 @@ priv fn sb_key_reference(row: std.json.Value) -> str {
 // the original filename could instead fingerprint a neighbouring .pub.
 priv fn sb_key_fingerprint(profile: str, row: std.json.Value, phrase: str = "") -> Option<str>
     needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random } {
-    let path = field_text(row,"privateKeyPath")
+    let path = ocdirlock.wire(field_text(row,"privateKeyPath"))
     let unreadable: Option<str> = .Some("unreadable")
-    if (std.sys.Fs.resolve(path) ?? return unreadable) != path { return unreadable }
+    if resolved_path(path) != path { return unreadable }
     let parent = std.os.DirFd.open_dir(std.path.parent(path) ?? return unreadable) ?? return unreadable
     defer parent.close_quiet()
     let key = result_raw(parent,std.path.file_name(path) ?? return unreadable,131072) ?? return unreadable
@@ -43,19 +43,32 @@ priv fn sb_key_fingerprint(profile: str, row: std.json.Value, phrase: str = "") 
     let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .None
     defer std.os.close_quiet(move fd)
     let written = (try std.os.write_all(fd,key)).is_ok()
-    // Disconnect the controlling terminal so ssh-keygen reads the pipe.
-    // Never place a passphrase in argv, the environment or a helper file.
-    let output: Option<str> = if written && !phrase.is_empty() {
+    // Disconnect the controlling terminal so ssh-keygen reads the pipe. Only
+    // Linux has setsid, elsewhere ssh-keygen asks this program, as ssh does.
+    // Never place a passphrase in argv or a helper file.
+    let output: Option<str> = if written && !phrase.is_empty() && !(std.os.target() is .Linux) {
+        sb_key_unlocked(profile,"$profile/$name",phrase)
+    } else if written && !phrase.is_empty() {
         sb_command(profile,"/usr/bin/setsid",["-w","/usr/bin/ssh-keygen","-y","-f","$profile/$name"],false,"$phrase\n")
     } else if written { sb_command(profile,"/usr/bin/ssh-keygen",["-y","-P","","-f","$profile/$name"]) }
         else { .None }
     dir.unlink_at(name,0) ?? return .None
-    if !written || repo_missing("/usr/bin/ssh-keygen") { return .None }
+    if !written || !host_has("ssh-keygen") { return .None }
     let invalid: Option<str> = .Some("encrypted-or-unverifiable")
     let public = (output ?? return invalid).split(" ").get_cloned(1) ?? return invalid
     let blob = std.enc.base64_decode_vec(public.trim(),.Standard) ?? return invalid
     let digest = std.enc.base64_str(occrypt.sha256(blob),.Standard)
     .Some("SHA256:${digest[0..43]}")
+}
+
+priv fn sb_key_unlocked(profile: str, key: str, phrase: str) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let cmd = sb_local_command(profile,"/usr/bin/ssh-keygen",["-y","-f",key.clone()])
+    let env = cmd.env ?? []
+    env.retain { item => !item.starts_with("SSH_ASKPASS") }
+    for item in ["SSH_ASKPASS=${builtin_exe()?}","SSH_ASKPASS_REQUIRE=force","DISPLAY=:0","OC_GIT_SSH_UNLOCK=$phrase"] { env.push(item.clone()) }
+    cmd.env = .Some(env)
+    .Some(sb_run(cmd,false,"",5000000000)?.to_str() ?? return .None)
 }
 
 priv fn sb_key_check(profile: str, row: std.json.Value, config: Option<Access> = .None) -> Option<str>
