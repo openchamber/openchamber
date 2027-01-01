@@ -50,8 +50,9 @@ priv fn preview_list(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acce
 priv fn preview_render(rows: Vec<PreviewListener>, answers: Map<str,PreviewAnswer>) -> str {
     let items: Vec<str> = []
     for row in rows {
-        let item = "{\"port\":${row.port},\"url\":\"http://localhost:${row.port}/\",\"pid\":${std.json.encode(row.pid)},\"command\":${std.json.encode(row.command)}"
+        let item = "{\"port\":${row.port},\"pid\":${std.json.encode(row.pid)},\"command\":${std.json.encode(row.command)}"
         if !row.directory.is_empty() { item.push(",\"directory\":${std.json.encode(row.directory)}") }
+        item.push(",\"url\":\"http://localhost:${row.port}/\"")
         if answers.get_view(preview_key(row)) is .Some(a) { item.push(",\"page\":${a.json}") }
         item.push("}")
         items.push(item)
@@ -61,7 +62,7 @@ priv fn preview_render(rows: Vec<PreviewListener>, answers: Map<str,PreviewAnswe
 
 priv fn preview_http(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, meta: http.RequestMeta) -> http.Response
     needs { std.sys.Clock, std.sys.Fs, PreviewIO } {
-    let rows = preview_list(pages,config) ?? return json(503,r#"{"error":"Port discovery is unavailable","reason":"no-listener-source"}"#)
+    let rows = preview_list(pages,config) ?? return file_said(503,r#"{"error":"Port discovery is unavailable","reason":"no-listener-source"}"#)
     let now = std.sys.Clock.now()
     let wanted: Vec<str> = []
     pages.with_mutex { mut p =>
@@ -85,7 +86,7 @@ priv fn preview_http(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acce
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
     let answers = pages.with_mutex { mut p => p.preview.answers.clone() }
-    json(200,preview_render(rows,answers))
+    file_said(200,preview_render(rows,answers))
 }
 
 priv fn preview_loop(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)

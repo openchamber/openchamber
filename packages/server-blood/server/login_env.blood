@@ -1,0 +1,80 @@
+namespace server
+
+// A server that a service or a window manager started knows nothing of what the
+// shell's start files set, such as PATH. The login shell is asked once at the
+// start, as env-runtime.ts of the old server did. What the server was given
+// itself wins, and the directories of both paths are kept.
+
+priv const LOGIN_MARK: str = "__OPENCHAMBER_ENV__"
+priv const LOGIN_NS: u64 = 5000000000
+priv const LOGIN_BYTES: u64 = 10485760
+
+priv fn login_asked(shell: str, env: Vec<occapabilities.Variable>) -> Option<str> needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(shell)
+    cmd.args = ["-lic", "echo $LOGIN_MARK; env -0"]
+    cmd.env = .Some(reveal_entries(env))
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    options.detached = true
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => return .None }
+    let out = std.bytes.Bytes.new()
+    let started = std.sys.Clock.now()
+    loop {
+        if std.sys.Clock.now() - started >= LOGIN_NS || out.len() > LOGIN_BYTES {
+            std.sys.IoChild.abort(move child)
+            return .None
+        }
+        let count = child.read_stdout_within(mut out, 50000000) catch {
+            std.sys.IoError { kind, .. } => if kind is .TimedOut { 1 } else { 0 },
+        }
+        if count == 0 { break }
+    }
+    loop {
+        let ended: Option<std.sys.Exit> = child.wait_within(200000000) ?? .Some(.Unknown)
+        if ended is .Some(exit) {
+            reveal_leave(move child)
+            return if exit is .Code(code) && code == 0 { .Some(std.text.from_utf8_lossy(out.view_of())) } else { .None }
+        }
+        if std.sys.Clock.now() - started >= LOGIN_NS {
+            std.sys.IoChild.abort(move child)
+            return .None
+        }
+    }
+}
+
+priv fn paths_joined(first: str, second: str) -> str {
+    let out: Vec<str> = []
+    for list in [first.clone(), second.clone()] {
+        for dir in list.split(":") { if !dir.is_empty() && !out.contains(dir) { out.push(dir.clone()) } }
+    }
+    std.text.join(out, ":")
+}
+
+priv fn login_merged(env: Vec<occapabilities.Variable>, said: str) -> Vec<occapabilities.Variable> {
+    let out = env.clone()
+    let mark = "$LOGIN_MARK\n"
+    let parts = said.split(mark)
+    let text = parts[parts.len() - 1].clone()
+    for entry in text.split("\0") {
+        let at = entry.find("=") ?? continue
+        let name = entry[0..at].clone()
+        let value = entry[at + 1..entry.len()].clone()
+        if name.is_empty() || octerminal.private_name(name) || name == "PWD" || name == "OLDPWD" || name == "SHLVL" || name == "_" { continue }
+        let own = occapabilities.found(env, name) ?? ""
+        if name == "PATH" { occapabilities.put(mut out, name, paths_joined(value, own)) }
+        else if own.is_empty() { occapabilities.put(mut out, name, value) }
+    }
+    out
+}
+
+priv fn terminal_environment(env: Vec<occapabilities.Variable>) -> Vec<occapabilities.Variable> needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    if std.os.windows() { return env.clone() }
+    for shell in [occapabilities.found(env, "SHELL") ?? "", "/bin/zsh", "/bin/bash", "/bin/sh"] {
+        if shell.is_empty() { continue }
+        let info = std.os.stat_bytes(std.bytes.of_str(shell)) catch { std.os.Errno { .. } => continue }
+        if std.sys.stat_meta(info).kind != .File || (std.sys.stat_mode(info) & 0o111) == 0 { continue }
+        if login_asked(shell, env) is .Some(said) { return login_merged(env, said) }
+    }
+    env.clone()
+}

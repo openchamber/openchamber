@@ -3,76 +3,82 @@ namespace server
 // Names no terminal: every signed-in client may get it and reads the list itself.
 priv const TERMINALS_CHANGED: str = r#"{"type":"openchamber:terminal-sessions-changed","properties":{}}"#
 
-@derive(Copy)
-priv struct Dimensions {
-    pub cols: u64,
-    pub rows: u64,
+// Addresses of terminal/runtime.ts of the old server.
+priv fn terminal_route(id: u32) -> bool { (id >= 5 && id <= 9) || id == 11 || id == 12 || (id >= 840 && id <= 842) }
+
+priv fn terminal_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(2097152) }
+    // A terminal's name may hold anything, also a slash.
+    let named = http.RoutePolicy { encoding: .Encoded, body_plan: write }
+    b.add_with_plan(http.Method.Get, "/api/terminal/sessions", 5, read)?
+    b.add_with_plan(http.Method.Post, "/api/terminal/create", 6, write)?
+    b.add(http.Method.Post, "/api/terminal/{id}/resize", 7, named)?
+    b.add(http.Method.Delete, "/api/terminal/{id}", 8, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.add(http.Method.Get, "/api/terminal/ws", 9)?
+    b.add(http.Method.Post, "/api/terminal/{id}/restart", 11, named)?
+    b.add(http.Method.Post, "/api/terminal/{id}/appearance", 12, named)?
+    b.add_with_plan(http.Method.Get, "/api/terminal/shells", 840, read)?
+    b.add_with_plan(http.Method.Post, "/api/terminal/touch", 841, write)?
+    b.add_with_plan(http.Method.Post, "/api/terminal/force-kill", 842, write)?
 }
 
-priv fn dimensions(req: http.Request) -> Option<Dimensions> {
-    let parsed: Option<std.json.Doc> = try std.json.Doc.parse_bytes(req.body_bytes())
-    let .Some(doc) = parsed else { return .None }
-    let root = doc.root()
-    if !root.is_object() { return .None }
-    let fields = root.fields()
-    let names: Vec<str> = []
-    let result = Dimensions { cols: 0, rows: 0 }
-    while fields.next(root) is .Some(field) {
-        let name = field.key_str()
-        if names.contains(name) { return .None }
-        if name == "cols" {
-            result.cols = field.value.as_u64() ?? 0
-        } else if name == "rows" {
-            result.rows = field.value.as_u64() ?? 0
-        } else { return .None }
-        names.push(move name)
+priv struct TerminalPlace { status: u16 = 0, text: str = "", code: str = "" }
+
+priv fn terminal_place(mut args: octerminal.Options, config: Access) -> Option<TerminalPlace> needs { std.sys.Fs, std.os.Libc } {
+    if ocfilesearch.trimmed(args.cwd).is_empty() { return .Some(TerminalPlace { status: 400, text: "cwd is required" }) }
+    args.at = path_here(args.cwd)
+    // Such a server works in the folder it was started for and in no other.
+    if folder_fixed(config) && project_for_folder(config, args.at).root != args.at { return .Some(TerminalPlace { status: 403, text: "Directory not authorized" }) }
+    let wrong = TerminalPlace { status: 400, text: "Invalid working directory" }
+    if args.cwd.contains("\0") { return .Some(wrong) }
+    let info = std.os.stat_bytes(std.bytes.of_str(args.cwd)) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT || code == std.os.ENOTDIR { wrong.code = "TERMINAL_CWD_MISSING" }
+            return .Some(wrong)
+        },
     }
-    if result.cols == 0 || result.rows == 0 { return .None }
-    .Some(move result)
+    if std.sys.stat_meta(info).kind == .Dir { .None } else { .Some(wrong) }
 }
 
-priv fn terminal(req: http.Request, reg: octerminal.Registry, root: str, browser: u64, env: Vec<(str, str)> = []) -> http.Outcome
+priv fn terminal_refused(place: TerminalPlace) -> http.Response {
+    let code = if place.code.is_empty() { "" } else { ",\"code\":\"${place.code}\"" }
+    file_said(place.status, "{\"error\":${std.json.encode(place.text)}$code}")
+}
+
+priv fn terminal(req: http.Request, meta: http.RequestMeta, config: Access, reg: octerminal.Registry, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
-    let selected = ""
-    if req.route_id == 5 {
-        let query = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400, "Invalid query"))
-        let pairs = http.parse_query_pairs(query) ?? return .Reply(problem(400, "Invalid query"))
-        let seen: u64 = 0
-        for (name, value) in pairs {
-            if name != "cwd" { continue }
-            seen += 1
-            selected = value.trim()
-        }
-        // A repeated filter counts as none.
-        if seen > 1 { selected = "" }
-    } else if req.query().len > 0 { return .Reply(problem(400, "Invalid query")) }
-    if (req.route_id == 6 || req.route_id == 11) && directory(root).is_empty() {
-        return .Reply(problem(403, "Directory not authorized"))
+    let id = ""
+    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Bad Request")
+    let body = file_object(req)
+    let result = match req.route_id {
+        5 => {
+            let cwd = file_query(req, "cwd").trim()
+            octerminal.sessions(reg, if cwd.is_empty() { "" } else { path_here(cwd) })
+        },
+        7 => octerminal.resize(reg, id, body),
+        8 => octerminal.close(reg, id),
+        12 => octerminal.appearance(reg, id, body),
+        840 => octerminal.shells(reg),
+        841 => octerminal.touch(reg, body),
+        842 => octerminal.force_kill(reg, body),
+        _ => {
+            let fresh = req.route_id == 6
+            let args = match if fresh { octerminal.create_ask(body) } else { octerminal.restart_ask(reg, id, body) } {
+                .Err(reply) => return file_said(reply.status, reply.body),
+                .Ok(asked) => asked,
+            }
+            if fresh {
+                args.at = path_here(args.cwd)
+                if octerminal.adopt(reg, args) is .Some(reply) { return file_said(reply.status, reply.body) }
+            }
+            if terminal_place(mut args, config) is .Some(wrong) { return terminal_refused(wrong) }
+            if !args.late.is_empty() { return problem(400, args.late) }
+            args.env = environment_terminal(config, pages, args.at)
+            // A project's environment command can outlive a sign-in.
+            if !call_live(pages, meta) { return problem(401, "Authentication required") }
+            if fresh { octerminal.create(reg, args) } else { octerminal.restart(reg, args) }
+        },
     }
-    let id = req.param(0) ?? ""
-    let result = if req.route_id == 5 {
-        octerminal.sessions(reg, selected)
-    } else if req.route_id == 6 {
-        octerminal.create_request(reg, req.body_bytes(), env, root)
-    } else if req.route_id == 7 {
-        let .Some(args) = dimensions(req) else { return .Reply(problem(400, "Invalid terminal dimensions")) }
-        octerminal.resize(reg, id, args.cols, args.rows)
-    } else if req.route_id == 8 {
-        octerminal.close(reg, id)
-    } else if req.route_id == 9 {
-        return upgrade(req, browser + 1)
-    } else if req.route_id == 11 {
-        octerminal.restart(reg, id, req.body_bytes(), env, root)
-    } else if req.route_id == 12 {
-        octerminal.appearance(reg, id, req.body_bytes())
-    } else if req.route_id == 840 {
-        octerminal.shells(reg)
-    } else if req.route_id == 841 {
-        octerminal.touch(reg, req.body_bytes())
-    } else if req.route_id == 842 {
-        octerminal.force_kill(reg, req.body_bytes())
-    } else {
-        return .Reply(problem(404, "Not found"))
-    }
-    .Reply(json(result.status, result.body))
+    file_said(result.status, result.body)
 }

@@ -1,107 +1,169 @@
 namespace server
 
-priv const RESTORE_BODY: u64 = 8388608
-
-priv fn discovery_route(id: u32) -> bool { id == 1780 || id == 1781 }
+// git-directories.ts and reverted-folders.ts of the old server.
+priv const EMPTY_FOLDERS: u64 = 100000
 
 priv fn discovery_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Get, "/api/fs/git-dirs", 1780, .Worker { max_bytes: .Some(0) })?
-    let restore = http.RoutePolicy { max_body: .Some(RESTORE_BODY), body_plan: .Worker { max_bytes: .Some(RESTORE_BODY) } }
+    let restore = http.RoutePolicy { max_body: .Some(FILE_BODY), body_plan: .Worker { max_bytes: .Some(FILE_BODY) } }
     b.add(http.Method.Post, "/api/fs/reverted-folders/check-restore", 1781, restore)?
-}
-
-// The folder a request works in: the project, or one inside it.
-priv fn discovery_folder(value: str, root: str) -> str needs { std.os.Libc } fails { ocfiles.Error } {
-    if value.trim().is_empty() || value == root { return root.clone() }
-    ocfiles.canonical_directory(root, value)?
-}
-
-priv fn git_dirs(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
-    let .Some(pairs) = parameters(req) else { return .Reply(problem(400, "Path is required")) }
-    let path = ""
-    for (name, value) in pairs {
-        if name == "path" { path = file_path(value, config.options.home) }
-        else if name != "directory" { return .Reply(problem(400, "Invalid query")) }
-        else {
-            let _ = discovery_folder(value, config.root) catch { error => return .Reply(file_error(error, 1780, value, false)) }
-        }
-    }
-    if path.is_empty() || path.contains("\0") { return .Reply(problem(400, "Path is required")) }
-    // The collection is not a workspace. Only discover repositories inside
-    // individual chat workspaces, never across other chats.
-    if managed_chat_root(config, config.root) {
-        if path != config.root { return .Reply(problem(403, "Path outside authorized directory")) }
-        return .Reply(json(200, "{\"path\":${std.json.encode(path)},\"repositories\":[],\"complete\":true}"))
-    }
-    watched_search(meta, pages, config.root, path, ocfilesearch.Options { query: "" })
-}
-
-priv fn git_dirs_reply(root: str, path: str, cancel: ocfilesearch.Cancel) -> http.Response needs { std.os.Libc, std.sys.Clock } {
-    let found = ocfilesearch.repositories(root, path, cancel) catch { error => return search_problem(error, 1780, path) }
-    let shown = std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(root, path) })
-    json(200, found.json(shown))
-}
-
-priv fn within(folder: str, path: str) -> bool {
-    path == folder || path.starts_with(if folder == "/" { "/" } else { "$folder/" })
+    b.add(http.Method.Post, "/api/fs/reverted-folders/remove", 1786, restore)?
 }
 
 // A project can be a folder of a larger repository, so the search goes on above it.
-priv fn restore_repository(start: str) -> Option<str> needs { std.os.Libc } {
+priv fn restore_repository(start: str) -> Option<str> needs { std.os.Libc } fails { FileFault } {
     let at = start.clone()
     loop {
-        let marker = try ocfiles.child_kind(at, at, ".git")
-        match marker {
+        match (try node_lstat(std.path.join(at, ".git"))) {
             .Ok(_) => return .Some(at),
-            .Err(.Missing) => {}
-            _ => return .None,
+            .Err(fault) => if fault.code != std.os.ENOENT && fault.code != std.os.ENOTDIR { fail fault.clone() },
         }
-        if at == "/" { return .None }
-        at = std.path.parent(at) ?? return .None
+        let up = file_above(at)
+        if up == at { return .None }
+        at = up
     }
 }
 
-priv fn restore_check(req: http.Request, config: Access) -> http.Response needs { std.os.Libc } {
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-        return problem(415, "Expected application/json")
-    }
-    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
-    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    let .Some(list) = body.get_view("files") else { return problem(400, "files are required") }
-    if !list.is_array() { return problem(400, "files are required") }
+priv fn restore_files(body: std.json.Value) -> Option<Vec<str>> {
+    let list = body.get("files") ?? .Null
+    if !list.is_array() { return .None }
     let files: Vec<str> = []
-    for i in 0..list.len() {
-        let .Some(item) = list.at_view(i) else { return problem(400, "files are required") }
-        files.push(item.as_str() ?? return problem(400, "files are required"))
-    }
+    for i in 0..list.len() { files.push((list.at(i) ?? .Null).as_str()?) }
+    .Some(files)
+}
+
+priv fn restore_check(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let files = restore_files(file_object(req)) ?? return problem(400, "files are required")
     // An attached port can lead to another machine. Only an OpenCode this
     // server started is known to restore the files checked here.
     if !config.managed || config.upstream == 0 || !config.satellite.is_empty() {
         return problem(501, "Cannot verify that OpenCode shares this filesystem")
     }
-    let start = config.root.clone()
-    for (name, value) in query {
-        if name != "directory" { return problem(400, "Invalid query") }
-        start = discovery_folder(value, config.root) catch { error => return file_error(error, 1781, value, false) }
-    }
-    let .Some(repository) = restore_repository(start) else {
-        return problem(500, "Could not resolve the Git worktree for revert")
-    }
+    let folder = workplace(req, config)
+    if folder.directory.is_empty() { return problem(400, folder.error) }
+    let failed = problem(500, "Could not check the files before restoring them")
+    let found: Option<str> = restore_repository(folder.directory) ?? return failed
+    let .Some(repository) = found else { return problem(500, "Could not resolve the Git worktree for revert") }
     let keys: Vec<str> = []
     for file in files {
-        if file.contains("\0") { return problem(500, "Could not check the files before restoring them") }
-        let target = std.path.normalize(if file.starts_with("/") { file.clone() } else { std.path.join(repository, file) })
-        if target == repository || !within(repository, target) { return problem(500, "Revert path is outside the Git worktree") }
-        // Another project of the same repository. Say nothing about what is there.
-        if !within(config.root, target) { return problem(403, "Path outside authorized directory") }
-        let .Some(key) = ocfiles.restore_key(target) else { return problem(500, "Could not check the files before restoring them") }
-        match ocfiles.restore_state(config.root, target) {
+        if file.contains("\0") { return failed }
+        let target = path_joined(repository, file)
+        if target == repository || !path_under(target, repository) { return problem(500, "Revert path is outside the Git worktree") }
+        if folder_fixed(config) && !path_under(target, config.root) { return problem(403, "Path outside authorized directory") }
+        let .Some(key) = ocfiles.restore_key(target) else { return failed }
+        match ocfiles.restore_state("/", target) {
             .Clear => keys.push(key),
-            .Collision => return json(200, "{\"collision\":${std.json.encode(file)},\"paths\":[]}"),
-            .Unknown => return problem(500, "Could not check the files before restoring them"),
+            .Collision => return file_said(200, "{\"collision\":${std.json.encode(file)},\"paths\":[]}"),
+            .Unknown => return failed,
         }
     }
-    json(200, "{\"collision\":null,\"paths\":${std.json.encode(keys)}}")
+    file_said(200, "{\"collision\":null,\"paths\":${std.json.encode(keys)}}")
+}
+
+priv struct RevertedTurn { since: f64, until: f64 }
+
+priv fn reverted_turns(body: std.json.Value, now: f64) -> Option<Vec<RevertedTurn>> {
+    let list = body.get("turns") ?? .Null
+    if !list.is_array() || list.len() == 0 { return .None }
+    let turns: Vec<RevertedTurn> = []
+    for i in 0..list.len() {
+        let row = list.at(i) ?? .Null
+        let since = (row.get("since") ?? .Null).as_f64()?
+        let end = row.get("until") ?? return .None
+        turns.push(RevertedTurn { since, until: if end is .Null { now } else { end.as_f64()? } })
+    }
+    .Some(turns)
+}
+
+// When a folder was made and last changed, in milliseconds. None where the disk does not say.
+priv fn folder_birth(path: str) -> Option<(f64, f64)> needs { std.os.Libc } {
+    let dir = std.os.DirFd.open_dir_nofollow(path) ?? return .None
+    defer dir.close_quiet()
+    let info = std.os.StatxBuf { mask: 0, blksize: 0, attributes: 0, nlink: 0, uid: 0, gid: 0, mode: 0, pad0: 0, ino: 0, size: 0, blocks: 0,
+        attributes_mask: 0, atime_sec: 0, atime_nsec: 0, atime_pad: 0, btime_sec: 0, btime_nsec: 0, btime_pad: 0, ctime_sec: 0, ctime_nsec: 0,
+        ctime_pad: 0, mtime_sec: 0, mtime_nsec: 0, mtime_pad: 0, rdev_major: 0, rdev_minor: 0, dev_major: 0, dev_minor: 0, spare: [0; 14] }
+    dir.statx_self(std.os.STATX_BTIME | std.os.STATX_CTIME, mut info) ?? return .None
+    if (info.mask & std.os.STATX_BTIME) == 0 { return .None }
+    .Some((info.btime_sec.to_f64() * 1000.0 + info.btime_nsec.to_f64() / 1000000.0,
+        info.ctime_sec.to_f64() * 1000.0 + info.ctime_nsec.to_f64() / 1000000.0))
+}
+
+// Nothing but folders made during the turns. Filled from the innermost one up.
+priv fn empty_tree(folder: str, turns: Vec<RevertedTurn>, mut inner: Vec<str>, mut left: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if left == 0 { return false }
+    left -= 1
+    let .Some((made, _)) = folder_birth(folder) else { return false }
+    let during = false
+    for turn in turns { if made >= turn.since && made <= turn.until { during = true } }
+    if !during { return false }
+    let found = std.sys.Fs.list_lossless(folder) ?? return false
+    if !found.invalid.is_empty() { return false }
+    for entry in found.entries {
+        if !(entry.kind is .Dir) || !empty_tree(std.path.join(folder, entry.name), turns, mut inner, mut left) { return false }
+    }
+    inner.push(folder.clone())
+    true
+}
+
+priv fn empty_removed(folder: str, turns: Vec<RevertedTurn>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let inner: Vec<str> = []
+    let left = EMPTY_FOLDERS
+    if (node_realpath(folder) ?? "") != folder || !empty_tree(folder, turns, mut inner, mut left) { return false }
+    for path in inner {
+        if (node_realpath(path) ?? "") != path { return false }
+        std.os.rmdir_bytes(std.bytes.of_str(path)) ?? return false
+    }
+    true
+}
+
+// `folder` and every folder above it that this leaves empty, up to the project.
+priv fn empty_removed_up(folder: str, directory: str, turns: Vec<RevertedTurn>, mut removed: Vec<str>) needs { std.sys.Fs, std.os.Libc } {
+    let at = folder.clone()
+    while at != directory && path_under(at, directory) && empty_removed(at, turns) {
+        removed.push(at.clone())
+        at = file_above(at)
+    }
+}
+
+priv fn untracked_folders(config: Access, directory: str, ignored: bool) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-C", directory.clone(), "ls-files", "--others", "--exclude-standard", "--directory", "-z"]
+    if ignored { cmd.args.push("--ignored") }
+    cmd.cwd = "/"
+    cmd.env = .Some(reveal_entries(environment_sealed(config.shell_env)))
+    let data = sb_run(cmd, true, "", 2500000000) ?? return []
+    let folders: Vec<str> = []
+    for entry in std.text.from_utf8_lossy(data.view_of()).split("\0") {
+        if entry.ends_with("/") { folders.push(path_joined(directory, entry[0..entry.len() - 1].clone())) }
+    }
+    folders
+}
+
+priv fn restore_remove(req: http.Request, config: Access) -> http.Response needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let body = file_object(req)
+    let wrong = problem(400, "files and turns are required")
+    let files = restore_files(body) ?? return wrong
+    let turns = reverted_turns(body, machine_time().to_f64()) ?? return wrong
+    let folder = workplace(req, config)
+    if folder.directory.is_empty() { return problem(400, folder.error) }
+    let directory = folder.directory.clone()
+    let removed: Vec<str> = []
+    let found: Option<str> = restore_repository(directory) ?? return problem(500, "Internal server error")
+    if found is .Some(repository) && folder_birth(directory) is .Some((made, changed)) && made > 0.0 && made != changed {
+        let since = turns[0].since
+        for turn in turns { if turn.since < since { since = turn.since } }
+        let later: Vec<RevertedTurn> = [RevertedTurn { since, until: 1.0e300 }]
+        for file in files {
+            if file.contains("\0") { continue }
+            empty_removed_up(file_above(path_joined(repository, file)), directory, later, mut removed)
+        }
+        for ignored in [true, false] {
+            for path in untracked_folders(config, directory, ignored) {
+                if path == directory || !path_under(path, directory) || !empty_removed(path, turns) { continue }
+                removed.push(path.clone())
+                empty_removed_up(file_above(path), directory, turns, mut removed)
+            }
+        }
+    }
+    file_said(200, "{\"removed\":${std.json.encode(removed)}}")
 }

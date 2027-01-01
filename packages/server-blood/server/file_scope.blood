@@ -1,0 +1,379 @@
+namespace server
+
+// Which folder a file request works in and which path it means, as
+// projects/project-directory-runtime.ts and fs/routes.ts of the old server.
+// A paired device and another machine's hub get the answers of the owner.
+
+// A refusal with its own status, or an error of the system under the words Node gives it.
+priv struct FileFault { status: u16 = 0, code: i32 = 0, text: str }
+
+priv struct Workplace { directory: str = "", requested: str = "", error: str = "" }
+
+// `base` is the folder that allows `path`. Links in neither are resolved yet.
+priv struct FilePlace { base: str, path: str }
+
+priv fn file_refusal(status: u16, text: str) -> FileFault { FileFault { status, text: text.clone() } }
+
+priv fn node_reason(code: i32) -> str {
+    if code == std.os.ENOENT { return "no such file or directory" }
+    if code == std.os.ENOTDIR { return "not a directory" }
+    if code == std.os.EISDIR { return "illegal operation on a directory" }
+    if code == std.os.ELOOP { return "too many symbolic links encountered" }
+    if code == std.os.ENAMETOOLONG { return "name too long" }
+    if code == std.os.EACCES { return "permission denied" }
+    if code == std.os.EPERM { return "operation not permitted" }
+    if code == std.os.EEXIST { return "file already exists" }
+    if code == std.os.ENOTEMPTY { return "directory not empty" }
+    if code == std.os.EINVAL { return "invalid argument" }
+    if code == std.os.EXDEV { return "cross-device link not permitted" }
+    if code == std.os.EBUSY { return "resource busy or locked" }
+    if code == std.os.ENOSPC { return "no space left on device" }
+    if code == std.os.EROFS { return "read-only file system" }
+    if code == std.os.EMFILE { return "too many open files" }
+    (std.os.Errno { code }).message()
+}
+
+priv fn node_fault(code: i32, call: str, path: str, into: str = "") -> FileFault {
+    let more = if into.is_empty() { "" } else { " -> '$into'" }
+    FileFault { code, text: "${(std.os.Errno { code }).name()}: ${node_reason(code)}, $call '$path'$more" }
+}
+
+priv fn io_code(kind: std.sys.IoKind) -> i32 {
+    match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .Invalid => std.os.EINVAL,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .Other { code } => code,
+        _ => std.os.EIO,
+    }
+}
+
+// Node refuses such a name itself and quotes it the way util.inspect does.
+priv fn node_name(path: str) fails { FileFault } {
+    if !path.contains("\0") { return }
+    let shown = "'${path.replace("\\", "\\\\").replace("\0", "\\x00").replace("\n", "\\n")}'"
+    fail FileFault { text: "The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received $shown" }
+}
+
+priv fn node_stat(path: str, call: str = "stat") -> std.sys.CStat needs { std.os.Libc } fails { FileFault } {
+    node_name(path)?
+    std.os.stat_bytes(std.bytes.of_str(path)) catch { std.os.Errno { code } => { fail node_fault(code, call, path) } }
+}
+
+priv fn node_lstat(path: str) -> std.sys.CStat needs { std.os.Libc } fails { FileFault } {
+    node_name(path)?
+    std.os.lstat(path) catch { std.os.Errno { code } => { fail node_fault(code, "lstat", path) } }
+}
+
+priv fn node_realpath(path: str) -> str needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    // The old server's runtime finds nothing under a name longer than the system takes.
+    if path.len() >= 4096 { fail node_fault(std.os.ENOENT, "realpath", path) }
+    let _ = node_stat(path, "realpath")?
+    let found = std.sys.Fs.resolve(path) catch {
+        std.sys.IoError { kind, .. } => { fail node_fault(io_code(kind), "realpath", path) },
+    }
+    wire_path(found)
+}
+
+// dirname and basename. Blood gives "C:" for the folder above C:/x.
+priv fn file_above(path: str) -> str {
+    let top = path_top(path)
+    let up = std.path.parent(path) ?? top.clone()
+    if up.len() < top.len() { top } else { up }
+}
+
+priv fn file_leaf(path: str) -> str { if path == path_top(path) { "" } else { std.path.file_name(path) ?? "" } }
+
+priv fn file_joined(dir: str, name: str) -> str { if name.is_empty() { dir.clone() } else { std.path.join(dir, name) } }
+
+// Links of the part that exists. The rest of the name stays as written.
+priv fn node_canonical(path: str) -> str needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let at = path.clone()
+    let rest = ""
+    loop {
+        match (try node_realpath(at)) {
+            .Ok(real) => return file_joined(real, rest),
+            .Err(fault) => {
+                let up = file_above(at)
+                if fault.code != std.os.ENOENT || up == at { fail fault.clone() }
+                rest = if rest.is_empty() { file_leaf(at) } else { "${file_leaf(at)}/$rest" }
+                at = up
+            }
+        }
+    }
+}
+
+// normalizeDirectoryPath. With `keep` an absolute name stays exact: a file may start with a space.
+priv fn file_spelled(value: str, home: str, keep: bool = false) -> str {
+    if keep && path_rooted(value) { return wire_path(value) }
+    let path = ocfilesearch.trimmed(value)
+    if path.len() >= 2 && (path.starts_with("\"") && path.ends_with("\"") || path.starts_with("'") && path.ends_with("'")) {
+        path = ocfilesearch.trimmed(path[1..path.len() - 1].clone())
+    }
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") || path.starts_with("~\\") { return std.path.join(home, path[2..path.len()].clone()) }
+    wire_path(path)
+}
+
+priv fn file_asked(req: http.Request, name: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for (key, value) in forward_query(std.text.from_utf8_slice(req.query()) ?? "") { if key == name { found.push(value.clone()) } }
+    found
+}
+
+// A name given twice is a list in Express, and no handler of files takes one.
+priv fn file_query(req: http.Request, name: str) -> str {
+    let found = file_asked(req, name)
+    if found.len() == 1 { found[0].clone() } else { "" }
+}
+
+// What the request says about its folder, for work that outlives the request.
+priv struct FolderAsk { machine: bool = false, names: Vec<str> = [] }
+
+priv fn folder_ask(req: http.Request) -> FolderAsk {
+    let ask = FolderAsk { machine: file_query(req, "machineOnly") == "1" }
+    if request_headers(req) is .Some(fields) {
+        let raw = fields.get("x-opencode-directory") ?? ""
+        if fields.get("x-opencode-directory-encoding") == .Some("uri") {
+            let plain = ""
+            let decoded = try std.enc.push_percent_decode(mut plain, raw)
+            if decoded.is_ok() { raw = plain }
+        }
+        if !raw.is_empty() { ask.names.push(raw) }
+    }
+    let asked = file_asked(req, "directory")
+    if !asked.is_empty() && !asked[0].is_empty() { ask.names.push(asked[0].clone()) }
+    ask
+}
+
+priv fn workplace_failed(code: i32) -> Workplace {
+    Workplace { error: if code == std.os.ENOENT { "Directory not found" } else if code == std.os.EACCES { "Access to directory denied" }
+        else { "Failed to validate directory" } }
+}
+
+priv fn workplace_checked(config: Access, value: str) -> Workplace needs { std.sys.Fs, std.os.Libc } {
+    if ocfilesearch.trimmed(value).is_empty() { return Workplace { error: "Directory parameter is required" } }
+    let path = path_here(file_spelled(value, config.options.home))
+    let info = node_stat(path) catch { FileFault { code, .. } => return workplace_failed(code) }
+    if !(std.sys.stat_meta(info).kind is .Dir) { return Workplace { error: "Specified path is not a directory" } }
+    let real = node_realpath(path) catch { FileFault { code, .. } => return workplace_failed(code) }
+    Workplace { directory: real, requested: path }
+}
+
+priv fn workplace_of(ask: FolderAsk, config: Access) -> Workplace needs { std.sys.Fs, std.os.Libc } {
+    // The launcher of such a server chose its only folder.
+    if folder_fixed(config) { return Workplace { directory: config.root.clone(), requested: config.root.clone() } }
+    if ask.machine { return Workplace { error: "Select a checkout." } }
+    let none = Workplace { error: "Directory parameter or active project is required" }
+    if !ask.names.is_empty() {
+        for name in ask.names {
+            none = workplace_checked(config, name)
+            if none.error.is_empty() { break }
+        }
+        return none
+    }
+    // Only the default folder comes from here, so a file others can read is fine too.
+    let settings = std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/settings.json") ?? "") ?? .Null
+    let last = field_text(settings, "lastDirectory")
+    if !last.trim().is_empty() {
+        let found = workplace_checked(config, last)
+        if found.error.is_empty() { return found }
+    }
+    let projects = settings.get("projects") ?? .Null
+    let active = field_text(settings, "activeProjectId")
+    let first = ""
+    let chosen = ""
+    for i in 0..projects.len() {
+        let row = projects.at(i) ?? continue
+        let path = field_text(row, "path").trim()
+        let id = field_text(row, "id").trim()
+        if path.is_empty() || id.is_empty() { continue }
+        if first.is_empty() { first = path.clone() }
+        if chosen.is_empty() && id == active { chosen = path }
+    }
+    if chosen.is_empty() { chosen = first }
+    if chosen.is_empty() { none } else { workplace_checked(config, chosen) }
+}
+
+priv fn workplace(req: http.Request, config: Access) -> Workplace needs { std.sys.Fs, std.os.Libc } { workplace_of(folder_ask(req), config) }
+
+// OpenChamber's own folder and its chats can be read and written from any project.
+priv fn kept_roots(config: Access) -> Vec<str> {
+    if config.profile.path.is_empty() || folder_fixed(config) { return [] }
+    [config.profile.path.clone(), chats_root(config)]
+}
+
+priv fn chat_roots(config: Access) -> Vec<str> {
+    if config.profile.path.is_empty() || folder_fixed(config) { return [] }
+    let first = chats_root(config)
+    let second = "${config.profile.path}/chats"
+    if first == second { [first] } else { [first, second] }
+}
+
+// Every checkout of the repository `from` lies in, the main one first.
+priv fn listed_checkouts(from: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let found: Vec<str> = []
+    let at = from.clone()
+    loop {
+        if (try std.os.lstat(std.path.join(at, ".git"))).is_ok() { break }
+        let up = file_above(at)
+        if up == at { return found }
+        at = up
+    }
+    let common = std.path.join(at, ".git")
+    let pointer = small_text(common)
+    if pointer.starts_with("gitdir:") {
+        common = path_joined(at, pointer[7..pointer.len()].trim())
+        let shared = small_text(std.path.join(common, "commondir")).trim()
+        if !shared.is_empty() { common = path_joined(common, shared) }
+    }
+    found.push(if common.ends_with("/.git") { file_above(common) } else { at })
+    for entry in std.sys.Fs.list(std.path.join(common, "worktrees")) ?? [] {
+        let admin = std.path.join(std.path.join(common, "worktrees"), entry.name)
+        let marker = small_text(std.path.join(admin, "gitdir")).trim()
+        if marker.is_empty() { continue }
+        found.push(file_above(path_joined(admin, marker)))
+    }
+    found
+}
+
+priv fn path_joined(base: str, path: str) -> str {
+    normalized_path(if path_rooted(path) { wire_path(path) } else { std.path.join(base, path) })
+}
+
+// resolveWorkspacePathFromContext: the project, OpenChamber's folders, then another checkout of the project.
+priv fn file_place(folder: Workplace, config: Access, value: str) -> FilePlace needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let named = file_spelled(value, config.options.home, true)
+    if named.is_empty() {
+        fail file_refusal(400, if folder.directory.is_empty() { folder.error } else { "Path is required" })
+    }
+    let path = path_here(named)
+    if folder.directory.is_empty() {
+        for root in chat_roots(config) { if path_under(path, root) { return FilePlace { base: root.clone(), path } } }
+        for root in chat_roots(config) {
+            let real = node_canonical(root) ?? continue
+            if path_under(path, real) { return FilePlace { base: real, path } }
+        }
+        fail file_refusal(400, folder.error)
+    }
+    if path_under(path, folder.directory) { return FilePlace { base: folder.directory.clone(), path } }
+    for root in kept_roots(config) { if path_under(path, root) { return FilePlace { base: root.clone(), path } } }
+    if !folder.requested.is_empty() && path_under(path, folder.requested) { return FilePlace { base: folder.requested.clone(), path } }
+    let failed: Option<FileFault> = .None
+    for root in kept_roots(config) {
+        match (try node_canonical(root)) {
+            .Ok(real) => if path_under(path, real) { return FilePlace { base: real.clone(), path } },
+            .Err(fault) => if failed is .None { failed = .Some(fault.clone()) },
+        }
+    }
+    if !folder_fixed(config) {
+        for root in listed_checkouts(folder.directory) { if path_under(path, root) { return FilePlace { base: root.clone(), path } } }
+    }
+    if failed is .Some(fault) { fail fault.clone() }
+    fail file_refusal(400, "Path is outside of active workspace")
+}
+
+// With allowOutsideWorkspace whoever is signed in reads any file the system lets this server read.
+priv fn read_place(req: http.Request, config: Access, value: str) -> FilePlace needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let named = file_spelled(value, config.options.home, true)
+    if !folder_fixed(config) && file_query(req, "allowOutsideWorkspace") == "true" || embedded_file(req, config, named) {
+        if named.is_empty() { fail file_refusal(400, "Path is required") }
+        let path = path_here(named)
+        return FilePlace { base: file_above(path), path }
+    }
+    file_place(workplace(req, config), config, value)?
+}
+
+// The real name of something to read. A server with one folder never follows a link out of it.
+priv fn read_real(req: http.Request, config: Access, place: FilePlace) -> (str, std.sys.CStat) needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let real = node_realpath(place.path)?
+    if folder_fixed(config) && !path_under(real, config.root) && !embedded_file(req, config, real) {
+        fail file_refusal(403, "Path outside authorized directory")
+    }
+    (real.clone(), node_stat(real)?)
+}
+
+priv fn base_canonical(base: str) -> str needs { std.sys.Fs, std.os.Libc } { node_canonical(base) ?? base.clone() }
+
+// containedPath: the folder of the name is resolved, the name itself is not, so a link is changed and not its target.
+priv fn contained(place: FilePlace) -> Option<str> needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let base = base_canonical(place.base)
+    let target = file_joined(node_canonical(file_above(place.path))?, file_leaf(place.path))
+    if path_under(target, base) { .Some(target) } else { .None }
+}
+
+// Another project may remove or create a dated chat folder.
+priv fn contained_chat(place: FilePlace, config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    if contained(place)? is .Some(target) { return .Some(target) }
+    for base in chat_roots(config) {
+        if !path_under(place.path, base) || place.path == base { continue }
+        let parts = place.path[base.len() + 1..place.path.len()].clone().split("/")
+        if parts.len() != 2 || !parts[1].starts_with("session-") { continue }
+        let day = parts[0].split("-")
+        if day.len() == 3 && day[0].len() == 4 && day[1].len() == 2 && day[2].len() == 2 && decimal(day[0]) && decimal(day[1]) && decimal(day[2]) {
+            return contained(FilePlace { base: base.clone(), path: place.path.clone() })?
+        }
+    }
+    .None
+}
+
+priv fn contained_write(place: FilePlace) -> Option<str> needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let base = base_canonical(place.base)
+    let target = match (try node_realpath(place.path)) {
+        .Ok(real) => real.clone(),
+        .Err(fault) => {
+            if fault.code != std.os.ENOENT { fail fault.clone() }
+            file_joined(node_canonical(file_above(place.path))?, file_leaf(place.path))
+        }
+    }
+    if path_under(target, base) { .Some(target) } else { .None }
+}
+
+// The checked name has no links above its last part. Holding the folder open from here on
+// refuses a link that appears later, which the old server would have followed.
+priv fn file_pin(path: str) -> ocfiles.Root needs { std.os.Libc } fails { FileFault } {
+    let at = path.clone()
+    loop {
+        if ocfiles.Root.pin(at) is .Some(root) { return root }
+        let up = file_above(at)
+        if up == at { fail FileFault { text: "Failed to open the folder" } }
+        at = up
+    }
+}
+
+// The folder itself, for a change that must not create or skip one.
+priv fn file_held(path: str, call: str) -> ocfiles.Root needs { std.os.Libc } fails { FileFault } {
+    let folder = file_above(path)
+    let pin = file_pin(folder)?
+    if pin.path != folder { fail node_fault(std.os.ENOENT, call, path) }
+    pin
+}
+
+// Express answers of this group carry no Cache-Control unless the handler sets one.
+// The old server had named the file's type and headers before it opened the file, and they stayed on the refusal.
+priv fn file_unopened(error: ocfiles.Error, real: str, kind: str, headers: str, fallback: str) -> http.Response {
+    let said = file_failed(node_fault(file_error_code(error), "open", real), .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", fallback)
+    said.content_type = if kind.contains("charset=") { kind.clone() } else { "$kind; charset=utf-8" }
+    said.headers = headers.clone()
+    move said
+}
+
+priv fn file_said(status: u16, move body: str) -> http.Response {
+    http.Response { status, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) }
+}
+
+priv fn file_denied(message: str) -> http.Response {
+    file_said(403, "{\"error\":${std.json.encode(message)},\"reason\":\"os-permission\"}")
+}
+
+// `missing` is the answer for a name that does not exist, when the address has its own.
+priv fn file_failed(fault: FileFault, missing: Option<(u16, str)>, denied: str, fallback: str) -> http.Response {
+    if fault.status != 0 { return problem(fault.status, fault.text) }
+    if fault.code == std.os.ENOENT && missing is .Some(found) { return file_said(found.0, found.1.clone()) }
+    if fault.code == std.os.EACCES || fault.code == std.os.EPERM { return file_denied(denied) }
+    problem(500, if fault.text.is_empty() { fallback } else { fault.text })
+}

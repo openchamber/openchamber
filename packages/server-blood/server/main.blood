@@ -81,6 +81,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
         port,
         drain_ms: 2000,
         tick_ms: .Some(10),
+        // Node takes a request head of 16 KB. A long file name in an address needs it.
+        config: http.Config { max_head: 16384 },
     }
     let embedded = !settings.embedded_dir.is_empty()
     let (listener, handle): (http.BoundServer, http.ServerHandle) = if embedded {
@@ -107,7 +109,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     }
     if config.upstream == config.port { config.upstream = 0 }
     pages.with_mutex { mut p => p.preview.port = config.port; p.node_previews.network = network && !embedded }
-    let reg = octerminal.init(config.root)
+    let reg = octerminal.init(environment_pairs(environment_sealed(config.shell_env)))
     let blocked = !config.ui_password.is_empty() && !config.jwt_override && valid_profile(config) &&
         !ocpasskey.recover(config.profile.path, config.ui_password)
     let line = wait_line()
@@ -621,6 +623,8 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 if data.is_empty() || (!requested_profile.is_empty() && requested_profile != data) { return startup_refused("handoff profile") }
                 requested_profile = data.clone()
             } else if !data.is_empty() && !standalone_profile(data) { return startup_refused("data directory") }
+            // The desktop app asks the shell itself and passes the path on, and a server from the command line already asked.
+            if std.sys.Env.var("OPENCHAMBER_TERMINAL_PATH").is_none() && !login_wanted() { config.shell_env = terminal_environment(config.shell_env) }
             let before = supervised_paths(requested_profile, config.root)
             match ochandoff.open(requested_profile) {
                 .Invalid => return startup_refused(if requested_profile.is_empty() { "profile not set" } else { "profile check" }),

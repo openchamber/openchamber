@@ -12,20 +12,24 @@ priv fn chat_get(config: Access, lookup: occhatassets.Lookup) -> occaller.Reply 
 priv fn chat_post(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    if refusal(config, config.root, false) is .Some(response) { return response }
+    if folder_fixed(config) && refusal(config, config.root, false) is .Some(response) { return response }
     let session = req.param(0) ?? return problem(400, "Invalid session")
     let body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
     let batch = occhatassets.Grants.new()
     let reply = occhatassets.post(session, body, { directory =>
+        if !folder_fixed(config) {
+            let place = workplace_checked(config, directory)
+            return occhatassets.Directory { path: place.directory.clone(), error: place.error.clone() }
+        }
         if ocdirlock.wire(directory) == config.root { occhatassets.Directory { path: config.root.clone() } }
         else { occhatassets.Directory { error: "Invalid directory" } }
     }, { lookup => chat_get(config, lookup) }, mut batch, machine_time())
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    if refusal(config, config.root, false) is .Some(response) { return response }
+    if folder_fixed(config) && refusal(config, config.root, false) is .Some(response) { return response }
     if reply.status == 200 {
         pages.with_mutex { mut p => occhatassets.commit(mut p.chat_grants, batch, machine_time()) }
     }
-    call_reply(move reply)
+    file_said(reply.status, reply.body)
 }
 
 // Queue only on current windows and matching session-scoped tool streams.
@@ -109,46 +113,4 @@ priv fn chat_range(range: str, size: u64) -> ChatRange {
     let start = if parts[0].is_empty() { size - std.num.min(b, size) } else { a }
     let end = if parts[0].is_empty() || b >= size { size } else { b + 1 }
     ChatRange { start, end, partial: true }
-}
-
-priv fn chat_raw(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Outcome needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let pairs = parameters(req) ?? return .Reply(problem(400, "Invalid query"))
-    let path = ""
-    let grant = ""
-    let outside = false
-    let download = false
-    for (name, value) in pairs {
-        if name == "path" { path = value.clone() }
-        else if name == "directory" {
-            if value != config.root { return .Reply(problem(403, "Directory not authorized")) }
-        } else if name == "allowOutsideWorkspace" { outside = value == "true" }
-        else if name == "outsideFileGrant" { grant = value.clone() }
-        else if name == "download" { download = value == "true" }
-        else if name != "optional" && name != "respectGitignore" { return .Reply(problem(400, "Invalid query")) }
-    }
-    let target = read_path(path, config.options.home)
-    // Like the web server, ignore a grant nobody needs any more.
-    if outside && leaves_project(req, config, pages, target) {
-        path = ocfiles.canonical_file(normalized_path(target)) catch { error => return .Reply(file_error(error, 18, target, false)) }
-        grant = ""
-    } else if !grant.is_empty() {
-        if !outside || !valid_profile(config) { return .Reply(problem(403, "Invalid grant")) }
-        if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
-        if !config.embedded_dir.is_empty() { path = wire_path(path) }
-        let ok = pages.with_mutex { mut p => occhatassets.allows(p.chat_grants, grant, path, machine_time()) }
-        if !ok && !embedded_file(req,config,path) { return .Reply(problem(403, "Invalid grant")) }
-    } else {
-        path = target
-        if path.is_empty() || path.contains("\0") { return .Reply(problem(400, "Path is required")) }
-        let info = ocfiles.stat(config.root, path) catch { error => return .Reply(file_error(error, 18, path, false)) }
-        path = info.path.clone()
-    }
-    let fd = ocfiles.open_canonical(path) catch { error => return .Reply(file_error(error, 18, path, false)) }
-    let size = std.sys.stat_meta(fd.fstat() ?? { std.os.close_quiet(move fd); return .Abort }).len
-    if !grant.is_empty() && !embedded_file(req,config,path) && !occhatassets.supported(fd, path, size) {
-        std.os.close_quiet(move fd)
-        return .Reply(problem(403, "Invalid media"))
-    }
-    file_send(move fd, content_type(mime(path)), raw_headers(path, download), size, (req.header("range") ?? "").trim(), meta, pages)
 }

@@ -87,7 +87,7 @@ pub fn Broker.get(mut b: Broker, path: str, origin: Origin, now: u64) -> Reply {
     if origin is .Hub(false) { return refuse(403,blocked()) }
     prune(mut b,now)
     let missing = "No such upload, or it expired"
-    let index = std.num.parse_u64(parts[5]) ?? return refuse(404,missing)
+    let index = place(parts[5]) ?? return refuse(404,missing)
     let .Some(entry) = b.uploads.get_view(parts[4]) else { return refuse(404,missing) }
     let .Some(bytes) = entry.files.get_cloned(index) else { return refuse(404,missing) }
     Reply { status: 200, download: .Some(bytes) }
