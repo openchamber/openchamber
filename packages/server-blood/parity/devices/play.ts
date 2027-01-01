@@ -29,7 +29,11 @@ const notes: [string, unknown][] = [];
 const note: Run['note'] = (label, value) => { notes.push([label, value]); };
 
 for (const name of ['p/home', 'p/data', 'p/project', 'p/tmp', 'p/tools', 'etc']) mkdirSync(at(name), { recursive: true });
-for (const line of [['link', 'add', 'lab0', 'type', 'dummy'], ['addr', 'add', `${LAN}/24`, 'dev', 'lab0'], ['link', 'set', 'lab0', 'up']]) spawnSync(['ip', ...line]);
+// A bridge with nothing behind it is a card every kernel here has. Without it each scene about the network would pass empty.
+for (const line of [['link', 'add', 'lab0', 'type', 'bridge'], ['addr', 'add', `${LAN}/24`, 'dev', 'lab0'], ['link', 'set', 'lab0', 'up']]) {
+  const made = spawnSync(['ip', ...line]);
+  if (made.exitCode !== 0) throw new Error(`No network card for the scene: ${made.stderr.toString()}`);
+}
 const world = await openWorld(1);
 const stub = startStub();
 const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
@@ -73,16 +77,27 @@ const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {
     '--bind', at('p'), '/p', '--chdir', '/p/project', '--clearenv', ...Object.entries(all).flatMap(([key, value]) => ['--setenv', key, value]),
     '/bin/sh', '-c', 'umask 022; exec "$0" "$@" >> /p/log 2>&1', ...command, 'serve', '--foreground', '--port', String(PORT), ...args], { env: { PATH: process.env.PATH }, stdout: 'ignore', stderr: 'inherit' });
   const mine = child;
+  // A server told to take one address answers nowhere else.
+  const home = [...args, env.OPENCHAMBER_HOST ?? ''].includes(LAN) ? LAN : undefined;
   for (let i = 0; i < 400 && mine.exitCode === null; i += 1) {
-    const ok = await ask({ path: '/health', as: 'none' }).then((answer) => answer.status === 200, () => false);
-    if (ok) { await login(); return true; }
+    const ok = await ask({ path: '/health', as: 'none', from: home }).then((answer) => answer.status === 200, () => false);
+    if (ok) {
+      await login(home);
+      // How long OpenCode takes to start is no part of any scene.
+      for (let wait = 0; wait < 100 && await ask({ path: '/api/model', from: home }).then((answer) => answer.status === 503, () => false); wait += 1) await Bun.sleep(50);
+      stub.log.splice(0);
+      return true;
+    }
     await Bun.sleep(50);
   }
   return false;
 };
 spawnSync(['ln', '-s', 'p/log', at('log')]);
 writeFileSync(at('p/log'), '');
-const stop: Run['stop'] = async () => { const mine = child; child = undefined; if (!mine) return; mine.kill('SIGTERM'); await Promise.race([mine.exited, Bun.sleep(8000)]); mine.kill('SIGKILL'); await mine.exited; };
+const stop: Run['stop'] = async () => { const mine = child; child = undefined; if (!mine) return; mine.kill('SIGTERM'); await Promise.race([mine.exited, Bun.sleep(8000)]); mine.kill('SIGKILL'); await mine.exited;
+  // Its children may hold the port for a moment longer, and the next start must not take them for the new server.
+  for (let i = 0; i < 100 && await ask({ path: '/health', as: 'none' }).then(() => true, () => false); i += 1) await Bun.sleep(50);
+};
 
 let cookie = '';
 const keys: Record<string, string> = { ...bearers };
@@ -109,8 +124,8 @@ const ask = ({ method = 'GET', path: to, as, headers = {}, body, from }: Ask) =>
   request.on('error', fail);
   request.end(text);
 });
-const login = async () => {
-  const answer = await ask({ method: 'POST', path: '/auth/session', as: 'page', body: { password: PASSWORD } });
+const login = async (from?: string) => {
+  const answer = await ask({ method: 'POST', path: '/auth/session', as: 'page', body: { password: PASSWORD }, from });
   cookie = (answer.headers['set-cookie'] ?? []).map((value) => value.split(';')[0] ?? '').filter((value) => value.includes('=')).join('; ');
 };
 const json = (answer: Answer): unknown => { try { return JSON.parse(answer.body) as unknown; } catch { return answer.body; } };

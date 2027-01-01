@@ -237,13 +237,6 @@ priv fn browser_site(fields: http.ClientHeaders) -> bool {
     fields.get_all("referer").len() == 1 && (fields.get("referer") ?? "").starts_with("http://$host/")
 }
 
-// Over the network only a key issued to one device or computer may come, and
-// each can be ended by itself. The server's own token stays on this machine.
-priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool needs { occrypt.Crypto } {
-    let .Some(auth) = fields.get("authorization") else { return true }
-    auth.starts_with("Bearer oc_client_") && !auth.starts_with("Bearer oc_client_desktop_") && !authorized(fields, config.token)
-}
-
 priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { occrypt.Crypto, std.sys.Fs } {
     let proxy_origin = pinned_proxy_origin(fields, config)
     let proxy = !proxy_origin.is_empty()
@@ -294,8 +287,9 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     }
     // Git's helper and the plugins of this computer's OpenCode bring their own secrets. Their addresses ask for the same machine themselves.
     let helper = route == 404 || (config.limit_token.len() >= 32 && authorized(fields, config.limit_token))
+    // The server's own token stays on this machine. Any other key is judged like everywhere else.
     if !relay && !helper && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
-        (!lan_key(fields, config) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
+        (authorized(fields, config.token) || route == 1597) { return false }
     // A preview page is sandboxed and has no origin. The grant in its address decides.
     if route == 1783 { return true }
     // Origin rules for WebSocket upgrades and writes live in admission.

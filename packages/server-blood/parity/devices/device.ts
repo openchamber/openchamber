@@ -1,6 +1,7 @@
 // A connected device from the link to the last request: what it may do, what it hears, and how it loses access.
 import { HUB_SERVER_ID, tokens, PASSWORD, PAIRING } from '../fixtures.ts';
 import { LAN, scene, type Ask, type Run, type Stream } from './scene.ts';
+import { sorted } from './calm.ts';
 import { files } from './seed.ts';
 
 const post = (path: string, body: unknown, as?: string): Ask => ({ method: 'POST', path, body, ...(as ? { as } : {}) });
@@ -37,7 +38,7 @@ const visit = async (run: Run, label: string, as: string) => {
   for (const path of ['/health', '/auth/session', '/api/version', '/api/config/settings', '/api/session', '/api/session/ses_parity', '/api/session/active', '/api/project', '/api/projects', '/api/openchamber/sessions/status', '/api/sessions/status', '/api/client-auth/clients', '/api/client-auth/connection/candidates', '/api/client-auth/pairing/transports', '/api/client-auth/pairing/sessions',
     '/api/openchamber/relay/status', '/api/openchamber/nodes', '/api/terminal/sessions', '/api/dictation/status', '/api/guests', '/api/push/vapid-public-key', '/api/quota/providers', '/api/passkeys', '/api/openchamber/update-check?appType=mobile&currentVersion=2.0.0', '/api/fs/list?path=%2Fp%2Fproject', '/api/fs/raw?path=%2Fp%2Fproject%2Fopencode.json', '/api/git/status?directory=%2Fp%2Fproject', '/api/provider', '/api/model', '/api/credential', '/api/config/agents', '/api/openchamber/scheduled-tasks/status', '/api/openchamber/workflows', '/']) await run.step(`${label}: GET ${path}`, { path, as });
   for (const ask of [post('/auth/url-token', {}, as), post('/api/session', { title: 'New' }, as), post('/api/session/ses_parity/prompt', { parts: [{ type: 'text', text: 'hi' }] }, as), post('/api/client-auth/clients', { label: 'Another' }, as), post('/api/client-auth/pairing/sessions', { label: 'Another' }, as), post('/api/auth/reset', { password: PASSWORD }, as),
-    post('/api/system/shutdown', {}, as === 'hub' ? as : 'none'), { method: 'PUT', path: '/api/config/settings', body: { showReasoningTraces: true }, as } as Ask, { method: 'DELETE', path: '/api/client-auth/clients/client-browser-1', as } as Ask, { method: 'DELETE', path: '/api/client-auth/clients', as } as Ask, { method: 'PATCH', path: '/api/client-auth/clients/client-hub-1', body: { agentsOff: true }, as } as Ask]) await run.step(`${label}: ${ask.method} ${ask.path}`, ask);
+    post('/api/system/shutdown', {}, 'none'), { method: 'PUT', path: '/api/config/settings', body: { showReasoningTraces: true }, as } as Ask, { method: 'DELETE', path: '/api/client-auth/clients/client-browser-1', as } as Ask, { method: 'DELETE', path: '/api/client-auth/clients', as } as Ask, { method: 'PATCH', path: '/api/client-auth/clients/client-hub-1', body: { agentsOff: true }, as } as Ask]) await run.step(`${label}: ${ask.method} ${ask.path}`, ask);
 };
 
 // The most important one: everybody's devices were connected by the old server.
@@ -108,6 +109,11 @@ scene({ name: 'from the link to the last request', args: ['--host', '0.0.0.0'], 
 } });
 for (const as of ['phone', 'browser', 'desktop', 'hub', 'quiet', 'plain']) scene({ name: `what may ${as}`, steps: async (run) => { await visit(run, as, as); run.note('the file', book(run)); } });
 
+for (const as of ['phone', 'hub']) scene({ name: `${as} turns the server off`, steps: async (run) => {
+  const answer = await run.ask(post('/api/system/shutdown', {}, as));
+  run.note('status', answer.status);
+  run.note('gone', await run.until(async () => run.ask({ path: '/health', as: 'none' }).then(() => false, () => true), 6));
+} });
 const ids: Record<string, string> = { phone: 'client-paired-1', browser: 'client-browser-1', desktop: 'client-desktop-1', hub: 'client-hub-1' };
 for (const [as, id] of Object.entries(ids)) {
   scene({ name: `revoked while connected, ${as}`, steps: async (run) => {
@@ -221,7 +227,7 @@ scene({ name: 'notices for a device', steps: async (run) => {
     await run.step(`${as} registers the app`, post('/api/push/apns-token', { token: `${as}-device-token`.padEnd(64, '0'), platform: 'ios' }, as));
     await run.step(`${as} says it looks`, post('/api/push/visibility', { visible: true }, as));
   }
-  const names = () => ['push-subscriptions.json', 'apns-tokens.json', 'push-devices.json', 'native-push-tokens.json'].map((name) => [name, run.seen(`data/${name}`).replaceAll(/\d{10,}/g, '0')]);
+  const names = () => ['push-subscriptions.json', 'apns-tokens.json', 'push-devices.json', 'native-push-tokens.json'].map((name) => [name, sorted(run.seen(`data/${name}`).replaceAll(/\d{10,}/g, '0'))]);
   run.note('kept', names());
   await run.step('revoke', { method: 'DELETE', path: '/api/client-auth/clients/client-paired-1' });
   await Bun.sleep(500);

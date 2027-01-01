@@ -31,12 +31,9 @@ priv fn disabled_ids(rows: Vec<Map<str, std.json.Value>>, at: i64) -> Vec<str> f
             if text(row, "revokedAt").is_empty() { fail .Corrupt }
             continue
         }
-        if !absent(row, "expiresAt") {
-            let expiry = std.time.parse_rfc3339(trim(text(row, "expiresAt"))) catch {
-                std.Malformed { .. } => fail .Corrupt,
-            }
-            if expiry.ns / 1000000 <= at { continue }
-        }
+        let until = trim(text(row, "expiresAt"))
+        if !until.is_empty() && timestamp(until) == 0 { fail .Corrupt }
+        if ended(row, at) { continue }
         if !agents_disabled(row)? { continue }
         if !key.starts_with("hub:") || text(row, "tokenHash").is_empty() { fail .Corrupt }
         let id = key[4..key.len()].clone()

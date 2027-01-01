@@ -7,7 +7,7 @@ export const PORT = 4500;
 export const LAN = '192.168.77.5';
 // owner: the browser with the password. page: our own page before it signed in. The others bring a device key.
 export type Role = 'owner' | 'none' | 'page' | 'phone' | 'browser' | 'desktop' | 'hub' | 'revoked' | 'expired' | 'unknown' | (string & {});
-export type Ask = { method?: string; path: string; as?: Role; headers?: Record<string, string>; body?: unknown; from?: string };
+export type Ask = { method?: string; path: string; as?: Role; headers?: Record<string, string>; body?: unknown; from?: string | undefined };
 export type Answer = { status: number; headers: http.IncomingHttpHeaders; body: string };
 export type Stream = { status: number; heard: string[]; ended: boolean; close: () => void; send: (text: string) => void };
 export type Run = {

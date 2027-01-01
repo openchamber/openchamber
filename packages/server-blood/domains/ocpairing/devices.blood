@@ -99,7 +99,7 @@ pub fn Store.account_waiting(store: Store, token: str) -> bool needs { std.os.Li
 priv fn opens(store: Store, row: Map<str, std.json.Value>, at: i64, rows: Vec<Map<str, std.json.Value>>) -> bool needs { Native } {
     if at <= 0 || !admitted_by(row, rows, account_lease(row)) || !issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||
         flag(row, "denyHubAccess") || flag(row, "denyAccountAccess") ||
-        (!absent(row, "expiresAt") && timestamp(trim(text(row, "expiresAt"))) <= at) { return false }
+        ended(row, at) { return false }
     let kind = trim(text(row, "clientKind"))
     if store.refuses(kind) { return false }
     if kind != "hub" { return true }

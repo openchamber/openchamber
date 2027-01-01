@@ -106,7 +106,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     let version = settings.version.clone()
     let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_read_chunk_bytes(65536)
     let config = settings.clone()
-    if network && foreground.is_some() && !embedded { config.foreground_host = host.clone() }
     // Host validation, cookies and callbacks use the embedding server's TCP port.
     config.port = if embedded { port } else { handle.port() }
     defer relay_stop()
@@ -633,6 +632,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_CHANNEL").is_some() ||
                     private_directory(socket_dir).path.is_empty() { return startup_refused("embedded socket") }
                 config.embedded_dir = move socket_dir
+                config.foreground_host = ""
                 config.embedded_network = std.sys.Env.var("OPENCHAMBER_EMBEDDED_NETWORK") == .Some("1")
                 config.embedded_updates = std.sys.Env.var("OPENCHAMBER_EMBEDDED_UPDATES") == .Some("1")
                 config.embedded_forward = std.sys.Env.var("OPENCHAMBER_EMBEDDED_FORWARD") == .Some("1")

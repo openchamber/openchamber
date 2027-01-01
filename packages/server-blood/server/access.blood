@@ -45,6 +45,13 @@ priv fn browser_proxy_allowed() -> bool needs { std.sys.Env } {
         std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") != .Some("true")
 }
 
+// The address of the network the owner told this server to take. Workers start before the socket does, so it comes from here.
+priv fn network_host() -> str needs { std.sys.Env } {
+    let host = std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? ""
+    if http.parse_ip(host) is .Some(.V4 { addr }) { if addr != http.LOOPBACK { return host.clone() } }
+    ""
+}
+
 priv fn browser_proxy_env() -> str needs { std.sys.Env } {
     let raw = (std.sys.Env.var("OPENCHAMBER_PUBLIC_ORIGIN") ?? "").trim()
     if !raw.starts_with("https://") { return "" }
@@ -168,6 +175,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         proxy_origin: if proxy_allowed { browser_proxy_env() } else { "" },
         proxy_allowed,
         proxy_env: outbound_proxy_env(),
+        foreground_host: network_host(),
         lan_host: sc_lan_hostname(std.sys.Env.var("OPENCHAMBER_LAN_URL") ?? ""),
         trusted_proxies: std.sys.Env.var("OPENCHAMBER_TRUSTED_PROXIES") ?? "",
         rate_max: sc_env_number(std.sys.Env.var("OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS") ?? "", 10),
