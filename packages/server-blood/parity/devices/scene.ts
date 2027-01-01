@@ -34,6 +34,8 @@ export type Run = {
   outside: () => Promise<{ method: string; url: string; headers: Record<string, string>; body: string }[]>;
   answers: (next: Record<string, unknown>) => Promise<void>;
   keys: Record<string, string>;
+  /** The cookie of the signed-in browser. */
+  cookie: () => string;
 };
 export type Scene = {
   name: string;

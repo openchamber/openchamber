@@ -4,7 +4,7 @@ namespace server
 // The domain reads it and the passkey store under the same directory lock.
 priv fn passkey_status(req: http.Request, config: Access) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocpasskey.Native, ocuisecret.Native } {
-    if config.password_configured && (config.ui_password.is_empty() || config.jwt_override || !valid_profile(config)) {
+    if config.password_configured && (config.ui_password.is_empty() || !valid_profile(config)) {
         return problem(503, "Passkey storage is unavailable")
     }
     let host = req.header("host") ?? return problem(400, "Invalid host")

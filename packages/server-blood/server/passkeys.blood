@@ -21,7 +21,7 @@ priv fn passkey_admit(req: http.Request, fields: http.ClientHeaders, config: Acc
         }
     }
     if config.password_configured && config.ui_password.is_empty() || current.blocked ||
-        config.jwt_override || !valid_profile(config) {
+        !valid_profile(config) {
         return .Reply(problem(503, "Passkey storage is unavailable"))
     }
     if !auth && id != 201 && id != 209 {
@@ -57,6 +57,7 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
         if id == 206 { return json(200, r#"{"passkeys":[]}"#) }
         return problem(400, "UI password not configured")
     }
+    if id == 50 && config.jwt_override { return problem(400, "Global sign-out is unavailable while OPENCODE_JWT_SECRET is set") }
     let limited = id == 205
     let rate_key = ""
     let rate_now = machine_time()

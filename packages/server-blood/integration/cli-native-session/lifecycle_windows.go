@@ -474,7 +474,7 @@ func (o *options) execute() error {
 		if host := os.Getenv("OPENCHAMBER_HOST"); host != "" && host != "127.0.0.1" {
 			return errors.New("Expected local loopback configuration.")
 		}
-		for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION", "OPENCODE_JWT_SECRET"} {
+		for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION"} {
 			if _, ok := os.LookupEnv(key); ok {
 				return errors.New("Unexpected local session override.")
 			}

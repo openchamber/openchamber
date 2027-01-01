@@ -195,6 +195,17 @@ scene({ name: 'another password after a restart', steps: async (run) => {
   await run.start([], { OPENCHAMBER_UI_PASSWORD: 'another-invented-password' });
   for (const as of ['owner', 'phone', 'hub', 'plain', 'browser']) await run.step(as, { path: '/auth/session', as });
 } });
+// A person who starts several servers behind one address gives them one key for signing.
+scene({ name: 'a signing key of the person', args: ['--host', '0.0.0.0'], env: { OPENCODE_JWT_SECRET: 'an invented signing key' }, steps: async (run) => {
+  for (const as of ['owner', 'phone', 'none']) for (const from of ['127.0.0.1', LAN]) await run.step(`${as} at ${from}`, { path: '/auth/session', as, from });
+  await run.stop();
+  const page = run.cookie();
+  await run.start();
+  await run.step('the page after a restart', { path: '/auth/session', as: 'none', headers: { cookie: page } });
+  await run.step('sign out everywhere', post('/api/auth/reset', { password: PASSWORD }));
+  await run.step('still signed in', { path: '/auth/session' });
+  run.note('the key in the folder', run.seen('data/jwt-secret').length);
+} });
 scene({ name: 'without a password', env: { OPENCHAMBER_UI_PASSWORD: '' }, steps: async (run) => {
   for (const as of [...kinds, 'page', 'none']) await run.step(as, { path: '/auth/session', as });
   await join(run, 'one', await invite(run, 'one', {}, 'page'));

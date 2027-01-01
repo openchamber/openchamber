@@ -82,7 +82,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
         let policy = occapabilities.policy()
         if policy.networkAccessBlocked || policy.policyError.is_some() || !settings.web_session ||
             settings.ui_password.trim().is_empty() || settings.dist.is_empty() || settings.durable.home.is_empty() ||
-            settings.jwt_override || settings.token.is_empty() || !valid_profile(settings) {
+            settings.token.is_empty() || !valid_profile(settings) {
             std.sys.Stdio.eprintln("Network access requires UI authentication, a persistent profile and permission from policy")
             fail std.sys.IoError { kind: .Denied, path: "" }
         }

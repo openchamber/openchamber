@@ -133,7 +133,7 @@ const step: Run['step'] = async (label, request) => {
   const asked = performance.now();
   const answer = await ask(request).catch((error: Error): Answer => ({ status: 0, headers: {}, body: error.message.replace(/ .*/, '') }));
   if (process.env.SLOW && performance.now() - asked > 700) console.error(`slow ${Math.round(performance.now() - asked)} ${kind} ${label}`);
-  const head = Object.fromEntries(['location', 'cache-control', 'access-control-allow-origin', 'retry-after', 'set-cookie'].flatMap((name) => (answer.headers[name] === undefined ? [] : [[name, calm(String(answer.headers[name]))]])));
+  const head = Object.fromEntries(['location', 'cache-control', 'access-control-allow-origin', 'retry-after', 'set-cookie'].flatMap((name) => (answer.headers[name] === undefined ? [] : [[name, name === 'retry-after' ? '<seconds>' : calm(String(answer.headers[name]))]])));
   const type = String(answer.headers['content-type'] ?? '').split(';')[0];
   note(label, { status: answer.status, type, ...head, body: sorted(calm(answer.body)) });
   return { ...answer, json: json(answer) as Record<string, unknown> };
@@ -158,7 +158,7 @@ const open: Run['open'] = (to, as, options = {}) => new Promise<Stream>((done) =
   request.end();
 });
 const until: Run['until'] = async (check, seconds = 10) => { for (let i = 0; i < seconds * 20; i += 1) { if (await check()) return true; await Bun.sleep(50); } return false; };
-const run: Run = { kind: kind as Run['kind'], note, step, ask, open, until, policy, start, stop, file: write, keys,
+const run: Run = { kind: kind as Run['kind'], note, step, ask, open, until, policy, start, stop, file: write, keys, cookie: () => cookie,
   exit: async () => { const code = await Promise.race([child?.exited, Bun.sleep(8000).then(() => null)]); return code ?? null; },
   seen: (name) => { try { return readFileSync(at('p', name), 'utf8'); } catch { return ''; } },
   gone: (name) => rmSync(at('p', name), { force: true, recursive: true }),
