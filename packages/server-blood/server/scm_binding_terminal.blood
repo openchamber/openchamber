@@ -189,12 +189,12 @@ priv fn sb_helper(args: Vec<str>) -> u8
         options: octrust.Options { home: host_home(), global_dirs: [] } }
     if config.profile.path.is_empty() {
         let path = args[1]
-        if !durable_plain(path) || durable_walk(path,false).is_some() || !standalone_profile(path) ||
+        if !durable_plain(path) || (if std.os.target() is .Windows { durable_walk(path,false).is_some() } else { directory(path).is_empty() }) || !standalone_profile(path) ||
             !separate(path,root) { return 1 }
         let held = std.os.lstat("$path/$DURABLE_LOCK") ?? return 1
         let lock = Profile { path: DURABLE_LOCK.clone(), dev: std.sys.stat_dev(held), inode: std.sys.stat_ino(held) }
         if !writer_stat(held,lock) { return 1 }
-        config.profile = private_directory(path)
+        config.profile = durable_pin(path)
         config.durable = Durable { profile: config.profile.clone(), lock }
     }
     let data = std.bytes.Bytes.new()

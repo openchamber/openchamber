@@ -190,7 +190,11 @@ priv fn guest_restore(mut c: LocalCatalog, a: Access, dir: std.os.DirFd, raw: st
 priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     let base = if config.durable.home.is_empty() { std.sys.Env.var("XDG_STATE_HOME") ?? (std.sys.Env.var("HOME") ?? return .None) }
         else { config.durable.state.clone() }
-    if !config.durable.home.is_empty() && durable_walk(base, true).is_some() { return .None }
+    if !config.durable.home.is_empty() {
+        if std.os.target() is .Windows {
+            if durable_walk(base, true).is_some() { return .None }
+        } else { base = durable_real(base, true) }
+    }
     let path = "$base/.openchamber-guest-owner"
     // The home folder is a normal place to launch from and contains the state.
     if directory(base).is_empty() || (!ordinary_guests(config) && !separate(path,config.root)) ||
@@ -198,7 +202,7 @@ priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.s
     let parent = std.os.DirFd.open_dir(base) ?? return .None
     defer parent.close_quiet()
     let st = parent.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (std.sys.stat_mode(st) & 0o022) != 0 { return .None }
+    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (config.durable.home.is_empty() && (std.sys.stat_mode(st) & 0o022) != 0) { return .None }
     parent.mkdir_at_bytes(std.bytes.of_str(".openchamber-guest-owner"),0o700) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
     }
@@ -298,6 +302,6 @@ priv fn guest_boot(mut config: Access, dir: std.os.DirFd) -> Option<LocalCatalog
     dir.mkdir_at_bytes(std.bytes.of_str("guest-data"),0o700) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
     }
-    if private_directory("${config.profile.path}/guest-data").path.is_empty() { return .None }
+    if durable_pin("${config.profile.path}/guest-data", true).path.is_empty() { return .None }
     .Some(move catalog)
 }

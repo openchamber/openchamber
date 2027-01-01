@@ -216,7 +216,12 @@ try {
   assert.equal(next.pid, info.pid);
   assert.equal(next.port, info.port);
   assert.equal(nativePid(), pid);
-  const observed = await probeRunningService(launch);
+  let observed = await probeRunningService(launch);
+  // Its OpenCode starts after the server already takes requests.
+  for (let i = 0; i < 100 && observed.workingSessions === null; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    observed = await probeRunningService(launch);
+  }
   assert.equal(observed.survivesRelaunch, true);
   if (fs.existsSync(path.join(resourcesPath, 'opencode-server', 'serve.mjs'))) {
     assert.equal(observed.workingSessions, 0);

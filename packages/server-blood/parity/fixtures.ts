@@ -1,6 +1,8 @@
 // Invented values shared by every server of a parity stand. None of them is a real credential:
 // tokens are repeated letters, keys are a throwaway test pair, and every state file is recorded.
 import { createHash, createHmac } from 'node:crypto';
+import { chmodSync } from 'node:fs';
+import path from 'node:path';
 
 export const JWT_SECRET = 'c0ffee00'.repeat(8);
 export const PASSWORD = 'invented-parity-password-01';
@@ -236,3 +238,7 @@ export function cookieNameFor(host: string) {
   const numberPort = port ? Number.parseInt(port, 10) : 0;
   return port && Number.isFinite(numberPort) && numberPort > 0 ? `oc_ui_session_${port}` : 'oc_ui_session';
 }
+
+// The folders of a person who never asked for private ones: the old server left a profile at 0755, and with
+// umask 002 the group can write to a home. Stands that made them 0700 hid a server that refused to start.
+export const ordinaryFolders = (dir: string) => { chmodSync(path.join(dir, 'data'), 0o755); chmodSync(path.join(dir, 'home'), 0o775); };

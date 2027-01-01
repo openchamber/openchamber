@@ -448,6 +448,27 @@ int ocwf_restrict(int dir, const char *name) {
     return rc;
 }
 
+// Gives an existing directory a protected DACL that its children inherit.
+// Used for a profile folder on a volume whose inherited access is broader.
+uint32_t ocdl_protect(const uint8_t *path, uint64_t size) {
+    if (!size || size > 65535 || memchr(path, 0, size)) return ERROR_INVALID_NAME;
+    char *text = malloc((size_t)size + 1);
+    if (!text) return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(text, path, size);
+    text[size] = 0;
+    Target t;
+    Private sd;
+    if (target(OCWF_CWD, text, &t)) { free(text); return ERROR_INVALID_NAME; }
+    free(text);
+    if (!private_access(&sd, CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE)) return ERROR_ACCESS_DENIED;
+    HANDLE h = nt_open(&t, WRITE_DAC, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, NULL);
+    if (!h) return ERROR_ACCESS_DENIED;
+    DWORD error = SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        NULL, NULL, &sd.dacl.acl, NULL);
+    CloseHandle(h);
+    return error;
+}
+
 static int utf8(const WCHAR *text, int n, char *out, int size) {
     int used = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, n, out, size, NULL, NULL);
     return used > 0 ? used : fail(EILSEQ);

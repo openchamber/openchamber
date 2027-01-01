@@ -119,10 +119,10 @@ const askSafetyNet = async (target, event) => {
 
 // OpenCode starts before this server has a port, so the port comes from a file that names this very launch.
 const permissionCallback = () => {
-  const { port, generation } = JSON.parse(readPermissionLimitFile(process.env.OPENCHAMBER_LIMIT_BINDING, "utf8"))
+  const { port, origin, generation } = JSON.parse(readPermissionLimitFile(process.env.OPENCHAMBER_LIMIT_BINDING, "utf8"))
   const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
   if (!token || !generation || generation !== process.env.OPENCHAMBER_LIMIT_GENERATION || !Number.isInteger(port) || port < 1 || port > 65535) return null
-  return { url: "http://127.0.0.1:" + port + PERMISSION_EVALUATE_ROUTE, token }
+  return { url: (origin || "http://127.0.0.1:" + port) + PERMISSION_EVALUATE_ROUTE, token }
 }
 
 export default {
