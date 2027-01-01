@@ -1,5 +1,5 @@
 
-import type { FormValues } from './formCardState';
+import { type FormValues, valueOf } from './formCardState';
 import type { FormField } from '@/lib/opencode/model';
 import { formAnswerableSchema } from '@/lib/opencode/session-status';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -53,6 +53,23 @@ export function saveFormDraft(scope: FormDraftScope, draft: FormDraft): void {
   }
   const sameAnswers = previous?.fieldsSignature === draft.fieldsSignature && JSON.stringify(previous.values) === JSON.stringify(draft.values);
   if (!sameAnswers) draftListeners.get(key)?.forEach((listener) => listener());
+}
+
+export type FormDraftTarget = { scope: FormDraftScope; fieldsSignature: string; values: FormValues };
+
+export function holdFormDraft({ scope, fieldsSignature, values }: FormDraftTarget): void {
+  if (loadFormDraft(scope)?.fieldsSignature !== fieldsSignature) saveFormDraft(scope, { fieldsSignature, values, step: 0 });
+}
+
+export function patchFormDraft(
+  { scope, fieldsSignature }: FormDraftTarget,
+  fieldKey: string,
+  patch: (value: FormValues[string]) => Partial<FormValues[string]>,
+): void {
+  const draft = loadFormDraft(scope);
+  if (draft?.fieldsSignature !== fieldsSignature) return;
+  const value = valueOf(draft.values, fieldKey);
+  saveFormDraft(scope, { ...draft, values: { ...draft.values, [fieldKey]: { ...value, ...patch(value) } } });
 }
 
 export function subscribeFormDraft(scope: FormDraftScope, listener: () => void): () => void {

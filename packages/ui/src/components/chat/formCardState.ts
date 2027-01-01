@@ -1,8 +1,11 @@
 
 import type { FormField, FormValue } from '@/lib/opencode/model';
 
+export type FormAnswerFile = { id: string; name: string; file: File };
+
 type FieldValue = {
     text: string;
+    files?: readonly FormAnswerFile[];
     number: number | null;
     boolean: boolean;
     selected: string[];
@@ -72,6 +75,13 @@ export function initialFormValues(fields: readonly FormField[], options: Initial
 
 export const valueOf = (values: FormValues, key: string): FieldValue => values[key] ?? emptyValue();
 
+export const takesOwnAnswer = (field: FormField, value: FieldValue): boolean => (
+    (field.type === 'string' && !field.options?.length)
+    || ((field.type === 'string' || field.type === 'multiselect') && value.custom)
+);
+
+const ownAnswer = ({ text, files = [] }: FieldValue): string => text.trim() || files.map((file) => file.name).join(', ');
+
 export function fieldAnswer(field: AnswerableField, values: FormValues): FormValue | undefined {
     const value = valueOf(values, field.key);
     switch (field.type) {
@@ -79,7 +89,7 @@ export function fieldAnswer(field: AnswerableField, values: FormValues): FormVal
             if (field.options?.length && !value.custom) {
                 return value.selected[0];
             }
-            const text = value.text.trim();
+            const text = ownAnswer(value);
             return text.length > 0 ? text : undefined;
         }
         case 'number':
@@ -89,7 +99,7 @@ export function fieldAnswer(field: AnswerableField, values: FormValues): FormVal
             return value.boolean;
         case 'multiselect': {
             const selected = [...value.selected];
-            const custom = value.text.trim();
+            const custom = ownAnswer(value);
             if (value.custom && custom.length > 0) selected.push(custom);
             return selected.length > 0 ? selected : undefined;
         }

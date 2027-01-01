@@ -193,7 +193,8 @@ as answers change, an `external` field is an information step, Enter in a
 text box moves to the next step and Cmd/Ctrl+Enter submits. Submit is
 enabled only once every question is answered; a submit with a required
 question still open jumps to it. In session activity, choosing a preset
-answer on a live single-field, single-choice question sends it immediately.
+answer on a live single-field, single-choice question sends it immediately,
+unless an own answer was started under "Other".
 Custom answers, recovered forms, multiple choice and multiple fields keep
 explicit submission. On surfaces with explicit submission a second press on a single question's
 chosen option clears it, a default option too, so the user can change their
@@ -335,9 +336,28 @@ column already holds (`readFloatingPanelTailReserve`) instead of its own
 header height. Panels that do not hold room (a permission, BTW) publish their
 own height as before.
 
+### Voice and files in a typed answer
+
+A form reply is text, so `FormAnswerBox` keeps attached files in the answer's draft and
+`formAnswerFiles.ts` saves them where OpenCode runs when the answer is sent; the answer
+then names each saved path. A file that could not be saved stops the send and the draft
+keeps everything. The mic is `InlineDictationButton`, so it shows only where the
+composer's does, and its transcript and picked files go to the draft, not to the mounted
+field: the dock may have moved to another question by then. A field that goes away while
+it records (another option, another question) finishes the recording. So does a form that
+is replaced under the same id: its late words and files are dropped with its draft
+(`holdFormDraft`, `patchFormDraft`), never written into the new form's. Submit waits for a
+recording of the same form. Files of one answer share a folder, so `withFormFiles` gives
+each a name of its own, also after the characters a saved path cannot hold are replaced. In the dock `useAnswerBoxFit` keeps the whole box in view:
+long text scrolls inside it, so the paperclip and mic stay on screen with the keyboard
+open. The dock's body is measured from the activity card's bottom, not from its own,
+which moves as the card scrolls. With the keyboard closed, the body leaves the card room
+for its header and Submit. An option tapped after an own answer was started is only
+selected: sending it at once would drop that answer.
+
 ### Why answer textareas measure content in one layout pass
 
-`FormFieldControl` resets the textarea height before measuring its content,
+`useAnswerBoxFit` resets the textarea height before measuring its content,
 adds the border height and applies the capped height directly. A height-driven
 React effect feeds the border-excluding `scrollHeight` back into a border-box
 height; deleting a long answer then causes repeated shrinking updates and a

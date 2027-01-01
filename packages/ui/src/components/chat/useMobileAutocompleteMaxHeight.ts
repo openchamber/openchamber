@@ -49,6 +49,11 @@ export const useMobileAutocompleteMaxHeight = (
                 if (rect.height > 0) bodyBottomOffsetRef.current = rootBottom - rect.bottom;
                 measuredBottom = rootBottom - bodyBottomOffsetRef.current;
             }
+            const section = mode === 'default' ? el.closest('[data-section]') : null;
+            const card = section?.closest('.oc-activity-card');
+            if (section && card) {
+                measuredBottom = card.getBoundingClientRect().bottom - (section.getBoundingClientRect().bottom - rect.bottom);
+            }
             const available = Math.max(0, Math.floor(measuredBottom - boundaryTop - 8));
             if (mode === 'activity') {
                 const noSpace = available < ACTIVITY_CARD_INSETS_AND_BORDERS_PX;

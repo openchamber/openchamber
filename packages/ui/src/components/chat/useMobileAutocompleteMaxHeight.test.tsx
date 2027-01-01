@@ -289,6 +289,27 @@ describe('useMobileAutocompleteMaxHeight', () => {
         expect(body.textContent).toBe('0');
     });
 
+    test('measures a body inside the activity card the same wherever the card is scrolled', async () => {
+        const { body, composer, setBodyBottom } = await mountPanel({ belowLeadDigest: false });
+        const card = document.createElement('div');
+        card.className = 'oc-activity-card';
+        const section = document.createElement('div');
+        section.setAttribute('data-section', 'question');
+        if (body.parentElement) section.append(body.parentElement);
+        card.append(section);
+        composer.append(card);
+        const cardBottom = 400;
+        const actionsHeight = 40;
+        card.getBoundingClientRect = () => new happyWindow.DOMRect(0, 107, SCREEN.width, cardBottom - 107);
+        for (const scrolledPast of [0, 60]) {
+            const sectionBottom = cardBottom + 60 - scrolledPast;
+            section.getBoundingClientRect = () => new happyWindow.DOMRect(0, sectionBottom - 353, SCREEN.width, 353);
+            setBodyBottom(sectionBottom - actionsHeight);
+            await act(async () => { window.dispatchEvent(new Event('resize')); });
+            expect(body.textContent).toBe(String(cardBottom - actionsHeight - HEADER_BOTTOM - 8));
+        }
+    });
+
     test('leaves callers without the digest bound at the app header', async () => {
         const { body } = await mountPanel({ belowLeadDigest: false });
 
