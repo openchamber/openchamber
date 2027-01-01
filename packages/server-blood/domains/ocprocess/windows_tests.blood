@@ -108,3 +108,8 @@ test "closing the lease lets the child leave and reports one that stays" {
         }
     }
 }
+
+test "the errors of an OpenCode on Windows go to the file the server reads them from" {
+    assert error_stream(true, "mark", "C:/home/opencode") == .File { path: "C:/home/opencode/$ERRORS" }
+    assert error_stream(true, "", "C:/home/opencode") == .Null && error_stream(false, "mark", "/home/opencode") == .Null
+}

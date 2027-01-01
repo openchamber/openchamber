@@ -16,9 +16,13 @@ priv fn remember_browser(mut current: BrowserSession, cookie: str, value: ocuise
     current.sequence += 1
     current.active.push(BrowserGrant {
         id: current.sequence, cookie: cookie.clone(), generation: value.generation.clone(),
-        exp: value.exp, until: now + (value.exp * 1000 - wall) * 1000000, claim: value.claim.clone(),
+        exp: value.exp, until: now + (value.exp * 1000 - wall) * 1000000, claim: value.claim.clone(), checked: now,
     })
 }
+
+// A page sends many requests at once, and on Windows each look at the profile takes long. A sign-out here
+// forgets the grant at once. Only what another program changes waits for this.
+priv const SESSION_CHECK_NS: u64 = 1000000000
 
 // Persist only the fingerprint. A restart can restore other signed cookies.
 priv fn forget_browser(config: Access, current: BrowserSession, id: u64) -> bool
@@ -58,6 +62,9 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
     let now = std.sys.Clock.now()
     expire_browsers(mut current, now)
     let old = browser_grant(fields, current, websocket, now)
+    if old is .Some(grant) && grant.checked != 0 && now >= grant.checked && now - grant.checked < SESSION_CHECK_NS && grant.claim.is_none() {
+        return true
+    }
     let wall = machine_time()
     let value: Option<ocuisecret.Session> = if !current.blocked && web_available(config) {
         try ocuisecret.verifySession(config.profile.path, config.ui_password, cookie[name.len()..cookie.len()].clone(), wall / 1000)
@@ -70,7 +77,11 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
                 return true
             }
         }
-        if old is .Some(grant) { return grant.generation == verified.generation }
+        if old is .Some(grant) {
+            if grant.generation != verified.generation { return false }
+            for i in 0..current.active.len() { if current.active[i].id == grant.id { current.active[i].checked = now } }
+            return true
+        }
         for grant in current.active { if grant.cookie == cookie { return true } }
         if browser_count(current) >= 128 { return false }
         remember_browser(mut current, cookie, verified, wall, now)

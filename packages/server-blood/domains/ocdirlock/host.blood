@@ -53,3 +53,19 @@ pub fn program() -> str needs { std.sys.Fs, std.os.Libc } {
     // Darwin's loader may return the spelling used at launch, including links.
     std.sys.Fs.resolve(path) ?? ""
 }
+
+// The environment this process was started with, read without a service because
+// every launch of a program on Windows needs some of it. Empty elsewhere.
+pub fn windows_variables() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if !(std.os.target() is .Windows) { return out }
+    let bytes = std.bytes.Bytes.zeroed(262144)
+    let size = native_variables(mut bytes.slice_mut(0, 262144))
+    if size <= 0 { return out }
+    for item in std.text.from_utf8_lossy(bytes.view_of()[0..size.to_u64()]).split("\0") {
+        let at = item.find("=") ?? continue
+        // cmd.exe keeps the current folder of each drive under "=C:".
+        if at > 0 { out.push((item[0..at].clone(), item[at + 1..item.len()].clone())) }
+    }
+    out
+}

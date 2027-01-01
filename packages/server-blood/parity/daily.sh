@@ -137,7 +137,7 @@ if [[ $group == account ]]; then
   if [[ -n ${PARITY_RECORD:-} ]]; then exec bun account/run.ts "$place" - --pairs old-old --chains "$chains" --record cases/account.jsonl; fi
   server=${PARITY_SERVER:-$(cd .. && ./dev.sh --account-loopback | grep '^/' | tail -1)}
   [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
-  exec bun account/run.ts "$place" "$server" --pairs blood-blood --chains "$chains" --replay cases/account.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+  exec bun account/run.ts "$place" "$server" --pairs blood-blood --chains "$chains" --replay cases/account.jsonl ${PARITY_REPORT:+--report "$PARITY_REPORT"} ${PARITY_ONLY:+--only "$PARITY_ONLY"}
 fi
 log=$(mktemp)
 own=
