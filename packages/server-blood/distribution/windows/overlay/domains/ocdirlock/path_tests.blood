@@ -45,6 +45,7 @@ test "cleaning keeps both slashes of a share" {
 }
 
 test "POSIX paths keep their rules" {
+    assert opens("/") && opens("/a") && !opens("") && !opens("a") && !opens("./")
     if (std.os.target() is .Windows) { return }
     {
         assert rooted("/a/") && rooted("/") && !rooted("a") && !rooted("C:/a")

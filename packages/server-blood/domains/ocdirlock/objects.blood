@@ -50,7 +50,7 @@ pub fn levels(path: str) -> Vec<str> {
 // drive and share.
 pub fn start(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
     if !(std.os.target() is .Windows) { return std.os.DirFd.open_dir("/")? }
-    if !absolute(path) && path != top(path) { fail std.os.Errno { code: std.os.EINVAL } }
+    if !opens(path) { fail std.os.Errno { code: std.os.EINVAL } }
     let root = top(path)
     let dir = std.os.DirFd.open_dir(root)?
     if !named(dir.borrow(), if share(root) > 0 { root[0..root.len() - 1].clone() } else { root }) {

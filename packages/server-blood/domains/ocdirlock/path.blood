@@ -83,6 +83,9 @@ pub fn joined(base: str, path: str) -> str {
     std.path.normalize(if path.starts_with("/") { path.clone() } else { "$base/$path" })
 }
 
+// A full path, or the root of a share with the slash that `top` gives it.
+pub fn opens(path: str) -> bool { absolute(path) || (!path.is_empty() && path == top(path)) }
+
 // std.path.normalize for the path of a file or folder. It alone would read
 // //server/share as /server/share. Anything else gets the same answer.
 pub fn clean(path: str) -> str { if std.os.target() is .Windows { windows_clean(path) } else { std.path.normalize(path) } }
