@@ -16,7 +16,13 @@ priv fn holos_english(text: str) -> str needs { Sherpa } {
             i += mark
         }
         out.push(text[from..start])
-        out.push(ukrainian_sounds(holos_phones(text[start..i].clone())))
+        // espeak-ng can crash on a word of some 600 letters, so a longer one goes in parts.
+        let part = start
+        while part < i {
+            let end = if i - part > 400 { text.floor_char_boundary(part + 400) } else { i }
+            out.push(ukrainian_sounds(holos_phones(text[part..end].clone())))
+            part = end
+        }
         from = i
     }
     out.push(text[from..])

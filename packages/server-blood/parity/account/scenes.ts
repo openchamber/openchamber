@@ -101,7 +101,7 @@ const signin: Chain = {
     play.service.fail(token, { status: 503 });
     const started = await play.ask('start', play.a, 'POST', '/sign-in', { body: {} });
     play.service.answer(started.body.userCode, 'acc_first');
-    await play.until('signed in after an error', play.a, '/status', (body) => body.accounts?.length === 1, 20);
+    await play.until('signed in after an error', play.a, '/status', (body) => body.accounts?.length === 1 && body.machine?.instanceId, 20);
     await settle();
     await play.told('after', play.a);
     play.passed('after');
@@ -334,6 +334,7 @@ const keys: Chain = {
   },
   'an invitation': async (play) => {
     await play.ask('open', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
+    await play.drained(play.a);
     await play.ask('open again', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
     await play.ask('close', play.a, 'DELETE', `${ACCOUNT}/keys/invitation`);
     await play.ask('close again', play.a, 'DELETE', `${ACCOUNT}/keys/invitation`);
@@ -424,11 +425,13 @@ const snippets = (at: Machine) => path.join(at.server.dir, 'home/.config/opencod
 const seed = (at: Machine, files: { [name: string]: string }) => { for (const [name, text] of Object.entries(files)) { const file = path.join(at.server.dir, 'home/.config/opencode', name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); } };
 const synced = (play: Play, at: Machine, seconds = 30) => play.until('', at, '/sync/status', (body) => body.configured && body.status.state === 'idle' && Object.values(body.status.namespaces).every((item: any) => item.lastSyncedAt !== null || ['disabled', 'retired', 'needs-choice', 'blocked-by-policy'].includes(item.state)), seconds);
 const board = (play: Play, step: string, at: Machine) => play.ask(step, at, 'GET', '/sync/status');
-const held = async (play: Play, step: string, phone: Phone) => {
+const held = async (play: Play, step: string, phone: Phone, named = true) => {
   const out: { [name: string]: any } = {};
   for (const name of [...play.service.keysOf('acc_first').spaces.keys()].sort()) out[name] = (await play.core.items(play.service, phone, name)).map((item: any) =>
     // The list that guards a change of keys names every object by a random looking id.
     (item?.body?.objects ? { ...item, body: { ...item.body, objects: Object.values(item.body.objects).map(([q]: any) => q).sort() } } : item));
+  // After a change of keys both computers write everything anew, and the faster one signs.
+  if (!named) for (const item of Object.values(out).flat()) if (item && typeof item === 'object') delete item.device;
   play.note(`${step}: what the account holds`, out);
 };
 let member: Phone | null = null;
@@ -616,7 +619,7 @@ const sync: Chain = {
     await play.ask('now there', play.b, 'POST', '/sync/now');
     play.note('there', readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8'));
     await (member as Phone).runtime.refresh();
-    await held(play, 'after', member as Phone);
+    await held(play, 'after', member as Phone, false);
   },
   'started again': async (play) => {
     await play.again(play.a);

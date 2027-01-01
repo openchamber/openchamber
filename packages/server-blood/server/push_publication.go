@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"ocplace/plat"
 )
 
 var publicationID = regexp.MustCompile(`^[a-zA-Z0-9_-]{22}$`)
@@ -224,8 +226,8 @@ func publicationBytes(text string) []byte {
 	return out
 }
 
-func publicationRelay(dir int, in relayFrame) ([]byte, error) {
-	out, err := publicationWork(dir, in)
+func publicationRelay(in relayFrame) ([]byte, error) {
+	out, err := publicationWork(in)
 	var failure publicationFailure
 	if errors.As(err, &failure) {
 		return json.Marshal(failure)
@@ -233,7 +235,7 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 	return out, err
 }
 
-func publicationWork(dir int, in relayFrame) ([]byte, error) {
+func publicationWork(in relayFrame) ([]byte, error) {
 	var p publicationPacket
 	if json.Unmarshal(in.Body, &p) != nil {
 		return nil, badPush
@@ -295,6 +297,14 @@ func publicationWork(dir int, in relayFrame) ([]byte, error) {
 			return []byte(`{"sealed":true}`), nil
 		}
 		return json.Marshal(map[string]any{"answer": json.RawMessage(plain)})
+	}
+	dir, err := plat.OpenDir(in.Root)
+	if err != nil {
+		return nil, badPush
+	}
+	defer plat.Close(dir)
+	if !plat.CheckDir(dir, in.Dev, in.Ino) {
+		return nil, badPush
 	}
 	key, err := relaySigningKey(dir, in)
 	if err != nil || relayIdentity(key) != in.ServerID {

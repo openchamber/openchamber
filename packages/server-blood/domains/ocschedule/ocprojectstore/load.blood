@@ -8,8 +8,6 @@ pub struct Source {
     pub machine: str,
     pub sync_device: str = "",
     pub signed_out: bool = false,
-    pub device: str = "",
-    pub devices: Vec<str> = [],
     pub timezone: str,
 }
 
@@ -78,7 +76,7 @@ priv fn valid(src: Source, s: ocschedule.Scope) -> bool {
 
 priv fn context(src: Source, loops: Vec<ocschedule.Loop>) -> ocschedule.Context {
     ocschedule.Context { loops: loops.clone(), timezone: src.timezone.clone(), machine: src.machine.clone(),
-        sync_device:src.sync_device.clone(), signed_out: src.signed_out, device: src.device.clone(), devices: src.devices.clone(), directories: [], targets: [] }
+        sync_device:src.sync_device.clone(), signed_out: src.signed_out, directories: [], targets: [] }
 }
 
 // `folder` is "$root/.agents/loops", the spelling clients see and store.
@@ -118,6 +116,7 @@ priv fn scan(mut snap: Snapshot, root: str, personal: bool, zone: str, mut seen:
     snap.pins.push(loops_pin)
     let names: Vec<str> = []
     for entry in dir.list_dir() ?? return false {
+        if entry.name == ".account-sync" { return false }
         if !entry.name.ends_with(".md") { continue }
         if entry.kind != .File || entry.name.len() > 240 || names.len() >= 128 { return false }
         names.push(entry.name.clone())
@@ -127,34 +126,17 @@ priv fn scan(mut snap: Snapshot, root: str, personal: bool, zone: str, mut seen:
         if snap.pins.len() >= 512 { return false }
         let raw = read(dir,name,MAX_MARKDOWN) ?? return false
         let file = ocschedule.Loop { path: "$root/.agents/loops/$name", personal, markdown: raw }
-        if personal { mark(dir,mut file,name) }
-        let (key,digest) = ocschedule.loop_identity(file,zone) ?? {
-            // A file somebody else wrote must not stop the tasks of this project.
-            if file.synced { continue }
-            return false
-        }
+        let (key,digest) = ocschedule.loop_identity(file,zone) ?? return false
         snap.pins.push("${file.path}:${std.enc.hex_32(std.crypto.sha256(file.markdown))}")
-        if !file.synced && seen.contains(key) {
+        if seen.contains(key) {
             snap.shadowed = true
             continue
         }
-        if !file.synced { seen.push(key) }
+        seen.push(key)
         file.fingerprint = digest
         snap.loops.push(file)
     }
     true
-}
-
-// personalLoopNeedsApproval: a marker that cannot be read holds the loop too.
-priv fn mark(dir: std.os.DirFd, mut file: ocschedule.Loop, name: str) needs { std.os.Libc } {
-    let marks = dir.open_dir_at_nofollow(".account-sync") catch {
-        std.os.Errno { code } => { file.held = code != std.os.ENOENT; return },
-    }
-    defer marks.close_quiet()
-    let text = read(marks,name,64)
-    if text == .Some("") { return }
-    file.synced = true
-    file.held = text != .Some("approved")
 }
 
 priv fn document(dir: std.os.DirFd, id: str) -> Option<(str,std.json.Value)> needs { std.os.Libc } {
