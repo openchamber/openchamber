@@ -148,7 +148,7 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
 
 // Web registers before looking for server.lock. This also covers older web servers.
 // A process that started after its folder was made only got the number of one that is gone.
-priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc } {
+priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
     if !(std.os.target() is .Linux) { return .Some(0) }
     let rows = std.sys.Fs.list("$profile/run/instances") catch {
         std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(0) } else { .None } }
@@ -159,6 +159,8 @@ priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc
     }
     for row in rows {
         let pid = std.num.parse_u64(row.name.split("-")[0]) ?? continue
+        // In a container that starts again this server gets the number of the one before it.
+        if pid == std.sys.Process.pid().to_u64() { continue }
         let made = std.os.lstat("$profile/run/instances/${row.name}") ?? continue
         let owner = std.os.lstat("/proc/$pid") ?? continue
         if std.sys.stat_uid(owner) != std.sys.stat_uid(made) { continue }
