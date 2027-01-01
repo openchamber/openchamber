@@ -1,58 +1,42 @@
-# Daily checks for sessions, quota and opencode without Bun, Node or TypeScript
+# Additional focused Blood tests for sessions, quota and opencode
 
-`packages/server-blood/parity/daily.sh <group>` for `sessions`, `quota` and `opencode` now runs a
-Blood test in memory, on the recorded old answers:
+`packages/server-blood/parity/daily.sh sessions`, `quota` and `opencode` still play the recorded
+scenes of the old server with the TypeScript player, as before. The player is not part of the
+product and does not block removing `packages/web`; it will be replaced separately.
 
-```sh
-packages/server-blood/parity/daily.sh sessions
-packages/server-blood/parity/daily.sh quota
-packages/server-blood/parity/daily.sh opencode
-```
+The three Blood files below are **additional focused tests**. They do not replay the recorded
+scenes, do not read the cases files as evidence and do not replace the daily check:
 
-Each command builds and runs one `server/parity_<group>_tests.blood` through `dev.sh test -k "parity <group>"`.
-No Bun, Node, TypeScript or old server is called by the daily check for these groups. The old scenes,
-players and `.mjs` files are left in place for other groups; see [what can be removed](daily-removable.md).
-
-| Group | Recorded old answers | Blood test | Focused checks |
+| Group | Recorded scenes (still played by `daily.sh`) | Additional Blood test | Focused checks |
 |---|---|---|---:|
-| sessions | `cases/sessions.jsonl` | `server/parity_sessions_tests.blood` | 19 |
-| quota | `cases/quota.jsonl` | `server/parity_quota_tests.blood` | 5 |
+| sessions | `cases/sessions.jsonl` (292 scenes) | `server/parity_sessions_tests.blood` | 19 |
+| quota | `cases/quota.jsonl` (765 scenes) | `server/parity_quota_tests.blood` | 5 |
 | opencode | `cases/opencode.jsonl`, `cases/opencode-life.json` | `server/parity_opencode_tests.blood` | 18 |
 
-Every deliberate fault of these groups in `parity/mutants.tsv` has a named check except the stale
-`chat_list_machines` row, whose file `server/node_oauth.blood` is gone from this tree; the
-`node_list_page` behavior it named is still checked by the opencode test. Per-scene maps and the reason
-scenes with a real process, socket or PTY are not replayed in the in-memory front are in
-[`sessions-daily.md`](sessions-daily.md), [`quota-daily.md`](quota-daily.md) and
-[`opencode-daily.md`](opencode-daily.md).
+Each focused check names one deliberate fault of its group in `parity/mutants.tsv`, except the
+stale `chat_list_machines` row, whose file `server/node_oauth.blood` is gone from this tree; the
+`node_list_page` behavior it named is still checked by the opencode test. The tables of scenes and
+additional Blood checks are in [`sessions-daily.md`](sessions-daily.md),
+[`quota-daily.md`](quota-daily.md) and [`opencode-daily.md`](opencode-daily.md).
 
-## Clean runs after rebasing on `origin/bohdan/blood`
+## Focused test runs
 
-All three commands exited 0:
+Each file was run directly with `dev.sh test` after removing the evidence tests and the source-text
+check:
 
-| Group | Result line | Time |
-|---|---|---:|
-| sessions | `ok listed=0 picked=20 executed=20 passed=20 failed=0 skipped=0 refused=0` | 92 s |
-| quota | `ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0` | 39 s |
-| opencode | `ok listed=0 picked=19 executed=19 passed=19 failed=0 skipped=0 refused=0` | 46 s |
-
-The tests print their recorded-answer summary (`parity <group>: ... requests recorded ...`), which
-`daily.sh` reads instead of `Nothing was compared`. Each group runs in a few minutes and uses its own
-temporary profile and folders.
+| Group | Result line |
+|---|---|
+| sessions | `ok listed=0 picked=19 executed=19 passed=19 failed=0 skipped=0 refused=0` |
+| quota | `ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0` |
+| opencode | `ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0` |
 
 ## Deliberate faults
 
-Applied to a temporary copy with `mutants.tsv` and run through `parity/daily.sh`:
+Applied to a temporary copy with `mutants.tsv` and run against the focused test files:
 
-- 39 rows applied automatically: every corresponding focused test failed (`sessions` 17, `quota` 4,
-  `opencode` 17; the moved-queue row was applied at its call site and its guard was checked separately
-  below). The evidence tests stayed green.
-- Three rows needed a manual check: `moved_queue_left_behind` and `dead_phone_kept` keep a source guard
-  beside their behavior check because their mutations sit at a call site and in native push gating;
-  `squad_worker_runs_free` occurs twice in its file, so its first occurrence was mutated. With those
-  applied, `daily.sh sessions` and `daily.sh quota` failed on:
-  - `parity sessions queue moves waiting messages to the new folder`
-  - `parity sessions squad worker cannot use another tool`
-  - `parity quota dead phone token is pruned only when the other service failed`
-- `chat_list_machines` in `mutants.tsv` still names `server/node_oauth.blood`, which is not in this tree;
-  no mutation can be applied from that row, so it is recorded as stale rather than silently skipped.
+- 39 rows applied automatically: every corresponding focused test failed. The three rows that needed
+  a manual mutation (`moved_queue_left_behind`, `dead_phone_kept` and `squad_worker_runs_free`) also
+  failed their focused tests when mutated. `dead_phone_kept` no longer has a source-text guard; it
+  keeps only the `push_prune` behavior check.
+- `chat_list_machines` in `mutants.tsv` still names `server/node_oauth.blood`, which is not in this
+  tree; no mutation can be applied from that row.
