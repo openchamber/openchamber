@@ -56,21 +56,19 @@ priv fn voice_read(req: http.Request, meta: http.RequestMeta, config: Access, pa
     if meta.route_id == 1712 {
         // True promises that POST /api/tts/speak works without a key from the
         // window or from voice-keys.json. Change both together.
-        return json(200, std.json.encode(SpeechStatus { available: !enterprise && !speech_openai(config).is_empty(), enterpriseMode: enterprise,
+        return json(200, std.json.encode(SpeechStatus { available: !enterprise && !speech_openai(config, pages).is_empty(), enterpriseMode: enterprise,
             voices: ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"] }))
     }
     if meta.route_id == 1711 && enterprise { return json(200, r#"{"status":"enterprise"}"#) }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     let answer = if meta.route_id == 1711 {
         voice_models(config) ?? problem(503, "The OpenCode voice models could not be read")
     } else if voice_key_providers(config, pages, voice_query(req, "baseURL")) is .Some(providers) {
         json(200, std.json.encode(KeyProviders { providers }))
     } else { problem(503, "The OpenCode providers could not be read") }
-    // OpenCode may take seconds. A session, profile or approval lost meanwhile ends the answer.
+    // OpenCode may take seconds. A session or profile lost meanwhile ends the answer.
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    if refusal(config, config.root, false) is .Some(refused) { return refused }
     answer
 }
 
@@ -79,6 +77,20 @@ priv fn voice_rows(config: Access, path: str, ms: u64) -> Option<std.json.Value>
     if status != 200 { return .None }
     let rows = reply.get("data") ?? return .None
     if rows.is_array() { .Some(move rows) } else { .None }
+}
+
+// A folder that just started lists no plugins, and its lists are not complete
+// yet. OpenCode may name the folder differently than it was asked for, as
+// behind a link, so the name is not compared.
+priv fn voice_plugins(config: Access) -> bool needs { http.Client, std.sys.Clock } {
+    let until = std.sys.Clock.now() / 1000000 + 5000
+    loop {
+        let now = std.sys.Clock.now() / 1000000
+        if now >= until { return false }
+        let rows = voice_rows(config, "/api/plugin", until - now) ?? return false
+        if rows.len() != 0 { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
 }
 
 // 2.6.0 is the first OpenCode with voice models. An unusual version is not
@@ -159,8 +171,7 @@ priv fn voice_models(config: Access) -> Option<http.Response>
     if !config.managed || config.options.global_dirs.is_empty() { return .Some(json(200, r#"{"status":"external"}"#)) }
     let base = config.clone()
     base.root = config.options.global_dirs[0].clone()
-    let (ready, _) = model_plugins(base, true)
-    if ready != 200 { return .None }
+    if !voice_plugins(base) { return .None }
     let .Some(models) = voice_rows(base, "/api/model?types=speech&types=transcription", 10000) else { return .None }
     let .Some(providers) = voice_rows(base, "/api/provider", 10000) else { return .None }
     let names: Map<str, str> = Map.new()
@@ -188,62 +199,102 @@ priv fn voice_origin(address: str) -> Option<str> needs { occapabilities.Idna } 
     occlassify.origin(address) { name => occapabilities.ascii_domain(name) }
 }
 
+priv struct VoiceStored {
+    // The login's ID, or "" for a key from the environment.
+    id: str = "",
+    key: str = "",
+    access: str = "",
+}
+
 priv struct VoiceLogin {
     id: str,
     name: str,
+    // As in VoiceStored. "" also for a key written into OpenCode's config.
     login: str,
     origin: Option<str>,
-    // The key written into OpenCode's config, when there is one.
-    typed: str,
+    // Holds a secret.
+    key: str,
 }
 
-// Providers whose active login is a key. /api/integration names the login and
-// its method without the key and lists the active one first. A key written into
-// opencode.json has no login to name, so that provider is left out.
-priv fn voice_logins(config: Access) -> Option<Vec<VoiceLogin>> needs { http.Client, occapabilities.Idna, std.sys.Clock } {
-    let (ready, _) = model_plugins(config, true)
-    if ready != 200 { return .None }
-    let .Some(providers) = voice_rows(config, "/api/provider", 10000) else { return .None }
-    let .Some(integrations) = voice_rows(config, "/api/integration", 10000) else { return .None }
-    let logins: Map<str, str> = Map.new()
-    for i in 0..integrations.len() {
-        let .Some(row) = integrations.at_view(i) else { continue }
-        let connections = row.get("connections") ?? .Null
-        let .Some(active) = connections.at_view(0) else { continue }
-        if field_text(active, "type") == "credential" {
-            if field_text(active, "method") == "key" { logins.insert(field_text(row, "id"), field_text(active, "id")) }
-        } else if field_text(active, "type") == "env" && config.managed {
-            logins.insert(field_text(row, "id"), "env:${field_text(active, "name")}")
+priv fn voice_environment(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<occapabilities.Variable>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.managed { occapabilities.overlay(config.shell_env, environment_variables(config, pages, config.root)) } else { [] }
+}
+
+// What each integration signs in with: the active login, else a key from the
+// environment of an OpenCode this server started. With `keys` only the logins
+// that are keys, and a sign-in then hides the environment too.
+priv fn voice_stored(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, keys: bool) -> Option<Map<str, VoiceStored>>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let req = signed_request(config, "/api/credential", .None) ?? return .None
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 10000 }).with_max_response_bytes(16777216)) ?? return .None
+    if reply.status != 200 { return .None }
+    let rows = (std.json.Value.parse_bytes(reply.body) ?? return .None).get("data") ?? return .None
+    if !rows.is_array() { return .None }
+    let result: Map<str, VoiceStored> = Map.new()
+    if config.managed {
+        let env = voice_environment(config, pages)
+        let integrations = voice_rows(config, "/api/integration", 10000) ?? return .None
+        for i in 0..integrations.len() {
+            let row = integrations.at_view(i) ?? continue
+            let connections = row.get("connections") ?? .Null
+            for j in 0..connections.len() {
+                let connection = connections.at_view(j) ?? continue
+                if field_text(connection, "type") != "env" { continue }
+                let key = occlassify.trim(occapabilities.found(env, field_text(connection, "name")) ?? "")
+                if !key.is_empty() { result.insert(field_text(row, "id"), VoiceStored { key }); break }
+            }
         }
     }
-    let result: Vec<VoiceLogin> = []
-    for i in 0..providers.len() {
-        let .Some(row) = providers.at_view(i) else { continue }
-        let id = field_text(row, "id")
-        let integration = field_text(row, "integrationID")
-        let .Some(login) = logins.lookup(if integration.is_empty() { id.clone() } else { integration }) else { continue }
-        let settings = row.get("settings") ?? .Null
-        // Web trims the saved address, but not the typed one.
-        result.push(VoiceLogin { id, name: field_text(row, "name"), login, origin: voice_origin(occlassify.trim(field_text(settings, "baseURL"))),
-            typed: occlassify.trim(field_text(settings, "apiKey")) })
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? continue
+        if (row.get("active") ?? .Null) != .Bool(true) { continue }
+        let name = field_text(row, "integrationID")
+        let value = row.get("value") ?? .Null
+        if keys && field_text(value, "type") != "key" { let _ = result.remove(name); continue }
+        result.insert(name, VoiceStored { id: field_text(row, "id"), key: field_text(value, "key"), access: field_text(value, "access") })
     }
     .Some(move result)
 }
 
-// `keyId` is the login's ID. OpenCode never changes the key under one, and an
-// approval is recorded against the key's bytes, so only those decide `approved`.
-priv fn voice_key_providers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, address: str) -> Option<Vec<KeyProvider>>
+// Providers whose key could be used for a speech server: the active login that
+// is a key, else what opencode.json says, else the environment.
+priv fn voice_logins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<Vec<VoiceLogin>>
     needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let logins = voice_logins(config)?
+    if !voice_plugins(config) { return .None }
+    let providers = voice_rows(config, "/api/provider", 10000) ?? return .None
+    let logins = voice_stored(config, pages, true) ?? return .None
+    let result: Vec<VoiceLogin> = []
+    for i in 0..providers.len() {
+        let row = providers.at_view(i) ?? continue
+        let id = field_text(row, "id")
+        let integration = (row.get("integrationID") ?? .Null).as_str() ?? id.clone()
+        let stored = logins.lookup(integration) ?? VoiceStored {}
+        let settings = row.get("settings") ?? .Null
+        let written = field_text(settings, "apiKey")
+        let typed = occlassify.trim(written)
+        // The free plan of OpenCode has no key of its own.
+        if id == "opencode" && written == "public" { typed = "" }
+        if typed.starts_with("{env:") && (typed.find("}") ?? 0) == typed.len() - 1 && typed.len() > 6 {
+            typed = occlassify.trim(occapabilities.found(voice_environment(config, pages), occlassify.trim(typed[5..typed.len() - 1])) ?? "")
+        }
+        let key = if stored.id.is_empty() && !typed.is_empty() { typed } else { stored.key.clone() }
+        if !speech_key_plain(key) { continue }
+        result.push(VoiceLogin { id, name: field_text(row, "name"), login: stored.id.clone(),
+            origin: voice_origin(occlassify.trim(field_text(settings, "baseURL"))), key })
+    }
+    .Some(move result)
+}
+
+priv fn voice_key_providers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, address: str) -> Option<Vec<KeyProvider>>
+    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let logins = voice_logins(config, pages)?
     let origin = voice_origin(address)
     let keys = speech_keys(config)
-    let known = if origin is .Some(at) { speech_known(keys, at, .None) } else { false }
-    let entries = if known { quota_entries(config) } else { std.json.Value.Null }
     let result: Vec<KeyProvider> = []
     for login in logins {
-        let approved = known && speech_granted(keys, login, origin ?? "", speech_login_key(config, pages, entries, login))
-        result.push(KeyProvider { id: login.id.clone(), name: login.name.clone(), keyId: login.login.clone(),
-            matches: origin.is_some() && login.origin == origin, approved })
+        result.push(KeyProvider { id: login.id.clone(), name: login.name.clone(), keyId: speech_key_id(pages, login.key),
+            matches: origin.is_some() && login.origin == origin, approved: origin is .Some(at) && speech_granted(keys, login, at) })
     }
     .Some(move result)
 }

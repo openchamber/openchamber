@@ -1,0 +1,209 @@
+namespace server
+
+// Local recognition and sherpa voices run in a process of their own, as the
+// web server does it: a model that breaks the engine ends that process only,
+// and its memory goes back when nobody has spoken for five minutes. The server
+// starts itself again with one argument and talks in lines of JSON.
+priv const SPEECH_WORKER: str = "speech-worker"
+
+// The server's side. Returns the answer, or the reason there is none.
+priv fn speech_work(config: Access, request: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64) -> Result<std.json.Value, str>
+    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    match voice_ask(SPEECH_WORKER, .None, request.encode(), pages, std.u64.MAX, limit) {
+        .Line(bytes) => {
+            let answer = std.json.Value.parse_bytes(bytes) ?? return .Err("Dictation worker sent a malformed response")
+            let error = field_text(answer, "error")
+            if error.is_empty() { .Ok(answer) } else { .Err(error) }
+        },
+        .Gone => .Err("Dictation worker shut down"),
+        .Failed(message) | .Changed(message) => .Err(message),
+    }
+}
+
+priv fn speech_worker_start() -> Result<VoiceChild, VoiceReply> needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    let .Some(exe) = builtin_exe() else { return .Err(.Failed("Dictation worker is unavailable")) }
+    let cmd = std.sys.command(exe)
+    cmd.args = [SPEECH_WORKER]
+    cmd.cwd = std.path.parent(exe) ?? "/"
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => return .Err(.Failed("Dictation worker could not start")) }
+    .Ok(VoiceChild { id: SPEECH_WORKER, child })
+}
+
+// What the worker wrote before it ended goes into the message, because that is
+// where the engine names a broken model.
+priv fn speech_worker_end(mut child: std.sys.IoChild, mut said: std.bytes.Bytes) -> str needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + 2000000000
+    while std.sys.Clock.now() < until {
+        let n = child.read_stderr_within(mut said, 200000000) catch { std.sys.IoError { kind: .TimedOut, .. } => continue, std.sys.IoError { .. } => break }
+        if n == 0 { break }
+    }
+    let exit = (child.wait_within(2000000000) ?? .None) ?? std.sys.Exit.Unknown
+    let status = match exit {
+        .Code { code } => "code $code",
+        .Signal { number } => "code null, signal ${signal_name(number)}",
+        .Unknown => "code null",
+    }
+    let text = occlassify.trim(std.text.from_utf8_lossy(said.view_of()))
+    let from = text.floor_char_boundary(if text.len() > 500 { text.len() - 500 } else { 0 })
+    if text.is_empty() { "Dictation worker exited ($status)." } else { "Dictation worker exited ($status). Last stderr: ${text[from..]}" }
+}
+
+priv fn signal_name(number: u8) -> str {
+    match number {
+        4 => "SIGILL", 6 => "SIGABRT", 7 => "SIGBUS", 8 => "SIGFPE", 9 => "SIGKILL", 11 => "SIGSEGV", 15 => "SIGTERM",
+        _ => "$number",
+    }
+}
+
+// The worker's side: one request at a time until the server closes the pipe.
+priv fn speech_worker_run() -> u8 needs { Transcribe, Sherpa, KokoroPcm, std.sys.Stdio, std.sys.Fs } {
+    let engines: Map<str, u64> = Map.new()
+    let input = std.bytes.Bytes.new()
+    let scanned: u64 = 0
+    loop {
+        let bytes = input.view_of()
+        let end = scanned
+        while end < bytes.len() && bytes[end] != 10 { end += 1 }
+        if end == bytes.len() {
+            scanned = end
+            if (std.sys.Stdio.read_in(mut input) ?? 0) == 0 { return 0 }
+            continue
+        }
+        let request = std.json.Value.parse_bytes(bytes[0..end]) ?? .Null
+        input.clear()
+        scanned = 0
+        let out = std.json.object()
+        let result = if field_text(request, "op") == "speech" { worker_speech(request, mut engines) } else { worker_text(request, mut engines) }
+        match result { .Ok(value) => out.push("result", .Str(value)), .Err(error) => out.push("error", .Str(error)) }
+        std.sys.Stdio.write_out(std.bytes.of_str("${out.finish().encode()}\n")) ?? return 1
+    }
+}
+
+priv fn worker_file(request: std.json.Value, i: u64) -> str { ((request.get("files") ?? .Null).at_view(i) ?? .Null).as_str() ?? "" }
+
+priv fn worker_text(request: std.json.Value, mut engines: Map<str, u64>) -> Result<str, str> needs { Transcribe, std.sys.Fs } {
+    let model = field_text(request, "model")
+    let kind = field_text(request, "kind")
+    let dir = field_text(request, "dir")
+    let language = model_language(model, kind, field_text(request, "language"))
+    let contextual = !(request.get("vocabulary") ?? .Null).is_null()
+    let key = "$model:$dir:$language:$contextual"
+    provide { std.mem.Arena } {
+        let hint = std.ffi.CStr.from_str(language) ?? return .Err("Invalid language")
+        if engines.lookup(key).is_none() {
+            let old: Vec<str> = []
+            for name in engines.keys_view() { if name.starts_with("$model:") { old.push(name.clone()) } }
+            for name in old { if engines.remove(name) is .Some(engine) { Transcribe.free(engine) } }
+            let a = std.ffi.CStr.from_str(kind) ?? return .Err("Invalid model path")
+            let b = std.ffi.CStr.from_str(dir) ?? return .Err("Invalid model path")
+            let c = std.ffi.CStr.from_str(worker_file(request, 0)) ?? return .Err("Invalid model path")
+            let d = std.ffi.CStr.from_str(worker_file(request, 1)) ?? return .Err("Invalid model path")
+            let e = std.ffi.CStr.from_str(worker_file(request, 2)) ?? return .Err("Invalid model path")
+            let f = std.ffi.CStr.from_str(worker_file(request, 3)) ?? return .Err("Invalid model path")
+            let engine = Transcribe.open(a, b, c, d, e, f, hint, voice_threads().to_i32(), if contextual { 1 } else { 0 })
+            if engine == 0 { return .Err("Please check your config!") }
+            engines.insert(key.clone(), engine)
+        }
+        let pcm = std.enc.base64_decode_vec(field_text(request, "pcm"), .Standard) ?? return .Err("Unsupported audio payload in dictation worker")
+        if pcm.is_empty() { return .Ok("") }
+        // Quiet speech is raised to an even level.
+        let peak = pcm_peak(pcm).to_f64() / 32768.0
+        let gain = if peak > 0.0 && peak < 0.6 { std.num.min(50.0, 0.6 / peak) } else { 1.0 }
+        let samples: Vec<f32> = Vec.with_capacity(pcm.len() / 2)
+        for i in 0..(pcm.len() / 2) { samples.push(std.num.max(-1.0, std.num.min(1.0, pcm_at(pcm, i).to_f64() / 32768.0 * gain)).to_f32()) }
+        let words = if contextual { encode_vocabulary(std.sys.Fs.read_text("$dir/tokens.txt") ?? "", field_text(request, "vocabulary")) } else { "" }
+        let hotwords = std.ffi.CStr.from_str(words) ?? return .Err("Invalid vocabulary")
+        let asked = if kind == "qwen3_asr" { hint } else { std.ffi.CStr.from_str("") ?? hint }
+        let out = std.bytes.Bytes.zeroed(1048576)
+        let size = Transcribe.decode(engines.lookup(key) ?? 0, hotwords, asked, samples.view_of(), mut out.slice_mut(0, 1048576))
+        if size == 0 { return .Err("Transcription failed") }
+        let text = std.text.from_utf8_lossy(out.view_of()[0..(size - 1)]).replace("\r\n", " ")
+        let clean = ""
+        for c in text.chars() { if c == 9 || c == 10 || c == 13 { clean.push(" ") } else if c >= 32 { std.text.push_scalar(mut clean, c) } }
+        .Ok(occlassify.trim(clean))
+    }
+}
+
+// The words to listen for, as pieces the model knows. Each also with a capital.
+priv fn encode_vocabulary(listed: str, vocabulary: str) -> str {
+    let tokens: Set<str> = Set.new()
+    for line in listed.lines() { tokens.insert(line.split(" ")[0].clone()) }
+    let phrases: Vec<str> = []
+    for term in vocabulary.split(" ") {
+        if term.is_empty() { continue }
+        for word in [term.clone(), capital(term)] {
+            let rest = "▁$word"
+            let pieces: Vec<str> = []
+            while !rest.is_empty() && pieces.len() < 6 {
+                let size = rest.len()
+                while size > 0 && !tokens.contains(rest[0..size]) { size = rest.floor_char_boundary(size - 1) }
+                if size == 0 { break }
+                pieces.push(rest[0..size].clone())
+                rest = rest[size..].clone()
+            }
+            if rest.is_empty() { phrases.push(std.text.join(pieces, " ")) }
+        }
+    }
+    std.text.join(phrases, "/")
+}
+
+priv fn capital(word: str) -> str {
+    for c in word.chars() {
+        let big: u32 = if c >= 0x430 && c <= 0x44f { c - 32 } else if c >= 0x450 && c <= 0x45f { c - 80 } else if c == 0x491 { 0x490 } else if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        let out = ""
+        std.text.push_scalar(mut out, big)
+        return "$out${word[(if c < 128 { 1 } else { 2 })..]}"
+    }
+    ""
+}
+
+priv const WHISPER_LANGUAGES: str = "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su"
+priv const QWEN3_LANGUAGES: str = "zh:Chinese en:English yue:Cantonese ar:Arabic de:German fr:French es:Spanish pt:Portuguese id:Indonesian it:Italian ko:Korean ru:Russian th:Thai vi:Vietnamese ja:Japanese tr:Turkish hi:Hindi ms:Malay nl:Dutch sv:Swedish da:Danish fi:Finnish pl:Polish cs:Czech fil:Filipino fa:Persian el:Greek hu:Hungarian mk:Macedonian ro:Romanian"
+
+priv fn model_language(model: str, kind: str, language: str) -> str {
+    let code = std.text.ascii_lower_str(occlassify.trim(language)).replace("_", "-").split("-")[0].clone()
+    if code.is_empty() { return "" }
+    if kind == "whisper" {
+        let known = WHISPER_LANGUAGES.split(" ").contains(code) || (code == "yue" && model == "whisper-large-v3-turbo-int8")
+        return if known { code } else { "" }
+    }
+    if kind == "qwen3_asr" {
+        for pair in QWEN3_LANGUAGES.split(" ") { if pair.starts_with("$code:") { return pair[code.len() + 1..].clone() } }
+    }
+    ""
+}
+
+priv fn worker_speech(request: std.json.Value, mut engines: Map<str, u64>) -> Result<str, str> needs { Sherpa, KokoroPcm, std.sys.Fs } {
+    let dir = field_text(request, "dir")
+    provide { std.mem.Arena } {
+        if engines.lookup(dir).is_none() {
+            let kind = std.ffi.CStr.from_str(field_text(request, "kind")) ?? return .Err("Invalid voice")
+            let folder = std.ffi.CStr.from_str(dir) ?? return .Err("Invalid model path")
+            let file = std.ffi.CStr.from_str(worker_file(request, 0)) ?? return .Err("Invalid model path")
+            let voice = Sherpa.open(kind, folder, file, voice_threads().to_i32())
+            if voice == 0 { return .Err("sherpa-onnx OfflineTts is unavailable") }
+            if voice == 1 { return .Err("Local TTS model names no espeak-ng voice in its metadata") }
+            engines.insert(dir.clone(), voice)
+        }
+        let voice = engines.lookup(dir) ?? 0
+        // A zero byte ends the text for the engine.
+        let text = std.ffi.CStr.from_str(field_text(request, "text").split("\0")[0]) ?? return .Err("Cannot synthesize empty text")
+        let language = std.ffi.CStr.from_str(field_text(request, "language")) ?? return .Err("Invalid voice")
+        let speaker = (request.get("speaker") ?? .Null).as_i64() ?? 0
+        let size = Sherpa.generate(voice, text, speaker.to_i32(), language)
+        if size == 0 { return .Err("Unexpected sherpa TTS output: missing Float32 samples") }
+        let samples: Vec<f32> = Vec.with_capacity(size - 1)
+        for _ in 0..(size - 1) { samples.push(0.0) }
+        let rate = Sherpa.copy(voice, mut samples.items.slice_mut(0, size - 1))
+        let speed = (request.get("speed") ?? .Null).as_f64() ?? 1.0
+        let pitch = (request.get("pitch") ?? .Null).as_f64() ?? 1.0
+        let n = if samples.is_empty() { (rate + 2) / 5 } else { samples.len() }
+        let cap = 48 + 4 * n
+        let wav = std.bytes.Bytes.zeroed(cap)
+        let length = KokoroPcm.render(samples.view_of(), rate, speed, pitch, mut wav.slice_mut(0, cap))
+        if length < 44 || length > cap { return .Err("Failed to synthesize speech") }
+        .Ok(std.enc.base64_str(wav.view_of()[0..length], .Standard))
+    }
+}

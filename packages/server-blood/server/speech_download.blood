@@ -1,39 +1,54 @@
 namespace server
 
-// One task per voice, so a large download never delays another. The caller
+// One task per model, so a large download never delays another. The caller
 // cancels this at shutdown, which also ends a download from a silent server.
+priv const VOICE_DOWNLOADS: u64 = 8
+
 priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
-    let ready = std.sync.Channel.new<str>(3)
+    model_sweep(config)
+    let ready = std.sync.Channel.new<str>(VOICE_DOWNLOADS)
     defer ready.release()
     scope {
-        let one = fork { voice_loop(config, pages, ready) }
-        let two = fork { voice_loop(config, pages, ready) }
-        let three = fork { voice_loop(config, pages, ready) }
-        while (try std.tasks.sleep(std.time.Duration { ns: 1000000000 })).is_ok() { voice_files_tick(pages, ready) }
+        let lanes = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for _ in 0..VOICE_DOWNLOADS { lanes.push_linear(fork { voice_loop(config, pages, ready) }) }
+        while (try std.tasks.sleep(std.time.Duration { ns: 200000000 })).is_ok() { voice_files_tick(pages, ready) }
         ready.close()
-        std.tasks.Task.cancel(move one)
-        std.tasks.Task.cancel(move two)
-        std.tasks.Task.cancel(move three)
+        lanes.drain_with { move lane => std.tasks.Task.cancel(move lane) }
     }
 }
 
+// Copies that a newer model replaced, as createDictationService removes them.
+priv fn model_sweep(config: Access) needs { std.sys.Fs, std.os.Libc } {
+    let root = model_root(config)
+    let _ = voice_clear(root, "sherpa-onnx-whisper-base")
+    for model in stt_models() { model_replaced(config, root, model) }
+}
+
+priv fn model_replaced(config: Access, root: str, model: SpeechModel) needs { std.sys.Fs, std.os.Libc } {
+    if model.replaces.is_empty() || !model_current(config, model) { return }
+    for dir in model.replaces { let _ = voice_clear(root, dir) }
+}
+
 priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: std.sync.Channel<str>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
     loop {
         let id = ready.recv() ?? break
-        let .Some(tree) = voice_tree(id) else { continue }
-        let error = provide { tls.Unaudited, http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } {
-            voice_install(voice_root(config), tree, { done => pages.with_mutex { mut p =>
-                if p.voice_files.jobs.lookup(id) is .Some(job) {
-                    p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true, done, total: job.total })
-                }
-            } })
+        let .Some(model) = speech_model(id) else { continue }
+        let error = provide { tls.Unaudited, http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } { 
+            model_install(config, model, { done, total => voice_seen(pages, id, done, total) })
         }
         pages.with_mutex { mut p =>
             if error.is_empty() { let _ = p.voice_files.jobs.remove(id) }
             else { p.voice_files.jobs.insert(id.clone(), VoiceJob { error }) }
         }
+    }
+}
+
+priv fn voice_seen(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, done: u64, total: u64) {
+    let percent: Option<u64> = if total == 0 { .None } else { .Some(std.num.min(100, (done * 200 + total) / (total * 2))) }
+    pages.with_mutex { mut p =>
+        if p.voice_files.jobs.contains(id) { p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true, percent }) }
     }
 }
 
@@ -48,18 +63,168 @@ priv fn voice_files_tick(pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: s
     voice_engines_rest(pages, std.sys.Clock.now())
 }
 
-// Returns the message for Voice settings, empty when the voice is installed.
+// Returns the message for Voice settings, empty when the model is installed.
+// `seen` gets the bytes that arrived and how many there will be, or 0.
+priv fn model_install(config: Access, model: SpeechModel, seen: (u64, u64) -> ()) -> str
+    needs { http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let _ = std.sys.Fs.make_dir_all(voice_root(config)) ?? ()
+    let root = model_root(config)
+    if model_files("$root/${model.dir}", model.files) { return "" }
+    match model.from {
+        .Nowhere => "Speech runtime unavailable on this platform",
+        .Files(tree) => voice_install(root, tree, seen),
+        .Piper { url, model: weights, config: about } => {
+            let stage = ".staging-${model.dir}-${std.sys.Clock.wall().ns / 1000000}"
+            if !voice_private(root, stage) { return "The models folder is not available" }
+            let error = piper_install("$root/$stage", model.files[0], url, weights, about, seen)
+            if error.is_empty() && !model_place(root, "$root/$stage", model.dir) { error = "The voice could not be saved" }
+            let _ = voice_clear(root, stage)
+            error
+        },
+        .Archive { url, sha256 } => {
+            let name = url.split("/")[url.split("/").len() - 1].clone()
+            let path = "$root/.downloads/$name"
+            let have = false
+            if (try std.sys.Fs.stat(path)) is .Ok(stat) { have = stat.kind == std.sys.FileKind.File && stat.len > 0 }
+            if !have {
+                let error = model_fetch(url, path, seen)
+                if !error.is_empty() { return error }
+            }
+            let stage = ".staging-${model.dir}-${std.sys.Clock.wall().ns / 1000000}"
+            let error = if !voice_private(root, stage) { "The models folder is not available" } else { archive_install(root, "$root/$stage", path, name, sha256, model) }
+            let _ = voice_clear(root, stage)
+            let _ = std.sys.Fs.remove(path) ?? ()
+            if error.is_empty() { model_replaced(config, root, model) }
+            error
+        },
+    }
+}
+
+priv fn model_place(root: str, from: str, dir: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    voice_clear(root, dir) && (try std.sys.Fs.rename(from, "$root/$dir")).is_ok()
+}
+
+// The name appears only when the whole file is there.
+priv fn model_fetch(url: str, path: str, seen: (u64, u64) -> ()) -> str needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let part = "$path.tmp-${std.sys.Clock.wall().ns / 1000000}"
+    let _ = std.sys.Fs.make_dir_all(std.path.parent(path) ?? path) ?? ()
+    let error = voice_pull(url, part, 0, seen)
+    if error.is_empty() && (try std.sys.Fs.rename(part, path)).is_err() { error = "${std.path.file_name(path) ?? path} could not be saved" }
+    if !error.is_empty() { let _ = std.sys.Fs.remove(part) ?? () }
+    error
+}
+
+priv fn model_sha256(path: str) -> str needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? return ""
+    speech_sha256(path, info.len) ?? ""
+}
+
+priv fn archive_install(root: str, stage: str, path: str, name: str, sha256: str, model: SpeechModel) -> str needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if !sha256.is_empty() && model_sha256(path) != sha256 {
+        return "Downloaded $name does not match its checksum. The archive was discarded; retry to re-download."
+    }
+    let error = archive_extract(path, stage)
+    if !error.is_empty() { return error }
+    if !model_files("$stage/${model.dir}", model.files) {
+        return "Extracted $name, but required model files are missing or empty. The archive was discarded; retry to re-download."
+    }
+    if model_place(root, "$stage/${model.dir}", model.dir) { "" } else { "The model could not be saved" }
+}
+
+priv fn archive_extract(path: str, into: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("tar")
+    cmd.args = ["xf", path.clone(), "-C", into.clone()]
+    let options = std.sys.SpawnOptions.piped()
+    options.stdout = .Null
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => return "spawn tar ENOENT" }
+    child.close_stdin()
+    let said = std.bytes.Bytes.new()
+    while (child.read_stderr_some(mut said) ?? 0) > 0 {
+        if said.len() > 65536 { said.copy_within(0, said.len() - 4096, 4096); said.truncate(4096) }
+    }
+    let exit = std.sys.IoChild.wait(move child) ?? std.sys.Exit.Unknown
+    if exit is .Code { code: 0 } { return "" }
+    let code = if exit is .Code { code } { "$code" } else { "null" }
+    let detail = occlassify.trim(std.text.from_utf8_lossy(said.view_of()))
+    if std.text.ascii_lower_str(detail).contains("bzip2") {
+        return "Extracting voice models needs the bzip2 program. Install it (for example: apt-get install bzip2) and try again."
+    }
+    let last = ""
+    for line in detail.lines() { if !line.is_empty() { last = line.clone() } }
+    if last.is_empty() { "tar exited with code $code" } else { "tar exited with code $code: $last" }
+}
+
+priv struct PiperToken { number: u64, row: str }
+
+// A Piper voice lacks the token list and the notes that the engine reads.
+priv fn piper_install(stage: str, file: str, url: str, weights: str, about: str, seen: (u64, u64) -> ()) -> str
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let request = http.ClientRequest.get("$url.json").with_max_response_bytes(4194304)
+        .with_timeout(http.ClientTimeout { connect_ms: 30000, headers_ms: 60000, idle_ms: 60000, total_ms: 0 })
+    let reply = http.Client.execute(request) catch { _ => return "fetch failed" }
+    if !reply.is_ok() { return "Failed to download $file.json: ${reply.status}" }
+    let wrong = "does not match its checksum. Retry the download."
+    if std.enc.hex_32(std.crypto.sha256(reply.body)) != about { return "$file.json $wrong" }
+    let error = model_fetch(url, "$stage/$file", seen)
+    if !error.is_empty() { return error }
+    if model_sha256("$stage/$file") != weights { return "$file $wrong" }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+    let ids = doc.get("phoneme_id_map") ?? .Null
+    let low: Vec<PiperToken> = []
+    let tokens = ""
+    // JavaScript lists names that are numbers first, by value.
+    let .Object { keys, values } = ids else { return "Piper configuration contains no phonemes" }
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        let row = "$name ${(values[i].at_view(0) ?? .Null).encode()}\n"
+        let number = if name.len() < 10 && (name == "0" || !name.starts_with("0")) { std.num.parse_u64(name) ?? std.u64.MAX } else { std.u64.MAX }
+        if number != std.u64.MAX { low.push(PiperToken { number, row }) } else { tokens.push(row) }
+    }
+    low.sort_by_key { item => item.number }
+    let first = ""
+    for item in low { first.push(item.row) }
+    if first.is_empty() && tokens.is_empty() { return "Piper configuration contains no phonemes" }
+    let voice = field_text(doc.get("espeak") ?? .Null, "voice")
+    let speakers = (doc.get("num_speakers") ?? .Null).encode()
+    let rate = ((doc.get("audio") ?? .Null).get("sample_rate") ?? .Null).encode()
+    let notes = std.bytes.Bytes.new()
+    for (key, value) in [("model_type", "vits"), ("comment", "piper"), ("language", "Ukrainian"), ("voice", voice), ("version", "1"), ("has_espeak", "1"),
+        ("has_g2pw", "0"), ("n_speakers", speakers), ("sample_rate", rate)] { onnx_note(mut notes, key, value) }
+    let saved = (try std.sys.Fs.write("$stage/tokens.txt", std.bytes.of_str("$first$tokens"))).is_ok() && piper_append("$stage/$file", notes.view_of())
+    if saved { "" } else { "$file could not be saved" }
+}
+
+priv fn piper_append(path: str, notes: [u8]) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? return false
+    let file = std.sys.Fs.open(path, .ReadWrite) ?? return false
+    defer std.sys.Fs.close_quiet(move file)
+    (std.sys.Fs.write_at(file, info.len, notes) ?? 0) == notes.len
+}
+
+// One metadata_props entry of an ONNX file: field 14 with a key and a value.
+priv fn onnx_note(mut out: std.bytes.Bytes, key: str, value: str) {
+    onnx_size(mut out, 114, 4 + key.len() + value.len())
+    onnx_size(mut out, 10, key.len())
+    out.push_str(key)
+    onnx_size(mut out, 18, value.len())
+    out.push_str(value)
+}
+
+priv fn onnx_size(mut out: std.bytes.Bytes, tag: u8, size: u64) { out.push_bytes([tag, size.to_u8()]) }
+
 // Everything arrives in a private folder beside the final one. The tree module
 // checks it again and renames it into place in one step, so a download cut
 // short at any point leaves no half of a voice behind.
-priv fn voice_install(root: str, tree: SpeechTree, seen: (u64) -> ()) -> str
+priv fn voice_install(root: str, tree: SpeechTree, seen: (u64, u64) -> ()) -> str
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let stage = ".staging-${tree.dir}-${std.sys.Clock.wall().ns / 1000000}"
     if !voice_private(root, stage) { return "The models folder is not available" }
     defer { let _ = voice_clear(root, stage) }
     let done: u64 = 0
+    let total = voice_bytes(tree)
     for asset in tree.assets {
-        let error = voice_fetch("$root/$stage", asset, { bytes => seen(done + bytes) })
+        let error = voice_fetch("$root/$stage", asset, { bytes, _total => seen(done + bytes, total) })
         if !error.is_empty() { return error }
         done += asset.bytes
     }
@@ -86,32 +251,37 @@ priv fn voice_private(root: str, stage: str) -> bool needs { std.os.Libc } {
     (try models.mkdir_at_bytes(std.bytes.of_str(stage), 0o700)).is_ok()
 }
 
-priv fn voice_fetch(stage: str, asset: SpeechAsset, seen: (u64) -> ()) -> str
+priv fn voice_fetch(stage: str, asset: SpeechAsset, seen: (u64, u64) -> ()) -> str
     needs { http.Client, std.sys.Fs, std.os.Libc } {
     let path = "$stage/${asset.name}"
-    let lost = "Failed to download ${asset.url}"
-    let wrong = "${asset.name} does not match its checksum. Retry the download."
     if (try std.sys.Fs.make_dir_all(std.path.parent(path) ?? stage)).is_err() { return "Not enough access to save ${asset.name}" }
+    let error = voice_pull(asset.url, path, asset.bytes, seen)
+    if !error.is_empty() { return error }
+    if model_sha256(path) != asset.sha256 { return "${asset.name} does not match its checksum. Retry the download." }
+    ""
+}
+
+// Saves an address as a new file. With a limit the rest of a longer answer
+// stays unread, and the checksum then refuses the file.
+priv fn voice_pull(url: str, path: str, limit: u64, seen: (u64, u64) -> ()) -> str needs { http.Client, std.sys.Fs, std.os.Libc } {
     // A stalled connection ends after a minute. A slow one may take hours.
-    let request = http.ClientRequest.get(asset.url).with_max_response_bytes(asset.bytes + 1)
+    let request = http.ClientRequest.get(url).with_max_response_bytes(if limit == 0 { 16000000000 } else { limit + 1048576 })
         .with_timeout(http.ClientTimeout { connect_ms: 30000, headers_ms: 60000, idle_ms: 60000, total_ms: 0 })
-    let opened = http.Client.open(request) catch { e => return "$lost: ${e.describe()}" }
-    let (status, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+    let opened = http.Client.open(request) catch { _ => return "fetch failed" }
+    let (status, headers, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move body)
-    if status < 200 || status >= 300 { return "$lost: $status" }
-    let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { std.sys.IoError { .. } => return "${asset.name} could not be saved" }
+    if status < 200 || status >= 300 { return "Failed to download $url: $status ${http.reason(status)}" }
+    let total = std.num.parse_u64(headers.get("content-length") ?? "") ?? 0
+    let name = std.path.file_name(path) ?? path
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { std.sys.IoError { .. } => return "$name could not be saved" }
     defer std.sys.Fs.close_quiet(move file)
-    let hash = std.crypto.Sha256.new()
     let size: u64 = 0
     loop {
-        let http.ClientBodyChunk { data, done } = http.Client.read_body(mut body, 262144) catch { e => return "$lost: ${e.describe()}" }
+        let http.ClientBodyChunk { data, done } = http.Client.read_body(mut body, 262144) catch { _ => return "terminated" }
         size += data.len()
-        if size > asset.bytes { return wrong }
-        hash.update(data)
-        std.os.write_all(file, data) catch { std.os.Errno { .. } => return "${asset.name} could not be saved. Check the free disk space." }
-        seen(size)
-        if done { break }
+        std.os.write_all(file, data) catch { std.os.Errno { .. } => return "$name could not be saved. Check the free disk space." }
+        if !data.is_empty() { seen(size, total) }
+        if done || (limit != 0 && size > limit) { break }
     }
-    if size != asset.bytes || std.enc.hex_32(hash.finish()) != asset.sha256 { return wrong }
     ""
 }

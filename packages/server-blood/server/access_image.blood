@@ -50,7 +50,6 @@ priv struct Access {
     place_writes: bool = false,
     native_voice: bool = false,
     api_only: bool = false,
-    desktop_voice: bool = false,
     desktop_dev: bool = false,
     allow_dev_origins: bool = false,
     desktop_embedded: bool = false,
@@ -689,7 +688,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Proceed
         }
         if !valid { return .Reply(problem(401, "Authentication required")) }
-        if (req.route_id == 714 || req.route_id == 882 || req.route_id == 1714 || (req.route_id >= 538 && req.route_id <= 655)) && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        if (req.route_id == 714 || req.route_id == 882 || (req.route_id >= 538 && req.route_id <= 655)) && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
             return .Reply(problem(415, "Expected application/json"))
         }
         return .Proceed
@@ -744,29 +743,13 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !valid || device || session.keyed.is_some() { return .Reply(problem(401,"Authentication required")) }
         return verdict
     }
-    if req.route_id >= 441 && req.route_id <= 447 || voice_download_route(req.route_id) {
-        if !config.native_voice || config.dist.is_empty() || (config.managed && !config.desktop_voice && !config.cli_ui) || config.supervised.is_some() || !config.move_session.is_empty() ||
+    if (req.route_id >= 441 && req.route_id <= 443) || voice_download_route(req.route_id) {
+        if !config.native_voice || config.supervised.is_some() || !config.move_session.is_empty() ||
             !valid_profile(config) { return .Reply(problem(404, "Not found")) }
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
         if !valid { return .Reply(problem(401, "Authentication required")) }
-        if req.route_id >= 444 && req.route_id <= 447 && (!config.desktop_voice || req.query().len != 0 ||
-            (fields.get("origin") ?? "") != "openchamber-ui://app" || !authorized(fields, config.token)) {
-            return .Reply(problem(403, "Local desktop required"))
-        }
-        if req.route_id == 443 {
-            if path != "/api/dictation/tts/speak" || req.query().len != 0 { return .Reply(problem(400, "Invalid speech request")) }
-            if !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-                return .Reply(problem(415, "Expected application/json"))
-            }
-        }
-        if req.route_id == 442 && ((fields.get("origin").is_none() && !config.open_ui) || !url_rest(req).is_empty()) {
-            return .Reply(problem(403, "Same-origin socket required"))
-        }
-        if (req.route_id == 441 && path != "/api/dictation/status") || (req.route_id == 442 && path != "/api/dictation/ws") {
-            return .Reply(problem(404, "Not found"))
-        }
         return .Proceed
     }
     if req.route_id >= 680 && req.route_id <= 699 {

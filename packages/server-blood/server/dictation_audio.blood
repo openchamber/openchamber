@@ -1,0 +1,190 @@
+namespace server
+
+// What the sound of a dictation goes through before it is recognized. The
+// numbers and the rounding are those of audio.ts and stream-manager.ts.
+
+priv const PAUSE_FRAMES: i64 = 4
+priv const FLOOR_CHUNKS: u64 = 10
+priv const SILENCE_PEAK: i64 = 300
+
+priv fn pcm_at(pcm: [u8], i: u64) -> i64 {
+    let raw = pcm[2 * i].to_i64() + pcm[2 * i + 1].to_i64() * 256
+    if raw >= 32768 { raw - 65536 } else { raw }
+}
+
+// JavaScript rounds a half up, below zero too.
+priv fn js_round(x: f64) -> i64 {
+    let down = x.to_i64()
+    if down.to_f64() > x { down -= 1 }
+    if x - down.to_f64() >= 0.5 { down + 1 } else { down }
+}
+
+priv fn pcm_rate(format: str) -> u64 {
+    // /(?:^|[;,\s])rate\s*=\s*(\d+)(?:$|[;,\s])/i, the first place that fits.
+    let text = std.text.ascii_lower_str(format)
+    let from: u64 = 0
+    loop {
+        let at = text.find_from("rate", from) ?? return 16000
+        from = at + 4
+        if at > 0 && !rate_edge(text.byte(at - 1)) { continue }
+        let i = rate_blank(text, from)
+        if i >= text.len() || text.byte(i) != '=' { continue }
+        i = rate_blank(text, i + 1)
+        let start = i
+        while i < text.len() && text.byte(i) >= '0' && text.byte(i) <= '9' { i += 1 }
+        if i == start || (i < text.len() && !rate_edge(text.byte(i))) { continue }
+        let rate = std.num.parse_u64(text[start..i]) ?? return 16000
+        return if rate == 0 { 16000 } else { rate }
+    }
+}
+
+priv fn rate_edge(c: u8) -> bool { c == ';' || c == ',' || c == ' ' || (c >= 9 && c <= 13) }
+
+priv fn rate_blank(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && (text.byte(i) == ' ' || (text.byte(i) >= 9 && text.byte(i) <= 13)) { i += 1 }
+    i
+}
+
+// Node skips what is no base64 and takes both alphabets.
+priv fn loose_base64(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len() / 4 * 3 + 3)
+    let held: u64 = 0
+    let bits: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '=' { break }
+        let six: u64 = if c >= 'A' && c <= 'Z' { c.to_u64() - 65 } else if c >= 'a' && c <= 'z' { c.to_u64() - 71 }
+            else if c >= '0' && c <= '9' { c.to_u64() + 4 } else if c == '+' || c == '-' { 62 } else if c == '/' || c == '_' { 63 } else { continue }
+        held = held * 64 + six
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out.push((held >> bits).to_u8())
+            held = held & ((1 << bits) - 1)
+        }
+    }
+    out
+}
+
+priv struct Resampler {
+    step: f64,
+    at: f64 = 0.0,
+    carry: Option<i64> = .None,
+}
+
+priv fn resample(mut r: Resampler, pcm: [u8]) -> Vec<u8> {
+    let count = pcm.len() / 2
+    if count == 0 { return [] }
+    let src: Vec<f64> = Vec.with_capacity(count + 1)
+    if r.carry is .Some(kept) { src.push(kept.to_f64() / 32768.0) }
+    for i in 0..count { src.push(pcm_at(pcm, i).to_f64() / 32768.0) }
+    r.carry = .Some(pcm_at(pcm, count - 1))
+    if src.len() < 2 { return [] }
+    let last = (src.len() - 1).to_f64()
+    let out: Vec<u8> = Vec.with_capacity((last / r.step).to_u64() * 2 + 4)
+    while r.at < last {
+        let i = r.at.to_u64()
+        let a = src[i]
+        let sample = a + (src[i + 1] - a) * (r.at - i.to_f64())
+        let value = js_round(std.num.max(-1.0, std.num.min(1.0, sample)) * 32767.0)
+        let raw = if value < 0 { (value + 65536).to_u64() } else { value.to_u64() }
+        out.push((raw & 255).to_u8())
+        out.push((raw >> 8).to_u8())
+        r.at += r.step
+    }
+    r.at -= last
+    if r.at < 0.0 { r.at = 0.0 }
+    out
+}
+
+priv fn pcm_peak(pcm: [u8]) -> i64 {
+    let peak: i64 = 0
+    for i in 0..(pcm.len() / 2) {
+        let v = pcm_at(pcm, i)
+        let loud = if v < 0 { -v } else { v }
+        if loud > peak { peak = loud }
+    }
+    peak
+}
+
+// How a long speech is divided. Zero bytes means no limit.
+priv struct Cutter {
+    min: u64,
+    max: u64,
+    frame: u64,
+    floors: Vec<f64> = [],
+    loudest: f64 = 0.0,
+    // Quiet frames at the end of what was heard so far.
+    quiet: i64 = 0,
+}
+
+// Where the segment ends inside this chunk, in bytes, or none.
+priv fn cut_at(mut c: Cutter, pcm: [u8], since: u64) -> Option<u64> {
+    let full = c.max > 0 && since + pcm.len() >= c.max
+    let frames = pcm.len() / 2 / c.frame
+    if frames == 0 { return if full { .Some(pcm.len()) } else { .None } }
+    let rms: Vec<f64> = Vec.with_capacity(frames)
+    for f in 0..frames {
+        let sum = 0.0
+        for i in (f * c.frame)..((f + 1) * c.frame) {
+            let v = pcm_at(pcm, i).to_f64()
+            sum += v * v
+        }
+        rms.push(std.f64.sqrt(sum / c.frame.to_f64()))
+    }
+    let floor = rms[0]
+    for v in rms {
+        if v < floor { floor = v }
+        if v > c.loudest { c.loudest = v }
+    }
+    c.floors.push(floor)
+    if c.floors.len() > FLOOR_CHUNKS { c.floors = c.floors.slice(1, c.floors.len()) }
+    for v in c.floors { if v < floor { floor = v } }
+    let limit = std.num.min(std.num.max(floor * 3.0, 200.0), c.loudest / 6.0)
+    let cut: Option<u64> = .None
+    if c.min > 0 {
+        let start = -c.quiet
+        let run = c.quiet > 0
+        for i in 0..(frames + 1) {
+            if i < frames && rms[i] <= limit {
+                if !run { run = true; start = i.to_i64() }
+                continue
+            }
+            if !run { continue }
+            run = false
+            if i.to_i64() - start < PAUSE_FRAMES { continue }
+            let middle = start + i.to_i64()
+            let bytes = if middle <= 0 { 0 } else { middle.to_u64() / 2 * c.frame * 2 }
+            if since + bytes >= c.min { cut = .Some(bytes); break }
+        }
+    }
+    if cut.is_none() && full {
+        let low: u64 = 0
+        for i in 1..frames { if rms[i] < rms[low] { low = i } }
+        cut = .Some((low * c.frame + c.frame / 2) * 2)
+    }
+    let tail: i64 = 0
+    while tail.to_u64() < frames && rms[frames - 1 - tail.to_u64()] <= limit { tail += 1 }
+    c.quiet = tail
+    cut
+}
+
+priv fn pcm_wav(pcm: [u8], rate: u64) -> Vec<u8> {
+    let size = pcm.len().to_u32()
+    let out = std.bytes.Bytes.with_capacity(pcm.len() + 44)
+    out.push_str("RIFF")
+    out.push_u32_le(size + 36)
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(1)
+    out.push_u32_le(rate.to_u32())
+    out.push_u32_le((rate * 2).to_u32())
+    out.push_u16_le(2)
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le(size)
+    out.push_bytes(pcm)
+    std.bytes.Bytes.into_vec(move out)
+}

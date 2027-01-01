@@ -221,11 +221,6 @@ priv fn places_calls(config: Access, p: Pages) -> bool { places_asked(config) &&
 
 priv fn search_calls(p: Pages) -> bool { p.connected && p.indexing.generation != 0 }
 
-priv fn voice_calls(h: VoiceHost) -> bool {
-    for s in h.streams { if s.decode.is_some() { return true } }
-    false
-}
-
 // Runs on every reactor tick, so it only compares fields under locks that the
 // tick takes anyway. Skills are read under their own lock: when it is taken,
 // that loop is already at work.

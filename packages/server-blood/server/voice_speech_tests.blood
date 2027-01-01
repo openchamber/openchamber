@@ -13,7 +13,7 @@ test "sound is named by its first bytes" {
         ([0x1a, 0x45, 0xdf, 0xa3], "audio/webm"), (std.bytes.of_str("ID3x"), "audio/mpeg"), (std.bytes.of_str("1234ftypM4A"), "audio/mp4"),
         ([0, 0, 1, 0], ""), ([], "")]
     for (bytes, media) in cases { assert speech_sniff(bytes) == media }
-    let wav = speech_wav([1, 2, 3, 4])
+    let wav = pcm_wav([1, 2, 3, 4], 24000)
     assert wav.len() == 48 && speech_sniff(wav) == "audio/wav" && wav[4] == 40 && wav[40] == 4 && wav[44] == 1
 }
 

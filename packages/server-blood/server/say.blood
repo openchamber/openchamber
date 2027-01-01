@@ -2,7 +2,7 @@ namespace server
 
 priv fn say_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Get, "/api/tts/say/status", 1713, .Worker { max_bytes: .Some(0) })?
-    b.add_with_plan(http.Method.Post, "/api/tts/say/speak", 1714, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Post, "/api/tts/say/speak", 1714, .Worker { max_bytes: .Some(WEB_WIRE) })?
 }
 
 @derive(std.Json)
@@ -109,8 +109,7 @@ priv fn say_http(req: http.Request, meta: http.RequestMeta, config: Access, page
         return json(200, "{\"available\":true,\"voices\":${std.json.encode(say_voices(raw))}}")
     }
     if !session_project_json(req) { return problem(415, "Send the speech request as JSON") }
-    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    if !answer_unique(input) { return problem(400, "Invalid JSON") }
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let text = occlassify.trim(field_text(input, "text"))
     if text.is_empty() { return problem(400, "Text is required") }
     if !say_macos() { return problem(503, "macOS say command not available on this platform") }

@@ -1,67 +1,454 @@
 namespace server
 
-// The stage projects only verified, local installations into the web catalog.
-priv fn dictation_status(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs, ModelFiles } {
-    let profile = config.profile.path.clone()
-    let root = "$profile/speech-models"
-    let recognition = installed_model(root, false)
-    let .Some(pairs) = parameters(req) else { return problem(400, "Invalid query") }
-    let compatible = false
-    let model = ""
-    let models: Vec<str> = ["parakeet-tdt-0.6b-v2-int8", "parakeet-tdt-0.6b-v3-int8", "parakeet-ultra-int8", "parakeet-uk-v3-int8", "whisper-large-v3-turbo-int8", "qwen3-asr-0.6b-int8", "whisper-tiny-int8"]
-    for (name, value) in pairs {
-        if name == "provider" { compatible = value == "openai-compatible" }
-        else if name == "localModel" && (models.contains(value) || value == PARAKEET_ASR || value == WHISPER_ASR) { model = value.clone() }
-        else if name != "localModel" { return problem(400, "Invalid query") }
-    }
-    let catalog = r#""models":[{"id":"parakeet-uk-v3-int8","description":"Parakeet Ukrainian v3 by Yurii Ihnatov (Ukrainian and English)","offline":true,"importable":"recognitionInbox","installed":"recognition","downloading":false,"downloadProgress":null,"downloadError":null}],"ttsModels":[]"#
-        .replace(r#""recognition""#, std.json.encode(recognition))
-        .replace(r#""recognitionInbox""#, std.json.encode(installed_model("$profile/speech-inbox", false)))
-    catalog = "${catalog[0..(catalog.len() - 1)]}${voice_catalog(config, pages)}]"
-    let choices: Vec<str> = []
-    let active = ""
-    if ModelFiles.gguf_available() == 1 {
-        for (id, description) in [(PARAKEET_ASR, "NVIDIA Parakeet TDT v3 (GGUF Q8_0)"), (WHISPER_ASR, "Whisper large v3 turbo (GGUF Q8_0)")] {
-            if recognition_file(root,id).is_none() { continue }
-            if active.is_empty() || model == id { active = id.clone() }
-            choices.push("{\"id\":\"$id\",\"description\":\"$description\",\"offline\":true,\"importable\":false,\"installed\":true,\"downloading\":false,\"downloadProgress\":null,\"downloadError\":null}")
-        }
-    }
-    if !choices.is_empty() { catalog = catalog.replace("\"models\":[", "\"models\":[${std.text.join(choices,",")},") }
-    if model.is_empty() { model = if !active.is_empty() { active.clone() } else if recognition { UK_ASR } else { "parakeet-ultra-int8" } }
-    if compatible {
-        return json(200, "{\"provider\":\"openai-compatible\",\"available\":true,$catalog}")
-    }
-    if (recognition && model == UK_ASR) || model == active {
-        return json(200, "{\"provider\":\"local\",\"available\":true,\"activeModel\":${std.json.encode(model)},$catalog}")
-    }
-    json(200, "{\"provider\":\"local\",\"available\":false,\"reasonCode\":\"models_missing\",\"activeModel\":${std.json.encode(model)},$catalog}")
+// Dictation over the web socket: the same messages in the same order as
+// runtime.ts and stream-manager.ts of the web server. Everything here runs on
+// the reactor tick. Recognition and correction are jobs for dictation_work.blood,
+// whose results come back through `done`.
+priv const VOICE_LATE_MS: f64 = 10000.0
+priv const VOICE_IDLE_NS: u64 = 300000000000
+priv const VOICE_GRACE_NS: u64 = 30000000000
+priv const VOICE_FRAME_BYTES: u64 = 524288
+priv const VOICE_SILENCE: i64 = 300
+priv const VOICE_UNKNOWN: str = "Dictation stream not started"
+
+priv enum VoiceSource { Local, Server, Opencode }
+
+// What the start message asked for, as far as the work needs it.
+priv struct VoicePlan {
+    source: VoiceSource,
+    model: str = "",
+    language: str = "",
+    prompt: str = "",
+    // A server of the user's own.
+    address: str = "",
+    path: str = "",
+    key: str = "",
+    provider: Option<str> = .None,
+    // An engine on this machine.
+    dir: str = "",
+    vocabulary: Option<str> = .None,
+}
+
+priv struct VoiceSegment {
+    id: u64,
+    bytes: u64,
+    text: str = "",
+    done: bool = false,
 }
 
 priv struct Dictation {
     id: str,
-    browser: u64,
-    client: u64,
-    expires: u64,
-    ack: i64 = -1,
-    pending: Map<i64, Vec<u8>> = Map.new(),
-    bytes: u64 = 0,
-    session: AsrSession,
-    decode: Option<AsrSegment> = .None,
-    text: str = "",
-    ready: bool = false,
-    failed: bool = false,
-    finished: bool = false,
-    last: i64 = -2,
+    serial: u64,
+    format: str,
+    options: str,
+    plan: VoicePlan,
+    idle: u64,
+    resampler: Option<Resampler> = .None,
+    chunks: Map<i64, Vec<u8>> = Map.new(),
+    next: i64 = 0,
+    cutter: Cutter,
+    pcm: Vec<u8> = [],
+    peak: i64 = 0,
+    segments: Vec<VoiceSegment> = [],
+    // The engine on this machine has not answered yet.
+    starting: bool = false,
+    finish: Option<f64> = .None,
+    until: u64 = std.u64.MAX,
+    sealed: bool = false,
+    correct: bool = false,
+    correcting: bool = false,
 }
 
+priv enum VoiceWork { Open, Decode, Correct }
+
+priv struct DictationJob {
+    stream: u64,
+    segment: u64,
+    work: VoiceWork,
+    plan: VoicePlan,
+    pcm: Vec<u8> = [],
+    text: str = "",
+}
+
+priv enum VoiceResult { Text(str), Failed { message: str, retryable: bool, reason: str } }
+
+priv struct VoiceDone {
+    stream: u64,
+    segment: u64,
+    work: VoiceWork,
+    result: VoiceResult,
+}
+
+priv struct VoiceFinal { text: str, until: u64 }
+
+priv struct VoiceSaid { client: u64, frame: str }
+
+priv struct VoiceParts { bytes: Vec<u8> = [], text: bool = false }
+
 priv struct VoiceHost {
-    decoding: bool = false,
     stopped: bool = false,
-    generation: u64 = 0,
-    streams: Vec<Dictation> = [],
+    // The engine of this machine has a piece of work.
+    decoding: bool = false,
     serial: u64 = 0,
     heartbeat: u64 = 0,
+    streams: Vec<Dictation> = [],
+    // Which socket hears about a dictation. Any socket may continue one.
+    owners: Map<str, u64> = Map.new(),
+    detached: Map<str, u64> = Map.new(),
+    finals: Map<str, VoiceFinal> = Map.new(),
+    jobs: Vec<DictationJob> = [],
+    done: Vec<VoiceDone> = [],
+    said: Vec<VoiceSaid> = [],
+    parts: Map<u64, VoiceParts> = Map.new(),
+}
+
+priv fn voice_at(h: VoiceHost, id: str) -> Option<u64> {
+    for i in 0..h.streams.len() { if h.streams[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn voice_wanted(h: VoiceHost, serial: u64) -> bool {
+    if h.stopped { return false }
+    for s in h.streams { if s.serial == serial { return true } }
+    false
+}
+
+priv fn voice_tell(mut h: VoiceHost, client: u64, frame: str) { h.said.push(VoiceSaid { client, frame: frame.clone() }) }
+
+// `rest` is what follows the dictation's name in the message.
+priv fn voice_emit(mut h: VoiceHost, id: str, kind: str, rest: str) {
+    let client = h.owners.lookup(id) ?? return
+    voice_tell(mut h, client, "{\"type\":\"$kind\",\"dictationId\":${std.json.encode(id)},$rest}")
+}
+
+priv fn voice_ack(mut h: VoiceHost, id: str, seq: i64) { voice_emit(mut h, id, "ack", "\"ackSeq\":$seq") }
+
+priv fn voice_fail(mut h: VoiceHost, id: str, message: str, retryable: bool = true, reason: str = "") {
+    let tail = if reason.is_empty() { "" } else { ",\"reasonCode\":${std.json.encode(reason)}" }
+    voice_emit(mut h, id, "error", "\"error\":${std.json.encode(message)},\"retryable\":$retryable$tail")
+    if reason == "stream_released" { let _ = h.owners.remove(id) }
+}
+
+priv fn voice_drop(mut h: VoiceHost, id: str) {
+    let at = voice_at(h, id) ?? return
+    let serial = h.streams[at].serial
+    h.jobs = h.jobs.filter { job => job.stream != serial }
+    h.streams = h.streams.filter { s => s.serial != serial }
+}
+
+priv fn voice_end(mut h: VoiceHost, id: str, message: str, retryable: bool = true, reason: str = "") {
+    voice_fail(mut h, id, message, retryable, reason)
+    voice_drop(mut h, id)
+}
+
+priv fn voice_final(mut h: VoiceHost, id: str, text: str, now: u64) {
+    voice_emit(mut h, id, "final", "\"text\":${std.json.encode(text)}")
+    h.finals.insert(id.clone(), VoiceFinal { text: text.clone(), until: now + VOICE_GRACE_NS })
+    let _ = h.detached.remove(id)
+    let _ = h.owners.remove(id)
+    voice_drop(mut h, id)
+}
+
+priv fn voice_truthy(value: std.json.Value) -> bool {
+    !value.is_null() && value != .Bool(false) && value != .Str("") && value.as_f64() != .Some(0.0)
+}
+
+// As String() writes it, for the plain values that reach a provider.
+priv fn voice_string(value: std.json.Value) -> str { if value.is_null() { "" } else { value.as_str() ?? value.encode() } }
+
+// A start with the same options continues its stream, another one replaces it.
+priv fn voice_options(options: std.json.Value) -> str {
+    let server = options.get("openaiCompatible") ?? .Null
+    let code = options.get("opencode") ?? .Null
+    let provider = field_text(options, "provider")
+    let out: Vec<str> = [if provider == "openai-compatible" || provider == "opencode" { provider } else { "local" }]
+    for (from, name) in [(options.clone(), "localModel"), (options.clone(), "localVocabulary"), (server.clone(), "model"), (server.clone(), "baseUrl"), (server.clone(), "endpointPath"),
+        (server.clone(), "keyProvider"), (code.clone(), "model"), (options.clone(), "language")] { out.push((from.get(name) ?? .Null).encode()) }
+    for from in [server.clone(), code.clone()] { out.push(std.json.encode(occlassify.trim(voice_string(from.get("prompt") ?? .Null)))) }
+    out.push("${(options.get("correct") ?? .Null) == .Bool(true)}")
+    std.text.join(out, "\n")
+}
+
+priv enum VoiceStart { Plan(VoicePlan), Refused { message: str, retryable: bool, reason: str } }
+
+priv fn voice_refused(message: str) -> VoiceStart { .Refused { message: message.clone(), retryable: false, reason: "stt_not_configured" } }
+
+priv fn voice_plan(options: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> VoiceStart
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let enterprise = if config.policy is .Some(env) { env.policy().enterpriseMode } else { false }
+    let language = options.get("language") ?? .Null
+    let provider = field_text(options, "provider")
+    if provider == "opencode" {
+        if enterprise { return voice_refused(SPEECH_ENTERPRISE) }
+        let input = options.get("opencode") ?? .Null
+        let model = occlassify.trim(field_text(input, "model"))
+        let slash = model.find("/") ?? 0
+        if slash == 0 || slash + 1 == model.len() { return voice_refused("No OpenCode model is chosen. Pick one in Settings > Voice.") }
+        return .Plan(VoicePlan { source: .Opencode, model, language: occlassify.trim(language.as_str() ?? ""), prompt: occlassify.trim(field_text(input, "prompt")) })
+    }
+    if provider == "openai-compatible" {
+        let input = options.get("openaiCompatible") ?? .Null
+        let base = input.get("baseUrl") ?? .Null
+        if !voice_truthy(base) { return voice_refused("Custom STT server URL is not configured") }
+        let address = speech_address(base, config, enterprise)
+        if !address.error.is_empty() { return voice_refused(address.error) }
+        let path = match speech_path(input.get("endpointPath") ?? .Null) { .Ok(value) => value, .Err(error) => return voice_refused(error) }
+        let model = input.get("model") ?? .Null
+        if !voice_truthy(model) { return voice_refused("STT model is not configured") }
+        let typed = input.get("apiKey") ?? .Null
+        let key = if voice_truthy(typed) { voice_string(typed) } else { speech_keys(config).stt }
+        return .Plan(VoicePlan { source: .Server, model: voice_string(model), address: address.value, path, key,
+            provider: if (input.get("keyProvider") ?? .Null).as_str() is .Some(name) { .Some(name) } else { .None },
+            language: if voice_truthy(language) { voice_string(language) } else { "" }, prompt: occlassify.trim(field_text(input, "prompt")) })
+    }
+    dictation_local(options, config, pages)
+}
+
+priv fn voice_start(mut h: VoiceHost, client: u64, id: str, format: str, options: std.json.Value, now: u64, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let live = voice_at(h, id)
+    if live.is_none() {
+        if h.finals.get_view(id) is .Some(kept) {
+            if now <= kept.until {
+                voice_tell(mut h, client, "{\"type\":\"final\",\"dictationId\":${std.json.encode(id)},\"text\":${std.json.encode(kept.text)}}")
+                return
+            }
+        }
+    }
+    let _ = h.detached.remove(id)
+    h.owners.insert(id.clone(), client)
+    let wanted = voice_options(options)
+    if live is .Some(at) {
+        if h.streams[at].format == format && h.streams[at].options == wanted {
+            h.streams[at].idle = now + VOICE_IDLE_NS
+            let seq = h.streams[at].next - 1
+            voice_ack(mut h, id, seq)
+            return
+        }
+    }
+    voice_drop(mut h, id)
+    match voice_plan(options, config, pages) {
+        .Refused { message, retryable, reason } => voice_fail(mut h, id, message, retryable, reason),
+        .Plan(plan) => {
+            h.serial += 1
+            let local = plan.source is .Local
+            let rate = pcm_rate(format)
+            let second: u64 = 32000
+            let cutter = if local { Cutter { min: 15 * second, max: 25 * second, frame: 800 } } else { Cutter { min: 60 * second, max: 120 * second, frame: 800 } }
+            if local { h.jobs.push(DictationJob { stream: h.serial, segment: 0, work: .Open, plan: plan.clone() }) }
+            h.streams.push(Dictation { id: id.clone(), serial: h.serial, format: format.clone(), options: wanted, plan, cutter, starting: local,
+                idle: now + VOICE_IDLE_NS, correct: (options.get("correct") ?? .Null) == .Bool(true),
+                resampler: if rate == 16000 { .None } else { .Some(Resampler { step: rate.to_f64() / 16000.0 }) } })
+            voice_ack(mut h, id, -1)
+        },
+    }
+}
+
+// Ends a segment. What nobody said is not recognized.
+priv fn voice_cut(mut h: VoiceHost, at: u64) {
+    let pcm = std.mem.take(mut h.streams[at].pcm)
+    let silent = h.streams[at].peak < VOICE_SILENCE
+    h.streams[at].peak = 0
+    if silent { return }
+    h.serial += 1
+    h.streams[at].segments.push(VoiceSegment { id: h.serial, bytes: pcm.len() })
+    h.jobs.push(DictationJob { stream: h.streams[at].serial, segment: h.serial, work: .Decode, plan: h.streams[at].plan.clone(), pcm: move pcm })
+}
+
+priv fn voice_add(mut s: Dictation, pcm: [u8]) {
+    if pcm.is_empty() { return }
+    for b in pcm { s.pcm.push(b) }
+    s.peak = std.num.max(s.peak, pcm_peak(pcm))
+}
+
+priv fn voice_forward(mut h: VoiceHost, at: u64, pcm: [u8]) {
+    if pcm.is_empty() { return }
+    let since = h.streams[at].pcm.len()
+    let cut: Option<u64> = if h.streams[at].finish.is_some() { .None } else { cut_at(mut h.streams[at].cutter, pcm, since) }
+    let .Some(bytes) = cut else { voice_add(mut h.streams[at], pcm); return }
+    voice_add(mut h.streams[at], pcm[0..bytes])
+    voice_cut(mut h, at)
+    voice_add(mut h.streams[at], pcm[bytes..pcm.len()])
+}
+
+priv fn voice_chunk(mut h: VoiceHost, id: str, seq: f64, audio: str, now: u64) {
+    let .Some(at) = voice_at(h, id) else { voice_fail(mut h, id, VOICE_UNKNOWN, true, "stream_released"); return }
+    h.streams[at].idle = now + VOICE_IDLE_NS
+    if seq < 0.0 || seq > 9007199254740991.0 || seq.to_i64().to_f64() != seq { return }
+    let number = seq.to_i64()
+    if number < h.streams[at].next { let kept = h.streams[at].next - 1; voice_ack(mut h, id, kept); return }
+    if !h.streams[at].chunks.contains(number) {
+        let chunk = loose_base64(audio)
+        if chunk.len() % 2 != 0 { chunk.truncate(chunk.len() - 1) }
+        h.streams[at].chunks.insert(number, move chunk)
+    }
+    loop {
+        let .Some(chunk) = h.streams[at].chunks.remove(h.streams[at].next) else { break }
+        let heard: Option<Resampler> = std.mem.replace(mut h.streams[at].resampler, .None)
+        if move heard is .Some(tool) {
+            let pcm = resample(mut tool, chunk)
+            h.streams[at].resampler = .Some(move tool)
+            voice_forward(mut h, at, pcm)
+        } else { voice_forward(mut h, at, chunk) }
+        h.streams[at].next += 1
+    }
+    let kept = h.streams[at].next - 1
+    voice_ack(mut h, id, kept)
+    voice_settle(mut h, id, now)
+}
+
+priv fn voice_text(s: Dictation) -> str {
+    let parts: Vec<str> = []
+    for segment in s.segments { parts.push(segment.text.clone()) }
+    occlassify.trim(std.text.join(parts, " "))
+}
+
+// After the last chunk: the rest becomes a segment, and when every segment is
+// recognized the dictation ends.
+priv fn voice_settle(mut h: VoiceHost, id: str, now: u64) {
+    let .Some(at) = voice_at(h, id) else { return }
+    let .Some(last) = h.streams[at].finish else { return }
+    if (h.streams[at].next - 1).to_f64() < last { return }
+    if !h.streams[at].sealed {
+        if !h.streams[at].pcm.is_empty() { voice_cut(mut h, at) }
+        h.streams[at].sealed = true
+    }
+    if h.streams[at].correcting { return }
+    for segment in h.streams[at].segments { if !segment.done { return } }
+    let text = voice_text(h.streams[at])
+    if text.is_empty() || !h.streams[at].correct { voice_final(mut h, id, text, now); return }
+    h.streams[at].correcting = true
+    h.jobs.push(DictationJob { stream: h.streams[at].serial, segment: 0, work: .Correct, plan: h.streams[at].plan.clone(), text })
+}
+
+priv fn voice_finish(mut h: VoiceHost, id: str, seq: f64, now: u64) {
+    let .Some(at) = voice_at(h, id) else { voice_fail(mut h, id, VOICE_UNKNOWN, true, "stream_released"); return }
+    let last = std.num.max(seq, h.streams[at].finish ?? seq)
+    h.streams[at].finish = .Some(last)
+    if last >= 0.0 && h.streams[at].next == 0 && h.streams[at].chunks.is_empty() {
+        voice_end(mut h, id, "Dictation finished but no audio chunks were received")
+        return
+    }
+    voice_settle(mut h, id, now)
+    let .Some(now_at) = voice_at(h, id) else { return }
+    let ms = voice_allowance(h.streams[now_at])
+    h.streams[now_at].until = now + (ms * 1000000.0).to_u64()
+    voice_emit(mut h, id, "finish_accepted", "\"timeoutMs\":${std.json.Value.from_f64(ms).encode()}")
+}
+
+// How long the last words may take, in milliseconds.
+priv fn voice_allowance(s: Dictation) -> f64 {
+    let open: u64 = 0
+    let bytes = s.pcm.len()
+    for segment in s.segments { if !segment.done { open += 1; bytes += segment.bytes } }
+    let seconds = (bytes + 31999) / 32000
+    let missing = std.num.max(0.0, (s.finish ?? 0.0) - (s.next - 1).to_f64())
+    let extra = open.to_f64() * 15000.0 + seconds.to_f64() * 1500.0 + missing * 250.0
+    let startup = if s.starting { 60000.0 } else { 0.0 }
+    let total = std.num.max(VOICE_LATE_MS, std.num.min(300000.0, VOICE_LATE_MS + startup + extra))
+    if s.correct { total + 10000.0 } else { total }
+}
+
+priv fn voice_message(mut h: VoiceHost, client: u64, payload: [u8], now: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let input = std.json.Value.parse_bytes(payload) ?? return
+    let kind = field_text(input, "type")
+    if kind == "ping" { voice_tell(mut h, client, r#"{"type":"pong"}"#); return }
+    let .Some(id) = (input.get("dictationId") ?? .Null).as_str() else { return }
+    match kind {
+        "start" => {
+            let .Some(format) = (input.get("format") ?? .Null).as_str() else { return }
+            let options = input.get("options") ?? .Null
+            voice_start(mut h, client, id, format, if options.is_object() { options } else { std.json.object().finish() }, now, config, pages)
+        },
+        "chunk" => {
+            let .Some(seq) = (input.get("seq") ?? .Null).as_f64() else { return }
+            let .Some(audio) = (input.get("audio") ?? .Null).as_str() else { return }
+            if voice_at(h, id).is_none() { h.owners.insert(id.clone(), client) }
+            voice_chunk(mut h, id, seq, audio, now)
+        },
+        "finish" => {
+            let .Some(seq) = (input.get("finalSeq") ?? .Null).as_f64() else { return }
+            if voice_at(h, id).is_none() { h.owners.insert(id.clone(), client) }
+            voice_finish(mut h, id, seq, now)
+        },
+        "cancel" => {
+            let _ = h.detached.remove(id)
+            let _ = h.owners.remove(id)
+            let _ = h.finals.remove(id)
+            voice_drop(mut h, id)
+        },
+        _ => {},
+    }
+}
+
+priv fn voice_results(mut h: VoiceHost, now: u64) {
+    let done = std.mem.take(mut h.done)
+    for item in done {
+        let id = ""
+        for s in mut h.streams {
+            if s.serial != item.stream { continue }
+            id = s.id.clone()
+            s.starting = false
+            if item.result is .Text(text) {
+                for segment in mut s.segments {
+                    if segment.id == item.segment && item.work is .Decode { segment.text = text.clone(); segment.done = true }
+                }
+            }
+        }
+        let .Some(at) = voice_at(h, id) else { continue }
+        if h.streams[at].serial != item.stream { continue }
+        match item.result {
+            .Failed { message, retryable, reason } => voice_end(mut h, id, message, retryable, reason),
+            .Text(text) => match item.work {
+                .Open => {},
+                .Decode => {
+                    // Segments after this one have no words yet and are not named.
+                    let parts: Vec<str> = []
+                    for segment in h.streams[at].segments { parts.push(segment.text.clone()) }
+                    voice_emit(mut h, id, "partial", "\"text\":${std.json.encode(occlassify.trim(std.text.join(parts, " ")))}")
+                    voice_settle(mut h, id, now)
+                },
+                .Correct => voice_final(mut h, id, text, now),
+            },
+        }
+    }
+}
+
+priv fn voice_timers(mut h: VoiceHost, now: u64) {
+    let late: Vec<str> = []
+    let idle: Vec<str> = []
+    for s in mut h.streams {
+        if s.until <= now { late.push(s.id.clone()) }
+        else if s.idle <= now {
+            if s.finish.is_some() { s.idle = std.u64.MAX } else { idle.push(s.id.clone()) }
+        }
+    }
+    for id in late { voice_end(mut h, id, "Timed out waiting for final transcription") }
+    for id in idle { voice_end(mut h, id, "Dictation stream received no audio and was released", true, "stream_released") }
+    let gone: Vec<str> = []
+    for id in h.detached.keys_view() { if (h.detached.lookup(id) ?? 0) <= now { gone.push(id.clone()) } }
+    for id in gone { let _ = h.detached.remove(id); voice_drop(mut h, id) }
+    let stale: Vec<str> = []
+    h.finals.for_each { id, kept => if kept.until < now { stale.push(id.clone()) } }
+    for id in stale { let _ = h.finals.remove(id) }
+}
+
+// The socket is gone. Its dictations wait half a minute for another one.
+priv fn voice_leave(mut h: VoiceHost, client: u64, now: u64) {
+    let left: Vec<str> = []
+    h.owners.for_each { id, owner => if owner == client { left.push(id.clone()) } }
+    for id in left {
+        let _ = h.owners.remove(id)
+        h.detached.insert(id.clone(), now + VOICE_GRACE_NS)
+    }
+    let _ = h.parts.remove(client)
+}
+
+priv fn voice_stop(mut h: VoiceHost) {
+    h.stopped = true
+    h.streams = []
+    h.jobs = []
 }
 
 priv fn voice_attach(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>,
@@ -71,10 +458,9 @@ priv fn voice_attach(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: 
     let pending = Vec.new_linear<Peer>()
     pending.push_linear(Peer { fd, rx, client, browser })
     sockets.with { mut list =>
-        if list.len() >= 16 { return }
         let next: Option<Peer> = try pending.pop_linear()
         if move next is .Some(peer) {
-            queue(mut peer, r#"{"type":"ready"}"#)
+            queue(mut peer, r#"{"type":"ready","opencodeVoice":true}"#)
             list.push_linear(move peer)
         }
     }
@@ -82,171 +468,74 @@ priv fn voice_attach(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: 
 }
 
 priv fn voice_close(move sockets: std.sync.Mutex<Vec<Peer>>) needs { std.sys.Net } {
-    sockets.into_inner().drain_with { move peer => std.sys.Net.close_quiet(move peer.fd) }
+    sockets.into_inner().drain_with { move peer =>
+        event_close(mut peer, 1001, "server shutting down")
+        let _ = flush(mut peer)
+        std.sys.Net.close_quiet(move peer.fd)
+    }
 }
 
-priv fn voice_revoke(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>, browser: u64) needs { std.sys.Net, AsrCancellation } {
+priv fn voice_revoke(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>, browser: u64) needs { std.sys.Net, std.sys.Clock } {
+    let now = std.sys.Clock.now()
     host.with_mutex { mut h =>
-        for s in mut h.streams { if s.browser == browser { invalidate_asr(mut s) } }
-        h.streams = h.streams.filter { s => s.browser != browser }
-    }
-    sockets.with { mut list =>
-        let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
-        old.drain_with { move peer =>
-            if peer.browser == browser { std.sys.Net.close_quiet(move peer.fd) }
-            else { list.push_linear(move peer) }
+        sockets.with { mut list =>
+            let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
+            old.drain_with { move peer =>
+                if peer.browser == browser {
+                    voice_leave(mut h, peer.client, now)
+                    std.sys.Net.close_quiet(move peer.fd)
+                } else { list.push_linear(move peer) }
+            }
         }
     }
 }
 
-priv fn voice_error(mut peer: Peer, key: str, message: str, released: bool = false) {
-    let suffix = if released { r#""retryable":true,"reasonCode":"stream_released""# } else { r#""retryable":false"# }
-    queue(mut peer, "{\"type\":\"error\",\"dictationId\":$key,\"error\":${std.json.encode(message)},$suffix}")
+// One whole message, which may have come in several frames.
+priv fn voice_whole(mut h: VoiceHost, mut peer: Peer, text: bool, payload: [u8], now: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if !text { return }
+    if (try std.text.from_utf8_slice(payload)).is_err() { event_close(mut peer, 1007, ""); return }
+    voice_message(mut h, peer.client, payload, now, config, pages)
 }
 
-priv fn voice_ack(mut peer: Peer, key: str, ack: i64) {
-    queue(mut peer, "{\"type\":\"ack\",\"dictationId\":$key,\"ackSeq\":$ack}")
-}
-
-priv fn voice_final(mut peer: Peer, key: str, text: str) {
-    queue(mut peer, "{\"type\":\"final\",\"dictationId\":$key,\"text\":${std.json.encode(text)}}")
-}
-
-priv fn voice_frame(mut h: VoiceHost, mut peer: Peer, payload: [u8], now: u64) needs { AsrCancellation } {
-    let input = std.json.Value.parse_bytes(payload) ?? return
-    let kind = field_text(input, "type")
-    if kind == "ping" { queue(mut peer, r#"{"type":"pong"}"#); return }
-    let id = field_text(input, "dictationId")
-    if id.is_empty() || id.len() > 128 { return }
-    let key = std.json.encode(id)
-    if kind == "cancel" {
-        for s in mut h.streams { if s.browser == peer.browser && s.id == id { invalidate_asr(mut s) } }
-        h.streams = h.streams.filter { s => s.browser != peer.browser || s.id != id }
-        return
-    }
-    if kind == "start" {
-        let options = input.get("options") ?? .Null
-        let model = field_text(options, "localModel")
-        let language = field_text(options, "language")
-        if field_text(input, "format") != "audio/pcm;rate=16000;bits=16" ||
-            field_text(options, "provider") != "local" || (model != UK_ASR && model != PARAKEET_ASR && model != WHISPER_ASR) ||
-            (options.get("correct") ?? .Bool(false)) != .Bool(false) ||
-            (language != "" && language != "en" && language != "uk" &&
-                (model == UK_ASR || language.len() != 2 || language.byte(0) < 97 || language.byte(0) > 122 ||
-                    language.byte(1) < 97 || language.byte(1) > 122)) {
-            voice_error(mut peer, key, "Unsupported local transcription options")
-            return
-        }
-        for s in mut h.streams {
-            if s.id != id || s.browser != peer.browser { continue }
-            if s.session.language != language || s.session.model != model {
-                invalidate_asr(mut s)
-                s.expires = 0
-                break
-            }
-            if s.finished { voice_final(mut peer, key, s.text); return }
-            s.client = peer.client
-            if s.last == -2 { s.expires = now + 300000000000 }
-            voice_ack(mut peer, key, s.ack)
-            return
-        }
-        voice_expire(mut h, now)
-        if h.streams.len() >= 8 { voice_error(mut peer, key, "Dictation limit reached"); return }
-        h.generation += 1
-        let .Some(session) = asr_open(model, language, 16000, 1, h.generation, 400000) else { return }
-        h.streams.push(Dictation { id, browser: peer.browser, client: peer.client, expires: now + 300000000000, session })
-        voice_ack(mut peer, key, -1)
-        return
-    }
-    if kind != "chunk" && kind != "finish" { return }
-    let name = if kind == "chunk" { "seq" } else { "finalSeq" }
-    let .Some(number) = input.get_view(name) else { return }
-    let .Some(seq) = number.as_i64() else { return }
-    if seq < -1 || seq > 2147483647 { return }
-    for s in mut h.streams {
-        if s.browser != peer.browser || s.id != id || s.finished || s.client != peer.client { continue }
-        if kind == "chunk" {
-            if seq < 0 { return }
-            if !voice_append(mut s, seq, field_text(input, "audio")) {
-                s.expires = 0
-                voice_error(mut peer, key, "Invalid PCM16 or segment limit exceeded")
-                return
-            }
-            if s.last == -2 { s.expires = now + 300000000000 }
-            voice_ack(mut peer, key, s.ack)
-        } else {
-            if s.session.pending.is_some() {
-                queue(mut peer, "{\"type\":\"finish_accepted\",\"dictationId\":$key,\"timeoutMs\":90000}")
-                return
-            }
-            if seq > s.last { s.last = seq }
-            if s.last >= 0 && s.ack < 0 && s.pending.len() == 0 {
-                s.expires = 0
-                queue(mut peer, "{\"type\":\"error\",\"dictationId\":$key,\"error\":\"Dictation finished but no audio chunks were received\",\"retryable\":true}")
-                return
-            }
-            if s.ack < s.last {
-                let timeout = std.num.min(300000, 10000 + (s.last - s.ack).to_u64() * 250)
-                s.expires = now + timeout * 1000000
-                queue(mut peer, "{\"type\":\"finish_accepted\",\"dictationId\":$key,\"timeoutMs\":$timeout}")
-            }
-        }
-        if s.last >= -1 && s.ack >= s.last {
-            if s.session.pending.is_some() { return }
-            if !s.session.pcm.is_empty() {
-                match asr_commit(mut s.session, 0) {
-                    .Decode(job) => {
-                        s.decode = .Some(job.clone())
-                        s.expires = now + 90000000000
-                        queue(mut peer, "{\"type\":\"finish_accepted\",\"dictationId\":$key,\"timeoutMs\":90000}")
-                        return
-                    }
-                    .Silence => (),
-                    _ => { s.expires = 0; voice_error(mut peer, key, "Failed to commit audio"); return },
-                }
-            }
-            s.finished = true
-            s.client = 0
-            s.expires = now + 30000000000
-            s.pending = Map.new()
-            voice_final(mut peer, key, "")
-        }
-        return
-    }
-    voice_error(mut peer, key, "Dictation stream not started", true)
-}
-
-priv fn voice_pump(mut h: VoiceHost, mut peer: Peer, now: u64, ping: bool) -> bool needs { std.sys.Net, AsrCancellation } {
-    if !peer.tx.is_empty() { return flush(mut peer) }
-    if ping { http.ws_encode_frame_into(mut peer.tx, true, 9, b"", .None) }
-    let n = std.sys.Net.recv_upto(peer.fd, mut peer.rx, 65536) catch {
+priv fn voice_socket(mut h: VoiceHost, mut peer: Peer, now: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Net, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if peer.closing || !peer.tx.is_empty() { return true }
+    let n = std.sys.Net.recv_upto(peer.fd, mut peer.rx, 262144) catch {
         std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.WouldBlock { 1 } else { 0 }
     }
-    if n == 0 || peer.rx.len() - peer.consumed > 589838 { return false }
+    if n == 0 { return false }
     let at = peer.consumed
-    for _ in 0..64 {
-        match http.ws_decode_frame(peer.rx.view_range(at, peer.rx.len()), 524288) {
+    while !peer.closing {
+        match http.ws_decode_frame(peer.rx.view_range(at, peer.rx.len()), VOICE_FRAME_BYTES) {
             .Incomplete => break,
+            .TooLarge { .. } => event_close(mut peer, 1009, ""),
+            .Malformed => event_close(mut peer, 1002, ""),
             .Frame { frame, consumed } => {
-                if !frame.masked || !frame.fin { return false }
                 at += consumed
+                if !frame.masked { event_close(mut peer, 1002, ""); break }
                 match frame.opcode {
-                    1 => {
-                        voice_frame(mut h, mut peer, frame.payload, now)
-                        voice_expire(mut h, now)
-                    }
-                    2 => (),
+                    0 | 1 | 2 => {
+                        let begun = h.parts.contains(peer.client)
+                        if begun == (frame.opcode != 0) { event_close(mut peer, 1002, ""); break }
+                        if frame.fin && !begun { voice_whole(mut h, mut peer, frame.opcode == 1, frame.payload, now, config, pages); continue }
+                        let parts = h.parts.remove(peer.client) ?? VoiceParts { text: frame.opcode == 1 }
+                        if parts.bytes.len() + frame.payload.len() > VOICE_FRAME_BYTES { event_close(mut peer, 1009, ""); break }
+                        for b in frame.payload { parts.bytes.push(b) }
+                        if frame.fin { voice_whole(mut h, mut peer, parts.text, parts.bytes, now, config, pages) }
+                        else { h.parts.insert(peer.client, move parts) }
+                    },
                     8 => {
-                        http.ws_encode_frame_into(mut peer.tx, true, 8, b"", .None)
+                        // The code goes back as it came.
+                        let code = if frame.payload.len() >= 2 { frame.payload[0..2] } else { frame.payload[0..0] }
+                        http.ws_encode_frame_into(mut peer.tx, true, 8, code, .None)
                         peer.closing = true
-                        break
-                    }
+                    },
                     9 => http.ws_encode_frame_into(mut peer.tx, true, 10, frame.payload, .None),
                     10 => (),
-                    _ => return false,
+                    _ => event_close(mut peer, 1002, ""),
                 }
-            }
-            _ => return false,
+            },
         }
     }
     peer.consumed = at
@@ -256,47 +545,34 @@ priv fn voice_pump(mut h: VoiceHost, mut peer: Peer, now: u64, ping: bool) -> bo
         peer.rx.truncate(left)
         peer.consumed = 0
     }
-    flush(mut peer)
+    true
 }
 
-priv fn voice_expire(mut h: VoiceHost, now: u64) needs { AsrCancellation } {
-    let expired = for s in h.streams {
-        if s.expires <= now { break true }
-    } else { false }
-    if expired {
-        for s in mut h.streams { if s.expires <= now { invalidate_asr(mut s) } }
-        h.streams = h.streams.filter { s => s.expires > now }
-    }
-}
-
-priv fn voice_tick(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>, now: u64) needs { std.sys.Net, AsrCancellation } {
+priv fn voice_tick(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>, now: u64, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     host.with_mutex { mut h =>
         let ping = now >= h.heartbeat
         if ping { h.heartbeat = now + 30000000000 }
+        voice_results(mut h, now)
+        voice_timers(mut h, now)
         sockets.with { mut list =>
-            voice_complete(mut h, mut list, now)
-            for s in h.streams {
-                if s.expires > now || s.client == 0 { continue }
-                for peer in mut list {
-                    if peer.client != s.client { continue }
-                    if s.last >= -1 {
-                        queue(mut peer, "{\"type\":\"error\",\"dictationId\":${std.json.encode(s.id)},\"error\":\"Timed out waiting for final transcription\",\"retryable\":true}")
-                    } else {
-                        voice_error(mut peer, std.json.encode(s.id), "Dictation stream received no audio and was released", true)
-                    }
+            if list.is_empty() { h.said = []; return }
+            let heard = std.mem.replace(mut list, Vec.new_linear<Peer>())
+            heard.drain_with { move peer =>
+                if ping && !peer.closing { http.ws_encode_frame_into(mut peer.tx, true, 9, b"", .None) }
+                if voice_socket(mut h, mut peer, now, config, pages) { list.push_linear(move peer) }
+                else {
+                    voice_leave(mut h, peer.client, now)
+                    std.sys.Net.close_quiet(move peer.fd)
                 }
             }
-            voice_expire(mut h, now)
-            if list.is_empty() { return }
+            let said = std.mem.take(mut h.said)
+            for peer in mut list { for item in said { if item.client == peer.client { queue(mut peer, item.frame) } } }
             let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
             old.drain_with { move peer =>
-                if voice_pump(mut h, mut peer, now, ping) { list.push_linear(move peer) }
+                if flush(mut peer) { list.push_linear(move peer) }
                 else {
-                    for s in mut h.streams {
-                        if s.client != peer.client { continue }
-                        s.client = 0
-                        s.expires = std.num.min(s.expires, now + 30000000000)
-                    }
+                    voice_leave(mut h, peer.client, now)
                     std.sys.Net.close_quiet(move peer.fd)
                 }
             }
