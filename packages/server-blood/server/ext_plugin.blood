@@ -60,6 +60,10 @@ priv fn ext_exported(value: std.json.Value, depth: u64 = 0) -> str {
     ""
 }
 
+priv fn ext_export_at(exports: std.json.Value, bare: bool, path: str) -> std.json.Value {
+    if bare { if path == "." { exports.clone() } else { .Null } } else if exports.is_object() { ocext.field(exports, path) } else { .Null }
+}
+
 priv fn ext_entry_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let manifest = std.json.Value.parse(std.sys.Fs.read_text("$folder/package.json") ?? "") ?? std.json.Value.Null
     let exports = ocext.field(manifest, "exports")
@@ -71,7 +75,7 @@ priv fn ext_entry_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
             for name in ocext.names(exports) { if name.starts_with(".") { bare = false } }
         }
         for path in ["./server", "."] {
-            let target: std.json.Value = if bare { if path == "." { exports.clone() } else { .Null } } else if exports.is_object() { ocext.field(exports, path) } else { .Null }
+            let target = ext_export_at(exports, bare, path)
             let file = ext_exported(target)
             if !file.is_empty() { out.push(file) }
         }

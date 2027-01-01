@@ -157,6 +157,8 @@ priv fn ext_eligible(guest: std.json.Value) -> bool {
     ocext.field(guest, "service").is_object() && ocext.enabled(guest) && ocext.granted(guest).contains("service") && ocext.approved(guest)
 }
 
+priv fn ext_either(first: str, second: str) -> str { if first.is_empty() { second.clone() } else { first.clone() } }
+
 priv fn ext_slot_next(cron: str, timezone: str, now: u64) -> Option<u64> {
     let row = ocext.assign(ocext.one("kind", .Str("cron")), "cron", .Str(cron.clone()))
     if !timezone.is_empty() { row = ocext.assign(row, "timezone", .Str(timezone.clone())) }
@@ -180,7 +182,7 @@ priv fn ext_duties_settle(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests:
             let key = "$id:$name"
             let slot = ExtSlot { guest: id.clone(), entry: name.clone(), cron: ocext.text(entry, "cron"), timezone: ocext.text(entry, "timezone"), at: 0 }
             if old.lookup(key) is .Some(known) && known.cron == slot.cron && known.timezone == slot.timezone { slots.insert(key, known); continue }
-            let .Some(at) = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone.clone() } else { slot.timezone.clone() }, now) else {
+            let .Some(at) = ext_slot_next(slot.cron, ext_either(slot.timezone, zone), now) else {
                 wrong.push("[service-lifetime] $id: the schedule \"$name\" has a cron expression or timezone that does not parse; it never runs")
                 continue
             }
@@ -220,7 +222,7 @@ priv fn ext_duties_due(pages: std.sync.Shared<std.sync.Mutex<Pages>>, zone: str)
         due
     }
     for slot in due {
-        let at = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone.clone() } else { slot.timezone.clone() }, now)
+        let at = ext_slot_next(slot.cron, ext_either(slot.timezone, zone), now)
         pages.with_mutex { mut p =>
             let key = "${slot.guest}:${slot.entry}"
             p.extensions.duties.tasks.push(.Scheduled { id: slot.guest.clone(), entry: slot.entry.clone(), at: slot.at })
@@ -266,7 +268,7 @@ priv fn ext_events(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 }
                 for (payload, directory) in heard {
                     for event in ext_translate(payload) {
-                        let folder = if directory.is_empty() { ocext.text(ocext.field(payload, "location"), "directory") } else { directory.clone() }
+                        let folder = ext_either(directory, ocext.text(ocext.field(payload, "location"), "directory"))
                         for row in events.note(guests, event, folder, machine_time()) { out.push(row.clone()) }
                     }
                 }

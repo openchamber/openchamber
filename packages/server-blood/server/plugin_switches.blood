@@ -49,7 +49,7 @@ priv fn switch_refresh(config: Access, share: Option<ExtShare> = .None) -> bool 
         let before = agent_file(path)
         let (disabled, _) = switch_denials(config)
         let now = agent_file("${config.profile.path}/$SWITCH_CONFIG")
-        let text = managed_document(config, disabled, share.clone()) ?? return false
+        let text = managed_document(config, disabled, share) ?? return false
         // Without news the plugins of extensions come from the file itself. One taken back meanwhile stays away.
         if share is .None && agent_file("${config.profile.path}/$SWITCH_CONFIG") != now { continue }
         if switch_save(config, SWITCH_CONFIG, text) && agent_file(path) == before { return true }
