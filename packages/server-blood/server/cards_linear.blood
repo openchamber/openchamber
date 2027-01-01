@@ -43,7 +43,7 @@ priv fn cards_linear(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         if queue.with_mutex({ mut q => q.stopped }) { return .Unavailable(.None) }
         if pages.with_mutex({ mut p => std.mem.take(mut p.tracker) }) is .Some(owner) {
             let held = owner.clone()
-            let answer = cards_read(mut held,config,linear,batch,{ request => linear_send(request) })
+            let answer = cards_read(mut held,config,linear,batch,{ request => linear_send(config,request) })
             pages.with_mutex { mut p => p.tracker = .Some(held.clone()) }
             return answer
         }
@@ -72,7 +72,7 @@ priv fn cards_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
                 .None
             }
             if slot is .Some(owner) {
-                let consumed = linear_deliver(mut owner,config,linear,input,{ request => linear_send(request) })
+                let consumed = linear_deliver(mut owner,config,linear,input,{ request => linear_send(config,request) })
                 pages.with_mutex { mut p =>
                     p.tracker = .Some(owner.clone())
                     p.linear_events = p.linear_events.slice(1,p.linear_events.len())

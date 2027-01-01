@@ -20,6 +20,28 @@ priv struct ForgeMemory {
     priv follows: Option<Vec<std.json.Value>> = .None,
     // Merges being cancelled right now.
     priv cancelling: Vec<str> = [],
+    // Folders where a chat just finished, with the moment windows hear of it.
+    priv turned: Vec<(str, u64)> = [],
+}
+
+// The agent may have pushed or commented: what was read before says nothing now.
+priv fn forge_turned(mut m: ForgeMemory, directory: str, now: u64) {
+    let stale: Vec<str> = []
+    for key in m.kept.keys_view() { if key.starts_with("read:") { stale.push(key.clone()) } }
+    for key in stale { let _ = m.kept.remove(key) }
+    let _ = m.kept.remove("kept:reads")
+    let age = std.num.parse_u64(m.kept.get_cloned("read-age:*") ?? "0") ?? 0
+    m.kept.insert("read-age:*", "${age + 1}")
+    if directory == "global" || directory.is_empty() || m.turned.any { x => x.0 == directory } { return }
+    m.turned.push((directory.clone(), now + 3000))
+}
+priv fn forge_activity(mut m: ForgeMemory, now: u64, mut notices: Vec<str>) {
+    for i in 0..m.turned.len() {
+        let (directory, due) = m.turned.get_cloned(i) ?? break
+        if due > now { continue }
+        notices.push(ocforge.dump(ocforge.obj([("type", ocforge.s("openchamber:source-control.activity")), ("properties", ocforge.obj([("directory", ocforge.s(directory))]))])))
+    }
+    m.turned.retain { x => x.1 > now }
 }
 
 priv fn forge_text(key: str, value: str) -> (str, std.json.Value) { (key.clone(), .Str(value.clone())) }

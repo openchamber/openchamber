@@ -38,7 +38,7 @@ priv fn git_part(id: u32) -> Option<GitPart> {
     if ext_slow(id) { return .Some(.Extension) }
     if forward_slow(id) || id == 1299 { return .Some(.Forward) }
     if hub_route(id) { return .Some(.GitHub) }
-    if forge_wide(id) { return .Some(.Control) }
+    if forge_wide(id) || tracker_route(id) { return .Some(.Control) }
     if id != 394 && git_net_route(id) && git_net_route_id(id) != 400 && id != 403 { return .Some(.Cancel) }
     // A phone's sign-up waits for the push relay.
     if id == 1543 || id == 1544 || voice_speech_slow(id) || id == 1714 || id == 443 { return .Some(.Speech) }

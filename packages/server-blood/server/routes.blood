@@ -714,6 +714,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if std.mem.replace(mut p.guests_changed, false) {
                 notices.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
             }
+            forge_activity(mut p.forge, machine_time(), mut notices)
             (p.browser_commands.context_pending,std.mem.take(mut p.merge_notices))
         }
         if theme_change.with_mutex({ mut pending => std.mem.replace(mut pending, false) }) {

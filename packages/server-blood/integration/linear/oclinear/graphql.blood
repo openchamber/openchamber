@@ -27,6 +27,7 @@ priv fn graphql(token: str, query: str, variables: std.json.Value, send: Request
         url: "https://api.linear.app/graphql", body: body.finish().encode(),
         authorization: "Bearer $token", public_file_urls_expire_in: "3600"
     })
+    if response.status == 0 { fail .Remote("fetch failed") }
     if response.status == 401 { fail .Offline }
     if response.status < 200 || response.status >= 300 { fail .Remote("Linear GraphQL request failed (${response.status})") }
     let payload = parse(response.body)
@@ -150,17 +151,8 @@ priv fn filters(input: std.json.Value, generic: bool) -> std.json.Value fails { 
     out.finish()
 }
 
-priv const RELATED: str = "id identifier title url priority updatedAt state { id name type } assignee { name displayName avatarUrl } team { id key name }"
-priv fn summary_fields() -> str {
-    "$RELATED labels { nodes { id name color } } parent { $RELATED } children(first: 20) { nodes { state { type } } pageInfo { hasNextPage } }"
-}
-priv fn detail_fields() -> str {
-    "${summary_fields()} subIssues: children(first: 100) { nodes { $RELATED subIssueSortOrder } pageInfo { hasNextPage } } description comments(first: 50) { nodes { id body createdAt user { name displayName avatarUrl } } }"
-}
 priv fn fetch(mut s: State, workspace: str, id: str, send: Request -> Response) -> std.json.Value fails { Failure } {
-    let query = r"query GetLinearIssue($id: String!) { issue(id: $id) { "
-    query.push("${detail_fields()} } }")
-    field(request(mut s,workspace,query,one("id",.Str(id.clone())),send)?,"issue")
+    field(request(mut s,workspace,GET_QUERY,one("id",.Str(id.clone())),send)?,"issue")
 }
 priv fn issues(mut s: State, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
     let workspace = s.active.clone()
@@ -178,13 +170,10 @@ priv fn issues(mut s: State, input: std.json.Value, generic: bool, send: Request
         if filter.len() > 0 { variables.push("filter",filter) }
         let cursor = text(input,"cursor")
         if cursor != "" { variables.push("after",.Str(cursor)) }
-        let query = if term == "" {
-            r"query ListLinearIssues($first: Int!, $after: String, $filter: IssueFilter) { issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {"
-        } else {
+        let query = if term == "" { LIST_QUERY.clone() } else {
             variables.push("term",.Str(term.clone()))
-            r"query SearchLinearIssues($term: String!, $first: Int!, $after: String, $filter: IssueFilter) { searchIssues(term: $term, first: $first, after: $after, filter: $filter) {"
+            SEARCH_QUERY.clone()
         }
-        query.push(" nodes { ${summary_fields()} } pageInfo { hasNextPage endCursor } } }")
         let data = request(mut s,workspace,query,variables.finish(),send)?
         let connection = field(data,if term == "" { "issues" } else { "searchIssues" })
         page = field(connection,"pageInfo")
@@ -216,9 +205,7 @@ priv fn issue(mut s: State, input: std.json.Value, update: bool, generic: bool, 
             if id == "" { return connected(key,.Null) }
         }
         let variables = put(one("id",.Str(id)),"input",one("stateId",.Str(state)))
-        let query = r"mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { "
-        query.push("${detail_fields()} } } }")
-        field(field(request(mut s,workspace,query,variables,send)?,"issueUpdate"),"issue")
+        field(field(request(mut s,workspace,ISSUE_UPDATE,variables,send)?,"issueUpdate"),"issue")
     } else { fetch(mut s,workspace,id,send)? }
     connected(key,render_issue(row,generic,true))
 }

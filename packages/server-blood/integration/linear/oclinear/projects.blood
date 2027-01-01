@@ -19,17 +19,18 @@ priv fn mapping(mut s: State, input: std.json.Value, write: bool, generic: bool,
         if !input.is_object() { fail .Invalid("Mapping body must be an object") }
         if s.malformed_mapping { fail .Remote("Linear mapping file is malformed") }
         stored = normalize_mapping(input,generic)
-        s.mapping = one("workspaces",put(slices,workspace,stored))
+        let kept = parse("{}")
+        for key in keys_of(slices) { if key.trim() != "" { kept = put(kept,key.trim(),normalize_mapping(field(slices,key),false)) } }
+        s.mapping = one("workspaces",put(kept,workspace,stored))
         s.mapping_changed = true
     }
     let teams: Vec<std.json.Value> = []
-    let query = r"query ListLinearTeams($first: Int!, $after: String) { teams(first: $first, after: $after) { nodes { id key name } pageInfo { hasNextPage endCursor } } }"
     let cursor = ""
     let paths = field(stored,"teamProjectPaths")
     for _ in 0..20 {
         let variables = one("first",number(50))
         if cursor != "" { variables = put(variables,"after",.Str(cursor.clone())) }
-        let data = request(mut s,workspace,query,variables,send) catch {
+        let data = request(mut s,workspace,TEAMS_QUERY,variables,send) catch {
             Failure.Offline => {
                 if !write { fail .Offline }
                 teams.clear()

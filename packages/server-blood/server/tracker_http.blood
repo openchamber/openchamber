@@ -1,23 +1,98 @@
 namespace server
 
-// Call after host admission, before generic proxy dispatch. secure is the
-// trusted listener's TLS state. Use the same state owner as the Linear alias.
-priv fn tracker_http(req: http.Request, secure: bool, registry: octrackers.Registry,
-    mut state: oclinear.State, send: oclinear.Request -> oclinear.Response,
-    extension: octrackers.Call -> octrackers.Outcome) -> Option<http.Response> {
-    let path = std.text.from_utf8_slice(req.path()) ?? return .Some(problem(400, "Invalid path"))
-    let method = match req.method() {
-        .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Delete => "DELETE", _ => "",
+// Linear under its own addresses and every tracker under /api/tracker. Reads are kept for a moment.
+priv fn tracker_route(id: u32) -> bool { id >= 1200 && id <= 1223 }
+
+priv fn tracker_reads(method: str, path: str) -> bool {
+    method == "GET" && ["/issues/list","/issues/get","/issues/states","/items/list","/items/get","/states","/mapping","/preferences"].contains(path)
+}
+
+priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_config: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
+    let low = std.text.ascii_lower_str(path)
+    while low.len() > 1 && low.ends_with("/") { low = low[0..low.len() - 1].clone() }
+    let method = http.method_name(req.method())
+    if method == "HEAD" { method = "GET" }
+    let turn = std.sync.Shared.new_mutex(ForgeTurn {})
+    defer turn.release_mutex()
+    provide { ForgeHost(config, home, pages, turn) } {
+        let .Ok(registry) = octrackers.Registry.new([octrackers.linear()],["github","gitlab","gitea","forgejo","gerrit"]) else { return problem(500,"Invalid registry") }
+        let own = low.starts_with("/api/linear/")
+        if low.starts_with("/api/tracker/") && !low.starts_with("/api/tracker/linear/") {
+            for (descriptor,uncached) in ocforge.ext_tracker_rows() { let _ = registry.attach(octrackers.extension(descriptor,uncached)) }
+        }
+        let provider = if own { "linear" } else if low.starts_with("/api/tracker/") { path[13..path.len()].split("/")[0].clone() } else { "" }
+        let prefix = if own { "/api/linear" } else { "/api/tracker/$provider" }
+        let known = !provider.is_empty() && registry.has(provider) && low.len() > prefix.len()
+        let rest = if known { low[prefix.len()..low.len()].clone() } else { "" }
+        let query = forge_query(req)
+        if known && method == "POST" && rest == "/read-cache/refresh" { return forge_reply(ocforge.cache_refresh(provider,query,true)) }
+        let keep = known && method == "GET" && !registry.uncached(provider)
+        let lane = if keep { ocforge.cache_open(provider,prefix,rest,query) } else { ocforge.ReadLane {} }
+        if keep && ocforge.cache_hit(lane) is .Some(body) { ocforge.cache_close(lane,provider,0,.Null); return json(200,ocforge.dump(body)) }
+        let twin = if rest == "/session-status" { tracker_twin(provider,req) } else { "" }
+        let came = ocforge.Host.now()
+        if !twin.is_empty() {
+            ocforge.Host.enter(twin)
+            let said = std.json.Value.parse(ocforge.Host.recall(twin) ?? "") ?? std.json.Value.Null
+            // The same comment was being posted when this request came. Both hear of the one.
+            if ocforge.count(said,"at") >= came && ocforge.has(said,"at") { ocforge.Host.leave(twin); return json(ocforge.count(said,"status").to_u16(),field_text(said,"body")) }
+        }
+        let answer = tracker_answer(req,method,low,config,linear_config,registry,tracker_reads(method,rest),pages)
+        let body = if answer.body is .Text(text) { text.clone() } else { "" }
+        if keep { ocforge.cache_close(lane,provider,answer.status,std.json.Value.parse(body) ?? std.json.Value.Null) }
+        else if known && method != "GET" && answer.status < 400 { ocforge.cache_changed(provider) }
+        if !twin.is_empty() {
+            ocforge.remember("tracker-said",twin,ocforge.dump(ocforge.obj([("at",ocforge.n(ocforge.Host.now())),("status",ocforge.n(answer.status.to_u64())),("body",ocforge.s(body))])),50)
+            ocforge.Host.leave(twin)
+        }
+        move answer
+    }
+}
+priv fn tracker_twin(provider: str, req: http.Request) -> str {
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return ""
+    "tracker-said:$provider:${field_text(body,"sessionId").trim()}:${field_text(body,"kind").trim()}"
+}
+
+priv fn tracker_answer(req: http.Request, method: str, path: str, config: Access, linear_config: str, registry: octrackers.Registry, reads: bool,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ocforge.Host, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    if !path.starts_with("/api/tracker") {
+        return linear_session(pages,config,linear_config,reads) { mut state =>
+            linear_http(req,method,path,mut state,{ request => linear_send(config,request) }) ?? problem(404,"Not found")
+        }
     }
     let request = octrackers.Request {
-        method, path,
-        query: std.text.from_utf8_slice(req.query()) ?? return .Some(problem(400, "Invalid query")),
-        body: std.text.from_utf8_slice(req.body_bytes()) ?? return .Some(problem(400, "Invalid body")),
-        json: (req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json"),
-        origin: octrackers.request_origin(req.header("x-forwarded-proto") ?? "", req.header("x-forwarded-host") ?? "", req.header("host") ?? "", secure),
+        method, path: std.text.from_utf8_slice(req.path()) ?? "",
+        query: std.text.from_utf8_slice(req.query()) ?? "",
+        body: std.text.from_utf8_slice(req.body_bytes()) ?? "",
+        origin: octrackers.request_origin(req.header("x-forwarded-proto") ?? "", req.header("x-forwarded-host") ?? "", req.header("host") ?? "", false),
     }
-    let .Some(reply) = octrackerhost.dispatch(registry, request, mut state, send, extension) else { return .None }
-    if !reply.html { return .Some(json(reply.status.to_u16(), move reply.body)) }
-    .Some(http.Response { status: reply.status.to_u16(), content_type: "text/html; charset=utf-8",
-        headers: "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n", body: .Text(move reply.body) })
+    match octrackers.prepare(registry,request) {
+        .Outside => problem(404,"Not found"),
+        .Done(reply) => tracker_reply(reply),
+        .Call(call) => {
+            if call.provider == "linear" {
+                return linear_session(pages,config,linear_config,reads) { mut state =>
+                    let reply = oclinear.tracker(mut state,call.action,call.input,{ request => linear_send(config,request) })
+                    if reply.status == 200 { return tracker_reply(octrackers.complete(call,.Success(reply.body))) }
+                    tracker_reply(octrackers.Reply { status: reply.status, body: reply.body, html: reply.html })
+                }
+            }
+            let done: octrackers.Outcome = match try ocforge.ext_tracker_call(call.provider,call.action,std.json.Value.parse(call.input) ?? .Null) {
+                .Ok(body) => .Success(ocforge.dump(body)),
+                .Err(why) => if why.status == 500 && why.code.is_empty() { .Failure(why.message.clone()) } else { .RouteError(why.status.to_u64(),why.code.clone(),why.message.clone()) },
+            }
+            tracker_reply(octrackers.complete(call,done))
+        },
+    }
+}
+
+priv fn tracker_reply(reply: octrackers.Reply) -> http.Response {
+    if !reply.html { return json(reply.status.to_u16(),reply.body.clone()) }
+    linear_page(reply.status,reply.body)
+}
+priv fn linear_page(status: u64, body: str) -> http.Response {
+    http.Response { status: status.to_u16(), content_type: "text/html; charset=utf-8", headers: "", body: .Text(body.clone()) }
 }

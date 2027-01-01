@@ -363,12 +363,10 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if review_enabled(config) {
         pages.with_mutex { mut p => if p.review_watching { review_observe(mut p,payload) } }
     }
-    if accepted.directory == config.root {
-        let kind = field_text(payload,"type")
-        if kind == "session.execution.succeeded" || kind == "session.execution.failed" ||
-            kind == "session.execution.interrupted" || kind == "session.idle" {
-            pages.with_mutex { mut p => p.cards_changed = true }
-        }
+    let kind = field_text(payload,"type")
+    if kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted" || kind == "session.idle" ||
+        kind == "session.status" && field_text(field_value(field_value(payload,"properties"),"status"),"type") == "idle" {
+        pages.with_mutex { mut p => p.cards_changed = true; forge_turned(mut p.forge, accepted.directory, machine_time()) }
     }
     let ended = field_text(payload,"type")
     if ended == "session.execution.succeeded" || ended == "session.execution.failed" || ended == "session.execution.interrupted" {

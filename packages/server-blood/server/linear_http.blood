@@ -1,12 +1,6 @@
 namespace server
 
-// Use the tracker owner's state for both route families.
-priv fn linear_http(req: http.Request, mut state: oclinear.State, send: oclinear.Request -> oclinear.Response) -> Option<http.Response> {
-    let path = std.text.from_utf8_slice(req.path()) ?? return .Some(problem(400,"Invalid path"))
-    if path != "/linear/oauth/callback" && !path.starts_with("/api/linear/") { return .None }
-    let method = match req.method() {
-        .Get => "GET", .Post => "POST", .Put => "PUT", .Delete => "DELETE", _ => "",
-    }
+priv fn linear_http(req: http.Request, method: str, path: str, mut state: oclinear.State, send: oclinear.Request -> oclinear.Response) -> Option<http.Response> {
     let input = ""
     if method == "GET" {
         let query = std.text.from_utf8_slice(req.query()) ?? return .Some(problem(400,"Invalid query"))
@@ -21,11 +15,10 @@ priv fn linear_http(req: http.Request, mut state: oclinear.State, send: oclinear
             }
         }
         input = args.finish().encode()
-    } else if (req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+    } else {
         input = std.text.from_utf8_slice(req.body_bytes()) ?? return .Some(problem(400,"Invalid body"))
     }
     let .Some(reply) = oclinear.route(mut state,method,path,input,send) else { return .None }
     if !reply.html { return .Some(json(reply.status.to_u16(),move reply.body)) }
-    .Some(http.Response { status: reply.status.to_u16(), content_type: "text/html; charset=utf-8",
-        headers: "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n", body: .Text(move reply.body) })
+    .Some(linear_page(reply.status,reply.body))
 }

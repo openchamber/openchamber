@@ -1,0 +1,223 @@
+namespace oclinear
+
+// The questions word for word as linear/issues.ts and linear/teams.ts send them.
+priv const LIST_QUERY: str = r#"
+  query ListLinearIssues($first: Int!, $after: String, $filter: IssueFilter) {
+    issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {
+      nodes { 
+  
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+
+  labels { nodes { id name color } }
+  parent { 
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+ }
+  children(first: 20) {
+    nodes { state { type } }
+    pageInfo { hasNextPage }
+  }
+ }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+"#
+priv const SEARCH_QUERY: str = r#"
+  query SearchLinearIssues($term: String!, $first: Int!, $after: String, $filter: IssueFilter) {
+    searchIssues(term: $term, first: $first, after: $after, filter: $filter) {
+      nodes { 
+  
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+
+  labels { nodes { id name color } }
+  parent { 
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+ }
+  children(first: 20) {
+    nodes { state { type } }
+    pageInfo { hasNextPage }
+  }
+ }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+"#
+priv const GET_QUERY: str = r#"
+  query GetLinearIssue($id: String!) {
+    issue(id: $id) {
+      
+  
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+
+  labels { nodes { id name color } }
+  parent { 
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+ }
+  children(first: 20) {
+    nodes { state { type } }
+    pageInfo { hasNextPage }
+  }
+
+      
+  subIssues: children(first: 100) {
+    nodes { 
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+ subIssueSortOrder }
+    pageInfo { hasNextPage }
+  }
+
+      description
+      comments(first: 50) {
+        nodes {
+          id
+          body
+          createdAt
+          user { name displayName avatarUrl }
+        }
+      }
+    }
+  }
+"#
+priv const COMMENT_CREATE: str = r#"
+  mutation CommentCreate($input: CommentCreateInput!) {
+    commentCreate(input: $input) {
+      success
+      comment { id }
+    }
+  }
+"#
+priv const STATES_QUERY: str = r#"
+  query TeamWorkflowStates($id: String!) {
+    team(id: $id) {
+      states(first: 50) {
+        nodes { id name type position }
+      }
+    }
+  }
+"#
+priv const ISSUE_UPDATE: str = r#"
+  mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) {
+      success
+      issue {
+        
+  
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+
+  labels { nodes { id name color } }
+  parent { 
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+ }
+  children(first: 20) {
+    nodes { state { type } }
+    pageInfo { hasNextPage }
+  }
+
+        
+  subIssues: children(first: 100) {
+    nodes { 
+  id
+  identifier
+  title
+  url
+  priority
+  updatedAt
+  state { id name type }
+  assignee { name displayName avatarUrl }
+  team { id key name }
+ subIssueSortOrder }
+    pageInfo { hasNextPage }
+  }
+
+        description
+        comments(first: 50) {
+          nodes {
+            id
+            body
+            createdAt
+            user { name displayName avatarUrl }
+          }
+        }
+      }
+    }
+  }
+"#
+priv const TEAMS_QUERY: str = r#"
+  query ListLinearTeams($first: Int!, $after: String) {
+    teams(first: $first, after: $after) {
+      nodes { id key name }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+"#

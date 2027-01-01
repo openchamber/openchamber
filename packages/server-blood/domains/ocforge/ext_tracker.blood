@@ -1,0 +1,5 @@
+namespace ocforge
+
+// Trackers that extensions bring: (descriptor, whether its reads are not kept).
+pub fn ext_tracker_rows() -> Vec<(std.json.Value, bool)> needs { Host } { [] }
+pub fn ext_tracker_call(id: str, action: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail err("Not ready: $id $action ${dump(input)}") }

@@ -672,9 +672,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         if req.route_id == 1210 && path == "/linear/oauth/callback" && req.method() == http.Method.Get { return .Proceed }
         if req.method() == http.Method.Get && sc_guest_oauth_callback("GET", path.clone()) { return .Proceed }
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
-        }
         if !valid { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }

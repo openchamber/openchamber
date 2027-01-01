@@ -55,6 +55,11 @@ priv fn document(raw: str) -> std.json.Value {
     if raw.trim() == "" { parse("{}") } else { parse(raw) }
 }
 
+priv fn date(v: std.json.Value, key: str) -> std.json.Value {
+    let value = field(v,key)
+    if value.is_number() { value } else { .Null }
+}
+
 // Missing files are empty strings. The owner must distinguish failed reads.
 pub fn restore(auth: str, mapping_json: str, record_json: str, settings: str, env: str) -> State {
     let s = State {
@@ -73,15 +78,15 @@ pub fn restore(auth: str, mapping_json: str, record_json: str, settings: str, en
         entry.push("accessToken",.Str(token))
         entry.push("refreshToken",nullable(text(item,"refreshToken")))
         entry.push("tokenType",.Str(fallback(text(item,"tokenType"),"bearer")))
+        let dates = (date(item,"expiresAt"),date(item,"createdAt"),date(item,"authorizedAt"))
+        entry.push("expiresAt",dates.0)
         entry.push("scope",.Str(text(item,"scope")))
+        entry.push("createdAt",dates.1.clone())
+        entry.push("authorizedAt",if (dates.2.as_f64() ?? 0.0) == 0.0 { dates.1 } else { dates.2 })
         entry.push("user",user(field(item,"user")))
         entry.push("organization",organization(field(item,"organization")))
+        entry.push("current",.Bool(false))
         entry.push("workspaceId",nullable(text(item,"workspaceId")))
-        for k in ["expiresAt","createdAt","authorizedAt"] {
-            let value = field(item,k)
-            if k == "authorizedAt" && (value.as_u64() ?? 0) == 0 { value = field(item,"createdAt") }
-            entry.push(k,if value.is_number() { value } else { .Null })
-        }
         let row = entry.finish()
         let id = workspace_id(row)
         if !account(s,id).is_null() { s.auth_changed = true; continue }
@@ -212,6 +217,8 @@ priv fn status(mut s: State, generic: bool, send: Request -> Response) -> Reply 
         Failure.Invalid(_) => return public_status(s,generic),
     }
     let row = put(account(s,id),"user",field(info,"user"))
+    if (field(row,"createdAt").as_f64() ?? 0.0) == 0.0 { row = put(row,"createdAt",number(s.now_ms)) }
+    if (field(row,"authorizedAt").as_f64() ?? 0.0) == 0.0 { row = put(row,"authorizedAt",field(row,"createdAt")) }
     save(mut s,put(row,"organization",field(info,"organization")))
     public_status(s,generic)
 }
@@ -226,3 +233,10 @@ pub fn host_access_token(mut s: State, send: Request -> Response) -> Option<str>
     let id = s.active.clone()
     .Some(valid_token(mut s,id,send) ?? return .None)
 }
+
+// A read needs nothing but the token it has: no refresh and no repair of the file.
+pub fn settled(s: State) -> bool {
+    !s.auth_changed && (s.active == "" || (field(account(s,s.active),"expiresAt").as_u64() ?? 0) > s.now_ms + 120000)
+}
+// A read that ran beside others met a refused token.
+pub fn refused(mut s: State, id: str) { clear(mut s,id) }

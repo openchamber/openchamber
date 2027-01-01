@@ -247,15 +247,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
             return .Reply(move reply)
         }
-        if meta.route_id >= 1200 && meta.route_id <= 1223 {
-            let slot = pages.with_mutex { mut p => std.mem.take(mut p.tracker) }
-            let .Some(owner) = slot else { return .Reply(problem(503,"Tracker busy")) }
-            let answer = tracker_request(mut owner,req,config,linear_config,pages.with_mutex { mut p => linear_tunnel(p) })
-            pages.with_mutex { mut p => p.tracker = .Some(owner.clone()) }
-            if !call_live(pages,meta) { return .Abort }
-            return .Reply(move answer)
-        }
-
         if meta.route_id == 608 {
             if !call_live(pages,meta) { return .Abort }
             provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
@@ -368,6 +359,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             provide { std.sys.Env.Fixed(scm_env.clone()) } {
                 return repo.with { mut _state => http.Outcome.Reply(sa_http(req, meta, config, pages)) }
             }
+        }
+        if tracker_route(meta.route_id) {
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(tracker_entry(req, config, home, linear_config, pages)) }
         }
         if forge_wide(meta.route_id) {
             provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages)) }

@@ -16,7 +16,7 @@ priv fn remember(mut s: State, id: str, record: std.json.Value) {
 }
 
 priv fn started_origin(s: State, client: str) -> str {
-    let .Some(tunnel) = s.tunnel else { return "" }
+    let tunnel = s.tunnel.clone() ?? Tunnel {}
     let private_origin = if tunnel.provider == "tailscale" && tunnel.mode == "serve" {
         octrackers.read_session_origin(tunnel.url)
     } else { "" }
@@ -51,9 +51,8 @@ priv fn post(mut s: State, input: std.json.Value, generic: bool, send: Request -
     let raw = fetch(mut s,workspace,fallback(reference(issue_id),issue_id),send)?
     let row = related(raw,false)
     if row.is_null() { return skipped("issue-not-found") }
-    let query = r"mutation CommentCreate($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id } } }"
     let variables = one("input",put(one("issueId",field(row,"id")),"body",.Str(body)))
-    let data = request(mut s,workspace,query,variables,send)?
+    let data = request(mut s,workspace,COMMENT_CREATE,variables,send)?
     let comment_id = text(field(field(data,"commentCreate"),"comment"),"id")
     if comment_id == "" { return skipped("issue-not-found") }
     let record = std.json.object()

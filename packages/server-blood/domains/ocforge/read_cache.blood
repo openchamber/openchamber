@@ -6,7 +6,9 @@ priv const READ_MS: [(str, u64); 10] = [("/references", 30000), ("/references/de
     ("/pulls/list", 30000), ("/pulls/context", 15000), ("/items/list", 30000), ("/items/get", 15000)]
 priv fn is_list(path: str) -> bool { one_of(path, ["/references", "/references/status", "/issues/list", "/pulls/list", "/items/list"]) }
 priv fn cache_ms(path: str) -> u64 { for (name, ms) in READ_MS { if name == path { return ms } }; 0 }
-priv fn cache_age(provider: str) -> u64 needs { Host } { std.num.parse_u64(Host.recall("read-age:$provider") ?? "0") ?? 0 }
+// The server forgets every read at once under the name `*`, when a turn of a chat ends.
+priv fn cache_age(provider: str) -> u64 needs { Host } { cache_marks(provider) + cache_marks("*") }
+priv fn cache_marks(name: str) -> u64 needs { Host } { std.num.parse_u64(Host.recall("read-age:$name") ?? "0") ?? 0 }
 priv fn cache_key(provider: str, prefix: str, path: str, query: std.json.Value) -> str {
     let names = occonfig.names(query)
     names.sort()
@@ -37,7 +39,7 @@ pub fn cache_close(lane: ReadLane, provider: str, status: u16, body: std.json.Va
 // What a refresh is about: everything, the lists, or one item.
 pub fn cache_clear(provider: str, scope: str, item: std.json.Value) needs { Host } {
     Host.enter("read-age")
-    Host.keep("read-age:$provider", .Some("${cache_age(provider) + 1}"))
+    Host.keep("read-age:$provider", .Some("${cache_marks(provider) + 1}"))
     Host.leave("read-age")
     for x in arr(std.json.Value.parse(Host.recall("kept:reads") ?? "[]") ?? std.json.Value.Null) {
         let key = text(x)

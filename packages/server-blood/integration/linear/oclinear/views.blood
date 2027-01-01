@@ -57,14 +57,15 @@ priv fn related(v: std.json.Value, generic: bool) -> std.json.Value {
         out.push(k,.Str(value))
     }
     out.push("state",render_state(field(v,"state"),generic))
-    out.push("assignee",person(field(v,"assignee"),generic,false))
-    out.push(if generic { "container" } else { "team" },team(field(v,"team")))
+    let held = (person(field(v,"assignee"),generic,false),team(field(v,"team")))
+    if !generic { out.push("assignee",held.0); out.push("team",held.1) }
     let rank = field(v,"priority").as_f64() ?? -1.0
     let priority: std.json.Value = .Null
     if rank >= 0.0 && rank <= 4.0 && rank.to_u64().to_f64() == rank {
         priority = if generic { .Str(priorities()[rank.to_u64()].clone()) } else { number(rank.to_u64()) }
     }
     out.push("priority",priority)
+    if generic { out.push("assignee",held.0); out.push("container",held.1) }
     out.push("updatedAt",nullable(text(v,"updatedAt")))
     out.finish()
 }
@@ -165,8 +166,7 @@ priv fn workflow(mut s: State, input: std.json.Value, generic: bool, send: Reque
     let id = text(input,key)
     if id == "" { fail .Invalid("$key is required") }
     let workspace = s.active.clone()
-    let query = r"query TeamWorkflowStates($id: String!) { team(id: $id) { states(first: 50) { nodes { id name type position } } } }"
-    let data = request(mut s,workspace,query,one("id",.Str(id)),send)?
+    let data = request(mut s,workspace,STATES_QUERY,one("id",.Str(id)),send)?
     let sorted = nodes(field(field(data,"team"),"states"))
     sorted.sort_by { a, b =>
         let x = field(a,"position").as_f64() ?? 0.0
