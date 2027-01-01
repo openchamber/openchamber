@@ -286,3 +286,31 @@ pub fn complete(db: ocorchestrator.Db, owner: str, results: Vec<Completion>, rev
     }
     signalled
 }
+
+/// What `cancelled` needs to put back, read before `started`.
+pub fn standing_wakes(db: ocorchestrator.Db, owner: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !attention_table(db)? { return "" }
+    std.json.encode(attention(db,owner)?)
+}
+
+/// Work that never started takes its wake back, and the one it replaced returns.
+pub fn cancelled(db: ocorchestrator.Db, owner: str, token: str, before: str, nonce: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !attention_table(db)? { return }
+    let a = attention(db,owner)?
+    let old = std.json.decode<Attention>(before) ?? Attention { revision:"",armed:false,covered:false,last:"",requests:[] }
+    let items: Vec<str> = []
+    let kept: Vec<std.json.Value> = []
+    for r in a.requests {
+        if text(r,"token") == token && !flag(r,"done") { items.push(text(r,"item")) } else { kept.push(r.clone()) }
+    }
+    if items.is_empty() { return }
+    for r in old.requests { if items.contains(text(r,"item")) { kept.push(r.clone()) } }
+    a.requests = move kept
+    if a.revision == token {
+        a.armed = old.armed
+        a.covered = old.covered
+        a.last = old.last.clone()
+    }
+    a.revision = nonce.clone()
+    save_attention(a,db,owner)?
+}

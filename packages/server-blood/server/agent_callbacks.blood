@@ -70,11 +70,23 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
         listing.push("projects", project_rows(service_settings(config), config.root, chats_root(config)))
         return call_reply(occaller.finish(call, .Success(listing.finish())))
     }
+    if work_here(config, call) { return callback_finished(call, lead_work(call, config, meta, pages, writes, queue)) }
     if control_serves(call.action) && (call.session.is_empty() || !owned) {
         return callback_finished(call, control_service(call, config, meta, pages, writes, queue))
     }
     if (call.action == "session.archive" || call.action == "session.stop") && callback_owned(config, call) is .Some(reason) {
         return call_reply(occaller.finish(call, .Error(reason.clone())))
+    }
+    if (call.action == "session.archive" || call.action == "session.stop") && !call.session.is_empty() {
+        return callback_finished(call, work_managed(call, config, pages))
+    }
+    if call.action == "session.list" && occaller.target(call.input) is .Ok(.Omitted) {
+        // Work handed to other machines stands in the same list.
+        let listed = provide { AnswerGate(meta, pages) } { return_sessions(config, call, "") { next =>
+            let reply = control_service(next, config, meta, pages, writes, queue)
+            ocdispatch.Reply { status: reply.status, json: if reply.body is .Text(text) { text.clone() } else { "" } }
+        } }
+        return callback_finished(call, service_json(listed.status, std.json.Value.parse(listed.json) ?? .Null))
     }
     let scoped = if call.directory.is_empty() { config.clone() } else { service_scope(config, call.directory) }
     for kind in ["memory.", "knowledge.", "notify.", "image.", "browser."] {

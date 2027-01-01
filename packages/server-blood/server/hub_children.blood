@@ -60,7 +60,8 @@ priv fn peer_rules(config: Access, row: std.json.Value, rules: str) -> bool need
 }
 
 // Before the first prompt, so a turn that ends at once is not missed.
-priv fn peer_prepare(config: Access, work: RemoteWork, id: str) needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+priv fn peer_prepare(config: Access, work: RemoteWork, id: str) needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } fails { ServiceStop } {
+    if !work.local.is_empty() { lead_bind(config, work, id)?; return }
     if work.owner.session.is_empty() { return }
     if work.own && !work.rules.is_empty() && !peer_rules(config, service_session(config, id)?, work.rules) {
         fail ServiceStop { status: 500, message: TEAM_FAILED.clone() }
@@ -89,7 +90,7 @@ priv fn peer_work(input: std.json.Value, hub: str, label: str) -> RemoteWork fai
 // `.None` leaves the action to run as it does for the owner here.
 priv fn peer_run(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> Option<std.json.Value>
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
     let asks = input.get_view("remoteOwner").is_some() || input.get_view("requireSlot").is_some()
     if hub.is_empty() {
@@ -180,7 +181,7 @@ priv fn peer_registered(config: Access, owner: HubOwner, id: str) -> bool needs 
 
 priv fn peer_send(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
     let id = field_text(input, "sessionId")
     let request = queue_value(input, "remoteOwner")

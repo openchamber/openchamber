@@ -1,0 +1,258 @@
+namespace server
+
+// Work a chat hands to another one with session.create, session.send or
+// session.fork: who owns it, how its result comes back and what wakes a lead.
+
+priv const WORK_ALARMS: str = "Team alarms are unavailable."
+priv const WORK_BACKGROUND: str = "wakeOnDone needs background result delivery."
+
+priv struct LeadWork {
+    input: std.json.Value,
+    // What its end does to the lead: .Null for nothing, false for a muted wake.
+    wake: std.json.Value = .Null,
+    returns: bool = false,
+}
+
+// An assignment named by its outcome, as the prompt the worker reads.
+priv fn work_handoff(given: std.json.Value, lead: bool) -> std.json.Value fails { ServiceStop } {
+    let named = given.get_view("outcome").is_some() || given.get_view("authority").is_some()
+    if named && queue_value(given,"ownWork") == .Bool(false) {
+        fail ServiceStop { status:400,message:"outcome and authority conflict with ownWork:false" }
+    }
+    if !named && (!lead || queue_value(given,"ownWork") != .Bool(true)) { return given.clone() }
+    let outcome = service_text(given,"outcome")
+    let authority = service_text(given,"authority")
+    if outcome.is_empty() || authority.is_empty() || given.get_view("brief").is_some() || !(given.get("prompt") ?? .Str("")).is_str() {
+        fail ServiceStop { status:400,message:"session.create: give outcome and authority. An optional prompt adds context." }
+    }
+    let context = service_text(given,"prompt")
+    let input = given.clone()
+    if input.get_view("ownWork").is_none() { input = fork_replace(input,"ownWork",.Bool(true)) }
+    fork_replace(fork_replace(input,"authority",.Str(authority.clone())),"prompt",
+        .Str("Outcome: $outcome\n\nYou decide: $authority${if context.is_empty() { "" } else { "\n\nContext: $context" }}"))
+}
+
+// `owned` tells whether a message goes to work this chat handed over before.
+priv fn work_plan(action: str, given: std.json.Value, parent: str, lead: bool, owned: bool) -> LeadWork fails { ServiceStop } {
+    let input = if action == "session.create" { work_handoff(given,lead)? } else { given.clone() }
+    let waits = queue_value(input,"wait") == .Bool(true)
+    let prompted = !service_text(input,"prompt").is_empty()
+    let asked = input.get("returnResult")  ?? .Null
+    let choice = input.get("wakeOnDone") ?? .Null
+    let chosen = input.get_view("wakeOnDone").is_some()
+    if !waits && prompted && (input.get_view("returnResult").is_none() || asked == .Bool(false)) {
+        let own = if action == "session.create" { queue_value(input,"ownWork") == .Bool(true) } else { owned }
+        if !own && action == "session.send" && service_text(input,"sessionId") != parent && lead && !chosen &&
+            queue_value(input,"answerNow") != .Bool(true) { input = fork_replace(input,"returnResult",.Bool(false)) }
+        if own {
+            if lead && asked == .Bool(false) && !chosen { choice = .Bool(false); chosen = true }
+            input = fork_replace(input,"returnResult",.Bool(true))
+        }
+    }
+    let quiet = input.get("returnResult") ?? .Null
+    let background = !waits && prompted && quiet != .Bool(false) &&
+        (action != "session.create" || queue_value(input,"ownWork") == .Bool(true) || quiet == .Bool(true)) &&
+        (action != "session.send" || service_text(input,"sessionId") != parent)
+    let out = LeadWork { input }
+    if !chosen && lead && background { choice = .Bool(true); chosen = true }
+    if chosen {
+        if !lead { fail ServiceStop { status:400,message:"wakeOnDone needs a lead." } }
+        let wake = if choice == .Bool(false) { std.json.Value.Null } else { ocwatch.wake_choice(choice) ?? fail ServiceStop { status:400,message:"Invalid wakeOnDone" } }
+        out.input = marks_without(out.input,"wakeOnDone")
+        if !wake.is_null() || background {
+            if waits || quiet == .Bool(false) { fail ServiceStop { status:400,message:WORK_BACKGROUND.clone() } }
+            out.input = fork_replace(out.input,"returnResult",.Bool(true))
+        }
+        out.wake = if wake.is_null() && background { .Bool(false) } else { wake }
+    }
+    out.returns = queue_value(out.input,"returnResult") == .Bool(true) || (queue_value(out.input,"ownWork") == .Bool(true) && !waits && prompted)
+    out
+}
+
+// The lead hears of the end even when the turn ends before the answer to its call.
+priv fn lead_bind(config: Access, work: RemoteWork, id: str) needs { ocorchestrator.Native } fails { ServiceStop } {
+    if work.wake.is_null() { return }
+    let gone = ServiceStop { status:503,message:WORK_ALARMS.clone() }
+    let db = ocorchestrator.open(config.profile.path) ?? fail gone.clone()
+    defer db.close()
+    let issue = ocwatch.validate_group(db,work.local,work.wake) ?? fail gone.clone()
+    if !issue.is_empty() { fail ServiceStop { status:400,message:issue } }
+    let refused = db.transaction { tx => try ocwatch.started(tx,work.local,"",[ocwatch.Assignment { key:id.clone(),choice:work.wake.clone() }],work.token) } ?? fail gone.clone()
+    if refused != "" { fail gone }
+}
+
+priv fn lead_unbind(config: Access, work: RemoteWork, before: str) needs { ocorchestrator.Native, std.sys.Random, std.sys.Clock } {
+    if work.wake.is_null() { return }
+    let db = ocorchestrator.open(config.profile.path) ?? return
+    defer db.close()
+    let nonce = work_nonce()
+    db.transaction { tx => try ocwatch.cancelled(tx,work.local,work.token,before,nonce) } ?? ()
+}
+
+priv fn work_nonce() -> str needs { std.sys.Random, std.sys.Clock } {
+    let id = std.Uuid.v4() ?? return "work-${machine_time()}"
+    id.text()
+}
+
+// What each worker of this chat waits for now.
+priv fn lead_waits(config: Access, owner: str) -> Map<str,std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let out: Map<str,std.json.Value> = Map.new()
+    out.insert("",.Null)
+    if result_file(config,std.sys.Fs.read_text("${config.profile.path}/$RESULTS") ?? "") is .Some(file) {
+        for (child,on) in file.journal.bound(owner) { out.insert(child.clone(),on.clone()) }
+    }
+    out
+}
+
+priv fn work_session(action: str) -> bool { action == "session.create" || action == "session.send" || action == "session.fork" }
+
+// Whether this server runs the call itself. Work on another machine takes its own road.
+priv fn work_here(config: Access, call: occaller.Call) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if call.session.is_empty() || !work_session(call.action) { return false }
+    match occaller.target(call.input) {
+        .Ok(.Omitted) => {},
+        .Ok(.Local) if call.action == "session.create" => {},
+        _ => return false,
+    }
+    if call.action != "session.send" { return true }
+    let book = return_book(config) ?? return true
+    !book.known(service_text(call.input,"sessionId"))
+}
+
+priv fn lead_work(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native } {
+    let here = occaller.target(call.input) is .Ok(.Local)
+    let asked = call.clone()
+    if here { asked.input = agent_without(call.input,"target") }
+    let answer = lead_worked(asked,config,meta,pages,writes,queue) catch { ServiceStop { status, message, code, partial, session, folder } =>
+        return service_error(ServiceStop { status, message: if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code, partial, session, folder }, true)
+    }
+    queue.with_mutex { mut q => q.team_due = 0 }
+    service_json(200,if here && !field_text(answer,"sessionId").is_empty() { push_change(answer,"target",squad_fields([("kind",.Str("local"))])) } else { answer })
+}
+
+priv fn lead_worked(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native } fails { ServiceStop } {
+    let sent = machine_time()
+    let parent = call.session
+    let lead = ocknowledge.lead_mark(control_exists(config,parent)?)
+    let given = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
+    let target = service_text(given,"sessionId")
+    let row = std.json.Value.Null
+    if call.action == "session.send" && !target.is_empty() && target != parent {
+        row = service_session(config,target) catch { ServiceStop { .. } => .Null }
+    }
+    let link = queue_value(queue_value(row,"metadata"),"openchamber")
+    let owned = field_text(link,"kind") == "operator-child" && ocsession.owner(row) == parent
+    let plan = work_plan(call.action,given,parent,lead,owned)?
+    let own = queue_value(plan.input,"ownWork") == .Bool(true)
+    let authority = service_text(plan.input,"authority")
+    let work = RemoteWork { owner:ocdispatch.Remote { hub:"",label:"",session:"" },own,returns:plan.returns,authority:if own { authority.clone() } else { "" },
+        local:parent.clone(),wake:plan.wake.clone(),token:work_nonce() }
+    let before = ""
+    if !plan.wake.is_null() {
+        let db = ocorchestrator.open(config.profile.path) ?? fail ServiceStop { status:503,message:WORK_ALARMS.clone() }
+        defer db.close()
+        before = ocwatch.standing_wakes(db,parent) ?? fail ServiceStop { status:503,message:WORK_ALARMS.clone() }
+    }
+    let asked = call.clone()
+    asked.input = plan.input.clone()
+    let result = std.json.Value.Null
+    try {
+        if call.action == "session.send" && !target.is_empty() { lead_bind(config,work,target)? }
+        result = control_submit(asked,plan.input,config,meta,pages,writes,queue,.Some(work.clone()),true)?
+    } catch { ServiceStop { status, message, code, partial, session, folder } => {
+        lead_unbind(config,work,before)
+        fail ServiceStop { status, message, code, partial, session, folder }
+    } }
+    let child = field_text(result,"sessionId")
+    let prompted = queue_flag(result,"promptDispatched")
+    let resumed = queue_flag(result,"resumedOwnWork") && queue_value(plan.input,"wait") != .Bool(true)
+    let told = std.json.Value.Null
+    if plan.returns || resumed {
+        told = provide { AnswerGate(meta,pages) } { work_follow(config,call.action,parent,plan.input,result,own || owned,authority,link,sent) }
+    } else if prompted && owned {
+        provide { AnswerGate(meta,pages) } { work_noted(config,parent,plan.input,result,authority,link,sent) }
+    }
+    let out = result.clone()
+    for key in ["baselineIdleRecordId","commandPosition","resumedOwnWork"] { out = marks_without(out,key) }
+    let assigned = field_text(result,"assignmentId")
+    if lead && !assigned.is_empty() && !child.is_empty() {
+        work_assigned(config,parent,child,assigned,sent) ?? ()
+    }
+    let status = field_text(told,"status")
+    if !prompted || status == "not-scheduled" { lead_unbind(config,work,before) }
+    else if lead && status == "pending" && !plan.wake.is_null() {
+        let wakes = if plan.wake == .Bool(false) { "Completion wake off." } else { "Completion wakes you once." }
+        told = fork_replace(told,"note",.Str("Read reports on lead.board. $wakes Questions, missing results and the last work stopping wake you automatically."))
+    }
+    if told.is_null() { out } else { fork_replace(out,"resultDelivery",told) }
+}
+
+priv fn work_assigned(config: Access, parent: str, child: str, assigned: str, sent: u64)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(config.profile.path)?
+    defer db.close()
+    db.transaction { tx => try local_assignment(tx,parent,child,assigned,sent,.Null) }?
+}
+
+priv fn work_provider(input: std.json.Value, result: std.json.Value, authority: str, link: std.json.Value, sent: u64) -> ocdispatch.Provider {
+    let model = queue_value(result,"model")
+    let picked = if model.is_null() { "" } else {
+        control_model(ControlSelection { provider:field_text(model,"providerID"),model:field_text(model,"modelID"),agent:"",variant:field_text(result,"variant") }).encode()
+    }
+    ocdispatch.Provider { assignment:service_text(input,"prompt"),progress:sent,authority:if authority.is_empty() { field_text(link,"authority") } else { authority.clone() },
+        model:picked,agent:field_text(result,"agent") }
+}
+
+// The prompt is already out, so a file that cannot be written is told, never a reason to send again.
+priv fn work_follow(config: Access, action: str, parent: str, input: std.json.Value, result: std.json.Value, follow: bool, authority: str,
+    link: std.json.Value, sent: u64) -> std.json.Value needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let receipt = result.clone()
+    if action == "session.create" { receipt = fork_replace(receipt,"baselineIdleRecordId",.Null) }
+    let child = field_text(receipt,"sessionId")
+    let broken = squad_fields([("status",.Str("not-scheduled")),
+        ("reason",.Str("The prompt was dispatched. Result delivery could not be registered: the results file is unavailable. Do not resend the prompt."))])
+    let owner = work_owner(config,10000000000) ?? return broken
+    defer release_results(move owner)
+    let plan = ocdispatch.Plan.Dispatch { action:action.clone(),target:service_text(input,"sessionId"),directory:field_text(receipt,"directory"),parent:parent.clone(),
+        payload:"",own:follow,lead:false,delivery:true,implicit:false,wait:false,at:sent }
+    let reply = owner.file.journal.register(plan,receipt)
+    let told = queue_value(std.json.Value.parse(reply.json) ?? .Null,"resultDelivery")
+    if reply.status != 200 || told.is_null() { return broken }
+    if field_text(told,"status") != "pending" { return told }
+    let _ = owner.file.journal.track(parent,child,.Some(work_provider(input,result,authority,link,sent)))
+    if save_results(mut owner,config) || save_results(mut owner,config) || defer_registration(owner,config,parent,child,sent) { return told }
+    broken
+}
+
+// A message without a result of its own still belongs to the work that is followed.
+priv fn work_noted(config: Access, parent: str, input: std.json.Value, result: std.json.Value, authority: str, link: std.json.Value, sent: u64)
+    needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let owner = work_owner(config) ?? return
+    defer release_results(move owner)
+    if owner.file.journal.track(parent,field_text(result,"sessionId"),.Some(work_provider(input,result,authority,link,sent))) { let _ = save_results(mut owner,config) }
+}
+
+// session.archive and session.stop reach only what the calling chat started.
+priv fn work_managed(call: occaller.Call, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = service_text(call.input,"sessionId")
+    let out = std.json.object()
+    out.push("sessionId",.Str(id.clone()))
+    try {
+        if call.action == "session.stop" {
+            let answered = peer_interrupt(config,id)?
+            let reply = if answered.get_view("data").is_some() { service_data(answered) } else { answered }
+            out.push("stopped",.Bool(queue_flag(reply,"interrupted")))
+        } else {
+            let only: Vec<str> = [id.clone()]
+            let done = archive_batch(config,pages,std.json.Value.parse("{\"ids\":${std.json.encode(only)}}") ?? .Null,true)?
+            if queue_value(done,"failedIds").len() > 0 { fail ServiceStop { status:502,message:"Could not archive $id" } }
+            out.push("archived",.Bool(true))
+        }
+    } catch { ServiceStop { status, message, code, .. } => return service_error(ServiceStop { status, message, code },true) }
+    service_json(200,out.finish())
+}

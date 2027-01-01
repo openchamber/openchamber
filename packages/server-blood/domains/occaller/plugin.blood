@@ -131,41 +131,6 @@ priv fn lead_refusal(action: str, input: std.json.Value) -> str {
     "$action has no $names; it takes ${takes.replace(" ",", ")}. ${std.text.join(hints," ")} Nothing was saved."
 }
 
-priv fn squad_fields(input: std.json.Value, action: str, claim: str) -> std.json.Value {
-    let nested = input.get("pool") ?? input.get("squad") ?? .Null
-    let id = input.get("poolId") ?? input.get("squadId") ?? .Null
-    let target = if action == "squad.message" && id.is_null() { text(nested,"squadId") } else { "" }
-    let payload = std.json.object()
-    if nested is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let key = keys.get(i)
-            if key == "squadId" && !target.is_empty() { continue }
-            let value = values.get(i)
-            if key == "limit" && action == "squad.result" && (value.as_f64() ?? 0.0) > 200.0 {
-                payload.push(key,std.json.Value.from_u64(200))
-            } else { payload.push(key,value) }
-        }
-    }
-    let out = std.json.object()
-    if input is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let key = keys.get(i)
-            if key != "pool" && key != "squad" && key != "poolId" && key != "squadId" && key != "directionId" {
-                out.push(key,values.get(i))
-            }
-        }
-    }
-    if !target.is_empty() { id = .Str(move target) }
-    if id.is_null() && !claim.is_empty() { id = .Str(claim.clone()) }
-    if !id.is_null() { out.push("squadId",id) }
-    if !nested.is_null() && !nested.is_object() { out.push("squad",nested) }
-    else if (action == "squad.status" || action == "squad.result") && nested.len() == 0 && (id.as_str() ?? "").starts_with("squad_") {
-        payload.push("view",.Str("unit"))
-        out.push("squad",payload.finish())
-    } else if nested.is_object() { out.push("squad",payload.finish()) }
-    out.finish()
-}
-
 priv fn arguments(given: std.json.Value, action: str, tool: str, report: bool, claim: str = "") -> Result<std.json.Value, str> {
     let input = if action.starts_with("squad.") && given.is_object() { squad_fields(given,action,claim) } else { given.clone() }
     let .Object { keys, values } = input else { return .Err("Invalid action input") }

@@ -33,7 +33,10 @@ priv fn dispatch_session(config: Access, id: str, action: str = "") -> Option<Di
     if !safe_id(id) { return .None }
     let path = "/api/session/$id"
     let .Some(doc) = dispatch_get(config, path) else { return .None }
-    dispatch_row(config, id, doc, action)
+    let row = dispatch_read(config, id, doc, action)?
+    let folder = field_text(queue_value(row.row, "location"), "directory")
+    if folder != config.root && refusal(project_scoped(config, folder), folder, false).is_some() { return .None }
+    .Some(move row)
 }
 
 // A scheduled prompt starts a standalone session. Only its own automation
@@ -43,6 +46,13 @@ priv fn scheduled_action(kind: std.json.Value, action: str) -> bool {
 }
 
 priv fn dispatch_row(config: Access, id: str, doc: std.json.Value, action: str = "") -> Option<DispatchSession> needs { std.sys.Fs } {
+    let row = dispatch_read(config, id, doc, action)?
+    if field_text(queue_value(row.row, "location"), "directory") != config.root { return .None }
+    .Some(move row)
+}
+
+// The folder is the caller's to check: a chat and the work it hands over can live in different ones.
+priv fn dispatch_read(config: Access, id: str, doc: std.json.Value, action: str = "") -> Option<DispatchSession> needs { std.sys.Fs } {
     let path = "/api/session/$id"
     let state = ocproxy.State.new()
     let .Some(body) = ocproxy.project(mut state, ocproxy.Projection { path, data_dir: config.profile.path.clone() }, doc.encode()) else { return .None }
@@ -52,8 +62,8 @@ priv fn dispatch_row(config: Access, id: str, doc: std.json.Value, action: str =
     let oc = meta.get("openchamber") ?? .Null
     let time = row.get("time") ?? .Null
     let archived = time.get("archived") ?? .Null
-    if field_text(row, "id") != id || field_text(row.get("location") ?? .Null, "directory") != config.root ||
-        (row.get("directory") ?? .Str(config.root.clone())) != .Str(config.root.clone()) ||
+    let folder = field_text(row.get("location") ?? .Null, "directory")
+    if field_text(row, "id") != id || folder.is_empty() || (row.get("directory") ?? .Str(folder.clone())) != .Str(folder.clone()) ||
         !time.is_object() || (!archived.is_null() && archived.as_u64().is_none()) ||
         (!meta.is_null() && !meta.is_object()) || (meta.get("hidden") ?? .Bool(false)) != .Bool(false) ||
         (!oc.is_null() && !oc.is_object()) ||

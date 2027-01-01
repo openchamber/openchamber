@@ -15,7 +15,7 @@ priv fn control_serves(action: str) -> bool {
 
 priv fn control_service(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str = "", label: str = "") -> http.Response
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation } {
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native } {
     let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
     let answer = control_served(call, input, config, meta, pages, writes, queue, hub, label) catch { ServiceStop { status, message, code, partial, session, folder } =>
         return service_error(ServiceStop { status, message: if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code, partial, session, folder }, true)
@@ -25,7 +25,7 @@ priv fn control_service(call: occaller.Call, config: Access, meta: http.RequestM
 
 priv fn control_served(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
     if peer_run(call, input, config, meta, pages, writes, queue, hub, label)? is .Some(done) { return done }
     control_run(call, input, config, meta, pages, writes, queue)?
@@ -168,7 +168,7 @@ priv fn control_texts(config: Access, id: str, role: str, limit: u64, skip: u64)
 
 priv fn control_on(input: std.json.Value, name: str) -> bool { queue_value(input, name) == .Bool(true) }
 
-priv fn control_flags(action: str, input: std.json.Value) fails { ServiceStop } {
+priv fn control_flags(action: str, input: std.json.Value, session: str = "") fails { ServiceStop } {
     for name in ["wait", "returnResult", "ownWork", "lead", "answerNow"] {
         if input.get_view(name) is .Some(value) && !value.is_bool() { fail ServiceStop { status: 400, message: "$name must be a boolean" } }
     }
@@ -192,13 +192,20 @@ priv fn control_flags(action: str, input: std.json.Value) fails { ServiceStop } 
             fail ServiceStop { status: 400, message: "existingBranch needs worktree: pass the folder name for the worktree that checks the branch out" }
         }
     }
+    let itself = action == "session.send" && !session.is_empty() && service_text(input, "sessionId") == session
     if control_on(input, "ownWork") {
-        if !create { fail ServiceStop { status: 400, message: "ownWork applies only to session.create" } }
-        fail ServiceStop { status: 400, message: "ownWork needs a calling session to nest the new session under" }
+        if !create {
+            let more = if session.is_empty() { "" } else if itself { ". returnResult works only when sending to another session; to prompt your own session, omit both ownWork and returnResult" }
+                else { ". To get this session's answer back from $action, pass returnResult: true with the prompt" }
+            fail ServiceStop { status: 400, message: "ownWork applies only to session.create$more" }
+        }
+        if session.is_empty() { fail ServiceStop { status: 400, message: "ownWork needs a calling session to nest the new session under" } }
     }
     if control_on(input, "returnResult") {
         if control_on(input, "wait") { fail ServiceStop { status: 400, message: "returnResult cannot be combined with wait" } }
-        fail ServiceStop { status: 400, message: "returnResult needs a calling session to deliver the result to" }
+        if session.is_empty() { fail ServiceStop { status: 400, message: "returnResult needs a calling session to deliver the result to" } }
+        if service_text(input, "prompt").is_empty() { fail ServiceStop { status: 400, message: "returnResult requires prompt" } }
+        if itself { fail ServiceStop { status: 400, message: "returnResult cannot deliver a session's result to itself" } }
     }
 }
 
@@ -228,9 +235,9 @@ priv fn control_payload(input: std.json.Value, folder: str) -> std.json.Value {
 priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     remote: Option<RemoteWork> = .None, returned: bool = false) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
-    control_flags(call.action, input)?
+    control_flags(call.action, input, call.session)?
     let id = service_text(input, "sessionId")
     let create = call.action == "session.create"
     let folder = service_text(input, "directory")
@@ -260,7 +267,7 @@ priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Acces
             running = .None
             try { running = .Some(!queue_value(control_active(config, pages)?, id).is_null()) } catch { ServiceStop { .. } => {} }
         }
-        result = service_existing(config, meta, pages, id, payload, !send)?
+        result = service_existing(config, meta, pages, id, payload, !send, remote)?
         if send && queue_value(result, "promptDispatched") == .Bool(true) && running != .Some(false) {
             if running.is_none() {
                 result = fork_replace(fork_replace(result, "waitingOnUnknown", .Bool(true)), "note", .Str(CONTROL_UNKNOWN_NOTE.clone()))
@@ -341,6 +348,8 @@ priv fn control_target(config: Access, call: occaller.Call, input: std.json.Valu
     let folder = control_folder(config, call, scoped) catch { ServiceStop { .. } => return ("", .Null) }
     if folder.is_empty() { return ("", .Null) }
     let (scope, _, _) = control_member(config, folder, "")
+    // Handed over work stands under its owner, not in a folder.
+    if !moving && queue_value(input, "ownWork") == .Bool(true) { return ("", .Null) }
     let found = ""
     if moving { found = control_holder(config, scope, home, source) }
     if found.is_empty() && !call.session.is_empty() && call.session != source { found = control_holder(config, scope, "", call.session) }
@@ -564,8 +573,15 @@ priv fn control_list(call: occaller.Call, input: std.json.Value, config: Access,
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     control_scope_once(input)?
     if control_on(input, "mine") && control_on(input, "peers") { fail ServiceStop { status: 400, message: "Use mine or peers, not both" } }
-    if control_on(input, "mine") { fail ServiceStop { status: 400, message: "mine lists the sessions the calling session created, so it needs a calling session" } }
-    if control_on(input, "peers") { fail ServiceStop { status: 400, message: "peers lists the other sessions of the agent that runs the calling session, so it needs a calling session" } }
+    let owned = control_on(input, "mine") || control_on(input, "peers")
+    let owner = call.session.clone()
+    if control_on(input, "mine") && owner.is_empty() { fail ServiceStop { status: 400, message: "mine lists the sessions the calling session created, so it needs a calling session" } }
+    if control_on(input, "peers") {
+        if owner.is_empty() { fail ServiceStop { status: 400, message: "peers lists the other sessions of the agent that runs the calling session, so it needs a calling session" } }
+        owner = ocsession.owner(control_exists(config, owner)?)
+        if owner.is_empty() { fail ServiceStop { status: 400, message: "peers needs a session another agent on this machine runs; this one has no such owner" } }
+    }
+    let waits: Map<str, std.json.Value> = Map.new()
     let scoped = !service_text(input, "projectId").is_empty() || !service_text(input, "directory").is_empty()
     let folder = if control_on(input, "allProjects") && !scoped { "" } else { control_folder(config, call, input)? }
     let limit: u64 = 10
@@ -578,7 +594,7 @@ priv fn control_list(call: occaller.Call, input: std.json.Value, config: Access,
     let work = control_work(service_settings(config))
     if control_on(input, "inWork") && !work.enabled { fail ServiceStop { status: 409, message: "In work is turned off in Settings" } }
     let words = std.text.split_whitespace(std.text.lower(service_text(input, "query")))
-    let status = control_on(input, "busy") || control_on(input, "withStatus")
+    let status = owned || control_on(input, "busy") || control_on(input, "withStatus")
     let active = if status { control_active(config, pages) catch { ServiceStop { .. } => std.json.Value.Null } } else { std.json.Value.Null }
     if control_on(input, "busy") && !active.is_object() { fail ServiceStop { status: 503, message: "Could not read which sessions are running" } }
     let running = if control_on(input, "busy") { active.len() } else { 0 }
@@ -592,7 +608,7 @@ priv fn control_list(call: occaller.Call, input: std.json.Value, config: Access,
         let query: Vec<str> = []
         if !folder.is_empty() { query.push("directory=${service_part(folder)}") }
         if !control_on(input, "children") { query.push("parentID=null") }
-        if control_on(input, "inWork") || control_on(input, "busy") || control_on(input, "leads") || words.len() > 0 { query.push("limit=200") }
+        if owned || control_on(input, "inWork") || control_on(input, "busy") || control_on(input, "leads") || words.len() > 0 { query.push("limit=200") }
         if !cursor.is_empty() { query.push("cursor=${service_part(cursor)}") }
         let page = service_call(config, "/api/session${if query.is_empty() { "" } else { "?" }}${std.text.join(query, "&")}")?
         let rows = page.get("data") ?? .Null
@@ -601,7 +617,10 @@ priv fn control_list(call: occaller.Call, input: std.json.Value, config: Access,
             let id = service_text(row, "id")
             if hidden.contains(id) || queue_value(queue_value(row, "metadata"), "hidden") == .Bool(true) { continue }
             if !reached { reached = id == after; continue }
-            if !control_on(input, "children") && ocsession.child(row) { continue }
+            let link = queue_value(queue_value(row, "metadata"), "openchamber")
+            if owned {
+                if field_text(link, "kind") != "operator-child" || ocsession.owner(row) != owner || (id == call.session && control_on(input, "peers")) { continue }
+            } else if !control_on(input, "children") && ocsession.child(row) { continue }
             if !id.is_empty() && !seen.insert(id.clone()) { continue }
             let runs = !queue_value(active, id).is_null()
             if runs { seen_running += 1 }
@@ -617,7 +636,12 @@ priv fn control_list(call: occaller.Call, input: std.json.Value, config: Access,
             let own = work
             own.chat = control_chatty(config, service_text(queue_value(row, "location"), "directory"))
             if control_on(input, "inWork") && !ocsession.in_work(row, own) { continue }
-            out.push(ocsession.listed_session(row, own, lead))
+            let shown = ocsession.listed_session(row, own, lead)
+            if control_on(input, "mine") && queue_value(link, "report").is_object() {
+                if waits.len() == 0 { waits = lead_waits(config, owner) }
+                shown = fork_replace(shown, "report", agent_list_report(queue_value(link, "report"), waits.lookup(id) ?? .Null))
+            }
+            out.push(shown)
             if out.len() > limit { break }
         }
         if out.len() > limit { break }
@@ -694,7 +718,7 @@ priv fn control_look(call: occaller.Call, input: std.json.Value, config: Access,
 
 priv fn control_run(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
     match call.action {
         "session.create" | "session.send" | "session.fork" => control_submit(call, input, config, meta, pages, writes, queue)?,

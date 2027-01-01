@@ -46,7 +46,7 @@ priv fn panel_checkpoint(config: Access) -> Option<str> needs { std.sys.Fs, std.
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
     defer dir.close_quiet()
     if !valid_profile_dir(config,dir) { return .None }
-    let raw = result_raw(dir,project_state(config,config.root,RESULTS))?
+    let raw = result_raw(dir,RESULTS)?
     let (file,receipts) = registration_snapshot(config,dir,raw)?
     if receipts.is_empty() { return .Some(move raw) }
     .Some(std.json.encode(file))
@@ -111,7 +111,7 @@ priv fn lead_record(config: Access, id: str) -> Option<std.json.Value>
     for key in ["id", "metadata", "permissions", "revert", "title"] {
         if current.row.get_view(key).is_some() { row.push(key, current.row.get(key) ?? .Null) }
     }
-    row.push("directory", .Str(config.root.clone()))
+    row.push("directory", .Str(field_text(queue_value(current.row,"location"),"directory")))
     .Some(row.finish())
 }
 

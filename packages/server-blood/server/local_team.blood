@@ -57,8 +57,7 @@ priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option
         let oc = queue_value(metadata,"openchamber")
         let parent = field_text(oc,"parentID")
         if id != owner && parent.is_empty() { return }
-        if field_text(queue_value(row,"location"),"directory") != config.root ||
-            !queue_value(row,"parentID").is_null() || !queue_value(oc,"remoteOwner").is_null() ||
+        if !queue_value(row,"parentID").is_null() || !queue_value(oc,"remoteOwner").is_null() ||
             queue_flag(metadata,"hidden") { return }
         let time = queue_value(row,"time")
         let archived = !queue_value(time,"archived").is_null()
@@ -364,8 +363,8 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         q.team_due = now + 15000
         true
     }) { return }
-    let checkpoint = "${config.profile.path}/${project_state(config,config.root,RESULTS)}"
-    let receipts = "${config.profile.path}/${project_state(config,config.root,RECEIPTS)}"
+    let checkpoint = "${config.profile.path}/$RESULTS"
+    let receipts = "${config.profile.path}/$RECEIPTS"
     let pending = (std.sys.Fs.exists(checkpoint) ?? return) || (std.sys.Fs.exists(receipts) ?? return)
     if !pending && !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return) { return }
     provide { TimerGate(config,pages) } {

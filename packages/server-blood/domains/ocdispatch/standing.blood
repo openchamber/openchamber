@@ -443,3 +443,15 @@ pub fn Journal.standing(journal: Journal, owner: str, members: Set<str>) -> Opti
     out.push("waits",.List(move waits.items))
     .Some(out.finish())
 }
+
+/// What each followed worker of this chat waits for.
+pub fn Journal.bound(journal: Journal, owner: str) -> Vec<(str,std.json.Value)> {
+    let out: Vec<(str,std.json.Value)> = []
+    for row in journal.entries {
+        if !row.follow || row.parent != owner { continue }
+        let state = row.standing ?? continue
+        let wait = state.waiting ?? continue
+        if wait.on is .Some(items) { out.push((row.child.clone(),public_items(items))) }
+    }
+    out
+}

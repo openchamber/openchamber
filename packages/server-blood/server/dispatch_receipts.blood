@@ -11,7 +11,7 @@ priv struct RegistrationReceipts {
 priv fn registration_snapshot(config: Access, dir: std.os.DirFd, original: str) -> Option<(ResultFile,str)>
     needs { std.os.Libc } {
     let file = result_file(config,original)?
-    let raw = result_raw(dir,project_state(config,config.root,RECEIPTS))?
+    let raw = result_raw(dir,RECEIPTS)?
     if raw.is_empty() { return .Some((move file,"")) }
     let pending = std.json.decode<RegistrationReceipts>(raw) ?? return .None
     if pending.base == std.enc.hex_32(std.crypto.sha256(original)) {
@@ -27,5 +27,5 @@ priv fn defer_registration(owner: ResultOwner, config: Access, parent: str, chil
     let file = ResultFile { root: owner.file.root.clone(), runtime: owner.file.runtime.clone(),
         machine: owner.file.machine.clone(), journal }
     let receipt = RegistrationReceipts { base: std.enc.hex_32(std.crypto.sha256(owner.original)), file }
-    checkpoint(owner.dir,config,project_state(config,config.root,RECEIPTS),owner.receipts,std.json.encode(receipt))
+    checkpoint(owner.dir,config,RECEIPTS,owner.receipts,std.json.encode(receipt))
 }

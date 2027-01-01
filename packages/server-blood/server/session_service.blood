@@ -651,7 +651,7 @@ priv fn service_chat_folder(config: Access) -> str needs { std.sys.Fs, std.sys.R
 }
 
 priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, remote: Option<RemoteWork> = .None) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ocorchestrator.Native }
     fails { ServiceStop } {
     let project = service_text(body, "projectId")
     if project.is_empty() { project = service_text(body, "projectID") }
@@ -664,7 +664,7 @@ priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.S
 }
 
 priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, chat: str, remote: Option<RemoteWork> = .None) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ocorchestrator.Native }
     fails { ServiceStop } {
     let id = ""
     // A chat folder nothing was created in goes away again.
@@ -742,7 +742,8 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     let away = if remote is .Some(work) { work.own } else { false }
     if remote is .Some(work) && away {
         notes.push("kind", .Str("operator-child"))
-        notes.push("remoteOwner", if work.auto { fork_replace(work.owner.metadata(), "chosenByAuto", .Bool(true)) } else { work.owner.metadata() })
+        if !work.local.is_empty() { notes.push("parentID", .Str(work.local.clone())) }
+        else { notes.push("remoteOwner", if work.auto { fork_replace(work.owner.metadata(), "chosenByAuto", .Bool(true)) } else { work.owner.metadata() }) }
     }
     if !title.is_empty() && by_user { notes.push("workTitle", std.json.Value.parse("{\"title\":${std.json.encode(title)},\"by\":\"user\"}") ?? .Null) }
     if remote is .Some(work) && away && !work.authority.is_empty() { notes.push("authority", .Str(work.authority.clone())) }
@@ -757,7 +758,12 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     id = service_text(service_data(service_call(scope, "/api/session", .Some(input.finish().encode()))?), "id")
     if id.is_empty() { fail ServiceStop { status: 500, message: "failed to create session" } }
     let sent = ServiceSent { choice: choice.clone(), error: "-" }
+    let beside = false
     if remote is .Some(work) {
+        beside = work.local.is_empty() || !work.wake.is_null()
+        if !beside { provide { AnswerGate(meta, pages) } { remote_note(scope, work, id) } }
+    }
+    if remote is .Some(work) && beside {
         // A hub's chat exists by now, so a prompt that fails is told beside it.
         provide { AnswerGate(meta, pages) } { remote_note(scope, work, id) }
         try {
@@ -769,7 +775,7 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
         } catch { ServiceStop { message, .. } => {
             sent.error = if message.is_empty() { "Could not start the prompt" } else { message }
         } }
-        if !sent.error.is_empty() { provide { AnswerGate(meta, pages) } { peer_unfollow(scope, work, id) } }
+        if !sent.error.is_empty() && work.local.is_empty() { provide { AnswerGate(meta, pages) } { peer_unfollow(scope, work, id) } }
     } else if !prompt.is_empty() {
         let marked = false
         sent = service_dispatch(scope, meta, pages, place, id, prompt, goal, choice, false, true, service_text(body, "promptedBySessionId"), mut marked)?
@@ -980,18 +986,24 @@ priv fn service_pins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 }
 
 // An archived chat comes back when someone writes to it, with its subsessions.
-priv fn service_restore(config: Access, id: str) needs { http.Client } {
-    let row = service_session(config, id) catch { ServiceStop { .. } => return }
+// True when the owner of handed over work brought it back.
+priv fn service_restore(config: Access, id: str, sender: str) -> bool needs { http.Client } {
+    let row = service_session(config, id) catch { ServiceStop { .. } => return false }
     let oc = queue_value(queue_value(row, "metadata"), "openchamber")
-    if !field_text(row, "parentID").is_empty() || !field_text(oc, "parentID").is_empty() { return }
-    if !queue_value(queue_value(row, "time"), "archived").is_number() { return }
+    let resumes = !sender.is_empty() && field_text(oc, "kind") == "operator-child" && field_text(oc, "parentID") == sender && field_text(row, "parentID").is_empty()
+    if !resumes && (!field_text(row, "parentID").is_empty() || !field_text(oc, "parentID").is_empty()) { return false }
+    if !queue_value(queue_value(row, "time"), "archived").is_number() { return false }
+    if resumes {
+        let _ = service_call(config, "/api/session/${service_part(id)}", .Some("{\"archived\":false}"), true) catch { ServiceStop { .. } => return false }
+        return true
+    }
     let open: Set<str> = Set.new()
     open.insert(id.clone())
     let rows: Vec<(str, str)> = []
     let query = "archived=true&limit=200"
     let seen: Set<str> = Set.new()
     loop {
-        let page = service_call(config, "/api/session?$query") catch { ServiceStop { .. } => return }
+        let page = service_call(config, "/api/session?$query") catch { ServiceStop { .. } => return false }
         let list = page.get("data") ?? .Null
         for i in 0..list.len() {
             let item = list.at_view(i) ?? continue
@@ -1014,12 +1026,13 @@ priv fn service_restore(config: Access, id: str) needs { http.Client } {
         let one = all[i].clone()
         let done = true
         let _ = service_call(config, "/api/session/${service_part(one)}", .Some("{\"archived\":false}"), true) catch { ServiceStop { .. } => { done = false; .Null } }
-        if i == 0 && !done { return }
+        if i == 0 && !done { return false }
     }
+    false
 }
 
-priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, source: str, body: std.json.Value, fork: bool) -> std.json.Value
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, source: str, body: std.json.Value, fork: bool, local: Option<RemoteWork> = .None) -> std.json.Value
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ocorchestrator.Native }
     fails { ServiceStop } {
     let prompt = service_text(body, "prompt")
     if context_trim(source).is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
@@ -1046,6 +1059,7 @@ priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync
             service_inherit(scope, pages, source, copy)
         }
         let (answer, idle) = service_baseline(scope, id)
+        if fork && local is .Some(work) { lead_bind(scope, work, id)? }
         let sent = service_dispatch(scope, meta, pages, place, id, prompt, goal, asked, true, fork, service_text(body, "promptedBySessionId"), mut marked)?
         let out = std.json.object()
         out.push("action", .Str(if fork { "fork" } else { "send" }))
@@ -1053,7 +1067,8 @@ priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync
         out.push("directory", .Str(place.folder.clone()))
         if fork { out.push("sourceSessionId", .Str(source.clone())) }
         else {
-            if sent.error.is_empty() { service_restore(scope, id) }
+            let sender = if local is .Some(work) { work.local.clone() } else { "" }
+            if sent.error.is_empty() && service_restore(scope, id, sender) { out.push("resumedOwnWork", .Bool(true)) }
             title = service_text(service_session(scope, id) catch { ServiceStop { .. } => .Null }, "title")
         }
         if !title.is_empty() { out.push("title", .Str(title)) }
