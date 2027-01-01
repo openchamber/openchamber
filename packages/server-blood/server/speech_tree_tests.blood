@@ -272,6 +272,25 @@ test "a library kept in the data folder of a wheel lands beside its package, als
     }
 }
 
+test "a repair never follows a link out of the engine" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("speech-tree")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = temp.path().clone()
+        std.sys.Fs.make_dir_all("$base/a/runtime/trie-1.data/purelib/trie/in")?
+        std.sys.Fs.make_dir_all("$base/other")?
+        std.sys.Fs.write_text("$base/a/runtime/trie-1.data/purelib/trie/a.py", "code")?
+        std.sys.Fs.write_text("$base/a/runtime/trie-1.data/purelib/trie/in/b.py", "code")?
+        std.sys.Fs.symlink("$base/other", "$base/a/runtime/trie")?
+        speech_tree_repair("$base/a")
+        assert std.sys.Fs.list("$base/other")?.is_empty()
+        assert std.sys.Fs.exists("$base/a/runtime/trie-1.data/purelib/trie/a.py")?
+        std.sys.Fs.remove("$base/a/runtime/trie")?
+        speech_tree_repair("$base/a")
+        assert std.sys.Fs.read_text("$base/a/runtime/trie/in/b.py")? == "code"
+    }
+}
+
 test "only an engine with a known digest is offered" {
     for (model, platform, backend) in speech_hosts() {
         let .Some(tree) = speech_tree(model, platform, backend) else { std.test.fail_msg("$model $platform $backend"); continue }

@@ -323,6 +323,20 @@ priv fn speech_spread(path: str) -> str {
     path[parts[0].len() + parts[1].len() + 2..].clone()
 }
 
+/// Makes the folders of `path` below `root`. False when something else, such as
+/// a link that leads out of the engine, already stands in their place.
+priv fn speech_folders(root: str, path: str) -> bool needs { std.sys.Fs } {
+    let at = root.clone()
+    for name in path.split("/") {
+        if name.is_empty() || name == "." { continue }
+        at = "$at/$name"
+        if (try std.sys.Fs.create_dir_mode(at, 0x1ed)).is_ok() { continue }
+        let stat = std.sys.Fs.lstat(at) ?? return false
+        if stat.kind != std.sys.FileKind.Dir { return false }
+    }
+    true
+}
+
 /// Moves what an earlier version left in those folders. Looks only at them, so it
 /// costs nothing before the check of the whole tree, which must follow.
 priv fn speech_tree_repair(root: str) needs { std.sys.Fs, std.tasks.Tasks } {
@@ -338,7 +352,7 @@ priv fn speech_tree_repair(root: str) needs { std.sys.Fs, std.tasks.Tasks } {
             let inner = "$name/${entry.path}"
             let place = "$root/runtime/${speech_spread(inner)}"
             if entry.kind != std.sys.FileKind.File || speech_spread(inner) == inner || (std.sys.Fs.exists(place) ?? true) { continue }
-            std.sys.Fs.make_dir_all(std.path.parent(place) ?? root) ?? ()
+            if !speech_folders("$root/runtime", std.path.parent(speech_spread(inner)) ?? "") { continue }
             std.sys.Fs.rename("$root/runtime/$inner", place) ?? ()
         }
     }
