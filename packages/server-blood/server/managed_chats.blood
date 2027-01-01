@@ -16,13 +16,13 @@ priv fn chats_root(config: Access) -> str {
 
 // The folders a paired hub files this computer's chats under. Knowing their
 // names grants nothing: every read and write still checks its own folder.
-priv fn chats_report(config: Access) -> str needs { std.os.Libc } {
+priv fn chats_report(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
     let roots: Vec<str> = [chats_root(config), "${config.profile.path}/chats"]
     if !config.options.home.is_empty() { roots.push("${config.options.home}/.config/openchamber/chats") }
     let all: Vec<str> = []
     for root in roots { if !all.contains(root) { all.push(root.clone()) } }
     for root in roots {
-        let real = settled_path(root) ?? root.clone()
+        let real = base_canonical(root)
         if !all.contains(real) { all.push(real) }
     }
     std.json.encode(all)

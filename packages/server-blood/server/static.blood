@@ -89,7 +89,7 @@ priv fn static_response(req: http.Request, config: Access) -> http.Response need
         event_stream: (req.header("accept") ?? "").contains("text/event-stream"),
     }
     let decision = ocstatic.resolve(.Dist(config.dist.clone()), input) catch {
-        error => return file_error(error, 18, path, false)
+        error => return file_error(error)
     }
     if decision is .Manifest {
         return manifest_response(std.text.from_utf8_slice(req.query()) ?? "", limit_settings(config))

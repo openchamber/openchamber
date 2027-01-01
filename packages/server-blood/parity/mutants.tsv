@@ -5,6 +5,13 @@ behavior_prompt_hidden	settings	domains/ocsettings/behavior.blood	if doc.get_vie
 switch_answer_flipped	settings	server/provider_choice.blood	out.push("enabled", .Bool(values.contains(id)))	out.push("enabled", .Bool(!values.is_empty()))
 saved_date_kept	settings	domains/ocsettings/save.blood	    row.insert("updatedAt", "$now")	    if !row.contains("updatedAt") { row.insert("updatedAt", "$now") }
 unknown_behavior_taken	settings	domains/ocsettings/behavior.blood	if !known.contains(key) || !typed { return .None }	if known.contains(key) && !typed { return .None }
+write_escapes_folder	files	server/file_answers.blood	let target = contained_write(place)? ?? return problem(403, "Access denied")	let target = contained_write(FilePlace { base: "/", ..place.clone() })? ?? return problem(403, "Access denied")
+rename_overwrites	files	server/file_answers.blood	if !ocdirlock.same(taken, info) || std.text.lower(source) != std.text.lower(target) {	if false && !ocdirlock.same(taken, info) {
+list_forgets_links	files	server/file_answers.blood	isSymbolicLink: link }	isSymbolicLink: false }
+stats_lose_reason	files	server/file_answers.blood	else if code == std.os.EACCES || code == std.os.EPERM { "denied" } else { "unknown" }	else { "unknown" }
+download_shown_inline	files	server/file_answers.blood	let headers = raw_headers(real, file_query(req, "download") == "true")	let headers = raw_headers(real, false)
+terminal_missing_folder	files	server/terminal.blood	wrong.code = "TERMINAL_CWD_MISSING"	wrong.code = ""
+preview_leaves_folder	files	server/file_preview.blood	if !path_under(real, grant.read_root) { return .Reply(outside) }	if real.is_empty() { return .Reply(outside) }
 queue_stop_ignored	sessions	domains/ocqueue/dispatch.blood	let hold = remaining(gate.now_ms, start, 2000)	let hold = remaining(gate.now_ms, start, 0)
 draft_time_lost	sessions	domains/ocdrafts/save.blood	fields.insert("updatedAt", std.json.Value.from_u64(at))	fields.insert("updatedAt", std.json.Value.from_u64(0))
 quiet_compaction_heard	sessions	server/events.blood	if !admission.forward { return }	if false { return }

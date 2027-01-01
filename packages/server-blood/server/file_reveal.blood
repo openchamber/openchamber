@@ -61,19 +61,14 @@ priv fn reveal_program(env: Vec<occapabilities.Variable>, name: str) -> Option<s
 }
 
 priv fn reveal_open(req: http.Request, config: Access, opener: std.sync.Mutex<FileOpener>) -> http.Response
-    needs { std.sys.Process, std.sys.Fs } {
-    let body = open_body(req) ?? return problem(400, "Invalid JSON")
-    let named = field_text(body, "path")
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    let named = field_text(file_object(req), "path")
     if named.is_empty() { return problem(400, "Path is required") }
-    let failed = "Failed to reveal path"
-    if named.contains("\0") { return problem(500, failed) }
     let path = path_here(wire_path(named))
-    let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
-        std.sys.IoError { kind: .NotFound, .. } => return problem(404, "Path not found"),
-        std.sys.IoError { kind: .Denied, .. } => return json(403, r#"{"error":"Access to path denied","reason":"os-permission"}"#),
-        std.sys.IoError { .. } => return problem(500, failed),
+    let info = node_stat(path, "access") catch {
+        fault => return file_failed(fault, .Some((404, r#"{"error":"Path not found"}"#)), "Access to path denied", "Failed to reveal path"),
     }
-    let folder = info.kind == .Dir
+    let folder = std.sys.stat_meta(info).kind is .Dir
     if std.os.target() is .Windows { return reveal_windows(config, path.replace("/", "\\"), folder) }
     let mac = std.os.target() is .MacOs
     let program = reveal_program(config.shell_env, if mac { "open" } else { "xdg-open" }) ?? return problem(500, "Failed to launch file browser")
@@ -88,7 +83,7 @@ priv fn reveal_open(req: http.Request, config: Access, opener: std.sync.Mutex<Fi
     options.detached = true
     let child = std.sys.spawn_io(cmd, options) ?? return problem(500, "Failed to launch file browser")
     opener.with { mut state => state.launched.push_linear(move child) }
-    json(200, "{\"success\":true,\"path\":${std.json.encode(path)}}")
+    file_said(200, "{\"success\":true,\"path\":${std.json.encode(path)}}")
 }
 
 priv fn reveal_windows(config: Access, path: str, folder: bool) -> http.Response needs { std.sys.Process } {
@@ -102,7 +97,7 @@ priv fn reveal_windows(config: Access, path: str, folder: bool) -> http.Response
     cmd.stderr = .Null
     let output = std.sys.Process.run_status(cmd) ?? return failed
     match output.status {
-        .Code(0) => json(200, "{\"success\":true,\"path\":${std.json.encode(path)}}"),
+        .Code(0) => file_said(200, "{\"success\":true,\"path\":${std.json.encode(path)}}"),
         .Code(code) => problem(500, "Explorer launch failed with code $code"),
         _ => problem(500, "Explorer launch failed with code unknown"),
     }
