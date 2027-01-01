@@ -255,6 +255,9 @@ priv fn automation_http(req: http.Request, meta: http.RequestMeta, config: Acces
     -> http.Response needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client, AutomationVM, ocrepo.Native } {
     if config.supervised.is_some() { return problem(404,"Not found") }
     let denied = problem(403,"Workflow access denied")
+    if meta.route_id == 331 && automation_blocked(config) {
+        return json(403,r#"{"ok":false,"code":"enterprise_mode","reason":"Enterprise mode does not allow webhooks on this machine"}"#)
+    }
     let stopping = flow_action(req) == "stop"
     if !automation_live(config,pages,meta,stopping) { return denied }
     let failure = problem(503,"Workflow profile unavailable")

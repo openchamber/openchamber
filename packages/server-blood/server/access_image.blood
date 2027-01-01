@@ -815,8 +815,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if flow_route(req.route_id) || hook_route(req.route_id) {
         if !config.managed || config.automation_root.path.is_empty() || config.supervised.is_some() { return .Reply(problem(404, "Not found")) }
         if req.route_id == 331 {
-            if fields.get("origin").is_some() || fields.get("sec-fetch-site").is_some() ||
-                fields.get("x-opencode-directory-encoding").is_some() { return .Reply(problem(404, "Not found")) }
+            // The secret of the hook decides. Whatever else a service sends along says nothing about it.
             return hook_admit(req, fields, config, config.satellite.is_empty() && config.move_session.is_empty())
         }
         if device || (config.web_session && valid && fields.get("authorization").is_none()) { return .Proceed }

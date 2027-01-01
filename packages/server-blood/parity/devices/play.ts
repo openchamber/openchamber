@@ -3,7 +3,7 @@
 // `place` is the old checkout or the installed Blood package that run.ts put together. Both servers listen on
 // the same port and see the same paths, so their answers need little cleaning.
 import { spawn, spawnSync, type Subprocess } from 'bun';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -166,6 +166,7 @@ const open: Run['open'] = (to, as, options = {}) => new Promise<Stream>((done) =
 const until: Run['until'] = async (check, seconds = 10) => { const end = performance.now() + seconds * 1000; while (performance.now() < end) { if (await check()) return true; await Bun.sleep(50); } return false; };
 const run: Run = { kind: kind as Run['kind'], note, step, ask, open, until, policy, start, stop, file: write, keys, cookie: () => cookie,
   exit: async () => { const code = await Promise.race([child?.exited, Bun.sleep(8000).then(() => null)]); return code ?? null; },
+  rights: (name, folders, plain) => { const walk = (one: string): void => { const folder = statSync(one).isDirectory(); chmodSync(one, folder ? folders : plain); if (folder) for (const item of readdirSync(one)) walk(path.join(one, item)); }; walk(at('p', name)); },
   seen: (name) => { try { return readFileSync(at('p', name), 'utf8'); } catch { return ''; } },
   gone: (name) => rmSync(at('p', name), { force: true, recursive: true }),
   say: (events) => stub.send(events), core: () => stub.log.splice(0), scene: (next) => stub.scene(next), log,

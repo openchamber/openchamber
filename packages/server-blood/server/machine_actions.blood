@@ -25,6 +25,9 @@ priv fn machine_action_guard(req: http.Request, config: Access) -> Option<http.R
     let .Some(env) = config.policy else { return .Some(policy_refusal()) }
     let policy = env.policy()
     if policy.policyError.is_some() || !policy.remoteMachines {
+        // The key of a machine is no key at all then.
+        if hub_only_route(id) { return .Some(problem(401, "Authentication required")) }
+        if id == 1901 { return .Some(policy_refusal()) }
         return .Some(node_failure(403, "enterprise_mode", NODE_MACHINES_BLOCKED))
     }
     if (id == 1922 || id == 2671 || id == 2672) && !policy.remoteMachineFiles {

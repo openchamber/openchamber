@@ -25,7 +25,7 @@ priv fn satellite_admit(req: http.Request, fields: http.ClientHeaders, config: A
         return .Reply(json(403, r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#))
     }
     if fields.get("authorization").is_none() || fields.get("cookie").is_some() { return .Reply(problem(401, "Authentication required")) }
-    if satellite_blocked(config) { return .Reply(policy_refusal()) }
+    if satellite_blocked(config) { return .Reply(problem(401, "Authentication required")) }
     let peer = hub(req, config) ?? return .Reply(problem(401, "Authentication required"))
     if machine_transit(req) { return .Reply(transit()) }
     peer.guard("/api/openchamber/node/satellite/projects", [config.root.clone()]) ?? return .Reply(transit())
@@ -35,7 +35,7 @@ priv fn satellite_admit(req: http.Request, fields: http.ClientHeaders, config: A
 // Clones finish in the background. The answer shows them as they start.
 priv fn satellite_put(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if satellite_blocked(config) { return policy_refusal() }
+    if satellite_blocked(config) { return problem(401, "Authentication required") }
     let peer = hub(req, config) ?? return problem(401, "Client authentication required")
     let invalid = json(400, r#"{"error":"Name each project by its repository identity and clone address","code":"invalid_request"}"#)
     if !session_project_json(req) { return invalid }

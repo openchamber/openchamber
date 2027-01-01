@@ -25,6 +25,8 @@ export type Run = {
   /** The exit code of a server that refused to start. */
   exit: () => Promise<number | null>;
   file: (name: string, text: string, mode?: number) => void;
+  /** Gives a folder and everything in it these rights: of folders, of files. */
+  rights: (name: string, folders: number, files: number) => void;
   seen: (name: string) => string;
   gone: (name: string) => void;
   say: (events: unknown[]) => void;

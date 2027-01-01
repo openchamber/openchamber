@@ -203,7 +203,9 @@ priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
     if !relay_owner_host(config) || !valid_profile(config) { return }
     loop {
         relay_reconcile(config,config.port)
-        if !(stop.recv_timeout(60000000000) is .Err(.Timeout)) { return }
+        // While policy closes Relay its devices wait for the moment it is allowed again.
+        let pause: u64 = if relay_open(config) { 60000000000 } else { 15000000000 }
+        if !(stop.recv_timeout(pause) is .Err(.Timeout)) { return }
     }
 }
 

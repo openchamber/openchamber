@@ -7,7 +7,7 @@ import { files } from './seed.ts';
 const post = (path: string, body: unknown, as?: string): Ask => ({ method: 'POST', path, body, ...(as ? { as } : {}) });
 const kinds = ['phone', 'browser', 'desktop', 'hub', 'quiet', 'plain', 'revoked', 'expired', 'unknown'] as const;
 type Stored = { clients: Record<string, unknown>[] };
-const stored = (run: Run) => (JSON.parse(run.seen('data/remote-clients.json') || '{"clients":[]}') as Stored).clients;
+const stored = (run: Run) => { try { const clients = (JSON.parse(run.seen('data/remote-clients.json')) as Stored).clients; return Array.isArray(clients) ? clients.filter((client) => client !== null && typeof client === 'object') : []; } catch { return []; } };
 // What the files say about the devices, without the clock and the random values.
 const book = (run: Run) => stored(run).map((client) => Object.fromEntries(Object.entries(client).map(([key, value]) => [key, /At$/.test(key) ? (value === null ? null : '<time>') : key === 'tokenHash' ? String(value).length : key === 'id' ? String(value).replace(/^[0-9a-f]{24}$/, '<id>') : /^(issuedBy|pairingId)$/.test(key) ? String(value).replace(/^[0-9a-f]{24}$/, '<id>').replace(/^pair_(?!invented).*/, 'pair_<id>') : value]))).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
 // Everything that stays open. The first is what a phone keeps, the last are open only while they are used.
@@ -86,6 +86,20 @@ for (const [name, text] of Object.entries({ empty: '', 'not JSON': '{"version":1
   } });
 }
 
+// What a home with umask 002, a restored copy or another system leaves behind.
+for (const [name, folders, plain] of [['folders readable by everybody', 0o755, 0o600], ['files readable by everybody', 0o700, 0o644], ['readable by everybody', 0o755, 0o644], ['open to the group', 0o775, 0o664]] as const) {
+  scene({ name: `profile, ${name}`, start: false, steps: async (run) => {
+    run.rights('data', folders, plain);
+    const up = await run.start();
+    run.note('started', up);
+    if (!up) return;
+    for (const as of kinds) await run.step(as, { path: '/auth/session', as });
+    await join(run, 'a new one', await invite(run, 'a new one'));
+    await run.step('the new one', { path: '/auth/session', as: 'joined' });
+    await run.step('settings', { path: '/api/config/settings', as: 'phone' });
+    await run.step('a setting', { method: 'PUT', path: '/api/config/settings', body: { showReasoningTraces: true } });
+  } });
+}
 scene({ name: 'from the link to the last request', args: ['--host', '0.0.0.0'], steps: async (run) => {
   const link = await invite(run, 'one');
   await run.step('waiting links', { path: '/api/client-auth/pairing/sessions' });

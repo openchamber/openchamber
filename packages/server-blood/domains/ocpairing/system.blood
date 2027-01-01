@@ -35,7 +35,8 @@ priv fn opened(profile: str) -> std.os.DirFd needs { std.os.Libc, Native } fails
     let fd = std.os.open(profile, std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC, 0)?
     errdefer std.os.close_quiet(move fd)
     let st = fd.fstat()?
-    if !ocdirlock.owned(fd.borrow(), st, 0o022) { fail .Io }
+    // The old server asked nothing of the rights, and a home with umask 002 leaves folders open to the group.
+    if !ocdirlock.owned(fd.borrow(), st, 0) { fail .Io }
     std.os.DirFd.from_raw(std.os.into_raw(move fd))
 }
 
@@ -68,7 +69,7 @@ priv fn load(held: Stores, name: str) -> Vec<Map<str, std.json.Value>> needs { s
     defer std.os.close_quiet(move fd)
     let st = fd.fstat()?
     let meta = std.sys.stat_meta(st)
-    if !ocdirlock.owned(fd.borrow(), st, 0o077) || meta.kind != .File || meta.len > LIMIT { fail .Io }
+    if !ocdirlock.owned(fd.borrow(), st, 0) || meta.kind != .File || meta.len > LIMIT { fail .Io }
     let b = std.bytes.Bytes.zeroed(meta.len)
     let n: u64 = 0
     while n < meta.len {
@@ -76,18 +77,27 @@ priv fn load(held: Stores, name: str) -> Vec<Map<str, std.json.Value>> needs { s
         if chunk == 0 { fail .Io }
         n += chunk
     }
-    let raw = b.to_str() catch { std.Malformed { .. } => fail .Corrupt }
-    let key = if name == PAIRS { "sessions" } else { "clients" }
-    let root: Map<str, std.json.Value> = std.json.decode(raw) catch { std.json.Bad { .. } => fail .Corrupt }
-    if (root.get("version") ?? .Null).as_u64() != .Some(1) { fail .Corrupt }
-    let entries = root.get(key) catch { NotFound { .. } => fail .Corrupt }
-    let rows: Vec<Map<str, std.json.Value>> = std.json.decode(std.json.encode(entries)) catch { std.json.Bad { .. } => fail .Corrupt }
-    let ids: Set<str> = Set.new()
-    for row in rows {
-        let id = text(row, "id")
-        if id.is_empty() || !ids.insert(id.clone()) { fail .Corrupt }
+    readable_rows(b.view_of(), name)
+}
+
+// What the old server made of these files: any version counts, a row it cannot
+// use is left out, and a file that is no store is an empty one. One damaged row
+// must not lock out every other device.
+priv fn readable_rows(raw: [u8], name: str) -> Vec<Map<str, std.json.Value>> needs { Native } {
+    let (key, hash) = if name == PAIRS { ("sessions", "secretHash") } else { ("clients", "tokenHash") }
+    let out: Vec<Map<str, std.json.Value>> = []
+    let doc = std.json.Value.parse_bytes(raw) ?? return out
+    let entries = doc.get(key) ?? return out
+    if !entries.is_array() { return out }
+    for i in 0..entries.len() {
+        let .Some(entry) = entries.at_view(i) else { continue }
+        if !entry.is_object() { continue }
+        let row: Map<str, std.json.Value> = std.json.decode(entry.encode()) ?? continue
+        if text(row, hash).is_empty() { continue }
+        if (row.get("id") ?? .Null).as_str().is_none() { row.insert("id", .Str(std.enc.hex_str(random(12)))) }
+        out.push(move row)
     }
-    rows
+    out
 }
 
 priv fn save(held: Stores, name: str, rows: Vec<Map<str, std.json.Value>>) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
