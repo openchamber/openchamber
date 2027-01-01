@@ -668,14 +668,16 @@ pub fn Reader.migrate_templates(mut reader: Reader, dev: u64, inode: u64, option
     base.post_save = false
     let shown = std.json.Value.parse(reader.read(base).json) ?? return false
     let fields = field(reader.profile, "fields")
+    // Once there is a profile, settings.json no longer speaks for its fields.
+    let before = if reader.profile.is_null() { reader.instance.clone() } else { std.json.Value.Null }
     let entry = field(fields, "notificationTemplates")
-    let input = if entry.get_view("value").is_some() { field(entry, "value") } else { field(reader.instance, "notificationTemplates") }
+    let input = if entry.get_view("value").is_some() { field(entry, "value") } else { field(before, "notificationTemplates") }
     let update = std.json.object()
     let missing = templates_need_migration(input)
     if missing { update.push("notificationTemplates", templates(input, true)) }
     for key in ["lightThemeId", "darkThemeId"] {
         let own = field(fields, key)
-        let value = if own.get_view("value").is_some() { field(own, "value") } else { field(reader.instance, key) }
+        let value = if own.get_view("value").is_some() { field(own, "value") } else { field(before, key) }
         if !trim(value.as_str() ?? "").is_empty() { continue }
         update.push(key, field(shown, key))
         missing = true
@@ -683,7 +685,7 @@ pub fn Reader.migrate_templates(mut reader: Reader, dev: u64, inode: u64, option
     for key in ["notifyOnSubtasks", "notifyOnCompletion", "notifyOnPullRequests", "notifyOnError", "notifyOnSubagentErrors",
         "notifyOnQuestion", "notifyOnWorkDone", "notifyOnWaitingOnYou"] {
         let own = field(fields, key)
-        let value = if own.get_view("value").is_some() { field(own, "value") } else { field(reader.instance, key) }
+        let value = if own.get_view("value").is_some() { field(own, "value") } else { field(before, key) }
         if value.as_bool().is_some() { continue }
         update.push(key, field(shown, key))
         missing = true

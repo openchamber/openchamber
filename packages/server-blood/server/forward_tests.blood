@@ -625,5 +625,12 @@ test "the themes and notification switches a profile lacks are written once, and
         assert fields.get_view("darkThemeId").is_none() || field_text(fields.get("darkThemeId") ?? .Null, "value") == "night"
         assert reader.migrate_templates(pin.dev, pin.inode, ocsettings.Options {}, 2, occomposer.profile_key)
         assert std.sys.Fs.read_text("$dir/preferences.json")? == stored
+        // A profile that lacks a switch does not take it from the older file.
+        std.sys.write_text("$dir/preferences.json", r#"{"version":1,"fields":{}}"#)?
+        std.sys.write_text("$dir/settings.json", r#"{"notifyOnError":false}"#)?
+        let later = ocsettings.Reader.new(dir)
+        assert later.migrate_templates(pin.dev, pin.inode, ocsettings.Options {}, 3, occomposer.profile_key)
+        let filled = std.json.Value.parse(std.sys.Fs.read_text("$dir/preferences.json")?)?.get("fields") ?? .Null
+        assert ((filled.get("notifyOnError") ?? .Null).get("value") ?? .Null) == .Bool(true)
     }
 }
