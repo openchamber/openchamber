@@ -209,7 +209,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         discovery_routes(mut b)?
         file_open_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/fs/directory-stat", 1706, read)?
-        b.add_with_plan(http.Method.Post, "/api/fs/directory-stats", 1707, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/markdown-image-grants", 655, .Worker { max_bytes: .Some(262144) })?
         let change = http.RoutePolicy { max_body: .Some(FILE_BODY), body_plan: .Worker { max_bytes: .Some(FILE_BODY) } }
         b.add(http.Method.Post, "/api/fs/write", 1700, change)?
@@ -218,7 +217,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Post, "/api/fs/rename", 1703, change)?
         b.add(http.Method.Post, "/api/fs/delete", 1704, change)?
         b.add(http.Method.Post, "/api/fs/clone", 1709, change)?
-        b.add_with_plan(http.Method.Post, "/api/fs/exec", 1960, .Worker { max_bytes: .Some(1048576) })?
+        b.add(http.Method.Post, "/api/fs/exec", 1960, change)?
+        b.add(http.Method.Post, "/api/fs/directory-stats", 1707, change)?
         b.add_with_plan(http.Method.Get, "/api/fs/exec/{jobId}", 1961, read)?
         b.add_with_plan(http.Method.Post, "/api/fs/upload", 1705, read)?
         b.add_with_plan(http.Method.Post, "/api/experimental/fs/write", 1708, read)?
@@ -906,7 +906,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
-                    !restore_browser(if (forward_proxy(_meta.route_id) || projection_route(_meta.route_id)) && fields.get("cookie").is_some() { forward_without_authorization(fields) } else { fields.clone() },
+                    !restore_browser(if old_signin(req, config) && fields.get("cookie").is_some() { forward_without_authorization(fields) } else { fields.clone() },
                         config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
                     return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
                 }
@@ -918,7 +918,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             move answer
         }
         let cookie_wins = false
-        if (forward_proxy(_meta.route_id) || projection_route(_meta.route_id)) && request_headers(req) is .Some(sent) &&
+        if old_signin(req, config) && request_headers(req) is .Some(sent) &&
             sent.get("cookie").is_some() && sent.get("authorization").is_some() {
             let without = forward_without_authorization(sent)
             cookie_wins = session.with { mut current => browser_authorized(without, current, false) }
@@ -928,7 +928,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if _meta.route_id == 298 && verdict is .Proceed { return .Reply(answer_connection_reply(secret)) }
         if verdict is .Proceed {
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
-            if !folder_away(request_folder(req)) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
+            if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             let ticket_fields = if cookie_wins { forward_without_authorization(fields) } else { fields.clone() }
             let grant = session.with { mut current => browser_grant(ticket_fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
@@ -1031,8 +1031,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
             head.headers.set("access-control-allow-origin", "null") ?? ()
         }
-        if machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
-            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
+        if !file_free_route(_meta.route_id) && (machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
+            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50) {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
@@ -1060,7 +1060,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return .Reply(session.with { mut current => url_issue(req, scope, mut current) })
         }
         let found = chat_scope(req, config, pages)
-        if found.refused is .Some(answer) { return .Reply(answer) }
+        if found.refused is .Some(answer) && !file_here(req, config) { return .Reply(answer) }
         let .Some(parent) = chat_parent(req, config, pages) else { return .Reply(problem(400, "Invalid parentID")) }
         let waiting = if parent.is_empty() { found.waiting.clone() } else { parent }
         // The pipe holds the answer of a read, or the change itself, until the folder is known.

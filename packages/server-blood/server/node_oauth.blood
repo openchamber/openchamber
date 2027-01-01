@@ -231,7 +231,7 @@ priv fn node_file_watch(req: http.Request, config: Access, paired: bool) -> http
     // the same relative name in the selected location for both operations.
     if !removing {
         let file = ocfiles.open_regular(config.root,relative) catch {
-            error => return .Reply(file_error(error,17,relative,false))
+            error => return .Reply(file_error(error))
         }
         std.os.close_quiet(move file)
     }

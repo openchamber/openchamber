@@ -50,6 +50,8 @@ priv struct Pages {
     priv usage_moves: u64 = 0,
     priv limits: Limits = Limits {},
     priv environment: EnvironmentRuns = EnvironmentRuns {},
+    // Results of /api/fs/exec, kept for a client that lost the answer.
+    priv exec_jobs: Map<str, ExecJob> = Map.new(),
     priv browser_commands: BrowserCommands = BrowserCommands {},
     priv mcp_apps: McpApps = McpApps {},
     priv diagnostics: ocdiagnostics.Journal = ocdiagnostics.Journal.new(),

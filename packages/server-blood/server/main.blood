@@ -78,6 +78,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
         port,
         drain_ms: 2000,
         tick_ms: .Some(10),
+        // Node takes a request head of 16 KB. A long file name in an address needs it.
+        config: http.Config { max_head: 16384 },
     }
     let embedded = !settings.embedded_dir.is_empty()
     let (listener, handle): (http.BoundServer, http.ServerHandle) = if embedded {

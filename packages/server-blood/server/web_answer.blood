@@ -117,9 +117,17 @@ priv fn web_ask(meta: http.RequestMeta, req: http.Request) -> WebAsk {
 // Only answers a browser can keep in a smaller form.
 priv fn web_squeezable(kind: str) -> bool {
     let name = std.text.ascii_lower_str(kind.split(";")[0].trim())
-    name.starts_with("text/") && name != "text/event-stream" || name == "application/json" || name == "application/javascript" ||
-        name == "application/xml" || name == "application/wasm" || name == "image/svg+xml" || name == "font/ttf" || name == "font/otf" ||
-        name.ends_with("+json") || name.ends_with("+xml") || name.ends_with("+text")
+    if name.starts_with("text/") { return name != "text/event-stream" }
+    if name.ends_with("+json") || name.ends_with("+xml") || name.ends_with("+text") || name.starts_with("application/x-virtualbox-") { return true }
+    // The types the compression package squeezes.
+    for known in ["application/dart", "application/ecmascript", "application/javascript", "application/json", "application/octet-stream",
+        "application/postscript", "application/raml+yaml", "application/rtf", "application/tar", "application/toml", "application/vnd.dart",
+        "application/vnd.ms-fontobject", "application/vnd.ms-opentype", "application/wasm", "application/x-httpd-php",
+        "application/x-javascript", "application/x-ns-proxy-autoconfig", "application/x-sh", "application/x-tar",
+        "application/x-www-form-urlencoded", "application/xml", "application/xml-dtd", "font/otf", "font/ttf", "image/bmp",
+        "image/vnd.adobe.photoshop", "image/vnd.microsoft.icon", "image/vnd.ms-dds", "image/x-icon", "image/x-ms-bmp", "message/rfc822",
+        "model/gltf-binary", "x-shader/x-fragment", "x-shader/x-vertex"] { if name == known { return true } }
+    false
 }
 
 priv fn web_squeezes(rules: WebRules, ask: WebAsk, kind: str, cache: str, ranged: bool) -> bool {
@@ -176,7 +184,8 @@ priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_
         let size = res.body.len()
         res = res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
     }
-    if ask.read && !ask.reload && !ask.known.is_empty() && res.status < 300 && web_known(ask.known, res.header("etag") ?? "") {
+    // A file the handler streams itself is never asked whether it is still fresh.
+    if ask.read && !ask.reload && !ask.known.is_empty() && res.header("x-oc-no-etag").is_none() && res.status < 300 && web_known(ask.known, res.header("etag") ?? "") {
         res.status = 304
         res.content_type = ""
         res.body = .Empty
@@ -210,7 +219,7 @@ priv fn web_hex(value: u64) -> str {
 // Cache-Control. Compare with Cache-Control in packages/web/server/lib.
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
-        "/api/fs/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
+        "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
         "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/push/", "/api/preview/",
         "/api/openchamber/sessions/", "/api/secrets"] {
         if path.starts_with(prefix) { return true }
@@ -287,7 +296,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
+    (file_free_route(route) && route != 1705) || route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }
@@ -351,12 +360,40 @@ priv fn web_broken(status: u16) -> http.Response {
         body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>${http.reason(status)}</pre>\n</body>\n</html>\n") }
 }
 
+priv fn web_charset(kind: str) -> str {
+    for part in kind.split(";") {
+        let pair = part.trim()
+        if pair.len() > 8 && pair[0..8].eq_ignore_ascii_case("charset=") { return std.text.ascii_lower_str(pair[8..pair.len()].clone().replace("\"", "").trim()) }
+    }
+    ""
+}
+
+// The fields of a form as express.urlencoded names them. No handler here takes a nested one.
+priv fn web_form(text: str) -> str {
+    let names: Vec<str> = []
+    let out = std.json.object()
+    let pairs = forward_query(text)
+    for (name, _) in pairs {
+        if names.contains(name) { continue }
+        names.push(name.clone())
+        let values: Vec<std.json.Value> = []
+        for (other, value) in pairs { if other == name { values.push(.Str(value.clone())) } }
+        out.push(name, if values.len() == 1 { values[0].clone() } else { .List { items: values.items } })
+    }
+    out.finish().encode()
+}
+
 // Gives the handler what express.json would: no byte order mark, every key
 // once. The settings save treats a missing body as {}, the others let their
 // schema refuse it. Broken JSON never reaches a handler.
 priv fn web_body(mut req: http.Request) -> Option<http.Response> {
     if !web_json(req.route_id) { return .None }
-    if !web_json_typed(req.header("content-type") ?? "") {
+    let kind = req.header("content-type") ?? ""
+    if kind.split(";")[0].trim().eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        web_put_body(mut req, web_form(std.text.from_utf8_lossy(req.body_bytes())))
+        return .None
+    }
+    if !web_json_typed(kind) {
         web_put_body(mut req, if req.route_id == 851 { "{}" } else { "null" })
         return .None
     }
@@ -364,6 +401,8 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
         web_put_body(mut req, "{}")
         return .None
     }
+    let charset = web_charset(kind)
+    if !charset.is_empty() && charset != "utf-8" { return .Some(web_broken(if charset.starts_with("utf-") { 400 } else { 415 })) }
     let bytes = req.body_bytes()
     if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
         req.body_span.off += 3

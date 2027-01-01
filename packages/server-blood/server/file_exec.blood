@@ -1,0 +1,174 @@
+namespace server
+
+// Commands of project actions and Git helpers, as exec-command.ts, exec-output.ts
+// and exec-jobs.ts of the old server. Whoever is signed in may run them, and may
+// open a terminal here just the same.
+priv const EXEC_NS: u64 = 300000000000
+priv const EXEC_OUTPUT: u64 = 1048576
+priv const EXEC_KEPT_MS: u64 = 1800000
+priv const EXEC_KEPT_BYTES: u64 = 16777216
+
+priv struct ExecJob { body: str, until: u64 }
+
+// The budget counts both streams of every command in one request.
+priv fn exec_take(mut kept: std.bytes.Bytes, piece: std.bytes.Bytes, mut left: u64, mut cut: bool) {
+    let size = std.num.min(piece.len(), left)
+    if size < piece.len() { cut = true }
+    kept.push_bytes(piece.view_of()[0..size])
+    left -= size
+}
+
+priv fn exec_text(kept: std.bytes.Bytes, cut: bool) -> str {
+    let bytes = kept.view_of()
+    let end = bytes.len()
+    // The character the limit cut in two is left out.
+    if cut {
+        let start = end
+        while start > 0 && end - start < 4 && (bytes[start - 1] & 0xc0) == 0x80 { start -= 1 }
+        if start > 0 {
+            let lead = bytes[start - 1]
+            let size: u64 = if lead >= 0xf0 { 4 } else if lead >= 0xe0 { 3 } else if lead >= 0xc0 { 2 } else { 1 }
+            if size > 1 && end - start + 1 < size { end = start - 1 }
+        }
+    }
+    ocfilesearch.trimmed(std.text.from_utf8_lossy(bytes[0..end]))
+}
+
+priv struct ExecOutput {
+    out: std.bytes.Bytes = std.bytes.Bytes.new(),
+    err: std.bytes.Bytes = std.bytes.Bytes.new(),
+    out_cut: bool = false,
+    err_cut: bool = false,
+}
+
+priv fn exec_said(command: str, got: ExecOutput, code: str, error: str) -> str {
+    let text = "{\"command\":${std.json.encode(command)},\"success\":${code == "0"}"
+    if !code.is_empty() { text.push(",\"exitCode\":$code") }
+    if !error.is_empty() { text.push(",\"error\":${std.json.encode(error)}") }
+    text.push(",\"stdout\":${std.json.encode(exec_text(got.out, got.out_cut))},\"stderr\":${std.json.encode(exec_text(got.err, got.err_cut))}")
+    if got.out_cut || got.err_cut { text.push(",\"outputTruncated\":true") }
+    text.push("}")
+    text
+}
+
+priv fn exec_command(command: str, cwd: str, env: Vec<occapabilities.Variable>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut left: u64) -> str
+    needs { std.sys.Process, std.sys.Clock } {
+    let shell = occapabilities.found(env, "SHELL") ?? ""
+    if shell.is_empty() { shell = "/bin/sh" }
+    let cmd = std.sys.command(shell)
+    cmd.args = ["-c", command.clone()]
+    cmd.cwd = cwd.clone()
+    cmd.env = .Some(reveal_entries(env))
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.detached = true
+    let got = ExecOutput {}
+    let started = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { kind, .. } => return exec_said(command, got, "", "spawn $shell ${(std.os.Errno { code: io_code(kind) }).name()}"),
+    }
+    let out_open = true
+    let err_open = true
+    while out_open || err_open {
+        if std.sys.Clock.now() - started >= EXEC_NS || pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
+            std.sys.IoChild.abort(move child)
+            return exec_said(command, got, "", "Command timed out after ${EXEC_NS / 1000000}ms")
+        }
+        if out_open {
+            let piece = std.bytes.Bytes.new()
+            let count = child.read_stdout_within(mut piece, 50000000) catch {
+                std.sys.IoError { kind, .. } => if kind is .TimedOut { 1 } else { 0 },
+            }
+            out_open = count != 0
+            exec_take(mut got.out, piece, mut left, mut got.out_cut)
+        }
+        if err_open {
+            let piece = std.bytes.Bytes.new()
+            let count = child.read_stderr_within(mut piece, if out_open { 1000 } else { 50000000 }) catch {
+                std.sys.IoError { kind, .. } => if kind is .TimedOut { 1 } else { 0 },
+            }
+            err_open = count != 0
+            exec_take(mut got.err, piece, mut left, mut got.err_cut)
+        }
+    }
+    loop {
+        let ended: Option<std.sys.Exit> = child.wait_within(200000000) ?? .Some(.Unknown)
+        if ended is .Some(exit) {
+            // What the command left running in the background stays.
+            reveal_leave(move child)
+            return exec_said(command, got, if exit is .Code(code) { "$code" } else { "" }, "")
+        }
+        if std.sys.Clock.now() - started >= EXEC_NS || pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
+            std.sys.IoChild.abort(move child)
+            return exec_said(command, got, "", "Command timed out after ${EXEC_NS / 1000000}ms")
+        }
+    }
+}
+
+priv fn file_exec(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let body = file_object(req)
+    let commands = body.get("commands") ?? .Null
+    if !commands.is_array() || commands.len() == 0 { return problem(400, "Commands array is required") }
+    let cwd = field_text(body, "cwd")
+    if cwd.is_empty() { return problem(400, "Working directory (cwd) is required") }
+    if (body.get("background") ?? .Null) == .Bool(true) { return problem(400, "Background command execution is not allowed") }
+    try {
+        let named = path_here(file_spelled(cwd, config.options.home))
+        let place = file_place(workplace(req, config), config, named) catch {
+            fault => {
+                if fault.status != 0 { return problem(403, fault.text) }
+                fail fault.clone()
+            },
+        }
+        if !(std.sys.stat_meta(node_stat(place.path)?).kind is .Dir) { return problem(400, "Specified cwd is not a directory") }
+        if folder_fixed(config) && !path_under(node_realpath(place.path)?, config.root) { return problem(403, "Path outside authorized directory") }
+        let id = (std.Uuid.v4() ?? return problem(500, "Failed to execute commands")).text()
+        environment_prime(config, pages, place.path)
+        let env = environment_sealed(occapabilities.overlay(config.shell_env, environment_variables(config, pages, place.path)))
+        let left = EXEC_OUTPUT
+        let rows: Vec<str> = []
+        let success = true
+        for i in 0..commands.len() {
+            let item = commands.at(i) ?? .Null
+            let command = item.as_str() ?? ""
+            let row = if ocfilesearch.trimmed(command).is_empty() {
+                "{\"command\":${std.json.encode(item)},\"success\":false,\"error\":\"Invalid command\"}"
+            } else { exec_command(command, place.path, env, pages, mut left) }
+            if !row.starts_with("{\"command\":${std.json.encode(item)},\"success\":true") { success = false }
+            rows.push(row)
+        }
+        let answer = "{\"jobId\":\"$id\",\"status\":\"done\",\"success\":$success,\"results\":[${std.text.join(rows, ",")}]}"
+        pages.with_mutex { mut p => exec_keep(mut p.exec_jobs, id, answer, machine_time()) }
+        file_said(200, answer)
+    } catch { fault => problem(500, if fault.text.is_empty() { "Failed to execute commands" } else { fault.text }) }
+}
+
+priv fn exec_keep(mut jobs: Map<str, ExecJob>, id: str, body: str, now: u64) {
+    if body.len() > EXEC_KEPT_BYTES { return }
+    let total = body.len()
+    for key in jobs.keys_view() { if jobs.get_view(key) is .Some(job) { total += job.body.len() } }
+    while !jobs.is_empty() {
+        let oldest = jobs.keys_view()[0].clone()
+        let .Some(job) = jobs.lookup(oldest) else { break }
+        if job.until > now && jobs.len() < 64 && total <= EXEC_KEPT_BYTES { break }
+        total -= job.body.len()
+        let _ = jobs.shift_remove(oldest)
+    }
+    jobs.insert(id.clone(), ExecJob { body: body.clone(), until: now + EXEC_KEPT_MS })
+}
+
+// Every read keeps the result for another half an hour.
+priv fn file_job(req: http.Request, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Clock } {
+    let id = req.param(0) ?? ""
+    let now = machine_time()
+    let found: Option<str> = pages.with_mutex { mut p =>
+        let .Some(job) = p.exec_jobs.lookup(id) else { return .None }
+        let _ = p.exec_jobs.shift_remove(id)
+        if job.until <= now { return .None }
+        p.exec_jobs.insert(id.clone(), ExecJob { body: job.body.clone(), until: now + EXEC_KEPT_MS })
+        .Some(job.body.clone())
+    }
+    let .Some(body) = found else { return problem(404, "Job not found") }
+    file_said(200, body)
+}

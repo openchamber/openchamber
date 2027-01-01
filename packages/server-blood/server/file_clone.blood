@@ -75,41 +75,64 @@ priv fn clone_endpoint(url: str) -> bool {
     true
 }
 
-priv fn file_clone(req: http.Request, root: ocfiles.Root, home: str, config: Access) -> http.Response
+// The last part of the address, without .git, names a folder the caller left out.
+priv fn clone_folder(remote: str) -> str {
+    let plain = remote.split("?")[0].split("#")[0].clone()
+    if plain.ends_with("/") { plain = plain[0..plain.len()-1].clone() }
+    if plain.ends_with(".git") { plain = plain[0..plain.len()-4].clone() }
+    let parts = plain.replace(":","/").split("/")
+    parts[parts.len()-1].trim()
+}
+
+priv fn file_clone(req: http.Request, home: str, config: Access) -> http.Response
     needs { FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
-    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in query {
-        if key != "directory" { return problem(400, "Invalid query") }
-        if value != root.path { return problem(403, "Directory not authorized") }
-    }
-    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
+    let body = file_object(req)
     if (body.get("unverifiedConfirmed") ?? .Null) != .Bool(true) {
-        return json(409, r#"{"code":"GIT_NETWORK_OPERATION_REQUIRED","error":"Use a planned clone with explicit transport selection, or explicitly confirm unverified System Git."}"#)
+        return file_said(409, r#"{"code":"GIT_NETWORK_OPERATION_REQUIRED","error":"Use a planned clone with explicit transport selection, or explicitly confirm unverified System Git."}"#)
     }
     let id = field_text(body,"gitIdentityId").trim()
-    let _ = clone_author(config,id) ?? return problem(400, "Selected Git identity is unavailable")
-    let remote = field_text(body,"remoteUrl").trim()
+    let remote = ocfilesearch.trimmed(field_text(body,"remoteUrl"))
+    let named = ocfilesearch.trimmed(field_text(body,"destinationPath"))
+    if remote.is_empty() { return problem(400, "Repository URL is required") }
+    if named.is_empty() { return problem(400, "Destination path is required") }
     let source = if remote.starts_with("file:///") {
         wire_path(if std.os.target() is .Windows { remote[8..].clone() } else { remote[7..].clone() })
     } else { wire_path(remote) }
-    let local = path_rooted(source)
-    if source.is_empty() { return problem(400, "Repository URL is required") }
-    if !local && !clone_endpoint(source) { return problem(400, "Repository URL is invalid") }
-    let destination = wire_path(file_path(field_text(body,"destinationPath"), home))
-    if destination.is_empty() { return problem(400, "Destination path is required") }
+    let destination = path_here(file_spelled(named, home))
+    // A hub asks its peer to copy a folder of that peer, see project_clone.blood.
+    let local = path_rooted(source) && body.get_view("projectTransfer").is_some()
     if !local {
-        let trailing = destination.ends_with("/") || destination.ends_with("\\")
-        if trailing && destination != path_top(destination) { destination = destination[0..destination.len()-1].clone() }
-        if trailing || destination == root.path || !(ocfiles.canonical_directory(root.path,destination) ?? "").is_empty() {
-            let parts = source.replace(":","/").split("/")
-            let name = parts[parts.len()-1].clone()
-            if name.ends_with(".git") { name = name[0..name.len()-4].clone() }
-            if name.is_empty() || name == "." || name == ".." { return problem(400, "Could not infer repository directory name from URL") }
-            destination = std.path.join(destination,name)
+        let inside = named.ends_with("/") || named.ends_with("\\")
+        if !inside {
+            match (try node_stat(destination)) {
+                .Ok(info) => { inside = std.sys.stat_meta(info).kind is .Dir },
+                .Err(fault) => if fault.code != std.os.ENOENT { return problem(500, "Failed to clone repository") },
+            }
         }
+        if inside {
+            let name = clone_folder(remote)
+            if name.is_empty() { return problem(400, "Could not infer repository directory name from URL") }
+            destination = normalized_path(std.path.join(destination, name))
+        }
+        if folder_fixed(config) && !path_under(destination, config.root) { return problem(403, "Directory not authorized") }
+        let name = file_leaf(destination)
+        if name.is_empty() || name == "." || name == ".." { return problem(400, "Destination path must include a directory name") }
+        match (try node_stat(destination)) {
+            .Ok(_) => return problem(409, "Destination path already exists"),
+            .Err(fault) => if fault.code != std.os.ENOENT { return problem(500, "Failed to clone repository") },
+        }
+        if path_rooted(source) || !clone_endpoint(source) { return problem(400, "Repository URL is invalid") }
     }
-    if (local && !clone_location(root.path, source)) || !clone_location(root.path, destination) {
+    if clone_author(config,id).is_none() { return problem(400, "Selected Git identity is unavailable") }
+    let place = if local { config.root.clone() } else {
+        // The folder is held by its real name, so a link above it is settled here.
+        let parent = node_canonical(file_above(destination)) ?? return problem(500, "Failed to clone repository")
+        destination = std.path.join(parent, file_leaf(destination))
+        parent
+    }
+    let root = if local { ocfiles.Root.pin(place) ?? return problem(403, "Directory not authorized") }
+        else { file_pin(place) ?? return problem(500, "Failed to clone repository") }
+    if local && (!clone_location(root.path, source) || !clone_location(root.path, destination)) {
         return problem(403, "Directory not authorized")
     }
     let transfer: Option<CloneApproval> = .None
@@ -125,7 +148,7 @@ priv fn file_clone(req: http.Request, root: ocfiles.Root, home: str, config: Acc
         let results: Vec<ocgitnet.Hydrated> = if status == 201 && root.current() { [] } else { clone_setup(config,root,plan,key) }
         if !ocgitnet.hydration_error(results).is_empty() {
             clone_retained(config,root,plan,key,results)
-            return json(200,"{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(key)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
+            return file_said(200,"{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(key)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
         }
         if transfer is .Some(approval) && (!root.current() || !clone_record(config, destination, approval)) {
             return problem(409, "The local clone was created but could not be confirmed for project transfer")
@@ -133,7 +156,7 @@ priv fn file_clone(req: http.Request, root: ocfiles.Root, home: str, config: Acc
     }
     if status == 501 && std.os.target() is .MacOs { return problem(501, "This volume does not support directory access by file ID for local clone") }
     match status {
-        200 | 201 => json(200, "{\"success\":true,\"path\":${std.json.encode(destination)},\"output\":\"\"}"),
+        200 | 201 => file_said(200, "{\"success\":true,\"path\":${std.json.encode(destination)},\"output\":\"\"}"),
         400 => problem(400, "Repository URL is invalid"),
         422 => problem(400, "Selected Git identity is unavailable"),
         409 => problem(409, "Destination path already exists"),

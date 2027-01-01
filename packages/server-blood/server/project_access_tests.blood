@@ -111,7 +111,7 @@ priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.L
         defer pages.release_mutex()
         let scope = chat_scope(req, config, pages)
         if scope.refused is .Some(answer) { return answer }
-        if req.route_id == 17 { return files(req, scope.config) }
+        if req.route_id == 17 { return file_read(req, scope.config) }
         http.Response.text(200, scope.config.root)
     }
 }

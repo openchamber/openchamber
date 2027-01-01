@@ -292,6 +292,11 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     true
 }
 
+// Addresses that ask only for a sign-in, each of the ways the old server knew. What else they refuse is up to their handlers.
+priv fn old_signin(req: http.Request, config: Access) -> bool {
+    forward_proxy(req.route_id) || projection_route(req.route_id) || req.route_id == 1708 || req.route_id == 49 || file_here(req, config)
+}
+
 priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false) -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
@@ -323,7 +328,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if req.route_id == 2210 { return .Proceed }
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
     if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
-    if (forward_proxy(req.route_id) || projection_route(req.route_id) || req.route_id == 1708) &&
+    if old_signin(req, config) &&
         (forward_route(req.route_id) || req.route_id == 1708 || !request_folder(req).starts_with("/nodes/")) {
         return forward_admission(req, fields, config, session)
     }
@@ -474,7 +479,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return machine_action_admit(req, config, fields, valid, device || session.keyed.is_some())
     }
     if view_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
-    if node_background(req.route_id) && !valid && hub(req,config).is_some() {
+    if node_background(req.route_id) && !file_here(req, config) && !valid && hub(req,config).is_some() {
         if !node_background_allowed(req,config) { return .Reply(transit()) }
         return .Proceed
     }
