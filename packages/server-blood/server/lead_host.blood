@@ -93,7 +93,9 @@ priv fn lead_panel_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
                 let details = team_read(db,team,input,false) ?? return failed
                 oclead.Reply { status:details.status,body:std.json.Value.parse(details.json) ?? return failed }
             } else {
-                let inventory = local_team_roster(config,file.journal) ?? .Null
+                let seen = config.clone()
+                seen.lead_jobs = pages.with_mutex { mut p => p.lead_time.background(owner) }
+                let inventory = local_team_roster(seen,file.journal) ?? .Null
                 let roster = team_roster(host,inventory,[]) ?? .Null
                 let runs = ocflow.board_runs(config.profile.path,config.root,owner,"") ?? .Null
                 if action == "lead.boardView" { oclead.board(db,scope,input,roster,runs,false,oclead.no_messages) ?? return failed }

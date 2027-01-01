@@ -112,9 +112,11 @@ priv fn json_row(db: ocorchestrator.Db, sql: str, args: Vec<ocorchestrator.Value
 
 // The same numbers as JavaScript writes them: 0 and not 0.0.
 priv fn whole(v: std.json.Value) -> std.json.Value {
-    let out = v.clone()
-    for key in ["tokens","cost","own"] {
-        if field(v,key).as_f64() is .Some(n) && n >= 0.0 && n < 9000000000000000.0 && n.to_u64().to_f64() == n { out = put(out,key,number(n.to_u64())) }
+    let out: std.json.Value = parsed("{}")
+    for key in ["tokens","cost","missing","own"] {
+        let value = field(v,key)
+        if value.as_f64() is .Some(n) && n >= 0.0 && n < 9000000000000000.0 && n.to_u64().to_f64() == n { value = number(n.to_u64()) }
+        out = put(out,key,value)
     }
     out
 }

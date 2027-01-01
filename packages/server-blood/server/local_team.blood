@@ -70,14 +70,14 @@ priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option
     let children: Set<str> = Set.new()
     let chats: Vec<std.json.Value> = []
     let owner = config.watch_owner.clone()
-    let led = false
+    let leads: Set<str> = Set.new()
     let ids = session_inventory(config) { row =>
         let id = field_text(row,"id")
         let metadata = queue_value(row,"metadata")
         let oc = queue_value(metadata,"openchamber")
         let parent = field_text(oc,"parentID")
         chats.push(chat_numbers(row))
-        if id == owner { led = !sleep_lead(row).is_null() }
+        if id == owner && !sleep_lead(row).is_null() { let _ = leads.insert(id.clone()) }
         if id != owner && parent.is_empty() { return }
         if !queue_value(row,"parentID").is_null() || !queue_value(oc,"remoteOwner").is_null() ||
             queue_flag(metadata,"hidden") { return }
@@ -99,6 +99,7 @@ priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option
         worker.push("cost",queue_value(row,"cost"))
         worker.push("tokens",team_tokens(queue_value(row,"tokens")))
         worker.push("idle",queue_value(time,"idle"))
+        if config.lead_jobs.lookup(id) is .Some(since) { worker.push("job",std.json.Value.from_u64(since)) }
         worker.push("known",.Bool(true))
         worker.push("held",.Bool(held.get_view(id).is_some()))
         if !archived && active.get_view(id).is_some() { worker.push("live",queue_value(time,"busy")) }
@@ -112,7 +113,7 @@ priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option
     out.push("workers",queue_list(workers))
     out.push("chats",queue_list(chats))
     out.push("waits",queue_value(standing,"waits"))
-    out.push("lead",.Bool(led))
+    out.push("lead",.Bool(leads.contains(config.watch_owner)))
     out.push("complete",.Bool(true))
     out.push("snapshot",.Bool(true))
     .Some(out.finish())
@@ -342,6 +343,7 @@ priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.S
     let scoped = config.clone()
     scoped.watch_owner = call.session.clone()
     scoped.lead_private = true
+    scoped.lead_jobs = pages.with_mutex { mut p => p.lead_time.background(call.session) }
     provide { LocalLead(scoped,queue) } {
         let db = orchestrator(scoped)
         let timer = std.sync.Mutex.new(WatchTimer {})
