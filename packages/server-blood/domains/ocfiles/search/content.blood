@@ -31,22 +31,78 @@ priv fn escaped(s: str) -> str {
     pattern
 }
 
+// The words of ripgrep, which a person who writes patterns knows.
+priv fn refusal(regex: regex.Refused, query: str) -> Error {
+    let why = regex.why
+    let slashes: u64 = 0
+    while slashes < query.len() && query.byte(query.len() - 1 - slashes) == 92 { slashes += 1 }
+    if slashes % 2 == 1 { return .InvalidPattern("unclosed group") }
+    if why.contains("escape") || why.contains("(?!X)") {
+        for i in 0..query.len() {
+            if query.byte(i) != 92 || i + 1 == query.len() { continue }
+            let next = query.byte(i + 1)
+            if next >= 49 && next <= 57 { return .InvalidPattern("backreferences are not supported") }
+            if next == 90 { return .InvalidPattern("unrecognized escape sequence") }
+        }
+    }
+    if why.contains("repetition bound needs") {
+        let parts = query.split("{")
+        let bound = parts[parts.len() - 1]
+        if bound.is_empty() || bound.byte(0) < 48 || bound.byte(0) > 57 { return .InvalidPattern("repetition quantifier expects a valid decimal") }
+    }
+    if query.contains("(?") && !query.contains(")") && !why.contains("capture") { return .InvalidPattern("unclosed group") }
+    let said = if why.contains("(?=") || why.contains("(?!") || why.contains("assertion") || why.contains("ookbehind") { LOOK }
+        else if why == "a group needs `)`" || why.contains("trailing backslash") || why.contains("where an atom belongs") { "unclosed group" }
+        else if why == "an unmatched `)`" { "unopened group" }
+        else if why.contains("unclosed character class") || why.contains("unclosed POSIX") { "unclosed character class" }
+        else if why.contains("nothing before it to repeat") { "repetition operator missing expression" }
+        else if why.contains("bound ends before it starts") { "invalid repetition count range, the start must be <= the end" }
+        else if why.contains("repetition bound needs a number") { "repetition quantifier expects a valid decimal" }
+        else if why.contains("repetition bound needs") { "unclosed counted repetition" }
+        else if why.contains("class range needs") { "invalid character class range, the start must be <= the end" }
+        else if why.contains("unknown escape") || why.contains("escape is refused") { "unrecognized escape sequence" }
+        else if why.contains("backreference") { "backreferences are not supported" }
+        else if why.contains("no Unicode property") { "Unicode property not found" }
+        else if why.contains("hexadecimal digit") { "invalid hexadecimal digit" }
+        else if why.contains("group prefix") || why.contains("are flags here") { "unrecognized flag" }
+        else if why.contains("dangling flag") { "dangling flag negation operator" }
+        else if why == "duplicate flag" { "duplicate flag" }
+        else if why.contains("duplicate capture group name") { "duplicate capture group name" }
+        else if why.contains("capture group name") { "invalid capture group character" }
+        else { why.clone() }
+    .InvalidPattern(said)
+}
+
+priv const LOOK: str = "look-around, including look-ahead and look-behind, is not supported"
+
+priv fn newline_escape(query: str) -> bool {
+    let at: u64 = 0
+    while at + 1 < query.len() {
+        if query.byte(at) != 92 { at += 1; continue }
+        if query.byte(at + 1) == 110 { return true }
+        at += 2
+    }
+    false
+}
+
 priv fn compile(options: Options) -> regex.Matcher fails { Error } {
     let query = options.query
     if trimmed(query).is_empty() || units(query) > 1024 { fail .InvalidQuery }
+    // A search reads line by line.
+    if query.contains("\n") || options.regex && newline_escape(query) { fail .LineBreak }
     let source = if options.regex { query.clone() } else { escaped(query) }
     let parsed = regex.parse_runtime(source) catch {
-        regex.Refused { why, .. } => fail .InvalidPattern(why),
+        error => { fail refusal(error, query) },
     }
     let info = parsed.info()
-    if info.has_lookaround { fail .InvalidPattern("look-around is not supported") }
+    if info.has_lookaround { fail .InvalidPattern(LOOK) }
     if !info.has_upper_literal {
         parsed = regex.parse_runtime("(?i)$source") catch {
-            regex.Refused { why, .. } => fail .InvalidPattern(why),
+            error => { fail refusal(error, query) },
         }
     }
     regex.Matcher.from_parsed(parsed, budget: .Runtime) catch {
-        regex.Refused { why, .. } => fail .InvalidPattern(why),
+        error => { fail refusal(error, query) },
     }
 }
 
@@ -90,6 +146,7 @@ priv fn take_line(mut result: Matches, matcher: regex.Matcher, bytes: [u8], base
     let previous: u64 = 0
     let chars: u64 = 0
     let matched = false
+    let broken = (try std.text.from_utf8_slice(bytes)).is_err()
     for _ in 0..32 {
         let .Some(span) = regex.find_at(matcher, line, offset) else { break }
         matched = true
@@ -98,7 +155,16 @@ priv fn take_line(mut result: Matches, matcher: regex.Matcher, bytes: [u8], base
             let raw: [u8] = line
             let lo = chars + units(std.text.from_utf8_lossy(raw[previous..span.lo]))
             chars = lo + units(std.text.from_utf8_lossy(raw[span.lo..span.hi]))
-            spans.push([lo, chars])
+            // A pattern of ripgrep stops at a byte that is no text.
+            let from = lo
+            let at = lo
+            if broken {
+                for c in std.text.from_utf8_lossy(raw[span.lo..span.hi]).chars() {
+                    if c == 0xfffd { if at > from { spans.push([from, at]) }; from = at + 1 }
+                    at += if c > 65535 { 2 } else { 1 }
+                }
+            }
+            if chars > from { spans.push([from, chars]) }
             previous = span.hi
             offset = span.hi
         } else {

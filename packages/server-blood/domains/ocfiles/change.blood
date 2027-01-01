@@ -156,3 +156,30 @@ pub fn remove(root: Root, path: str, keep: str = "") -> str needs { std.os.Libc 
     }
     at.path
 }
+
+// The folder is the pinned one, so only the last part of the name is left to look up.
+priv fn held(root: Root, path: str) -> (std.os.DirFd, str) needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = rooted(root) catch {
+        std.os.Errno { code } => { fail std.os.Errno { code } },
+        _ => { fail std.os.Errno { code: std.os.ENOENT } },
+    }
+    (move dir, std.path.file_name(path) ?? "")
+}
+
+/// Moves the entry `source` directly in `from` to `target` directly in `to`. What the system said stays.
+pub fn move_entry(from: Root, source: str, to: Root, target: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let (old_dir, old) = held(from, source)?
+    defer old_dir.close_quiet()
+    let (new_dir, new) = held(to, target)?
+    defer new_dir.close_quiet()
+    if !storable(new) { fail std.os.Errno { code: std.os.EINVAL } }
+    ocdirlock.rename_at(old_dir, old, new_dir, new)?
+}
+
+/// Removes a file, a link or a whole folder directly in `root`.
+pub fn remove_entry(root: Root, path: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let (dir, leaf) = held(root, path)?
+    defer dir.close_quiet()
+    if std.sys.stat_meta(dir.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW)?).kind is .Dir { dir.remove_tree_at_bytes(std.bytes.of_str(leaf))? }
+    else { dir.unlink_at(leaf, 0)? }
+}

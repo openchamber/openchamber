@@ -20,7 +20,7 @@ priv fn environment_agent_names(config: Access, pages: std.sync.Shared<std.sync.
 priv fn environment_shell_names(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str) -> Vec<str>
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let out: Vec<str> = []
-    for pair in environment_terminal(project_for_folder(config, dir), pages) { out.push(pair.0.clone()) }
+    for pair in environment_terminal(config, pages, dir) { out.push(pair.0.clone()) }
     environment_names(out)
 }
 

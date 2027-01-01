@@ -127,6 +127,7 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.post("/api/git/push?directory=$root").body_json("{}"),
             http.TestReq.post("/api/git/managed-ssh-credentials").body_json("{}"),
             http.TestReq.post("/api/openchamber/received-pages/page_one/answer").body_json("{}"),
+            http.TestReq.post("/api/browser-control/claim").body_json("{}"),
         ]
         let closed: Vec<http.TestReq> = [
             http.TestReq.get("/api/source-control/github/auth/accounts"),
@@ -136,7 +137,6 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.get("/api/openchamber/share-pages/sent"),
             http.TestReq.post("/api/openchamber/share-pages/walkthrough").body_json("{}"),
             http.TestReq.get("/api/openchamber/relay/status"),
-            http.TestReq.post("/api/browser-control/claim").body_json("{}"),
             http.TestReq.post("/api/git/repository-credential").body_json("{}"),
         ]
         provide { PairedApp(config, path, pages) } {
@@ -177,8 +177,6 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                 for (who, status) in answers {
                     // A paired hub may update this computer.
                     if who == "hub" && i == open.len() + 2 { continue }
-                    // Its windows answer the browser requests of this computer's sessions, see node_view.blood.
-                    if who == "hub" && i == open.len() + 7 { continue }
                     // A hub may read release notes; a request without version gets the handler's 400.
                     if who == "hub" && i == 8 { continue }
                     // The old server opens its Git addresses to a paired hub as to any other device.

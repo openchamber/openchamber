@@ -1,0 +1,453 @@
+namespace server
+
+// The file addresses of the old server's fs/routes.ts, text-file-routes.ts and
+// removal-routes.ts. file_scope.blood decides which file a request means.
+
+// Node keeps no string longer than this, so the old server could not read a longer file either.
+priv const TEXT_LIMIT: u64 = 536870888
+priv const DIRECTORY_LIMIT: u64 = 200
+priv const FILE_LIMIT: u64 = 8388608
+
+priv fn file_route(id: u32) -> bool { (id >= 15 && id <= 18) || id == 1706 || id == 1707 || id == 1780 || id == 1781 || id == 1786 || search_route(id) }
+
+priv fn file_change_route(id: u32) -> bool { (id >= 1700 && id <= 1704) || id == 1709 }
+
+// Addresses that find their folder themselves. Every signed-in caller gets the same answer from them,
+// so neither admission nor the worker asks about the folder first.
+priv fn file_free_route(id: u32) -> bool {
+    file_route(id) || file_change_route(id) || id == 1705 || id == 1782 || id == 1784 || id == 1785 || id == 1960 || id == 1961
+}
+
+// Development servers, the tunnel to them, control of a page and the images of an answer.
+priv fn page_route(id: u32) -> bool { id == 831 || id == 832 || (id >= 650 && id <= 655) }
+
+// A folder of another machine is named in the same field and goes to that machine.
+priv fn file_here(req: http.Request, config: Access) -> bool {
+    (file_free_route(req.route_id) || terminal_route(req.route_id) || page_route(req.route_id)) && !folder_fixed(config) && !folder_away(request_folder(req))
+}
+
+// The embedding host strips this field on ingress and adds it only after
+// matching the opaque grant, operation and exact canonical file name.
+priv fn embedded_file(req: http.Request, config: Access, path: str) -> bool {
+    !config.embedded_dir.is_empty() && !path.is_empty() &&
+        req.header("x-openchamber-embedded-file") == .Some(std.enc.hex_str(std.bytes.of_str(path)))
+}
+
+priv fn file_error_code(error: ocfiles.Error) -> i32 {
+    match error {
+        .Missing => std.os.ENOENT,
+        .NotDirectory => std.os.ENOTDIR,
+        .Permission => std.os.EACCES,
+        .LinkLoop | .OutsideRoot => std.os.ELOOP,
+        .NameTooLong => std.os.ENAMETOOLONG,
+        .InvalidPath | .NotFile => std.os.EINVAL,
+        .TooLarge | .Io => std.os.EIO,
+    }
+}
+
+priv fn file_object(req: http.Request) -> std.json.Value { std.json.Value.parse_bytes(req.body_bytes()) ?? .Null }
+
+priv fn stat_ms(info: std.sys.CStat) -> f64 {
+    let time = std.sys.stat_mtime(info)
+    time.sec.to_f64() * 1000.0 + time.nsec.to_f64() / 1000000.0
+}
+
+priv fn file_stat(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let asked = file_query(req, "path")
+    if asked.is_empty() { return problem(400, "Path is required") }
+    let optional = file_query(req, "optional") == "true"
+    try {
+        let (real, info) = read_real(req, config, read_place(req, config, asked)?)?
+        let meta = std.sys.stat_meta(info)
+        if !(meta.kind is .File) { return problem(400, "Specified path is not a file") }
+        file_said(200, std.json.encode(ocfiles.Metadata { path: real, size: meta.len, mtimeMs: stat_ms(info) }))
+    } catch {
+        fault => {
+            let code = fault.code
+            if optional && (code == std.os.ENOENT || code == std.os.ENOTDIR || code == std.os.EINVAL || code == std.os.ENAMETOOLONG) {
+                return file_said(200, "{\"path\":${std.json.encode(asked)},\"exists\":false}")
+            }
+            file_failed(fault, .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", "Failed to stat file")
+        }
+    }
+}
+
+priv fn text_file(text: str) -> http.Response {
+    let answer = http.Response { status: 200, content_type: "text/plain; charset=utf-8", headers: "", body: .Text(text.clone()) }
+    // Express tags an empty text too.
+    if text.is_empty() { answer.with_header("ETag", "W/\"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk\"") } else { answer }
+}
+
+priv fn file_bytes(path: str) -> Vec<u8> needs { std.os.Libc } fails { FileFault } {
+    let fd = ocfiles.open_canonical(path) catch { error => { fail node_fault(file_error_code(error), "open", path) } }
+    defer std.os.close_quiet(move fd)
+    ocfiles.read_descriptor(fd, TEXT_LIMIT) catch {
+        std.os.Errno { code } => { fail node_fault(code, "read", path) },
+        _ => { fail FileFault { text: "Cannot create a string longer than 0x1fffffe8 characters" } },
+    }
+}
+
+priv fn file_read(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let asked = file_query(req, "path")
+    if asked.is_empty() { return problem(400, "Path is required") }
+    try {
+        let (real, info) = read_real(req, config, read_place(req, config, asked)?)?
+        let meta = std.sys.stat_meta(info)
+        if !(meta.kind is .File) { return problem(400, "Specified path is not a file") }
+        let bytes = file_bytes(real)?
+        // Some network folders show a file empty for a moment.
+        for attempt in 1..=3 {
+            if !bytes.is_empty() || meta.len == 0 { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 50000000 * attempt.to_i64() })
+            bytes = file_bytes(real)?
+        }
+        let text = ocfiles.decode(bytes)
+        text_file(text.text).with_header("X-File-Encoding", text.encoding)
+    } catch {
+        fault => {
+            if fault.code == std.os.ENOENT && file_query(req, "optional") == "true" { return text_file("") }
+            file_failed(fault, .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", "Failed to read file")
+        }
+    }
+}
+
+priv fn file_raw(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc } {
+    let asked = file_query(req, "path")
+    if asked.is_empty() { return .Reply(problem(400, "Path is required")) }
+    try {
+        let (real, info) = read_real(req, config, read_place(req, config, asked)?)?
+        if !(std.sys.stat_meta(info).kind is .File) { return .Reply(problem(400, "Specified path is not a file")) }
+        let headers = raw_headers(real, file_query(req, "download") == "true")
+        let fd = ocfiles.open_canonical(real) catch { error => return .Reply(file_unopened(error, real, mime(real), headers, "Failed to read file")) }
+        let size = std.sys.stat_meta(fd.fstat() ?? { std.os.close_quiet(move fd); return .Abort }).len
+        file_send(move fd, content_type(mime(real)), "X-Oc-No-Etag: 1\r\n$headers", size,
+            (req.header("range") ?? "").trim(), req.method() == http.Method.Head, meta, pages)
+    } catch {
+        fault => .Reply(file_failed(fault, .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", "Failed to read file")),
+    }
+}
+
+priv fn plans_folder(path: str) -> bool {
+    let plain = path.replace("\\", "/")
+    while plain.ends_with("/") { plain = plain[0..plain.len() - 1].clone() }
+    plain.ends_with(".opencode/plans")
+}
+
+priv fn file_entry(shown: str, real: str, name: str, kind: std.sys.FileKind) -> ocfiles.Entry needs { std.os.Libc } {
+    let link = kind is .Symlink
+    let folder = if link { std.sys.stat_meta(std.os.stat_bytes(std.bytes.of_str(std.path.join(real, name))) ?? std.sys.zero_stat()).kind is .Dir }
+        else { kind is .Dir }
+    ocfiles.Entry { name: name.clone(), path: std.path.join(shown, name), isDirectory: folder, isFile: kind is .File, isSymbolicLink: link }
+}
+
+priv fn file_list(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let asked = ocfilesearch.trimmed(file_query(req, "path"))
+    let shown = path_here(file_spelled(if asked.is_empty() { config.options.home } else { asked }, config.options.home))
+    try {
+        let real = node_realpath(shown)?
+        if folder_fixed(config) && !path_under(real, config.root) { return problem(403, "Path outside authorized directory") }
+        if !(std.sys.stat_meta(node_stat(real)?).kind is .Dir) {
+            return file_said(400, r#"{"error":"Specified path is not a directory","reason":"not-directory"}"#)
+        }
+        let found = std.sys.Fs.list_lossless(real) catch {
+            std.sys.IoError { kind, .. } => { fail node_fault(io_code(kind), "scandir", real) },
+        }
+        let hidden: Set<str> = Set.new()
+        if file_query(req, "respectGitignore") == "true" {
+            let kept = try ocfilesearch.list("/", real, true, ocfilesearch.Cancel.with_timeout(2500))
+            if kept is .Ok(listing) {
+                let names: Set<str> = Set.new()
+                for entry in listing.entries { let _ = names.insert(entry.name.clone()) }
+                for entry in found.entries { if !names.contains(entry.name) { let _ = hidden.insert(entry.name.clone()) } }
+            }
+        }
+        let entries: Vec<ocfiles.Entry> = []
+        for entry in found.entries { if !hidden.contains(entry.name) { entries.push(file_entry(shown, real, entry.name, entry.kind)) } }
+        // A name that is no UTF-8 is shown with marks in it and leads nowhere, as in the old list.
+        for raw in found.invalid { entries.push(file_entry(shown, real, std.text.from_utf8_lossy(raw), .File)) }
+        file_said(200, std.json.encode(ocfiles.Listing { path: shown.clone(), entries }))
+    } catch {
+        fault => {
+            if fault.code == std.os.ENOENT && plans_folder(shown) { return file_said(200, "{\"path\":${std.json.encode(shown)},\"entries\":[]}") }
+            file_failed(fault, .Some((404, r#"{"error":"Directory not found","reason":"not-found"}"#)), "Access to directory denied",
+                "Failed to list directory")
+        }
+    }
+}
+
+priv fn directory_look(config: Access, value: str) -> std.sys.CStat needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let path = path_here(file_spelled(value, config.options.home))
+    if folder_fixed(config) && !path_under(node_realpath(path)?, config.root) { fail file_refusal(403, "Path outside authorized directory") }
+    node_stat(path)?
+}
+
+priv fn directory_stat(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let path = ocfilesearch.trimmed(file_query(req, "path"))
+    let answer = if path.is_empty() { problem(400, "Path is required") } else {
+        match (try directory_look(config, path)) {
+            .Ok(info) => if std.sys.stat_meta(info).kind is .Dir { file_said(200, r#"{"isDirectory":true}"#) }
+                else { file_said(400, r#"{"error":"Specified path is not a directory","reason":"not-directory"}"#) },
+            .Err(fault) => if fault.status != 0 { problem(fault.status, fault.text) }
+                else if fault.code == std.os.ENOENT { file_said(404, r#"{"error":"Directory not found","reason":"not-found"}"#) }
+                else if fault.code == std.os.ENOTDIR { file_said(400, r#"{"error":"Specified path is not a directory","reason":"not-directory"}"#) }
+                else if fault.code == std.os.EACCES || fault.code == std.os.EPERM { file_denied("Access to directory denied") }
+                else { problem(500, "Failed to stat directory") },
+        }
+    }
+    answer.with_header("Cache-Control", "no-store")
+}
+
+priv fn directory_row(config: Access, value: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let path = std.json.encode(value)
+    let info = directory_look(config, value) catch {
+        fault => {
+            let code = fault.code
+            let reason = if code == std.os.ENOENT { "not-found" } else if code == std.os.ENOTDIR { "not-directory" }
+                else if code == std.os.EACCES || code == std.os.EPERM { "denied" } else { "unknown" }
+            return "{\"path\":$path,\"isDirectory\":false,\"reason\":\"$reason\"}"
+        },
+    }
+    if !(std.sys.stat_meta(info).kind is .Dir) { return "{\"path\":$path,\"isDirectory\":false,\"reason\":\"not-directory\"}" }
+    let out = "{\"path\":$path,\"isDirectory\":true"
+    let real: Option<str> = try node_realpath(path_here(file_spelled(value, config.options.home)))
+    if real is .Some(name) { out.push(",\"realPath\":${std.json.encode(name)}") }
+    if std.sys.stat_ino(info) != 0 { out.push(",\"fileId\":\"${std.sys.stat_dev(info)}:${std.sys.stat_ino(info)}\"") }
+    out.push("}")
+    out
+}
+
+// What String() makes of a JSON value.
+priv fn js_string(value: std.json.Value) -> str {
+    match value {
+        .Str(text) => text.clone(),
+        .Object { .. } => "[object Object]",
+        .List { items } => {
+            let out: Vec<str> = []
+            for i in 0..items.len() { out.push(if items[i] is .Null { "" } else { js_string(items[i]) }) }
+            std.text.join(out, ",")
+        }
+        _ => std.json.encode(value),
+    }
+}
+
+priv fn directory_stats(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let list = file_object(req).get("paths") ?? .Null
+    let paths: Vec<str> = []
+    if list.is_array() {
+        for i in 0..list.len() {
+            let item = list.at(i) ?? .Null
+            if item is .Null { continue }
+            let path = ocfilesearch.trimmed(js_string(item))
+            if !path.is_empty() { paths.push(path) }
+        }
+    }
+    let answer = if paths.is_empty() { problem(400, "paths array is required") }
+        else if paths.len() > DIRECTORY_LIMIT { problem(400, "Too many paths") }
+        else {
+            // The client matches answers to its paths by position.
+            let rows: Vec<str> = []
+            for path in paths { rows.push(directory_row(config, path)) }
+            file_said(200, "{\"results\":[${std.text.join(rows, ",")}]}")
+        }
+    answer.with_header("Cache-Control", "no-store")
+}
+
+priv fn save_fault(error: ocfiles.SaveError, call: str, path: str) -> FileFault {
+    match error {
+        .Outside | .Denied => file_refusal(403, "Access denied"),
+        .RootChanged => file_refusal(403, "Directory not authorized"),
+        .Exists => node_fault(std.os.EEXIST, call, path),
+        .Folder(name) => node_fault(std.os.EISDIR, "open", name),
+        .File(.LinkLoop) => file_refusal(403, "Access denied"),
+        .File(reason) => node_fault(file_error_code(reason), call, path),
+        .System(reason) => node_fault(reason.code, call, path),
+        .Unencodable(_) | .UnknownEncoding | .EncodingChanged => FileFault { text: "" },
+    }
+}
+
+priv fn file_done(path: str) -> http.Response { file_said(200, "{\"success\":true,\"path\":${std.json.encode(path)}}") }
+
+// The folder above the target first, so a name that stands in the way is reported the way mkdir does.
+priv fn file_parent(target: str) needs { std.sys.Fs, std.os.Libc } fails { FileFault } {
+    let parent = file_above(target)
+    if (try node_stat(parent)) is .Ok(info) && std.sys.stat_meta(info).kind is .Dir { return }
+    folder_made(parent)?
+}
+
+priv fn folder_made(target: str) needs { std.os.Libc } fails { FileFault } {
+    let pin = file_pin(target)?
+    if pin.path == target { return }
+    let _ = ocfiles.make_directory(pin, target) catch { error => { fail save_fault(error, "mkdir", target) } }
+}
+
+priv fn file_mkdir(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let body = file_object(req)
+    let path = field_text(body, "path")
+    if ocfilesearch.trimmed(path).is_empty() { return problem(400, "Path is required") }
+    if catalog_truthy(body.get("allowOutsideWorkspace") ?? .Null) {
+        return problem(403, "Outside workspace directory creation requires a grant")
+    }
+    try {
+        let place = file_place(workplace(req, config), config, path)?
+        let target = if place.path == place.base { base_canonical(place.base) }
+            else { contained_chat(place, config)? ?? return problem(403, "Access denied") }
+        node_name(target)?
+        folder_made(target)?
+        file_done(place.path)
+    } catch { fault => file_failed(fault, .None, "Access denied", "Failed to create directory") }
+}
+
+priv fn file_write(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let body = file_object(req)
+    let path = field_text(body, "path")
+    if path.is_empty() { return problem(400, "Path is required") }
+    let text = (body.get("content") ?? .Null).as_str() ?? return problem(400, "Content is required")
+    let named = field_text(body, "encoding")
+    let encoding = if named == "utf-8" || named == "windows-1252" || named == "unknown" { named } else { "" }
+    try {
+        let place = file_place(workplace(req, config), config, path)?
+        let target = contained_write(place)? ?? return problem(403, "Access denied")
+        file_parent(target)?
+        let pin = file_pin(file_above(target))?
+        let _ = ocfiles.write_text(pin, target, text, encoding) catch {
+            ocfiles.SaveError.Unencodable(character) => {
+                let message = std.json.encode("windows-1252 cannot store \"$character\"")
+                return file_said(422, "{\"error\":$message,\"reason\":\"unencodable\",\"encoding\":\"windows-1252\",\"character\":${std.json.encode(character)}}")
+            },
+            ocfiles.SaveError.UnknownEncoding => return file_said(422,
+                r#"{"error":"The file is not UTF-8 and its encoding is not recognized","reason":"unknown-encoding"}"#),
+            ocfiles.SaveError.EncodingChanged => return file_said(409,
+                r#"{"error":"The file changed to another text encoding since it was read","reason":"encoding-changed"}"#),
+            error => { fail save_fault(error, "open", target) },
+        }
+        file_done(place.path)
+    } catch { fault => file_failed(fault, .None, "Access denied", "Failed to write file") }
+}
+
+priv fn file_create(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let path = field_text(file_object(req), "path")
+    if path.is_empty() { return problem(400, "Path is required") }
+    try {
+        let place = file_place(workplace(req, config), config, path)?
+        let target = contained(place)? ?? return problem(403, "Access denied")
+        node_name(target)?
+        file_parent(target)?
+        let taken = r#"{"error":"File already exists","reason":"already-exists"}"#
+        if file_leaf(target).is_empty() { return file_said(409, taken) }
+        let pin = file_pin(file_above(target))?
+        let _ = ocfiles.create(pin, target) catch {
+            ocfiles.SaveError.Exists => return file_said(409, taken),
+            error => { fail save_fault(error, "open", target) },
+        }
+        file_done(place.path)
+    } catch { fault => file_failed(fault, .None, "Access denied", "Failed to create file") }
+}
+
+priv fn file_rename(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let body = file_object(req)
+    let old = field_text(body, "oldPath")
+    let new = field_text(body, "newPath")
+    if old.is_empty() { return problem(400, "oldPath is required") }
+    if new.is_empty() { return problem(400, "newPath is required") }
+    try {
+        let folder = workplace(req, config)
+        let from = file_place(folder, config, old)?
+        let into = file_place(folder, config, new)?
+        if from.base != into.base { return problem(400, "Source and destination must share the same workspace root") }
+        let source = contained(from)?
+        let target = contained(into)?
+        let .Some(source) = source else { return problem(403, "Access denied") }
+        let .Some(target) = target else { return problem(403, "Access denied") }
+        if from.path != into.path && path_under(into.path, from.path) { return problem(400, "Cannot move a folder into itself") }
+        let info = node_lstat(source)?
+        match (try node_lstat(target)) {
+            .Ok(taken) => {
+                if !ocdirlock.same(taken, info) || std.text.lower(source) != std.text.lower(target) {
+                    return file_said(409, r#"{"error":"Destination path already exists","reason":"already-exists"}"#)
+                }
+            },
+            .Err(fault) => if fault.code != std.os.ENOENT { fail fault.clone() },
+        }
+        if source != target {
+            let from_pin = file_held(source, "rename")?
+            let into_pin = file_held(target, "rename")?
+            ocfiles.move_entry(from_pin, source, into_pin, target) catch {
+                std.os.Errno { code } => { fail node_fault(code, "rename", source, target) },
+            }
+        }
+        file_done(into.path)
+    } catch {
+        fault => file_failed(fault, .Some((404, r#"{"error":"Source path not found","reason":"not-found"}"#)), "Access denied", "Failed to rename path"),
+    }
+}
+
+priv fn file_delete(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let path = field_text(file_object(req), "path")
+    if path.is_empty() { return problem(400, "Path is required") }
+    try {
+        let place = file_place(workplace(req, config), config, path)?
+        let target = contained_chat(place, config)? ?? return problem(403, "Access denied")
+        match (try node_lstat(target)) {
+            .Err(fault) => if fault.code != std.os.ENOENT { fail fault.clone() },
+            .Ok(_) => {
+                if file_leaf(target).is_empty() { return problem(403, "Access denied") }
+                let pin = file_held(target, "rm")?
+                ocfiles.remove_entry(pin, target) catch {
+                    std.os.Errno { code } => { if code != std.os.ENOENT { fail node_fault(code, "rm", target) } },
+                }
+            }
+        }
+        file_done(place.path)
+    } catch {
+        fault => file_failed(fault, .Some((404, r#"{"error":"File or directory not found"}"#)), "Access denied", "Failed to delete path"),
+    }
+}
+
+priv fn file_answer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    names: std.sync.Mutex<NameIndex>, writes: std.sync.Mutex<FileWrites>, opener: std.sync.Mutex<FileOpener>, git_env: std.sys.EnvMap) -> http.Outcome
+    needs { ocrepo.Native, FileClone, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
+    if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+    if search_route(meta.route_id) || meta.route_id == 1780 { return file_search(req, meta, config, pages, names) }
+    if meta.route_id == 18 { return file_raw(req, meta, config, pages) }
+    if file_open_route(meta.route_id) { return file_open_request(req, meta, config, pages, opener) }
+    .Reply(match meta.route_id {
+        15 => file_list(req, config),
+        16 => file_stat(req, config),
+        17 => file_read(req, config),
+        1706 => directory_stat(req, config),
+        1707 => directory_stats(req, config),
+        1781 => restore_check(req, config),
+        1786 => restore_remove(req, config),
+        1961 => file_job(req, pages),
+        1960 => problem(501, "No trusted project command runner is available"),
+        // The reactor hands uploads over before a worker could get one.
+        1705 => problem(501, "Upload needs a direct HTTP/1.1 connection"),
+        // A clone can take minutes and must not hold back saves either.
+        1709 => provide { std.sys.Env.Fixed(git_env.clone()) } { file_clone(req, config.options.home, config, pages) },
+        // Removing a large folder must not hold back saves.
+        1704 => file_delete(req, config),
+        1700 | 1701 | 1702 | 1703 => file_ordered(writes, { =>
+            match meta.route_id { 1700 => file_write(req, config), 1701 => file_create(req, config), 1702 => file_mkdir(req, config), _ => file_rename(req, config) }
+        }),
+        _ => problem(404, "Not found"),
+    })
+}
+
+// Saves run in arrival order. A mutex alone lets a later one pass one that is already waiting.
+// `root` is the launch folder, pinned at the start.
+priv struct FileWrites { root: Option<ocfiles.Root> = .None, next: u64 = 0, serving: u64 = 0 }
+
+priv fn file_writes(config: Access) -> std.sync.Mutex<FileWrites> needs { std.os.Libc } {
+    std.sync.Mutex.new(FileWrites { root: ocfiles.Root.pin(config.root) })
+}
+
+priv fn file_ordered(writes: std.sync.Mutex<FileWrites>, work: () -> http.Response) -> http.Response needs { std.sys.Clock } {
+    let ticket = writes.with { mut state =>
+        state.next += 1
+        state.next - 1
+    }
+    defer writes.with { mut state => state.serving += 1 }
+    while writes.with({ mut state => state.serving != ticket }) { std.sys.Clock.sleep(std.time.Duration { ns: 1000000 }) }
+    work()
+}

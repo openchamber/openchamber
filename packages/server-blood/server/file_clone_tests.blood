@@ -1,0 +1,27 @@
+namespace server
+
+priv layer CloneAsk(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
+    needs { ocrepo.Native, FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post, "/api/fs/clone", 1709)? }
+    fn handle(mut req: http.Request) -> http.Response { file_clone(req, config.options.home, config, pages) }
+}
+
+test "a server held to one folder does not clone through a link that leaves it" {
+    provide { tls.Unaudited, Natives, std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("clone-link")?
+        defer cleanup_fixture(config.clone())
+        let outside = run_path("clone-outside")?
+        defer cleanup_path(outside)
+        std.sys.Fs.make_dir_all(outside)?
+        std.os.symlink(outside, "${config.root}/link")?
+        config.satellite = "held"
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        provide { CloneAsk(config.clone(), pages) } {
+            for path in ["${config.root}/link/repo", "$outside/repo"] {
+                sent(post("clone", "{\"remoteUrl\":\"https://127.0.0.1:1/a/b.git\",\"destinationPath\":\"$path\",\"unverifiedConfirmed\":true}"), 403, "Directory not authorized")
+            }
+        }
+        assert std.sys.Fs.list(outside)?.is_empty()
+    }
+}

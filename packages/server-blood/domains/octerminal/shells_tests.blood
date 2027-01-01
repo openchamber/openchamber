@@ -20,21 +20,20 @@ test "Desktop project overlays start with the same PATH as shell discovery" {
         ("PATH", "/usr/bin:/bin"), ("OPENCHAMBER_TERMINAL_PATH", "/home/user/tools:/usr/bin"),
     ]) ?? std.sys.EnvMap.empty()
     provide { std.sys.Env.Fixed(move env) } {
-        assert(shell_path(false) == "/home/user/tools:/usr/bin")
         let pairs = host_env()
         assert(pairs.any { pair => pair.0 == "PATH" && pair.1 == "/home/user/tools:/usr/bin" })
         assert(!(pairs.any { pair => pair.0 == "OPENCHAMBER_TERMINAL_PATH" }))
     }
 }
 
-test "Windows environment keeps system locations and drops host secrets" {
+test "Windows environment keeps system locations and drops what belongs to this server" {
     let env = std.sys.EnvMap.from([
         ("SystemRoot", "C:\\Windows"), ("ComSpec", "C:\\Windows\\System32\\cmd.exe"), ("PATH", "C:\\Windows\\System32"),
         ("OPENCHAMBER_LOCAL_TOKEN", "OC_CANARY"),
     ]) ?? std.sys.EnvMap.empty()
-    let state = provide { std.sys.Env.Fixed(move env) } { prepare("C:/work", true) }
-    assert(client_dir(state, state.cwd) == "C:/work")
-    assert(state.cwd == "C:\\work" && same_directory(state, "c:\\Work\\", state.cwd) && !same_directory(state, "C:\\other", state.cwd))
+    let state = provide { std.sys.Env.Fixed(move env) } { prepare(host_env(), true) }
+    assert(client_dir(state, "C:\\work") == "C:/work")
+    assert(same_directory(state, "c:\\Work\\", "C:\\work") && !same_directory(state, "C:\\other", "C:\\work"))
     assert(state.shells.contains("C:\\Windows\\System32\\cmd.exe"))
     assert(state.env.any { pair => pair.0 == "SystemRoot" })
     assert(!(state.env.any { pair => pair.1.contains("CANARY") || pair.0 == "SHELL" }))
