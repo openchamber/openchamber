@@ -297,7 +297,7 @@ priv fn cl_inside(root: str, path: str) -> bool {
 priv fn cl_referenced(capture: ChatCapture, refs: Vec<str>) -> bool {
     for reference in refs {
         for alias in capture.aliases {
-            if cl_inside(alias.clone(), reference.clone()) { return true }
+            if cl_inside(alias.clone(), reference) { return true }
         }
     }
     false
@@ -410,7 +410,7 @@ priv fn cl_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         if !state.captured.contains(directory.clone()) { to_capture.push(directory.clone()) }
     }
     for directory in to_capture {
-        let found = cl_capture(directory.clone(), roots.clone())
+        let found = cl_capture(directory.clone(), roots)
         match found {
             .Some(capture) => state.captured.insert(directory.clone(), capture),
             .None => cl_pending_drop(mut state, directory.clone()),
@@ -434,7 +434,7 @@ priv fn cl_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let pending_snapshot: Vec<str> = state.pending.clone()
     for directory in pending_snapshot {
         let .Some(capture) = state.captured.lookup(directory.clone()) else { continue }
-        if cl_referenced(capture.clone(), refs.clone()) {
+        if cl_referenced(capture.clone(), refs) {
             cl_pending_drop(mut state, directory)
             continue
         }
@@ -475,7 +475,7 @@ priv fn cl_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
             if capture.target == claim.capture.target { stale.push(dir.clone()) }
         }
         for dir in stale { cl_pending_drop(mut state, dir) }
-        if cl_referenced(claim.capture.clone(), fresh.clone()) {
+        if cl_referenced(claim.capture.clone(), fresh) {
             cl_release(claim)
         } else {
             cl_remove(claim.quarantine.clone(), mut state.failed)

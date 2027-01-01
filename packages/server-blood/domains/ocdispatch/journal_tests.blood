@@ -399,3 +399,17 @@ test "a deleted worker is reported once and an archived one only when it owes an
     assert(farewell.shown().contains("The last words") && farewell.shown().contains("was archived and sends nothing more"))
     assert(ended.ack(farewell,200) && ended.pending().is_empty())
 }
+
+test "a report after an unanswered turn belongs to the turn that made it" {
+    let rows = std.json.Value.parse(r#"[{"id":"two","type":"idle","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"Second"}]},{"id":"m2","type":"user"},{"id":"one","type":"idle","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"First"}]},{"id":"m1","type":"user"},{"id":"zero","type":"idle","outcome":"succeeded"}]"#) ?? .Null
+    let live = Live { child:"c",parent:"p",owner:"p",allowed:true,idle:true,previous:"zero",turn:"",outcome:"",answer:"",message:"msg_a",
+        report:std.json.Value.parse(r#"{"state":"done","afterIdleId":"one"}"#) ?? .Null }
+    assert(live.read(rows,true) && live.turn == "one")
+    live.late_report(rows)
+    assert(live.turn == "two" && live.previous == "zero" && live.answer == "Second")
+    assert((live.report.get("afterIdleId") ?? .Null).as_str() == .Some("zero"))
+    // A report made after the last turn waits for the next one.
+    live.report = std.json.Value.parse(r#"{"state":"done","afterIdleId":"two"}"#) ?? .Null
+    live.late_report(rows)
+    assert((live.report.get("afterIdleId") ?? .Null).as_str() == .Some("two"))
+}

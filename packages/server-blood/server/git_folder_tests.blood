@@ -11,7 +11,7 @@ test "an installed launch opens Git without a setting, and a launcher can still 
             let env = std.sys.EnvMap.empty()
             if !name.is_empty() { env = env.set(name, value)? }
             provide { std.sys.Env.Fixed(move env) } {
-                if git_opened(installed) != open { std.test.fail_msg("$name=$value") }
+                assert git_opened(installed) == open
             }
         }
     }

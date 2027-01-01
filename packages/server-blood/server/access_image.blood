@@ -38,6 +38,8 @@ priv struct Access {
     // The session the user hands to a lead right now.
     handing: str = "",
     lead_private: bool = false,
+    // Agents of the lead in question with work in the background, and since when.
+    lead_jobs: Map<str, u64> = Map.new(),
     move_session: str = "",
     fork_root: Profile = Profile {},
     session_work_root: Profile = Profile {},
