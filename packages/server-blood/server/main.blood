@@ -14,7 +14,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
-    needs { ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    needs { ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { signals.close() ?? () }
     let pool = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
@@ -40,6 +40,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer forwards.release()
     let calls = git_pool(32)?
     defer calls.release()
+    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
+    defer helpers.release()
     let desk = std.sync.Shared.new_mutex(HubDesk {})
     defer desk.release_mutex()
     let hub_ready = std.sync.Channel.unbounded<u64>()
@@ -94,7 +96,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     } else { http.BoundServer.bind(move transport)? }
     defer handle.release()
     let version = settings.version.clone()
-    let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_read_chunk_bytes(65536)
     let config = settings.clone()
     if network && foreground.is_some() && !embedded { config.foreground_host = host.clone() }
     // Host validation, cookies and callbacks use the embedding server's TCP port.
@@ -137,6 +139,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let voices_kept = fork { if config.native_voice { voice_lanes(config, pages) } }
             let forward_workers = fork { forwards.run() }
             let call_workers = fork { calls.run() }
+            let helper_workers = fork { helpers.run() }
             let workers = fork { pool.run() }
             let speaking = fork { voices.run() }
             let downloads = fork { slow.run() }
@@ -152,6 +155,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                     hub_host(config,pages,desk,hub_ready,line,handle,queue,bells)
                 }
             }
+            let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
             let share_stop = std.sync.Channel.new<u8>(1)
@@ -365,6 +369,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 voices.close()
                 forwards.close()
                 calls.close()
+                helpers.close()
                 usage.close()
                 FetchNative.skill_stop()
                 stop_models()
@@ -373,6 +378,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 net_stop_all(pages)
                 pages.with_mutex { mut p =>
                     p.dispatch_closed = true
+                    p.extensions.services.closed = true
                     p.opencode.stopped = true
                 }
                 bells_close(bells)
@@ -428,11 +434,13 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move speaking)
                 std.tasks.Task.join_ok<()>(move forward_workers)
                 std.tasks.Task.join_ok<()>(move call_workers)
+                std.tasks.Task.join_ok<()>(move helper_workers)
                 std.tasks.Task.join_ok<()>(move github)
                 std.tasks.Task.join_ok<()>(move environments)
+                std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
             }
-            provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
+            provide { GitLane(helpers,.Extension) } { provide { GitLane(calls,.Control) } { provide { GitLane(forwards,.Forward) } { provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
                 provide { GitLane(repositories,.Repository) } { provide { GitLane(checkouts,.Worktree) } {
                     provide { GitLane(cancels,.Cancel) } { provide { GitLane(usage,.Usage) } {
                         provide { HubLane(desk,hub_ready,bells) } { provide { WaitLane(line,handle), WaitHead(line) } {
@@ -456,7 +464,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                         } }
                     } }
                 } }
-            } } } }
+            } } } } }
         }
     }
 }
@@ -906,7 +914,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>,
     reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> bool
-    needs { Front, PushDisk, PushWire, PreviewIO, SpaceIO, octhemes.Transport, Transcribe, ModelFiles, AsrCancellation, Sherpa, SherpaCancellation, LoginIO, AccountGate, SyncIO, KokoroPcm, VoiceProcs, GuestFiles, ActionWire, AutomationVM, ocorchestrator.Native, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocsatellite.Native, ocusage.Native,
+    needs { ocsqueeze.Native, Front, PushDisk, PushWire, PreviewIO, SpaceIO, octhemes.Transport, Transcribe, ModelFiles, AsrCancellation, Sherpa, SherpaCancellation, LoginIO, AccountGate, SyncIO, KokoroPcm, VoiceProcs, GuestFiles, ActionWire, AutomationVM, ocorchestrator.Native, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocsatellite.Native, ocusage.Native,
         http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll,
         ProjectFiles, FileClone, ocskills.Names, ocdiagnostics.Native, LaunchImage, ModelCollation, MoveWriters, WatchProbe, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore,
         std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, std.sys.Dns,
@@ -1053,7 +1061,7 @@ priv fn serve_guests(wake: std.sync.Mutex<http.OffloadWake>, state: std.sync.Mut
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
-    needs { ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,
+    needs { ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,
         std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random,
         std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable, MoveWriters, WatchProbe, ocorchestrator.Native, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore, ModelCollation, LaunchImage }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {

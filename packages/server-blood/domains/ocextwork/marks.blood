@@ -1,0 +1,197 @@
+namespace ocextwork
+
+pub const MARKS_MAX: u64 = 200
+
+pub struct MarkEntry {
+    pub target: std.json.Value
+    pub mark: std.json.Value
+}
+
+priv struct HeldMark {
+    key: str
+    target: std.json.Value
+    mark: std.json.Value
+}
+
+priv struct HeldGuest {
+    guest_id: str
+    token: str
+    marks: Vec<HeldMark> = []
+}
+
+pub struct Marks {
+    priv held: Vec<HeldGuest> = []
+}
+
+pub fn Marks.new() -> Marks { Marks {} }
+
+priv fn remove_at(mut m: Marks, idx: u64) {
+    match try m.held.remove(idx) { .Ok(_) => {}, .Err(_) => {} }
+}
+
+priv fn target_key(target: std.json.Value) -> str {
+    if occonfig.field(target.clone(), "sessionId").as_str() is .Some(session_id) {
+        return ocext.list([.Str("session"), .Str(session_id.clone())]).encode()
+    }
+    let directory = occonfig.field(target.clone(), "directory")
+    let dir_value: std.json.Value = if directory.as_str() is .Some(s) { .Str(s.clone()) } else { .Null }
+    let branch = occonfig.field(target, "branch")
+    let branch_value: std.json.Value = if branch.as_str() is .Some(s) { .Str(s.clone()) } else { .Null }
+    ocext.list([.Str("directory"), dir_value, branch_value]).encode()
+}
+
+priv fn same_mark(a: std.json.Value, b: std.json.Value) -> bool {
+    if occonfig.field(a.clone(), "icon").as_str() != occonfig.field(b.clone(), "icon").as_str() { return false }
+    if occonfig.field(a.clone(), "tone").as_str() != occonfig.field(b.clone(), "tone").as_str() { return false }
+    if occonfig.field(a.clone(), "text").as_str() != occonfig.field(b.clone(), "text").as_str() { return false }
+    let left = occonfig.field(a, "url")
+    let right = occonfig.field(b, "url")
+    occonfig.same(left, right)
+}
+
+priv fn live_is(live: Map<str, str>, token: str, guest_id: str) -> bool {
+    match live.lookup(token.clone()) {
+        .Some(found) => found == guest_id,
+        .None => false,
+    }
+}
+
+priv fn current_index(mut m: Marks, live: Map<str, str>, guest_id: str) -> Option<u64> {
+    for i in 0..m.held.len() {
+        if m.held[i].guest_id == guest_id {
+            if live_is(live.clone(), m.held[i].token.clone(), guest_id.clone()) { return .Some(i) }
+            remove_at(mut m, i)
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn find_mark(entries: Vec<HeldMark>, key: str) -> i64 {
+    for i in 0..entries.len() { if entries[i].key == key { return i.to_i64() } }
+    -1
+}
+
+pub fn Marks.set(
+    mut m: Marks,
+    guest_id: str,
+    token: str,
+    live: Map<str, str>,
+    target: std.json.Value,
+    mark: std.json.Value,
+    may_change: () -> bool,
+) -> str {
+    if !live_is(live.clone(), token.clone(), guest_id.clone()) { return "ended" }
+    let existing = current_index(mut m, live, guest_id.clone())
+    let same_token = match existing {
+        .Some(idx) => m.held[idx].token == token,
+        .None => false,
+    }
+    let entries: Vec<HeldMark> = if same_token {
+        match existing {
+            .Some(idx) => m.held[idx].marks.clone(),
+            .None => [],
+        }
+    } else { [] }
+    let key = target_key(target.clone())
+    let previous = find_mark(entries.clone(), key.clone())
+    if mark.is_null() {
+        if previous < 0 { return "unchanged" }
+        if !may_change() { return "limited" }
+        let kept: Vec<HeldMark> = []
+        for i in 0..entries.len() {
+            if i.to_i64() != previous { kept.push(entries[i].clone()) }
+        }
+        match existing {
+            .Some(idx) => {
+                if kept.is_empty() { remove_at(mut m, idx) }
+                else { m.held[idx].marks = kept }
+            },
+            .None => {},
+        }
+        return "changed"
+    }
+    if previous >= 0 && same_mark(entries[previous.to_u64()].mark.clone(), mark.clone()) { return "unchanged" }
+    if previous < 0 && entries.len() >= MARKS_MAX { return "full" }
+    if !may_change() { return "limited" }
+    let held_mark = HeldMark { key: key.clone(), target: target.clone(), mark: mark.clone() }
+    let next_entries: Vec<HeldMark> = if previous >= 0 {
+        let out: Vec<HeldMark> = []
+        for i in 0..entries.len() { out.push(if i.to_i64() == previous { held_mark.clone() } else { entries[i].clone() }) }
+        out
+    } else {
+        let out = entries.clone()
+        out.push(held_mark)
+        out
+    }
+    if same_token {
+        match existing {
+            .Some(idx) => m.held[idx].marks = next_entries,
+            .None => {},
+        }
+    } else {
+        match existing {
+            .Some(idx) => { remove_at(mut m, idx) },
+            .None => {},
+        }
+        m.held.push(HeldGuest { guest_id: guest_id.clone(), token: token.clone(), marks: next_entries })
+    }
+    "changed"
+}
+
+pub fn Marks.clear(mut m: Marks, guest_id: str) -> bool {
+    for i in 0..m.held.len() {
+        if m.held[i].guest_id == guest_id {
+            remove_at(mut m, i)
+            return true
+        }
+    }
+    false
+}
+
+pub fn Marks.drop_ended(mut m: Marks, live: Map<str, str>, guest_id: str) -> bool {
+    let found = false
+    for i in 0..m.held.len() {
+        if m.held[i].guest_id == guest_id {
+            if live_is(live.clone(), m.held[i].token.clone(), guest_id.clone()) { return false }
+            found = true
+            remove_at(mut m, i)
+            break
+        }
+    }
+    found
+}
+
+pub fn Marks.list(mut m: Marks, live: Map<str, str>, guest_id: str) -> Vec<MarkEntry> {
+    let out: Vec<MarkEntry> = []
+    let idx = current_index(mut m, live, guest_id) ?? return out
+    for item in m.held[idx].marks.clone() {
+        out.push(MarkEntry { target: item.target.clone(), mark: item.mark.clone() })
+    }
+    out
+}
+
+pub fn may_show_marks(guest: std.json.Value) -> bool {
+    ocext.is_true(guest.clone(), "marks")
+        && ocext.enabled(guest.clone())
+        && ocext.granted(guest.clone()).contains("marks")
+        && ocext.approved(guest)
+}
+
+pub fn marks_answer(guests: Vec<std.json.Value>, mut marks: Marks, live: Map<str, str>) -> Answer {
+    let rows: Vec<std.json.Value> = []
+    for guest in guests {
+        if !may_show_marks(guest.clone()) { continue }
+        let guest_id = occonfig.text(guest, "id")
+        for entry in marks.list(live.clone(), guest_id.clone()) {
+            let row = std.json.object()
+            row.push("guestId", .Str(guest_id.clone()))
+            row.push("target", entry.target.clone())
+            row.push("mark", entry.mark.clone())
+            rows.push(row.finish())
+        }
+    }
+    let body = std.json.object()
+    body.push("marks", ocext.list(rows))
+    answer_json(200, body.finish())
+}

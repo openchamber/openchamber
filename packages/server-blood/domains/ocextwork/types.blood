@@ -1,0 +1,97 @@
+namespace ocextwork
+
+pub struct Answer {
+    pub status: u16
+    pub body: std.json.Value
+}
+
+pub struct Ask {
+    pub method: str
+    pub path: str
+    pub query: Vec<(str, str)> = []
+    pub body: Option<str> = .None
+    pub accept: str = "application/json"
+    pub timeout_ms: u64
+    pub idle_ms: u64 = 0
+    pub max_bytes: u64
+}
+
+pub struct Got {
+    pub status: u16
+    pub body: str
+}
+
+// One request to the background service of an extension. Err is (code, message):
+// NO_SERVICE, DISABLED, SERVICE_FAILED, REQUEST_FAILED, RESPONSE_TOO_LARGE, ...
+pub shareable service Service {
+    fn ask(guest: std.json.Value, request: Ask) -> Result<Got, (str, str)>;
+}
+
+priv fn error_body(code: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("error", .Str(code.clone()))
+    out.finish()
+}
+
+priv fn error_message_body(code: str, message: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("error", .Str(code.clone()))
+    out.push("message", .Str(message.clone()))
+    out.finish()
+}
+
+priv fn answer_json(status: u16, move body: std.json.Value) -> Answer {
+    Answer { status, body }
+}
+
+priv fn request_path_ok(value: str) -> bool {
+    if !value.starts_with("/") || value.contains("\0") || value.contains("\\") || value.contains("://") { return false }
+    if occonfig.js_length(value) > 2000 { return false }
+    for segment in value.split("/") {
+        if segment == "." || segment == ".." { return false }
+    }
+    true
+}
+
+priv fn js_slice(value: str, max_units: u64) -> str {
+    let units: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let size: u64 = if c > 65535 { 2 } else { 1 }
+        if units + size > max_units { return value[0..offset].clone() }
+        units += size
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    value.clone()
+}
+
+priv fn js_slice_from(value: str, start: u64, max_units: u64) -> str {
+    let units: u64 = 0
+    let offset: u64 = 0
+    let begin: u64 = 0
+    let started = false
+    let taken: u64 = 0
+    for c in value.chars() {
+        let size: u64 = if c > 65535 { 2 } else { 1 }
+        let next = offset + if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if !started {
+            if units >= start { begin = offset; started = true }
+            else if units + size > start { begin = offset; started = true }
+        }
+        if started {
+            if taken + size > max_units { return value[begin..offset].clone() }
+            taken += size
+        }
+        units += size
+        offset = next
+    }
+    if started { value[begin..value.len()].clone() } else { "" }
+}
+
+priv fn temp_suffix() -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let (pid, nonce) = std.sys.Fs.temp_seed("x")
+    let ms = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let perm = std.sys.Random.bytes(4) ?? [0, 0, 0, 0]
+    let rand = std.enc.hex_str(perm)
+    "tmp-$pid-$ms-$nonce-$rand"
+}

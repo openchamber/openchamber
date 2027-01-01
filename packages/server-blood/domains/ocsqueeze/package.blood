@@ -1,0 +1,11 @@
+Package {
+    name: "ocsqueeze"
+    ffi: Ffi {
+        symbols: ["ocsqueeze_*"]
+        common: Link {
+            c_sources: ["squeeze.c", "vendor/brotli/common/constants.c", "vendor/brotli/common/context.c", "vendor/brotli/common/dictionary.c", "vendor/brotli/common/platform.c", "vendor/brotli/common/shared_dictionary.c", "vendor/brotli/common/transform.c", "vendor/brotli/enc/backward_references.c", "vendor/brotli/enc/backward_references_hq.c", "vendor/brotli/enc/bit_cost.c", "vendor/brotli/enc/block_splitter.c", "vendor/brotli/enc/brotli_bit_stream.c", "vendor/brotli/enc/cluster.c", "vendor/brotli/enc/command.c", "vendor/brotli/enc/compound_dictionary.c", "vendor/brotli/enc/compress_fragment.c", "vendor/brotli/enc/compress_fragment_two_pass.c", "vendor/brotli/enc/dictionary_hash.c", "vendor/brotli/enc/encode.c", "vendor/brotli/enc/encoder_dict.c", "vendor/brotli/enc/entropy_encode.c", "vendor/brotli/enc/fast_log.c", "vendor/brotli/enc/histogram.c", "vendor/brotli/enc/literal_cost.c", "vendor/brotli/enc/memory.c", "vendor/brotli/enc/metablock.c", "vendor/brotli/enc/static_dict.c", "vendor/brotli/enc/static_dict_lut.c", "vendor/brotli/enc/static_init.c", "vendor/brotli/enc/utf8_util.c", "vendor/zlib/adler32.c", "vendor/zlib/crc32.c", "vendor/zlib/deflate.c", "vendor/zlib/trees.c", "vendor/zlib/zutil.c"]
+            include_dirs: ["vendor/brotli/include", "vendor/zlib"]
+            c_flags: ["-DZ_PREFIX", "-O2"]
+        }
+    }
+}

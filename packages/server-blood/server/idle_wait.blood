@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Extensions }
 
-priv const BELL_COUNT: u64 = 26
+priv const BELL_COUNT: u64 = 27
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -40,6 +40,7 @@ priv fn bell_index(at: Bell) -> u64 {
         .Pages => 23,
         .Trees => 24,
         .Renames => 25,
+        .Extensions => 26,
     }
 }
 
@@ -252,6 +253,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if cards_calls(p) { bells_ring(bells,.Cards); rung = true }
         if !p.tree_jobs.is_empty() { bells_ring(bells,.Trees); rung = true }
         if !p.chat_renames.is_empty() { bells_ring(bells,.Renames); rung = true }
+        if ext_calls(p.extensions.services) { bells_ring(bells,.Extensions); rung = true }
         if places_calls(config,p) { bells_ring(bells,.Places); rung = true }
         if warming_calls(p,now) { bells_ring(bells,.Warming); rung = true }
         if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { bells_ring(bells,.Modes); rung = true }

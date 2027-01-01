@@ -8,6 +8,8 @@ import "C"
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
 	"compress/zlib"
 	"context"
 	"encoding/binary"
@@ -953,6 +955,8 @@ type modelsJob struct {
 	done chan struct{}
 	body []byte
 	code int64
+	// Only a request that its caller may give up has one.
+	cancel context.CancelFunc
 }
 
 // Guest archives use the same bounded job protocol as model metadata, but
@@ -1040,6 +1044,147 @@ func guestZip(endpoint string) []byte {
 		}
 	}
 	return nil
+}
+
+type outsideRequest struct {
+	URL       string      `json:"url"`
+	Method    string      `json:"method"`
+	Headers   [][2]string `json:"headers"`
+	HasBody   bool        `json:"has_body"`
+	TimeoutMS uint64      `json:"timeout_ms"`
+	Limit     int64       `json:"limit"`
+	Follow    bool        `json:"follow"`
+	Proxy     string      `json:"proxy"`
+}
+
+type outsideReply struct {
+	Status  int         `json:"status"`
+	Headers [][2]string `json:"headers"`
+	Error   string      `json:"error,omitempty"`
+}
+
+// A request an extension asked for, to the address it declared. It behaves as
+// JavaScript's fetch: the same default headers, encodings and redirects.
+//
+//export ocfetch_outside
+func ocfetch_outside(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
+	ctx, cancel := context.WithCancel(modelsLife)
+	job, raw := &modelsJob{done: make(chan struct{}), cancel: cancel}, C.GoBytes(input, C.int(n))
+	go func() {
+		defer close(job.done)
+		defer cancel()
+		reply := outsideReply{Error: "failed"}
+		var body []byte
+		if size := len(raw); size >= 4 {
+			if head := uint64(binary.BigEndian.Uint32(raw)); head <= uint64(size-4) {
+				var q outsideRequest
+				if json.Unmarshal(raw[4:4+head], &q) == nil {
+					reply, body = outsideFetch(ctx, q, raw[4+head:])
+				}
+			}
+		}
+		head, _ := json.Marshal(reply)
+		job.body = append(binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(head)+len(body)), uint32(len(head))), head...)
+		job.body = append(job.body, body...)
+	}()
+	return C.uint64_t(cgo.NewHandle(job))
+}
+
+// Its caller still reads the end of the job, which is now near.
+//
+//export ocfetch_outside_cancel
+func ocfetch_outside_cancel(id C.uint64_t) {
+	if job := cgo.Handle(id).Value().(*modelsJob); job.cancel != nil {
+		job.cancel()
+	}
+}
+
+func outsideFetch(life context.Context, q outsideRequest, sent []byte) (outsideReply, []byte) {
+	failed := outsideReply{Error: "failed"}
+	via, ok := outboundProxyURL(q.Proxy)
+	u, err := url.Parse(q.URL)
+	if !ok || err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" || q.TimeoutMS == 0 {
+		return failed, nil
+	}
+	ctx, cancel := context.WithTimeout(life, time.Duration(q.TimeoutMS)*time.Millisecond)
+	defer cancel()
+	var body io.Reader
+	if q.HasBody {
+		body = bytes.NewReader(sent)
+	}
+	req, err := http.NewRequestWithContext(ctx, q.Method, u.String(), body)
+	if err != nil {
+		return failed, nil
+	}
+	for name, value := range map[string]string{"Accept": "*/*", "Accept-Language": "*", "Sec-Fetch-Mode": "cors", "User-Agent": "node", "Accept-Encoding": "gzip, deflate"} {
+		req.Header.Set(name, value)
+	}
+	for _, header := range q.Headers {
+		req.Header.Set(header[0], header[1])
+	}
+	tr := &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 100 << 10}
+	if via != nil {
+		tr.Proxy = http.ProxyURL(via)
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		if !q.Follow {
+			return http.ErrUseLastResponse
+		}
+		if len(via) > 20 {
+			return errors.New("redirect count exceeded")
+		}
+		return nil
+	}}
+	res, err := client.Do(req)
+	late := func() (outsideReply, []byte) {
+		if ctx.Err() == context.DeadlineExceeded {
+			return outsideReply{Error: "timeout"}, nil
+		}
+		return failed, nil
+	}
+	if err != nil {
+		return late()
+	}
+	defer res.Body.Close()
+	if res.ContentLength > q.Limit {
+		return outsideReply{Error: "too-large"}, nil
+	}
+	stream := io.Reader(res.Body)
+	codings := strings.Split(strings.ToLower(res.Header.Get("Content-Encoding")), ",")
+	for i := len(codings) - 1; i >= 0; i-- {
+		switch strings.TrimSpace(codings[i]) {
+		case "gzip", "x-gzip":
+			stream, err = gzip.NewReader(stream)
+		case "deflate":
+			// Servers send it with and without the zlib header.
+			start := bufio.NewReader(stream)
+			if first, peek := start.Peek(1); peek == nil && first[0]&15 == 8 {
+				stream, err = zlib.NewReader(start)
+			} else {
+				stream = flate.NewReader(start)
+			}
+		}
+		if err == io.EOF {
+			stream, err = strings.NewReader(""), nil
+			break
+		}
+		if err != nil {
+			return late()
+		}
+	}
+	out, err := io.ReadAll(io.LimitReader(stream, q.Limit+1))
+	if err != nil {
+		return late()
+	}
+	if int64(len(out)) > q.Limit {
+		return outsideReply{Error: "too-large"}, nil
+	}
+	reply := outsideReply{Status: res.StatusCode}
+	for name, values := range res.Header {
+		reply.Headers = append(reply.Headers, [2]string{strings.ToLower(name), strings.Join(values, ", ")})
+	}
+	return reply, out
 }
 
 // Starts a download and returns at once. Ask ocfetch_models_state for its end.

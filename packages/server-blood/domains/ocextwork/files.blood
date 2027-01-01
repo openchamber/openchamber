@@ -1,0 +1,522 @@
+namespace ocextwork
+
+priv const FILE_PATH_MAX: u64 = 1024
+priv const FILE_CONTENT_MAX: u64 = 2000000
+priv const FILE_LIST_MAX: u64 = 2000
+
+priv enum FileFault {
+    Public { code: str, message: str }
+    Internal
+}
+
+priv fn public_fault(code: str, message: str) -> FileFault {
+    FileFault.Public { code: code.clone(), message: message.clone() }
+}
+
+priv fn fault_from_kind(kind: std.sys.IoKind) -> FileFault {
+    match kind {
+        .NotFound => public_fault("NOT_FOUND", "No file at that path."),
+        .Denied => public_fault("DENIED", "The operating system refused access to that path."),
+        .NotPermitted => public_fault("DENIED", "The operating system refused access to that path."),
+        .IsDir => public_fault("BAD_PATH", "That path is not the right kind of entry for this operation."),
+        .NotDir => public_fault("BAD_PATH", "That path is not the right kind of entry for this operation."),
+        _ => FileFault.Internal,
+    }
+}
+
+priv fn fault_answer(fault: FileFault) -> Answer {
+    match fault {
+        .Public { code, message } => {
+            let status: u16 = if code == "NOT_FOUND" { 404 } else { 400 }
+            answer_json(status, error_message_body(code.clone(), message.clone()))
+        },
+        .Internal => answer_json(500, error_body("Failed to run guest file operation")),
+    }
+}
+
+priv struct FileRequest {
+    op: str
+    path: str
+    content: Option<str> = .None
+}
+
+priv fn parse_file_request(body: std.json.Value) -> Option<FileRequest> {
+    if !body.is_object() { return .None }
+    let op_raw = occonfig.field(body.clone(), "op")
+    let op = op_raw.as_str() ?? return .None
+    if op != "read" && op != "write" && op != "list" && op != "stat" { return .None }
+    let path_raw = occonfig.field(body.clone(), "path")
+    let path = path_raw.as_str() ?? return .None
+    let path_len = occonfig.js_length(path.clone())
+    if path_len < 1 || path_len > FILE_PATH_MAX { return .None }
+    let content: Option<str> = .None
+    if occonfig.has(body.clone(), "content") {
+        let content_raw = occonfig.field(body.clone(), "content")
+        let text = content_raw.as_str() ?? return .None
+        if occonfig.js_length(text.clone()) > FILE_CONTENT_MAX { return .None }
+        content = .Some(text.clone())
+    }
+    if op == "write" && content.is_none() { return .None }
+    .Some(FileRequest { op: op.clone(), path: path.clone(), content })
+}
+
+priv fn file_scope(raw: str) -> str {
+    if raw.starts_with("/") || raw == "~" || raw.starts_with("~/") { "filesystem" } else { "project" }
+}
+
+priv fn expand_home_files(pattern: str, home: str) -> str {
+    if pattern == "~" { return home.clone() }
+    if pattern.starts_with("~/") {
+        let end = home.len()
+        while end > 0 {
+            let b = home.byte(end - 1)
+            if b == '/' || b == '\\' { end -= 1 } else { break }
+        }
+        return "${home[0..end]}/${pattern[2..pattern.len()]}"
+    }
+    pattern.clone()
+}
+
+priv fn has_dot_dot(raw: str) -> bool {
+    for segment in raw.split("/") { if segment == ".." { return true } }
+    false
+}
+
+priv fn to_posix(value: str) -> str {
+    if std.os.target() is .Windows { value.replace("\\", "/") } else { value.clone() }
+}
+
+priv fn node_resolve_any(path: str) -> Result<str, FileFault> needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    if std.path.is_abs_in(flavor, path) { return .Ok(std.path.normalize_in(flavor, path)) }
+    let cwd = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "/".clone() }
+    .Ok(std.path.normalize_in(flavor, std.path.join_in(flavor, cwd, path)))
+}
+
+priv fn node_resolve_from(base: str, raw: str) -> str {
+    let flavor = std.path.host_flavor()
+    if std.path.is_abs_in(flavor, raw) { return std.path.normalize_in(flavor, raw) }
+    std.path.normalize_in(flavor, std.path.join_in(flavor, base, raw))
+}
+
+priv fn canonicalize(absolute: str) -> Result<str, FileFault> needs { std.sys.Fs } {
+    let current = absolute.clone()
+    let tail: Vec<str> = []
+    loop {
+        let missing = false
+        let real = ""
+        real = std.sys.Fs.resolve(current.clone()) catch {
+            std.sys.IoError { kind: .NotFound, .. } => { missing = true; "" },
+            std.sys.IoError { kind: .NotDir, .. } => { missing = true; "" },
+            std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)),
+        }
+        if !missing {
+            let joined = real.clone()
+            for part in tail.clone() { joined = std.path.join(joined, part.clone()) }
+            return .Ok(std.path.normalize_in(std.path.host_flavor(), joined))
+        }
+        let parent = std.path.parent_in(std.path.host_flavor(), current.clone()) ?? current.clone()
+        if parent == current { return .Ok(absolute.clone()) }
+        let name = std.path.file_name_in(std.path.host_flavor(), current.clone()) ?? ""
+        let next_tail: Vec<str> = [name]
+        for part in tail { next_tail.push(part.clone()) }
+        tail = next_tail
+        current = parent
+    }
+}
+
+priv fn canonicalize_pattern(pattern: str, home: str) -> Result<str, FileFault> needs { std.sys.Fs } {
+    let expanded = expand_home_files(pattern, home)
+    let segments = expanded.split("/")
+    let first_glob: i64 = -1
+    for i in 0..segments.len() {
+        if segments[i].contains("*") || segments[i].contains("?") { first_glob = i.to_i64(); break }
+    }
+    let literal: Vec<str> = []
+    let rest: Vec<str> = []
+    if first_glob < 0 {
+        for seg in segments { literal.push(seg.clone()) }
+    } else {
+        let cut = first_glob.to_u64()
+        for i in 0..cut { literal.push(segments[i].clone()) }
+        for i in cut..segments.len() { rest.push(segments[i].clone()) }
+    }
+    let literal_path = std.text.join(literal, "/")
+    let literal_final = if literal_path.is_empty() { "/".clone() } else { literal_path }
+    let resolved = match node_resolve_any(literal_final) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let real = match canonicalize(resolved) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let canonical = to_posix(real)
+    if rest.is_empty() { return .Ok(canonical) }
+    let end = canonical.len()
+    let cut = end
+    while cut > 0 && canonical.byte(cut - 1) == '/' { cut -= 1 }
+    .Ok("${canonical[0..cut]}/${std.text.join(rest, "/")}")
+}
+
+priv fn is_inside(candidate: str, root: str) -> bool {
+    if candidate == root { return true }
+    if root.ends_with("/") { return candidate.starts_with(root.clone()) }
+    candidate.starts_with("$root/")
+}
+
+priv fn matches_pattern(canonical_path: str, patterns: Vec<str>, home: str) -> bool {
+    let candidate = to_posix(canonical_path)
+    for pattern in patterns {
+        let expanded = expand_home_files(pattern, home)
+        if glob_match(expanded, candidate.clone()) { return true }
+    }
+    false
+}
+
+priv enum GlobTok {
+    Lit(u32)
+    Star
+    One
+    DotStar
+    DotStarSlash
+    DirTail
+}
+
+priv fn pattern_chars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() { let u: u32 = c; out.push(u) }
+    out
+}
+
+priv fn parse_glob(pattern: str) -> Vec<GlobTok> {
+    let chars = pattern_chars(pattern)
+    let tokens: Vec<GlobTok> = []
+    let index: u64 = 0
+    let last_slash = false
+    while index < chars.len() {
+        let ch = chars[index]
+        if ch == '*' && index + 1 < chars.len() && chars[index + 1] == '*' {
+            let after_slash = index == 0 || chars[index - 1] == '/'
+            let before_slash = index + 2 < chars.len() && chars[index + 2] == '/'
+            let at_end = index + 2 == chars.len()
+            if after_slash && before_slash {
+                tokens.push(GlobTok.DotStarSlash)
+                last_slash = false
+                index += 3
+                continue
+            }
+            if after_slash && at_end && last_slash {
+                // Drop the literal slash before the trailing /**.
+                if tokens.len() > 0 {
+                    let last = tokens.len() - 1
+                    if tokens[last] is .Lit(c) && c == '/' { match try tokens.remove(last) { .Ok(_) => {}, .Err(_) => {} } }
+                }
+                tokens.push(GlobTok.DirTail)
+                last_slash = false
+                index += 2
+                continue
+            }
+            tokens.push(GlobTok.DotStar)
+            last_slash = false
+            index += 2
+            continue
+        }
+        if ch == '*' {
+            tokens.push(GlobTok.Star)
+            last_slash = false
+            index += 1
+            continue
+        }
+        if ch == '?' {
+            tokens.push(GlobTok.One)
+            last_slash = false
+            index += 1
+            continue
+        }
+        tokens.push(GlobTok.Lit(ch))
+        last_slash = ch == '/'
+        index += 1
+    }
+    tokens
+}
+
+priv fn is_line_term(c: u32) -> bool {
+    c == 0x0a || c == 0x0d || c == 0x2028 || c == 0x2029
+}
+
+priv fn glob_match(pattern: str, text: str) -> bool {
+    let tokens = parse_glob(pattern)
+    let chars = pattern_chars(text)
+    let len = chars.len()
+    let current: Vec<u64> = [0]
+    for token in tokens {
+        let next: Vec<u64> = []
+        let seen: Vec<bool> = []
+        for _ in 0..len + 1 { seen.push(false) }
+        match token {
+            .Lit(c) => {
+                for pos in current {
+                    if pos < len && chars[pos] == c && !seen[pos + 1] {
+                        seen[pos + 1] = true
+                        next.push(pos + 1)
+                    }
+                }
+            },
+            .One => {
+                for pos in current {
+                    if pos < len && chars[pos] != '/' && !seen[pos + 1] {
+                        seen[pos + 1] = true
+                        next.push(pos + 1)
+                    }
+                }
+            },
+            .Star => {
+                for pos in current {
+                    let at = pos
+                    if !seen[at] { seen[at] = true; next.push(at) }
+                    while at < len && chars[at] != '/' {
+                        if !seen[at + 1] { seen[at + 1] = true; next.push(at + 1) }
+                        at += 1
+                    }
+                }
+            },
+            .DotStar => {
+                for pos in current {
+                    let at = pos
+                    if !seen[at] { seen[at] = true; next.push(at) }
+                    while at < len && !is_line_term(chars[at]) {
+                        if !seen[at + 1] { seen[at + 1] = true; next.push(at + 1) }
+                        at += 1
+                    }
+                }
+            },
+            .DotStarSlash => {
+                for pos in current {
+                    if !seen[pos] { seen[pos] = true; next.push(pos) }
+                    let at = pos
+                    while at < len && !is_line_term(chars[at]) {
+                        if chars[at] == '/' && !seen[at + 1] {
+                            seen[at + 1] = true
+                            next.push(at + 1)
+                        }
+                        at += 1
+                    }
+                }
+            },
+            .DirTail => {
+                for pos in current {
+                    if !seen[pos] { seen[pos] = true; next.push(pos) }
+                    if pos < len && chars[pos] == '/' {
+                        let at = pos + 1
+                        while at <= len {
+                            if at > pos + 1 && is_line_term(chars[at - 1]) { break }
+                            if !seen[at] { seen[at] = true; next.push(at) }
+                            if at == len { break }
+                            if is_line_term(chars[at]) { break }
+                            at += 1
+                        }
+                    }
+                }
+            },
+        }
+        current = next
+        if current.is_empty() { return false }
+    }
+    current.contains(len)
+}
+
+priv struct ResolvedPath {
+    absolute: str
+    scope: str
+}
+
+priv fn resolve_guest_file_path(raw: str, project: Option<str>, patterns: Vec<str>, home: str) -> Result<ResolvedPath, FileFault> needs { std.sys.Fs } {
+    if occonfig.js_length(raw.clone()) == 0 || occonfig.js_length(raw.clone()) > FILE_PATH_MAX
+        || raw.contains("\0") || raw.contains("\\") || has_dot_dot(raw.clone()) {
+        return .Err(public_fault("BAD_PATH", "File path is malformed or leaves its scope."))
+    }
+    let scope = file_scope(raw.clone())
+    if scope == "project" {
+        let project_dir = match project {
+            .None => return .Err(public_fault("NO_DIRECTORY", "No project is open.")),
+            .Some(p) => if p.is_empty() { return .Err(public_fault("NO_DIRECTORY", "No project is open.")) } else { p },
+        }
+        let project_real = std.sys.Fs.resolve(project_dir) catch {
+            std.sys.IoError { .. } => return .Err(public_fault("NO_DIRECTORY", "The open project directory is not available.")),
+        }
+        let resolved = node_resolve_from(project_real.clone(), raw)
+        let absolute = match canonicalize(resolved) { .Ok(v) => v, .Err(e) => return .Err(e) }
+        if !is_inside(absolute.clone(), project_real) {
+            return .Err(public_fault("BAD_PATH", "File path leaves the open project."))
+        }
+        return .Ok(ResolvedPath { absolute, scope: "project".clone() })
+    }
+    let expanded = expand_home_files(raw, home)
+    let resolved = match node_resolve_any(expanded) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let absolute = match canonicalize(resolved) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let canonical_patterns: Vec<str> = []
+    for pattern in patterns {
+        match canonicalize_pattern(pattern, home) {
+            .Ok(v) => canonical_patterns.push(v),
+            .Err(e) => return .Err(e),
+        }
+    }
+    if !matches_pattern(absolute.clone(), canonical_patterns, home) {
+        return .Err(public_fault("BAD_PATH", "File path is not covered by a declared filesystem pattern."))
+    }
+    .Ok(ResolvedPath { absolute, scope: "filesystem".clone() })
+}
+
+priv fn read_operation(absolute: str) -> Result<std.json.Value, FileFault> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(absolute.clone()) catch { std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)) }
+    if st.kind is .Dir { return .Err(public_fault("BAD_PATH", "That path is a directory.")) }
+    if st.len > FILE_CONTENT_MAX {
+        return .Err(public_fault("FILE_TOO_LARGE", "File is over 2000000 characters."))
+    }
+    let bytes = std.sys.Fs.read(absolute) catch { std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)) }
+    let content = std.text.from_utf8_lossy(bytes.view_of())
+    if occonfig.js_length(content.clone()) > FILE_CONTENT_MAX {
+        return .Err(public_fault("FILE_TOO_LARGE", "File is over 2000000 characters."))
+    }
+    let out = std.json.object()
+    out.push("content", .Str(content))
+    .Ok(out.finish())
+}
+
+priv fn put_file(path: str, text: str, mode: u32) -> Result<(), FileFault> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path.clone()), .CreateNew, mode) catch {
+        std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)),
+    }
+    let fault: Option<FileFault> = .None
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text.clone()).view_of()) catch {
+        std.sys.IoError { kind, .. } => fault = .Some(fault_from_kind(kind)),
+    }
+    std.sys.Fs.close(move fd) catch {
+        std.sys.IoError { kind, .. } => if fault.is_none() { fault = .Some(fault_from_kind(kind)) },
+    }
+    match fault {
+        .Some(f) => {
+            std.sys.Fs.remove(path) ?? ()
+            .Err(f)
+        },
+        .None => .Ok(()),
+    }
+}
+
+priv fn write_operation(absolute: str, content: Option<str>) -> Result<std.json.Value, FileFault> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(text) = content else {
+        return .Err(public_fault("BAD_PATH", "Write needs content."))
+    }
+    if occonfig.js_length(text.clone()) > FILE_CONTENT_MAX {
+        return .Err(public_fault("FILE_TOO_LARGE", "Content is over 2000000 characters."))
+    }
+    let parent = std.path.parent_in(std.path.host_flavor(), absolute.clone()) ?? ""
+    if !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent) catch { std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)) }
+    }
+    let tmp = "$absolute.tmp-${temp_suffix()}"
+    match put_file(tmp.clone(), text, 0o666) { .Ok(_) => {}, .Err(e) => return .Err(e) }
+    std.sys.Fs.rename(tmp.clone(), absolute) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Fs.remove(tmp) ?? ()
+            return .Err(fault_from_kind(kind))
+        },
+    }
+    let out = std.json.object()
+    out.push("written", .Bool(true))
+    .Ok(out.finish())
+}
+
+priv struct ListRow {
+    name: str
+    kind: str
+}
+
+priv fn list_operation(absolute: str) -> Result<std.json.Value, FileFault> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(absolute) catch { std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)) }
+    let rows: Vec<ListRow> = []
+    for entry in entries {
+        let kind = match entry.kind {
+            .File => "file",
+            .Dir => "directory",
+            _ => "other",
+        }
+        rows.push(ListRow { name: entry.name.clone(), kind: kind.clone() })
+    }
+    rows.sort_by() { a, b => if a.name == b.name { std.Ordering.Equal } else if ocext.js_before(a.name.clone(), b.name.clone()) { std.Ordering.Less } else { std.Ordering.Greater } }
+    let out_rows: Vec<std.json.Value> = []
+    let limit = std.num.min(rows.len(), FILE_LIST_MAX)
+    for i in 0..limit {
+        let row = std.json.object()
+        row.push("name", .Str(rows[i].name.clone()))
+        row.push("kind", .Str(rows[i].kind.clone()))
+        out_rows.push(row.finish())
+    }
+    let out = std.json.object()
+    out.push("entries", ocext.list(out_rows))
+    .Ok(out.finish())
+}
+
+priv fn stat_operation(absolute: str) -> Result<std.json.Value, FileFault> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(absolute) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            let missing = std.json.object()
+            missing.push("kind", .Str("missing".clone()))
+            missing.push("size", std.json.Value.from_u64(0))
+            missing.push("mtime", std.json.Value.from_u64(0))
+            return .Ok(missing.finish())
+        },
+        std.sys.IoError { kind: .NotDir, .. } => {
+            let missing = std.json.object()
+            missing.push("kind", .Str("missing".clone()))
+            missing.push("size", std.json.Value.from_u64(0))
+            missing.push("mtime", std.json.Value.from_u64(0))
+            return .Ok(missing.finish())
+        },
+        std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)),
+    }
+    let kind = if st.kind is .File { "file" } else if st.kind is .Dir { "directory" } else { "other" }
+    let mtime = std.f64.floor(st.modified.ns.to_f64() / 1000000.0).to_i64()
+    let out = std.json.object()
+    out.push("kind", .Str(kind.clone()))
+    out.push("size", std.json.Value.from_u64(st.len))
+    out.push("mtime", std.json.Value.from_i64(mtime))
+    .Ok(out.finish())
+}
+
+pub fn file_operation(guest: std.json.Value, body: std.json.Value, disabled: bool, project: Option<str>, home: str) -> Answer needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !guest.is_object() { return answer_json(404, error_body("not-found")) }
+    if disabled {
+        let name = ocext.text(guest.clone(), "name")
+        return answer_json(400, error_message_body("DISABLED", "$name is disabled in Settings → Extensions."))
+    }
+    let .Some(request) = parse_file_request(body) else {
+        return answer_json(400, error_body("invalid-request"))
+    }
+    let needed = file_scope(request.path.clone())
+    let grants = ocext.strings(occonfig.field(guest.clone(), "capabilityGrants"))
+    if !grants.contains(needed.clone()) {
+        let message = if needed == "files" {
+            "This extension has not been allowed to read and write project files."
+        } else {
+            "This extension has not been allowed to read and write files outside the project."
+        }
+        return answer_json(400, error_message_body("NOT_GRANTED", message))
+    }
+    let patterns = ocext.strings(occonfig.field(guest.clone(), "filesystem"))
+    let resolved = match resolve_guest_file_path(request.path.clone(), project, patterns, home) {
+        .Ok(v) => v,
+        .Err(e) => return fault_answer(e),
+    }
+    let result: Result<std.json.Value, FileFault> = match request.op.clone() {
+        "read" => read_operation(resolved.absolute.clone()),
+        "write" => write_operation(resolved.absolute.clone(), request.content.clone()),
+        "list" => list_operation(resolved.absolute.clone()),
+        "stat" => stat_operation(resolved.absolute.clone()),
+        _ => .Err(public_fault("BAD_PATH", "Unknown file operation.")),
+    }
+    match result {
+        .Ok(value) => {
+            let out = std.json.object()
+            out.push("ok", .Bool(true))
+            out.push("result", value)
+            answer_json(200, out.finish())
+        },
+        .Err(e) => fault_answer(e),
+    }
+}
