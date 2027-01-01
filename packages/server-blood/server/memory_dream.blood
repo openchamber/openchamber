@@ -1,0 +1,343 @@
+namespace server
+
+// Tidies agent memory in a hidden session while nobody works. What it changed
+// can be undone from the Memory panel.
+
+priv const DREAM_RULES: str = r#"[{"action":"*","resource":"*","effect":"deny"},{"action":"provider.use","resource":"*","effect":"allow"},{"action":"read","resource":"*","effect":"allow"},{"action":"read","resource":"*.env","effect":"deny"},{"action":"read","resource":"*.env.*","effect":"deny"},{"action":"glob","resource":"*","effect":"allow"},{"action":"grep","resource":"*","effect":"allow"},{"action":"skill","resource":"*","effect":"allow"},{"action":"execute","resource":"*","effect":"allow"},{"action":"openchamber_*","resource":"*","effect":"allow"},{"action":"shell","resource":"git log*","effect":"allow"},{"action":"shell","resource":"git show*","effect":"allow"}]"#
+
+// The words the old server asked with. They name tools and fields, so they stay as they are.
+priv const DREAM_ASK: str = r###"Tidy the agent memory below. This runs in the background: nobody reads this session, so never ask anything, and act only through the openchamber_memory tool. Do not save new entries: memory.save with a memoryId rewrites an entry, memory.delete removes one.
+
+Decide by evidence, whoever wrote an entry:
+- Project entries: check the files, commands, flags and decisions they name against the project (code, AGENTS.md, skills, module docs, git log). Delete an entry the project's code or agent docs already state, one about work that is finished, a one-off task state, or one a newer entry or the project contradicts. A thing gone from the code is a hint, not proof: a decision can outlive renamed code.
+- The user's entries cannot be checked against code: only merge duplicates and drop what a newer entry contradicts.
+- An entry nothing contradicts and nothing else holds stays, as it is.
+- Merge entries that say the same thing or overlap: rewrite the one that stays, by its memoryId (title at most 60 characters, no date; body at most 2000 characters, keeping every detail that is still true), then delete the others.
+- Rewrite an entry whose details went out of date with what is true now.
+- Leave flagged entries alone."###
+priv const DREAM_TIGHT: str = r#"titles do not fit now. Merge related entries into topical ones until every title fits: the one that stays gets a title naming the topic and a body keeping every detail that is still true. Never delete what is still true just to fit."#
+priv const DREAM_LOOSE: str = r#"all of them fit now. Keep entries that only touch the same topic apart: each title naming one thing is what tells a session which entry to read."#
+priv const DREAM_DOCS: str = r#"- Note the project entries that belong in the project's agent docs instead: a rule, a recipe, a gotcha or a decision about this codebase that every agent and teammate working here should know, when the project keeps agent instructions (AGENTS.md, skills, module docs) and they do not hold it yet. Not people, business, private setups or how the user likes to work: those stay in memory. Leave these entries as they are; the user moves them."#
+priv const DREAM_END: str = r#"End your reply with one line and nothing after it: DREAM {"project": P, "global": G, "toDocs": [ids]}, where P and G are how many entries of that scope you deleted because you folded them into another, and toDocs lists the memoryIds of the project entries that belong in the agent docs."#
+
+priv struct DreamPlace {
+    folder: str,
+    id: str,
+    row: std.json.Value,
+    chats: bool,
+    found: ocmemory.Survey,
+}
+
+priv struct DreamTurn {
+    config: Access,
+    settings: std.json.Value,
+    place: DreamPlace,
+    project: bool,
+    global: bool,
+    everyone: ocmemory.Survey,
+}
+
+priv enum DreamStop { Failed(str), Over }
+
+priv fn dream_text(doc: std.json.Value, key: str) -> str { field_text(doc, key).trim() }
+
+priv fn dream_scope(config: Access, id: str) -> ocmemory.Context needs { std.sys.Fs, std.sys.Clock } {
+    let ctx = ocmemory.Context { profile: config.profile.path.clone(), enabled: .Some(true), now_ms: machine_time(), scope: if id.is_empty() { "global" } else { "project" } }
+    if !id.is_empty() {
+        ctx.project_id = id.clone()
+        ctx.storage_id = ocknowledge.storage(config.profile.path, id).id
+    }
+    ctx
+}
+
+priv fn dream_call(config: Access, method: str, path: str, folder: str, body: Option<str>, ms: u64 = 60000) -> std.json.Value
+    needs { http.Client } fails { DreamStop } {
+    let here = config.clone()
+    here.root = folder.clone()
+    let req = signed_request(here, path, body, method == "DELETE") ?? fail DreamStop.Failed("fetch failed")
+    let reply = opencode_execute(req.with_max_response_bytes(67108864).with_timeout(http.ClientTimeout {
+        connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
+    })) catch {
+        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => fail DreamStop.Failed("The operation was aborted due to timeout"),
+        _ => fail DreamStop.Failed("fetch failed"),
+    }
+    if reply.status < 200 || reply.status > 299 { fail DreamStop.Failed("$method $path answered ${reply.status}") }
+    if reply.body.len() == 0 { return .Null }
+    std.json.Value.parse_bytes(reply.body) ?? fail DreamStop.Failed("Unexpected token in JSON")
+}
+
+priv fn dream_rows(answer: std.json.Value) -> std.json.Value {
+    let data = queue_value(answer, "data")
+    if data.is_array() { data } else if answer.is_array() { answer.clone() } else { queue_list([]) }
+}
+
+priv fn dream_active(answer: std.json.Value) -> std.json.Value {
+    let data = queue_value(answer, "data")
+    if data.is_object() { data } else { answer.clone() }
+}
+
+priv fn dream_hidden(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> bool {
+    pages.with_mutex { mut p => p.buffers.hidden_ids().contains(id) }
+}
+
+priv fn dream_hide(pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, id: str) {
+    pages.with_mutex { mut p => p.buffers.hide(id) }
+    links.with_mutex { mut owner => children_registry(mut owner, [id.clone()]) }
+}
+
+// Sessions of a pass that a stopped server left behind.
+priv fn dream_leftovers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) -> bool
+    needs { http.Client } fails { DreamStop } {
+    let (cursor, complete) = ("", true)
+    for page in 0..10 {
+        let answer = dream_call(config, "GET", "/api/session?limit=200${if cursor.is_empty() { "" } else { "&cursor=${service_part(cursor)}" }}", "", .None)?
+        let rows = dream_rows(answer)
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? .Null
+            let id = field_text(row, "id")
+            if field_text(queue_value(queue_value(row, "metadata"), "openchamber"), "kind") != "memory-dream" || dream_hidden(pages, id) { continue }
+            dream_hide(pages, links, id)
+            pages.with_mutex { mut p => let _ = p.dreams.end(id) }
+            if (try dream_call(config, "DELETE", "/api/session/${service_part(id)}", "", .None)).is_err() { complete = false }
+        }
+        cursor = dream_text(queue_value(answer, "cursor"), "next")
+        if cursor.is_empty() { break }
+    }
+    complete
+}
+
+priv fn dream_idle(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { http.Client } fails { DreamStop } {
+    let active = dream_active(dream_call(config, "GET", "/api/session/active", "", .None)?)
+    if active is .Object { keys, .. } {
+        let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+        for i in 0..keys.len() { if !hidden.contains(keys.get(i)) { return false } }
+    }
+    true
+}
+
+priv fn dream_find(config: Access, settings: std.json.Value) -> Option<DreamTurn> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let chats = chats_root(config)
+    let chats_id = ocknowledge.project_id(chats)
+    let everyone = ocmemory.survey(dream_scope(config, ""))
+    let rows: Vec<std.json.Value> = []
+    let saved = queue_value(settings, "projects")
+    let listed = false
+    for i in 0..saved.len() {
+        let row = saved.at(i) ?? .Null
+        listed = listed || field_text(row, "id") == chats_id
+        rows.push(row)
+    }
+    if !listed { rows.push(squad_fields([("id", .Str(chats_id.clone())), ("path", .Str(chats.clone()))])) }
+    let places: Vec<DreamPlace> = []
+    for i in 0..rows.len() {
+        let folder = dream_text(rows[i], "path")
+        if folder.is_empty() || folder_trust(config, folder, false, "").is_some() { continue }
+        let own = !listed && i + 1 == rows.len()
+        let id = ocknowledge.project_id(std.path.normalize(folder))
+        for root in [chats.clone(), "${config.profile.path}/chats", "${config.options.home}/.config/openchamber/chats"] {
+            if forward_inside(folder, root) { id = ocknowledge.project_id(root) }
+        }
+        places.push(DreamPlace { folder, id: id.clone(), row: rows[i].clone(), chats: own, found: ocmemory.survey(dream_scope(config, id)) })
+    }
+    places.sort_by { a, b =>
+        let (one, two) = (a.found.last ?? 0.0, b.found.last ?? 0.0)
+        if one > two { .Greater } else if one < two { .Less } else { .Equal }
+    }
+    let now = machine_time()
+    let global = everyone.bound && everyone.due(now, ocknowledge.omitted(everyone.titles, []) > 0)
+    for place in places {
+        if place.found.bound && place.found.due(now, ocknowledge.omitted(everyone.titles, place.found.titles) > 0) {
+            return .Some(DreamTurn { config: config.clone(), settings: settings.clone(), place: place.clone(), project: true, global, everyone })
+        }
+    }
+    if !global || places.is_empty() { return .None }
+    let chosen = places.len() - 1
+    while chosen > 0 && places[chosen].chats { chosen -= 1 }
+    if places[chosen].chats { chosen = places.len() - 1 }
+    let open = queue_value(settings, "activeProjectId")
+    for i in 0..places.len() { if queue_value(places[i].row, "id") == open { chosen = i; break } }
+    .Some(DreamTurn { config: config.clone(), settings: settings.clone(), place: places[chosen].clone(), project: false, global, everyone })
+}
+
+priv fn dream_split(raw: str) -> Option<(str, str)> {
+    let text = raw.trim()
+    let at = page_at(text, "/")?
+    if at == 0 || at + 1 == text.len() { return .None }
+    .Some((text[0..at].clone(), text[at + 1..text.len()].clone()))
+}
+
+// The chosen model, or the one new sessions of the project start with.
+priv fn dream_model(settings: std.json.Value, row: std.json.Value, chats: bool) -> std.json.Value {
+    let variant = dream_text(settings, "agentMemoryDreamingVariant")
+    let found = dream_split(field_text(settings, "agentMemoryDreamingModel"))
+    if found.is_none() {
+        let (own, chosen) = if chats { (dream_split(field_text(settings, "chatsDefaultModel")), dream_text(settings, "chatsDefaultVariant")) }
+            else { (dream_split(field_text(row, "defaultModel")), dream_text(row, "defaultVariant")) }
+        let shared = dream_split(field_text(settings, "defaultModel"))
+        variant = dream_text(settings, "defaultVariant")
+        if own.is_some() {
+            if !chosen.is_empty() { variant = chosen } else if own != shared { variant = "" }
+            found = own
+        } else { found = shared }
+        if found == .Some(("openchamber", "auto")) { return .Null }
+    }
+    let .Some((provider, id)) = found else { return .Null }
+    let out = std.json.object()
+    out.push("providerID", .Str(provider))
+    out.push("id", .Str(id))
+    if !variant.is_empty() { out.push("variant", .Str(variant)) }
+    out.finish()
+}
+
+priv fn dream_day(at: f64) -> str { (context_iso(at) ?? "0000-00-00")[0..10].clone() }
+
+priv fn dream_why(row: std.json.Value) -> str {
+    let text = field_text(queue_value(row, "error"), "message")
+    if text.is_empty() { "The model run failed" } else { text }
+}
+
+priv fn dream_prompt(turn: DreamTurn, pass: ocmemory.Pass) -> str {
+    let out = DREAM_ASK.clone()
+    let omitted = ocknowledge.omitted(pass.titles("global") ?? turn.everyone.titles.clone(), pass.titles("project") ?? turn.place.found.titles.clone())
+    out.push("\n- Sessions get every title in ${ocknowledge.PINNED_LIMIT} characters, and ")
+    if omitted > 0 { out.push("$omitted $DREAM_TIGHT") } else { out.push(DREAM_LOOSE) }
+    if turn.project { out.push("\n$DREAM_DOCS") }
+    out.push("\n\n$DREAM_END")
+    if pass.lines("project", dream_day) is .Some(rows) { out.push("\n\n## Project memory (scope \"project\", project at ${turn.place.folder})\n\n$rows") }
+    if pass.lines("global", dream_day) is .Some(rows) { out.push("\n\n## The user's memory (scope \"global\")\n\n$rows") }
+    out
+}
+
+// Newest messages come first.
+priv fn dream_failure(rows: std.json.Value) -> str {
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "type") != "idle" { continue }
+        if field_text(row, "outcome") == "failed" { return dream_why(row) }
+        break
+    }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "type") == "assistant" { return if field_text(row, "finish") == "error" { dream_why(row) } else { "" } }
+    }
+    "The model never answered"
+}
+
+priv fn dream_report(rows: std.json.Value) -> ocmemory.Said {
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "type") != "assistant" { continue }
+        let parts = queue_value(row, "content")
+        for n in 0..parts.len() {
+            let part = parts.at(n) ?? .Null
+            if field_text(part, "type") != "text" { continue }
+            let doc = dream_line(field_text(part, "text"))
+            if !doc.is_object() { continue }
+            let out = ocmemory.Said { project: queue_value(doc, "project").as_u64() ?? 0, global: queue_value(doc, "global").as_u64() ?? 0 }
+            let ids = queue_value(doc, "toDocs")
+            for k in 0..ids.len() {
+                let id = (ids.at(k) ?? .Null).as_str() ?? ""
+                if id.is_empty() { out.docs = []; break }
+                out.docs.push(id)
+            }
+            return out
+        }
+    }
+    ocmemory.Said {}
+}
+
+// The first mark with an object after it, up to the last brace of that line.
+priv fn dream_line(text: str) -> std.json.Value {
+    let from: u64 = 0
+    loop {
+        from = (text.find_from("DREAM", from) ?? return .Null) + 5
+        let rest = text[from..text.len()].clone().trim()
+        if !rest.starts_with("{") { continue }
+        let line = rest.split("\n")[0].clone()
+        let end = line.len()
+        while end > 0 && line.byte(end - 1) != '}' { end -= 1 }
+        if end > 0 { return std.json.Value.parse(line[0..end].clone()) ?? .Null }
+    }
+}
+
+priv fn dream_pause(stop: std.sync.Channel<u8>, ms: u64) -> bool needs { std.sys.Clock } {
+    stop.recv_timeout(ms * 1000000) is .Err(.Timeout)
+}
+
+// Waits for the hidden session and reads what it says it did.
+priv fn dream_wait(turn: DreamTurn, id: str, stop: std.sync.Channel<u8>, end: u64) -> ocmemory.Said
+    needs { http.Client, std.sys.Clock } fails { DreamStop } {
+    let asked = machine_time()
+    let seen = false
+    loop {
+        if !dream_pause(stop, 5000) { fail DreamStop.Over }
+        if machine_time() >= end { fail DreamStop.Failed("The pass did not finish in time") }
+        let active = dream_active(dream_call(turn.config, "GET", "/api/session/active", "", .None, std.num.clamp(end - machine_time(), 1, 60000))?)
+        if active.get_view(id).is_some() { seen = true }
+        else if seen || machine_time() > asked + 30000 { break }
+    }
+    let rows = queue_value(dream_call(turn.config, "GET", "/api/session/$id/message", turn.place.folder, .None)?, "data")
+    if !rows.is_array() { fail DreamStop.Failed("Could not read how the pass ended") }
+    let failure = dream_failure(rows)
+    if !failure.is_empty() { fail DreamStop.Failed(failure) }
+    dream_report(rows)
+}
+
+priv fn dream_run(turn: DreamTurn, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
+    stop: std.sync.Channel<u8>, mut clean: bool) -> bool
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let pass = ocmemory.Pass.new()
+    if turn.project && !pass.take(dream_scope(turn.config, turn.place.id)) { return true }
+    if turn.global && !pass.take(dream_scope(turn.config, "")) { return true }
+    if !pass.current(machine_time()) { return true }
+    let end = machine_time() + 1800000
+    let body = std.json.object()
+    body.push("title", .Str("Memory dreaming"))
+    body.push("location", squad_fields([("directory", .Str(turn.place.folder.clone()))]))
+    body.push("metadata", squad_fields([("hidden", .Bool(true)), ("openchamber", squad_fields([("kind", .Str("memory-dream"))]))]))
+    body.push("permissions", std.json.Value.parse(DREAM_RULES) ?? .Null)
+    let model = dream_model(turn.settings, turn.place.row, turn.place.chats)
+    if !model.is_null() { body.push("model", model) }
+    let (id, moved) = ("", false)
+    let said = try {
+        let made = dream_call(turn.config, "POST", "/api/session", turn.place.folder, .Some(body.finish().encode()))?
+        id = field_text(queue_value(made, "data"), "id")
+        if id.is_empty() { id = field_text(made, "id") }
+        if id.is_empty() { fail DreamStop.Failed("OpenCode did not say which session it created") }
+        dream_hide(pages, links, id)
+        if !pass.current(machine_time()) { moved = true; fail DreamStop.Over }
+        let prompt = squad_fields([("text", .Str(dream_prompt(turn, pass)))])
+        pages.with_mutex { mut p => p.dreams.begin(id, pass.clone()) }
+        let _ = dream_call(turn.config, "POST", "/api/session/$id/prompt", turn.place.folder, .Some(prompt.encode()))?
+        dream_wait(turn, id, stop, end)?
+    } catch { DreamStop.Failed(text) => ocmemory.Said { failure: text }, DreamStop.Over => ocmemory.Said { failure: "stopped" } }
+    if said.failure == "stopped" && !moved { return false }
+    if !said.failure.is_empty() && !id.is_empty() && !moved { let _ = try dream_call(turn.config, "POST", "/api/session/$id/interrupt", turn.place.folder, .None) }
+    // No write of the session can be half done while the memory is held.
+    page_wait(pages, MEMORY_TURN)
+    let over: Option<ocmemory.Pass> = if id.is_empty() { .None } else { pages.with_mutex { mut p => p.dreams.end(id) } }
+    let (told, kept): (Vec<str>, bool) = if moved { ([], true) } else { (over ?? pass.clone()).record(said, machine_time()) }
+    page_done(pages, MEMORY_TURN)
+    if !id.is_empty() && (try dream_call(turn.config, "DELETE", "/api/session/$id", "", .None)).is_err() { clean = false }
+    pages.with_mutex { mut p =>
+        for scope in told { if scope == "global" { p.global_memory_changed = true } else { project_memory_event(mut p, turn.place.id) } }
+    }
+    kept
+}
+
+priv fn dream_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
+    stop: std.sync.Channel<u8>) needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let clean = false
+    let rest: u64 = 300000
+    while dream_pause(stop, rest) {
+        rest = 3600000
+        let here = opencode_here(config, pages)
+        if !valid_profile(here) { continue }
+        if !clean { clean = dream_leftovers(here, pages, links) ?? false }
+        let settings = limit_settings(here)
+        if queue_value(settings, "agentMemoryToolEnabled") != .Bool(true) || queue_value(settings, "agentMemoryDreamingEnabled") != .Bool(true) { continue }
+        if !(dream_idle(here, pages) ?? false) { continue }
+        let turn = dream_find(here, settings) ?? continue
+        if dream_run(turn, pages, links, stop, mut clean) { rest = 60000 }
+    }
+}

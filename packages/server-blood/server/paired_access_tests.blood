@@ -127,6 +127,8 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.post("/api/git/push?directory=$root").body_json("{}"),
             http.TestReq.post("/api/git/managed-ssh-credentials").body_json("{}"),
             http.TestReq.post("/api/openchamber/received-pages/page_one/answer").body_json("{}"),
+            http.TestReq.get("/api/openchamber/share-pages/sent"),
+            http.TestReq.post("/api/openchamber/share-pages/walkthrough").body_json("{}"),
             http.TestReq.post("/api/browser-control/claim").body_json("{}"),
         ]
         let closed: Vec<http.TestReq> = [
@@ -134,8 +136,6 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.delete("/api/source-control/github/auth"),
             http.TestReq.post("/api/openchamber/update-install").body_json("{}"),
             http.TestReq.post("/api/opencode/upgrade").body_json("{}"),
-            http.TestReq.get("/api/openchamber/share-pages/sent"),
-            http.TestReq.post("/api/openchamber/share-pages/walkthrough").body_json("{}"),
             http.TestReq.get("/api/openchamber/relay/status"),
             http.TestReq.post("/api/git/repository-credential").body_json("{}"),
         ]

@@ -158,6 +158,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             defer share_stop.release()
             let shares = fork { local_share_loop(config,pages,queue,answers,share_stop) }
             let relays = fork { relay_loop(config,share_stop) }
+            let dreams = fork { dream_loop(config,pages,links,share_stop) }
             // A wait can read a pull request with the account gh or glab is signed in to.
             let agent_env = so_cli_env()
             let tree_env = tree_host_env()
@@ -380,6 +381,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move duplex)
                 std.tasks.Task.join_ok<()>(move shares)
                 std.tasks.Task.join_ok<()>(move relays)
+                std.tasks.Task.join_ok<()>(move dreams)
                 std.tasks.Task.join_ok<()>(move monitoring)
                 uploads.close()
                 std.tasks.Task.join_ok<()>(move lanes)

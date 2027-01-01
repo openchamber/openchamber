@@ -1,5 +1,8 @@
 namespace server
 
+// Agents, the Memory panel and the tidying pass change memory one at a time.
+priv const MEMORY_TURN: str = "agent-memory"
+
 priv fn memory_route(id: u32) -> bool { id >= 196 && id <= 200 }
 
 // Keep the event keyed by the visible checkout even when the knowledge
@@ -60,7 +63,9 @@ priv fn memory_request(req: http.Request, meta: http.RequestMeta, config: Access
         _ => .Undo,
     }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    page_wait(pages, MEMORY_TURN)
     let reply = ocmemory.apply(ctx, op)
+    page_done(pages, MEMORY_TURN)
     if reply.changed {
         pages.with_mutex { mut p =>
             if ctx.scope == "global" { p.global_memory_changed = true }

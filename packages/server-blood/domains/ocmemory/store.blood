@@ -31,6 +31,7 @@ priv enum Fault {
     Overflow
     Conflict
     Partial
+    Outside
 }
 
 priv fn error(status: u16, message: str) -> Reply {
@@ -248,6 +249,7 @@ pub fn apply(ctx: Context, op: Operation) -> Reply needs { std.sys.Fs } {
         .Overflow => error(500, "The memory file exceeds the global limit; saving would remove entries"),
         .Unavailable => error(500, "Agent memory is unavailable"),
         .Conflict => error(409, "There is no dreaming pass to undo"),
+        .Outside => error(409, "Memory target changed or is outside the dreaming pass"),
         .Partial => Reply { status: 500, body: r#"{"error":"Failed to save the dreaming pass after restoring memory"}"#, changed: true },
     } }
 }
