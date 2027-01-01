@@ -62,6 +62,8 @@ for (const wanted of framesOn) {
 const seenPaths = new Map<string, Route>();
 for (const route of group.routes) if (!seenPaths.has(route.path)) seenPaths.set(route.path, route);
 for (const route of seenPaths.values()) for (const method of ['HEAD', 'OPTIONS']) {
+  // These go on to OpenCode, which the Blood server takes only together with a password. signin compares them.
+  if (group.name === 'signin-open' && route.path.startsWith('/api/') && (method === 'OPTIONS' || !group.routes.some((item) => item.path === route.path && item.method === 'GET'))) continue;
   for (const role of roles) if (allowedRole(route, role)) {
     const call = makeCall(route, role, 'plain', method, null);
     call.route = `${method} ${route.path}`;
