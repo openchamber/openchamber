@@ -103,6 +103,19 @@ in `tests.checked`. Development links use `ld.lld` when it is installed.
 `fdatasync` do nothing. Development and test runs use it only. Release
 builds do not.
 
+`stores.sh` bounds all slots of the machine. `dev.sh` starts it in the
+background at most every 10 minutes. It skips slots that are locked or were
+taken in the last 15 minutes, and removes:
+
+- slots whose checkout is gone (`openchamber/trees` names the checkout of each store)
+- extra slots and slots of another compiler after 2 hours, `default` after a day
+- the longest unused extra slots of a checkout above 6 GB
+- `tests/k2-tests` of idle slots, up to 2 GB that an edit and one test do not read
+- `lab/blood.sh` stores after a day
+
+The newest whole store stays for a week, because new slots start from it. A
+new slot runs its own whole check once: a copy does not count as checked.
+
 Before a command, `dev.sh` trims the one store that command uses
 (`domains`, `tests` or `server-store`) once it exceeds 2000 MB, down to
 1 GiB of objects. A server rebuild after an edit reads about 300 MiB of

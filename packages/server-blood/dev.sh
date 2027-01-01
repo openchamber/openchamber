@@ -24,8 +24,10 @@ if [[ -d $kit ]]; then
   export OC_VOICE_SDK=${OC_VOICE_SDK:-$kit/sdk}
 fi
 source distribution/blood-inputs.sh
+source stores.sh
 oc_blood_inputs "$server" "$BLOOD"
 checkout=$XDG_CACHE_HOME/openchamber/blood/$(printf '%s' "$server" | sha256sum | cut -c1-16)
+oc_store_tree "$XDG_CACHE_HOME/openchamber" "${checkout##*/}" "$server"
 take_slot() {
   cache=$checkout/$1
   mkdir -p "$cache"
@@ -34,7 +36,8 @@ take_slot() {
     exit 2
   }
   exec 8>"$cache/lock"
-  flock -n 8
+  # Cleanup may have moved the slot away between these two lines.
+  flock -n 8 && [[ $cache/lock -ef /dev/fd/8 ]] && touch "$cache/lock"
 }
 if [[ -n $slot ]]; then
   take_slot "$slot" || { echo "Blood slot $slot busy. Leave OC_BLOOD_SLOT empty to get a free one." >&2; exit 1; }
@@ -49,6 +52,7 @@ unset BLOOD_DB LD_PRELOAD LD_LIBRARY_PATH oc_native_key
 # the compiler compares content, so only what differs is done again.
 # Waiting for a busy donor is cheaper than a first build. Copies share its lock.
 # libexec/handoff names its own slot by absolute path, so it is built anew.
+# tests.checked is not copied: for other sources the whole check is due again.
 kind=$(printf '%s\n' "$("$BLOOD" --version)" "$arch" | sha256sum | cut -c1-16)
 if [[ ! -e $cache/libexec && ! -e $cache/tests ]]; then
   for donor in $(ls -t "$XDG_CACHE_HOME"/openchamber/blood/*/*/tests.checked 2>/dev/null); do
@@ -57,13 +61,14 @@ if [[ ! -e $cache/libexec && ! -e $cache/tests ]]; then
     if (
       exec 7<"$from/lock" && flock -s -w 60 7 || exit 1
       rm -rf "$cache/.seed" && mkdir "$cache/.seed"
-      cp -a "$from/libexec" "$from/tests" "$cache/.seed/" &&
-        rm -rf "$cache/.seed/libexec/handoff" && mv "$cache/.seed/"* "$cache/" &&
-        cp "$donor" "$cache/"
+      tar -C "$from" --exclude=tests/k2-tests --exclude=libexec/handoff --exclude=libexec/server --exclude='libexec/server[.-]*' -cf - libexec tests |
+        tar -C "$cache/.seed" -xf - && mv "$cache/.seed/"* "$cache/"
     ); then echo "Started slot ${cache##*/} from $from" >&2; break; fi
   done
   rm -rf "$cache/.seed"
 fi
+printf '%s\n' "$kind" > "$cache/kind"
+oc_tidy "$XDG_CACHE_HOME/openchamber" "$kind"
 export OC_DEV=1 BLOOD_THREADS=${BLOOD_THREADS:-3} BLOOD_STD_SNAPSHOT=0
 export GOCACHE=${GOCACHE:-$XDG_CACHE_HOME/go-build}
 if [[ ! -e /usr/include/openssl/ssl.h && -e /usr/include/node/openssl/ssl.h ]]; then
@@ -109,6 +114,7 @@ mkdir -p "$work"/{lib,include}
 source distribution/clang.sh
 # Blood trims its shared cache but never the slot's own stores. An empty
 # cache directory keeps this prune away from builds in other slots.
+# stores.sh bounds the slots themselves.
 trim_store() {
   local store=$cache/$scope size pruned
   size=$(du -sm --exclude=k2-cache/build "$store" 2>/dev/null | cut -f1) || :
