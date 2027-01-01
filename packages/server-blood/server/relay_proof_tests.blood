@@ -212,7 +212,7 @@ priv fn relay_parity(part: u32)
                 }
             }
             // The same address refuses everyone else through Relay.
-            for (auth,cookie) in [("",""),(keys.gone.clone(),""),(keys.near.clone(),""),("oc_client_0123456789012345678901234567890123456789012",""),
+            for (auth,cookie) in [("",""),(keys.gone.clone(),""),("oc_client_0123456789012345678901234567890123456789012",""),
                 ("owner",""),("","oc_local_4321=x")] {
                 if id == 43 || id == 201 || pattern == "/health" { continue }
                 let req = relay_sent(relay_call_as("GET",target,auth,""))
@@ -228,13 +228,14 @@ priv fn relay_parity(part: u32)
                 }
             }
         }
-        // A URL token opens through Relay what it opens directly, and only for a device that may use Relay.
+        // A URL token opens through Relay what it opens directly. A device that was paired without Relay
+        // may use it from its first request there on, as on the old server. The owner never may.
         let by_relay = relay_url_token(app,keys.phone,true)
         let by_phone = relay_url_token(app,keys.phone,false)
         let by_near = relay_url_token(app,keys.near,false)
         let by_owner = relay_url_token(app,"owner",false)
-        assert relay_url_token(app,"owner",true).is_empty() && relay_url_token(app,keys.near,true).is_empty() && relay_url_token(app,"",true).is_empty()
-        for (key,relay_opens) in [(by_relay.clone(),true),(by_phone,true),(by_near,false),(by_owner,false)] {
+        assert relay_url_token(app,"owner",true).is_empty() && !relay_url_token(app,keys.near,true).is_empty() && relay_url_token(app,"",true).is_empty()
+        for (key,relay_opens) in [(by_relay.clone(),true),(by_phone,true),(by_near,true),(by_owner,false)] {
             assert key.starts_with("oc_url_")
             let ask = relay_call_as("GET","/api/fs/raw?path=/x&oc_url_token=$key","",root)
             let direct = relay_answer(app.call(ask.clone()))
