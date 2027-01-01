@@ -81,7 +81,7 @@ priv fn action_socket_path(raw: str, home: str) -> str {
     if !ocdirlock.rooted(home) { return path }
     if path == "~" { return ocdirlock.wire(home.clone()) }
     if !path.starts_with("~/") && !path.starts_with("~\\") { return path }
-    std.path.normalize(ocdirlock.wire("$home/${path[2..path.len()]}"))
+    ocdirlock.clean(ocdirlock.wire("$home/${path[2..path.len()]}"))
 }
 
 priv fn action_descriptor(doc: std.json.Value, item: LocalGuest) -> std.json.Value {

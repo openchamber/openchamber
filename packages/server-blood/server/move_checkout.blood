@@ -47,7 +47,7 @@ priv fn move_network(config: Access, dir: str, args: Vec<str>) -> ocsatellite.Ra
 priv fn move_inside(root: str, name: str) -> str fails { ProjectRefusal } {
     let plain = name.replace("\\", "/")
     let drive = plain.len() > 1 && plain.byte(1) == ':'
-    let target = std.path.normalize("$root/$plain")
+    let target = ocdirlock.clean("$root/$plain")
     if plain.starts_with("/") || drive || plain.contains("\0") || !target.starts_with("$root/") || target.len() <= root.len() + 1 {
         fail project_refusal("invalid_path", "$name is not a path inside the project", 400)
     }
@@ -92,7 +92,7 @@ priv fn move_ancestor(dir: str, old: str, new: str) -> bool needs { std.sys.Proc
 
 priv fn move_root(dir: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
     let top = tree_probe(dir, ["rev-parse", "--show-toplevel"])
-    !top.is_empty() && std.path.normalize(top) == std.path.normalize(dir)
+    !top.is_empty() && ocdirlock.clean(top) == ocdirlock.clean(dir)
 }
 
 priv fn move_holder(project: str, branch: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
@@ -126,7 +126,7 @@ priv fn move_view(holder: std.json.Value, diverged: bool, clash: bool) -> Vec<(s
 priv fn move_inspect(directory: str, branch: str, commit: str) -> Vec<(str, std.json.Value)>
     needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ProjectRefusal } {
     if branch.is_empty() { return move_view(.Null, false, false) }
-    let project = std.path.normalize(directory)
+    let project = ocdirlock.clean(directory)
     let known = move_git_ok(project, ["cat-file", "-e", "$commit^{commit}"])
     let holder = move_holder(project, branch)
     if !holder.is_empty() {
@@ -215,13 +215,13 @@ priv fn move_fetch_text(project: str, err: str) -> str needs { ocsatellite.Nativ
 }
 
 priv fn move_same_folder(state: MoveState, directory: str, operation: str) -> bool {
-    let target = std.path.normalize(directory)
+    let target = ocdirlock.clean(directory)
     for key in state.participants.keys_view() {
         if key == operation { continue }
         let entry = state.participants.get_cloned(key) ?? continue
         let at = field_text(entry.get("checkoutRollback") ?? .Null, "directory")
         if at.is_empty() { at = field_text(entry, "directory") }
-        if !at.is_empty() && std.path.normalize(at) == target { return true }
+        if !at.is_empty() && ocdirlock.clean(at) == target { return true }
     }
     false
 }
@@ -255,7 +255,7 @@ priv fn move_checkout(seat: MoveSeat, carry: MoveCarry) -> str
     if (std.os.target() is .Windows) && total + carry.files.len() > 0 {
         fail project_refusal("import_failed", "Commit the working changes before moving this session to Windows")
     }
-    let project = std.path.normalize(carry.directory)
+    let project = ocdirlock.clean(carry.directory)
     if !move_root(project) { fail project_refusal("not_a_repository", "$project is not a repository root there", 400) }
     let fetched = move_network(seat.config, project, ["fetch", "--quiet", "origin"])
     let broken = if fetched.code != 0 { fetched.err.clone() } else { "" }

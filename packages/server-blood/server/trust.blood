@@ -204,7 +204,7 @@ priv fn trust_guard(req: http.Request, config: Access) -> Option<http.Response> 
 priv fn trust_path(raw: str, config: Access) -> str {
     let path = occonfig.js_trim(raw)
     if path.is_empty() || ocdirlock.accepted(path) { return path }
-    std.path.normalize("${occapabilities.found(config.shell_env, "PWD") ?? "/"}/$path")
+    ocdirlock.clean("${occapabilities.found(config.shell_env, "PWD") ?? "/"}/$path")
 }
 
 priv fn trust_problem(status: u16, why: str) -> http.Response { json(status, std.json.encode(Failure { error: why.clone() })) }
@@ -227,7 +227,7 @@ priv fn trust_request(req: http.Request, config: Access) -> http.Response needs 
     let failed = "Failed to check the folder configuration"
     let turn = trust_open_turn(config)
     let .Some(store) = load_store(config) else { return trust_problem(500, failed) }
-    let .Some(report) = assess_folder(config, std.path.normalize(path)) else { return trust_problem(500, failed) }
+    let .Some(report) = assess_folder(config, ocdirlock.clean(path)) else { return trust_problem(500, failed) }
     let scan = report.scan
     let found = ocprojects.evaluate(scan.location, .Some(scan.clone()), answers(store, scan.repository), [chats_root(config)])
     if found.renew is .Some(key) { let _ = trust_record(config, scan.repository, [key.clone()]) }

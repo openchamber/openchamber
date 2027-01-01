@@ -60,6 +60,14 @@ priv fn process_instance(pid: u64) -> str needs { std.sys.Process, std.sys.Clock
         for word in claude_output("/bin/ps", ["-p", "$pid", "-o", "lstart="], env, 2000).split(" ") { if !word.is_empty() { start.push(word.clone()) } }
         return if start.is_empty() { "" } else { "darwin:$boot:${std.text.join(start, " ")}" }
     }
+    if std.os.target() is .Windows {
+        let root = ocprocess.windows_directory() ?? return ""
+        let program = std.path.join_in(.Windows,root,"System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+        let env: Vec<str> = ["SystemRoot=$root", "windir=$root", "PATH=$root\\System32;$root\\System32\\WindowsPowerShell\\v1.0"]
+        let script = "$$ErrorActionPreference = 'Stop'; $${p} = [System.Diagnostics.Process]::GetProcessById(${pid}); try { $${p}.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) } finally { $${p}.Dispose() }"
+        let start = claude_output(program, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script], env, 2000).trim()
+        return if start.is_empty() { "" } else { "win32:$start" }
+    }
     ""
 }
 
@@ -72,7 +80,7 @@ priv fn bridge_taken(config: Access) -> bool needs { std.sys.Process, std.sys.Cl
     let doc = bridge_doc(config)
     let pid = (doc.get("pid") ?? .Null).as_u64() ?? 0
     if pid == 0 || pid == std.os.current_pid().to_u64() { return false }
-    if (try std.sys.Process.kill(pid, 0)).is_err() { return false }
+    std.sys.Process.kill(pid, 0) catch { std.os.Errno { code } => if code == std.os.ESRCH { return false } }
     let running = process_instance(pid)
     let named = (doc.get("instance") ?? .Null).as_str() ?? ""
     named.is_empty() || running.is_empty() || running == named

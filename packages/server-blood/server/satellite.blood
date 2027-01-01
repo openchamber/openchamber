@@ -314,7 +314,7 @@ priv fn satellite_register(config: Access, mut state: ocsettings.Reader, path: s
     let rows = settings.get("projects") ?? .Null
     for i in 0..rows.len() {
         let row = rows.at(i) ?? continue
-        if std.path.normalize(field_text(row, "path")) == path { return .Some(row) }
+        if ocdirlock.clean(field_text(row, "path")) == path { return .Some(row) }
     }
     let now = machine_time()
     let id = ocknowledge.project_id(path)

@@ -18,7 +18,7 @@ priv fn checkout_lfs_endpoint(root: str, path: str, remote: str, url: str) -> Op
 // The isolated checkout config is not evidence that the user's Git can
 // clean hydrated files. Read the effective setting without running a filter.
 priv fn lfs_clean_ready(directory: str, head: str) -> Option<bool>
-    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.os.Libc } {
     let git = "/usr/bin/git"
     let cmd = std.sys.command(git)
     cmd.cwd = directory.clone()

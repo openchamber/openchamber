@@ -68,18 +68,25 @@ priv fn check_read(mut child:std.sys.IoChild,mut kept:std.bytes.Bytes,err:bool) 
 }
 
 priv fn check_command(task:std.json.Value,root:str,base:Vec<occapabilities.Variable> = []) -> ScheduleCheck needs { std.sys.Process,std.sys.Clock } {
-    let shell = occapabilities.found(base,"SHELL") ?? ""
-    let cmd = std.sys.command(if shell.is_empty() { "/bin/sh" } else { shell.clone() })
+    let line = field_text(queue_value(task,"execution"),"check")
+    let cmd = if std.os.target() is .Windows {
+        let comspec = host_variable(ocdirlock.windows_variables(), "ComSpec")
+        std.sys.Command.win_shell(if comspec.is_empty() { "cmd.exe" } else { comspec }, line.clone())
+    } else {
+        let shell = occapabilities.found(base,"SHELL") ?? ""
+        let cmd = std.sys.command(if shell.is_empty() { "/bin/sh" } else { shell.clone() })
+        cmd.args = ["-c",line.clone()]
+        cmd
+    }
     let env:Vec<str> = []
     for (name,value) in environment_pairs(base) { env.push("$name=$value") }
     cmd.env = .Some(env)
-    cmd.args = ["-c",field_text(queue_value(task,"execution"),"check")]
     cmd.cwd = root.clone()
     let opts = std.sys.SpawnOptions.piped()
     opts.stdin = .Null
     let expired = ScheduleCheck { failed:true,reason:"The check did not finish" }
     let until = std.sys.Clock.now()+60000000000
-    let child = std.sys.spawn_io(cmd,opts) ?? return ScheduleCheck { failed:true,reason:"The check did not start" }
+    let child = std.sys.spawn_io(host_ready(cmd),opts) ?? return ScheduleCheck { failed:true,reason:"The check did not start" }
     defer std.sys.IoChild.abort(move child)
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()

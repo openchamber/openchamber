@@ -60,11 +60,6 @@ static bool equal_id(FileId a, FileId b) {
     return a.dev == b.dev && a.ino == b.ino;
 }
 
-static bool same_path(int dir, const char *path, FileId id) {
-    struct stat s;
-    return !fstatat(dir, path, &s, 0) && equal_id(id, (FileId){s.st_dev, s.st_ino});
-}
-
 // Web never asked who else may write next to the profile: a home kept with
 // umask 002, a ~/.config behind a link and a container volume are all normal.
 static int directory(int parent, const char *path, bool create) {
@@ -260,6 +255,11 @@ static unsigned long long start_ticks(int pid) {
     char *ctx = NULL, *field = strtok_r(end + 1, " ", &ctx);
     for (int i = 3; field && i < 22; ++i) field = strtok_r(NULL, " ", &ctx);
     return field ? strtoull(field, NULL, 10) : 0;
+}
+
+static bool same_path(int dir, const char *path, FileId id) {
+    struct stat s;
+    return !fstatat(dir, path, &s, 0) && equal_id(id, (FileId){s.st_dev, s.st_ino});
 }
 
 // The program file is not compared: an update replaces it while the server of the release before keeps running,

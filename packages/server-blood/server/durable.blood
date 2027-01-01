@@ -48,7 +48,7 @@ priv fn durable_requested() -> bool needs { std.sys.Env } {
 
 priv fn durable_plain(path: str) -> bool {
     if std.os.target() is .Windows { return ocdirlock.below_root(path) }
-    path.starts_with("/") && path != "/" && !path.contains("\0") && std.path.normalize(path) == path
+    path.starts_with("/") && path != "/" && !path.contains("\0") && ocdirlock.clean(path) == path
 }
 
 // Whether a person named a full path in any spelling: a slash at the end, `..`, a share.
@@ -60,7 +60,7 @@ priv fn full_path(path: str) -> bool {
 
 // A full path as a person may write it, such as `/data/` or `/data/../other`.
 priv fn durable_spelled(path: str) -> str {
-    if std.os.target() is .Windows || !path.starts_with("/") || path.contains("\0") { path.clone() } else { std.path.normalize(path) }
+    if std.os.target() is .Windows || !path.starts_with("/") || path.contains("\0") { path.clone() } else { ocdirlock.clean(path) }
 }
 
 // The real path of a folder of the person, "" when there is none and it cannot be made.
@@ -591,8 +591,8 @@ priv fn durable_options(place: Durable) -> octrust.Options needs { std.sys.Env }
 
 // A relative name counts from the folder the server was started in.
 priv fn durable_path(path: str) -> str needs { std.sys.Env } {
-    if ocdirlock.rooted(path) { return std.path.normalize(ocdirlock.admitted(path)) }
-    std.path.normalize("${std.sys.Env.var("PWD") ?? ""}/$path")
+    if ocdirlock.rooted(path) { return ocdirlock.clean(ocdirlock.admitted(path)) }
+    ocdirlock.clean("${std.sys.Env.var("PWD") ?? ""}/$path")
 }
 
 // These select or guard the process of this server, and the launch writes its own.

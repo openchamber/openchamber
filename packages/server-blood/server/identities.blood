@@ -31,7 +31,7 @@ priv fn listed_projects(rows: std.json.Value) -> Vec<ListedProject> needs { std.
         let id = field_text(row, "id").trim()
         let named = field_text(row, "path").trim()
         if id.is_empty() || named.is_empty() { continue }
-        let path = std.path.normalize(named)
+        let path = ocdirlock.clean(named)
         if (out.find_index { kept => kept.id == id || kept.path == path }) is .Some(_) { continue }
         out.push(ListedProject { id, path })
     }

@@ -1003,6 +1003,12 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         if verdict is .Proceed {
             if _meta.route_id == 350 && ext_upload_refused(req, config) { return .Reply(problem(413, "too-large")) }
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
+            if std.os.target() is .Windows {
+                let file = file_query(req, "path")
+                let token = file_query(req, "outsideFileGrant")
+                let granted = !token.is_empty() && pages.with_mutex { mut p => occhatassets.allows(p.chat_grants, token, file, machine_time()) }
+                if foreign_refusal(req, config, if granted { .Some(file) } else { .None }) is .Some(refusal) { return .Reply(refusal) }
+            }
             if settings_machine(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))

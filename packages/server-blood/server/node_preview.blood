@@ -103,10 +103,10 @@ priv fn node_preview_from(req: http.Request, fields: http.ClientHeaders, config:
     if at.is_empty() { "." } else { at }
 }
 
-priv fn node_preview_elsewhere(hub: bool = false) -> http.Response needs { std.sys.Fs } {
-    if !hub { return json(403,squad_fields([("code",.Str("preview_not_local")),("hub",.Str(server_label()))]).encode()) }
+priv fn node_preview_elsewhere(config: Access, hub: bool = false) -> http.Response needs { std.sys.Fs } {
+    if !hub { return json(403,squad_fields([("code",.Str("preview_not_local")),("hub",.Str(server_label(config)))]).encode()) }
     let body = squad_fields([("error",.Str("A machine's dev server opens in a browser tab only on the computer this OpenChamber runs on")),
-        ("code",.Str("preview_not_local")),("hub",.Str(server_label()))])
+        ("code",.Str("preview_not_local")),("hub",.Str(server_label(config)))])
     json(403,body.encode())
 }
 
@@ -119,12 +119,12 @@ priv fn node_preview_admit(req: http.Request, config: Access, fields: http.Clien
         return .Reply(problem(400,"Ambiguous credentials"))
     }
     if hub(req,config).is_some() {
-        return .Reply(if req.route_id == NODE_PREVIEW { node_preview_elsewhere(true) } else { transit() })
+        return .Reply(if req.route_id == NODE_PREVIEW { node_preview_elsewhere(config,true) } else { transit() })
     }
     if !valid { return .Reply(problem(401,"Authentication required")) }
     if machine_action_guard(req,config) is .Some(answer) { return .Reply(answer) }
     if req.route_id != NODE_PREVIEW { return .Proceed }
-    if !on_hub && node_preview_from(req,fields,config).is_empty() { return .Reply(node_preview_elsewhere()) }
+    if !on_hub && node_preview_from(req,fields,config).is_empty() { return .Reply(node_preview_elsewhere(config)) }
     if !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
     .Proceed
 }
@@ -213,9 +213,9 @@ priv fn node_preview_open(body: [u8], config: Access, pages: std.sync.Shared<std
 // A browser elsewhere gets a one-time link on the domain of the user, when there is one.
 priv fn node_preview_domain(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, binding: str, port: u16, from: str) -> http.Response
     needs { occapabilities.Idna, PushDisk, PreviewIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let policy = if config.policy is .Some(env) { env.policy() } else { return node_preview_elsewhere() }
+    let policy = if config.policy is .Some(env) { env.policy() } else { return node_preview_elsewhere(config) }
     let domain = field_text(limit_settings(config),"machinePreviewDomain")
-    if policy.networkAccessBlocked || policy.policyError.is_some() || domain.is_empty() { return node_preview_elsewhere() }
+    if policy.networkAccessBlocked || policy.policyError.is_some() || domain.is_empty() { return node_preview_elsewhere(config) }
     let key = "$id:$port"
     let local = pages.with_mutex { mut p =>
         let found = node_preview_listen(mut p.node_previews,id,binding,port,std.sys.Clock.now())
@@ -229,7 +229,7 @@ priv fn node_preview_domain(config: Access, pages: std.sync.Shared<std.sync.Mute
     let doc = std.json.Value.parse(text) ?? return failed
     if !field_text(doc,"error").is_empty() { return node_failure(500,"nodes_failed",field_text(doc,"error")) }
     let url = field_text(doc,"url")
-    if url.is_empty() { return node_preview_elsewhere() }
+    if url.is_empty() { return node_preview_elsewhere(config) }
     json(200,squad_fields([("launchUrl",.Str(url))]).encode())
 }
 
@@ -381,7 +381,7 @@ priv struct NodePreviewReply {
 
 priv fn node_preview_answer(ask: NodePreviewAsk, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> NodePreviewReply
     needs { PushDisk, PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let answer = if PreviewIO.near(ask.fd) != 1 { node_preview_elsewhere() }
+    let answer = if PreviewIO.near(ask.fd) != 1 { node_preview_elsewhere(config) }
         else { node_preview_open(ask.input.view_range(0,ask.length),config,pages) }
     let reply = NodePreviewReply { fd:ask.fd,deadline:now + 5000000000,wire:PreviewWire { port:0,fd:ask.fd,connected:true } }
     http.write_response(mut reply.wire.out,answer,http.date_header(std.sys.Clock.wall()),true,.Full)

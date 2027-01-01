@@ -43,13 +43,13 @@ priv fn resolve(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix:
     if raw.is_empty() { fail .Reject(400, "path parameter is required") }
     if raw.contains("\0") { fail .Reject(500, "Invalid repository path") }
     let root = repo.root.clone()
-    let base = if prefix.is_empty() { root.clone() } else { std.path.normalize(std.path.join(root.clone(), prefix.clone())) }
-    let dir_abs = if std.path.is_abs(raw) { std.path.normalize(raw.clone()) } else { std.path.normalize(std.path.join(base.clone(), raw.clone())) }
+    let base = if prefix.is_empty() { root.clone() } else { ocdirlock.clean(std.path.join(root.clone(), prefix.clone())) }
+    let dir_abs = if std.path.is_abs(raw) { ocdirlock.clean(raw.clone()) } else { ocdirlock.clean(std.path.join(base.clone(), raw.clone())) }
     if dir_abs != base && !dir_abs.starts_with("$base/") {
         if strict { fail .Reject(500, "Path is outside repository: $raw") }
         fail .Reject(500, "Path not found in working tree, index, or HEAD: $raw")
     }
-    let root_abs = if std.path.is_abs(raw) { std.path.normalize(raw.clone()) } else { std.path.normalize(std.path.join(root.clone(), raw.clone())) }
+    let root_abs = if std.path.is_abs(raw) { ocdirlock.clean(raw.clone()) } else { ocdirlock.clean(std.path.join(root.clone(), raw.clone())) }
     let candidates: Vec<str> = []
     if root_abs == root { fail .Reject(500, "Path is a separate Git repository: $raw") }
     if root_abs.starts_with("$root/") { candidates.push(root_abs[root.len() + 1..root_abs.len()].clone()) }
@@ -177,7 +177,7 @@ pub fn apply(checkout: ocrepo.Checkout, directory: str, op: Operation, body: std
     let prefix = ""
     if checkout.root != directory {
         let base = "${checkout.root}/"
-        if !directory.starts_with(base) || std.path.normalize(directory) != directory { return error(403, "Invalid directory") }
+        if !directory.starts_with(base) || ocdirlock.clean(directory) != directory { return error(403, "Invalid directory") }
         prefix = "${directory[base.len()..directory.len()]}/"
     }
     mutate(checkout, prefix, op, body, run) catch { Failure.Reject(status, message) => error(status, message) }

@@ -70,11 +70,9 @@ priv fn tree_checkout_actions(config: Access, directory: str, fork: std.json.Val
     (digest, actions, head)
 }
 
-priv fn tree_run_program(directory: str, program: str, args: Vec<str>, extra: Vec<str>) -> bool
+priv fn tree_run_command(directory: str, mut cmd: std.sys.Command, extra: Vec<str>) -> bool
     needs { std.sys.Process, std.sys.Env } {
-    let cmd = std.sys.command(program)
     cmd.cwd = directory.clone()
-    cmd.args = args.clone()
     let env: Vec<str> = []
     for name in ["PATH", "HOME", "USER", "SHELL", "LANG", "TMPDIR"] {
         if std.sys.Env.var(name) is .Some(text) { env.push("$name=$text") }
@@ -82,13 +80,32 @@ priv fn tree_run_program(directory: str, program: str, args: Vec<str>, extra: Ve
     for item in extra { env.push(item.clone()) }
     cmd.env = .Some(env)
     cmd.timeout_ns = 600000000000
-    let output = std.sys.Process.run_status(cmd) ?? return false
+    let output = std.sys.Process.run_status(host_ready(cmd)) ?? return false
     output.status == .Code(0)
+}
+
+priv fn tree_run_program(directory: str, program: str, args: Vec<str>, extra: Vec<str>) -> bool
+    needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    tree_run_command(directory, mut cmd, extra)
+}
+
+priv fn tree_run_shell(directory: str, command: str, extra: Vec<str>) -> bool
+    needs { std.sys.Process, std.sys.Env } {
+    if std.os.target() is .Windows {
+        let comspec = host_variable(ocdirlock.windows_variables(), "ComSpec")
+        let cmd = std.sys.command(if comspec.is_empty() { "cmd.exe" } else { comspec })
+        cmd.args = ["/d", "/s", "/c", command.clone()]
+        return tree_run_command(directory, mut cmd, extra)
+    }
+    tree_run_program(directory, "/bin/sh", ["-c", command.clone()], extra)
 }
 
 priv fn tree_run_hook(directory: str, head: str, id: str, hook: TreeAction) -> bool
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
-    let root = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/openchamber-checkout-hook-$id"
+    let temp = if std.os.target() is .Windows { ext_windows_temp() } else { std.sys.Env.var("TMPDIR") ?? "/tmp" }
+    let root = "$temp/openchamber-checkout-hook-$id"
     std.os.mkdir(root, 0o700) ?? return false
     defer { let _ = try std.sys.Fs.remove_tree(root) }
     let place = "$root/post-checkout"
@@ -113,7 +130,7 @@ priv fn tree_checkout_run(config: Access, directory: str, repository: str, head:
     if digest != field_text(body, "digest") { fail tree_fault("Git repository configuration changed", "STALE_CONFIG") }
     for item in now_actions {
         done = if item.command.is_empty() { tree_run_hook(directory, head, id, item) }
-            else { tree_run_program(directory, "/bin/sh", ["-c", item.command.clone()], []) }
+            else { tree_run_shell(directory, item.command.clone(), []) }
         if !done { break }
     }
     let end = tree_network_now()

@@ -23,10 +23,10 @@ priv fn task_under(root: str, folder: str) -> bool { folder == root || folder.st
 /// Whether a folder belongs to the project: itself, a folder of it or one of its worktrees.
 priv fn task_owns(config: Access, project: str, path: str, folder: str) -> bool needs { std.sys.Fs } {
     if folder.is_empty() { return false }
-    let plain = std.path.normalize(folder)
+    let plain = ocdirlock.clean(folder)
     if project == task_chats(config) { return task_under(chats_root(config), plain) || task_under(tree_real(chats_root(config)), plain) }
     if path.is_empty() { return false }
-    let home = std.path.normalize(path)
+    let home = ocdirlock.clean(path)
     if plain == home { return true }
     let common = tree_common(plain) ?? return false
     let root = std.path.parent(common) ?? return false
@@ -52,7 +52,7 @@ priv fn task_target(config: Access, project: str, session: str, archived_too: bo
     let path = ""
     for (other, place) in saved_projects(config) {
         if other == project { path = place.clone(); continue }
-        if std.path.normalize(place) == std.path.normalize(folder) { fail task_refused(409, "Scheduled target belongs to another project") }
+        if ocdirlock.clean(place) == ocdirlock.clean(folder) { fail task_refused(409, "Scheduled target belongs to another project") }
     }
     if !task_owns(config, project, path, folder) { fail task_refused(409, "Scheduled target is outside the task project") }
     if !task_trusts(config, folder) { fail task_refused(403, "Trust the scheduled session folder on this machine") }
@@ -71,10 +71,10 @@ priv fn task_eligible(config: Access, project: str, candidates: Vec<std.json.Val
         let folder = octasks.text(item, "directory")
         if session.is_empty() || folder.is_empty() { continue }
         if archive_kept(config, session) is .Some(at) && !at.is_null() { continue }
-        let plain = std.path.normalize(folder)
+        let plain = ocdirlock.clean(folder)
         if !known.contains(plain) {
             let foreign = false
-            for (id, place) in scopes { if id != project && std.path.normalize(place) == plain { foreign = true } }
+            for (id, place) in scopes { if id != project && ocdirlock.clean(place) == plain { foreign = true } }
             known.insert(plain.clone(), !foreign && task_owns(config, project, path, folder))
         }
         if known.lookup(plain) == .Some(true) { out.push(octasks.fields([("sessionId", .Str(session)), ("directory", .Str(folder))])) }

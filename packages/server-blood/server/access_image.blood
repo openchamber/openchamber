@@ -84,6 +84,8 @@ priv struct Access {
     // May carry a credential. Only relay_status reads it.
     relay_pin: str = "",
     pub version: str = "",
+    // Read once at the start: a worker cannot ask the system for it.
+    hostname: str = "",
     runtime: str = "web",
     pub started: str = "",
     // When this server began, on the clock that never goes back. Zero outside a running server.

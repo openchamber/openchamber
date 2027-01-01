@@ -60,7 +60,7 @@ priv fn draft_remote(seen: ocnodes.Observation, name: str, origin: str, query: D
 priv fn draft_local(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reader: std.sync.Mutex<ocsettings.Reader>, directory: str, query: DraftInput, mut draft: ocnodes.Draft)
     needs { std.sys.Fs,std.sys.Clock,std.os.Libc,ocpairing.Native,http.Client } {
-    let here = machine_info()
+    let here = machine_info(config)
     let confirm = !query.preferred.is_empty()
     if directory.is_empty() || (query.preferred == "local" && query.selected != directory) ||
         (confirm && ocfiles.Root.pin(directory).is_none()) {
@@ -284,7 +284,7 @@ priv fn legacy_slots(req: http.Request, meta: http.RequestMeta, config: Access, 
     if !answer_unique(body) || total < 1 || total > 64 {
         return json(400,r#"{"error":"Expected a whole number from 1 to 64","code":"invalid_request"}"#)
     }
-    let local = machine_info()
+    let local = machine_info(config)
     local.sessions = node_sessions(config,pages,meta) ?? return problem(503,"Session state unavailable")
     local.holds = pages.with_mutex { mut p => workflow_holds(mut p.workflow_holds,local.sessions,machine_time(),"") }
     if machine_action_guard(req,config) is .Some(answer) { return answer }
