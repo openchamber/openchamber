@@ -53,11 +53,6 @@ priv fn page_waiting(group: std.json.Value, row: std.json.Value, deadline: u64, 
         (status == "expired" && (deadline > now || now - deadline < 604800000))
 }
 
-priv struct PageEntry {
-    stamp: u64,
-    view_data: std.json.Value,
-}
-
 priv fn page_changed(row: std.json.Value, received: bool) -> str {
     let event = std.json.object()
     let props = std.json.object()
@@ -66,47 +61,6 @@ priv fn page_changed(row: std.json.Value, received: bool) -> str {
     event.push("type",.Str(if received { "openchamber:received-page" } else { "openchamber:share-page" }))
     event.push("properties",props.finish())
     "${event.finish().encode()}\n"
-}
-
-priv fn page_register(input: std.json.Value, dir: std.os.DirFd, config: Access, now: u64, mut event: str, bases: Vec<str>) -> http.Response
-    needs { std.os.Libc, std.sys.Fs } {
-    let bad = json(400,r#"{"error":"This is not a share link","code":"invalid_link"}"#)
-    let url = field_text(input,"url").trim()
-    let parts = url.split("/p/")
-    if parts.len() != 2 || !url.starts_with("https://") || url.contains("?") || url.contains("@") { return bad }
-    let base = parts[0]
-    let link = parts[1].split("#")
-    if link.len() != 2 || !page_token(link[0],22) || !page_token(link[1],43) { return bad }
-    if !bases.contains(base.clone()) {
-        return json(400,r#"{"error":"Links from this address are not opened here","code":"link_not_allowed"}"#)
-    }
-    let id = page_id("rp_",base,link[0])
-    let raw = result_raw(dir,"$id.json") ?? return page_bad_store()
-    let row = std.json.Value.Null
-    if raw.is_empty() {
-        let count: u64 = 0
-        let files = dir.list_dir() ?? return page_bad_store()
-        for entry in files {
-            if entry.name.starts_with("rp_") && entry.name.ends_with(".json") { count += 1 }
-        }
-        if count >= 100 { return page_bad_store() }
-        let draft = std.json.object()
-        draft.push("version",std.json.Value.from_u64(1))
-        draft.push("id",.Str(id.clone()))
-        draft.push("base",.Str(base.clone()))
-        draft.push("shareId",.Str(link[0].clone()))
-        draft.push("host",.Str(base[8..base.len()].clone().split("/")[0].clone()))
-        draft.push("createdAt",std.json.Value.from_u64(now))
-        draft.push("status",.Str("open"))
-        draft.push("wantsAnswer",.Bool(false))
-        for key in "secrets kind expiresAt attemptsLeft title source answer".split(" ") { draft.push(key,.Null) }
-        row = draft.finish()
-    } else { row = page_record(raw,id,true) ?? return page_bad_store() }
-    if queue_value(row,"secrets").is_null() { row = service_replace(row,"linkKey",.Some(.Str(link[1].clone()))) }
-    row = service_replace(row,"updatedAt",.Some(std.json.Value.from_u64(now)))
-    if !checkpoint(dir,config,"$id.json",raw,row.encode()) { return page_bad_store() }
-    event = page_changed(row,true)
-    json(200,inbox_view(row,false,now).encode())
 }
 
 priv fn page_cancel(group: std.json.Value, recipient: str, dismiss: bool) -> Result<std.json.Value,http.Response> {

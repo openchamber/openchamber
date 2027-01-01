@@ -1,38 +1,81 @@
 namespace ocmemory
 
+// What the last dreaming pass left for one memory file. Broken parts count as absent.
 priv struct Dream {
+    priv last: str = "null"
+    priv record: std.json.Value = .Null
+    priv undone: bool = false
+    priv snapshot: std.json.Value = .Null
+    priv after: std.json.Value = .Null
+}
+
+// The pass belongs to the file the memory really lives in, also behind a link.
+@derive(Eq)
+priv struct Binding {
+    priv memory: str
     priv file: str
-    priv data: std.json.Value
-    priv record: std.json.Value
-    priv bound: bool
-    priv undone: bool
-    priv snapshot: std.json.Value
+    priv target: str
 }
 
-priv fn state_file(path: str) -> std.json.Value needs { std.sys.Fs } fails { Fault } {
-    let .Some(doc) = load(path)? else { fail .Conflict }
-    if !doc.is_object() { fail .Conflict }
-    for key in ["entries", "notes", "todos", "plans", "planSessions"] {
-        if doc.get_view(key).is_some() { fail .Conflict }
-    }
-    if doc.get_view("memoryFile") is .Some(v) && !v.is_str() { fail .Conflict }
-    doc
+priv fn foreign(doc: std.json.Value) -> bool {
+    for key in ["entries", "notes", "todos", "plans", "planSessions"] { if doc.get_view(key).is_some() { return true } }
+    false
 }
 
-priv fn dream(t: Target) -> Dream needs { std.sys.Fs } fails { Fault } {
+priv fn binding(t: Target) -> Option<Binding> needs { std.sys.Fs } fails { Fault } {
+    let memory = landing(memory_path(t))?
     let file = "${t.dir}/memory-dream.json"
-    let data = state_file(file)?
-    let binding = text(data, "memoryFile")
-    if !binding.is_empty() && binding != memory_path(t) {
-        file = "${t.dir}/memory-dream-${std.enc.hex_32(std.crypto.sha256(memory_path(t)))}.json"
-        data = state_file(file)?
-        if text(data, "memoryFile") != memory_path(t) { fail .Conflict }
+    if load(file)? is .Some(doc) {
+        if !doc.is_object() || foreign(doc) { return .None }
+        if doc.get_view("memoryFile") is .Some(v) && !v.is_str() { return .None }
+        let bound = text(doc, "memoryFile")
+        if bound != memory {
+            if link(file) { return .None }
+            if !bound.is_empty() {
+                file = "${t.dir}/memory-dream-${std.enc.hex_32(std.crypto.sha256(memory))}.json"
+                if load(file)? is .Some(other) {
+                    if !other.is_object() || text(other, "memoryFile") != memory || foreign(other) || link(file) { return .None }
+                }
+            }
+        }
     }
-    let record = field(data, "record")
-    if timestamp(field(record, "finishedAt"), -1.0) < 0.0 { fail .Conflict }
-    let undone = field(record, "undone").as_bool() ?? false
-    let snapshot = field(data, "snapshot")
-    Dream { file, data, record, bound: !binding.is_empty(), undone, snapshot }
+    let target = landing(file)?
+    if target == memory { return .None }
+    .Some(Binding { memory, file, target })
+}
+
+priv fn moment(value: std.json.Value) -> str {
+    let n = value.as_f64() ?? return "null"
+    if n < 0.0 { "null" } else { value.encode() }
+}
+
+priv fn versions(list: std.json.Value) -> std.json.Value {
+    if !list.is_array() { return .Null }
+    for i in 0..list.len() {
+        let row = list.at(i) ?? return .Null
+        if text(row, "id").is_empty() || field(row, "updatedAt").as_f64().is_none() { return .Null }
+    }
+    list.clone()
+}
+
+priv fn dream(t: Target) -> Dream needs { std.sys.Fs } {
+    dream_state(t) ?? Dream {}
+}
+
+priv fn dream_state(t: Target) -> Dream needs { std.sys.Fs } fails { Fault } {
+    let .Some(place) = binding(t)? else { return Dream {} }
+    let .Some(doc) = load(place.file)? else { return Dream {} }
+    if !doc.is_object() { return Dream {} }
+    let bound = text(doc, "memoryFile")
+    if bound.is_empty() && link(place.file) || !bound.is_empty() && bound != place.memory { return Dream {} }
+    let record = field(doc, "record")
+    if field(record, "finishedAt").as_f64().is_none() || moment(field(record, "finishedAt")) == "null" { record = .Null }
+    let state = Dream { last: moment(field(doc, "lastRunAt")), record, undone: field(record, "undone").as_bool() ?? false }
+    if !bound.is_empty() {
+        if field(doc, "snapshot").is_array() { state.snapshot = field(doc, "snapshot") }
+        state.after = versions(field(doc, "after"))
+    }
+    state
 }
 
 priv fn docs(list: std.json.Value) -> str {
@@ -49,7 +92,10 @@ priv fn count(record: std.json.Value, key: str) -> u64 {
     if n > 9007199254740991 { 0 } else { n }
 }
 
-priv fn Dream.json(d: Dream, restoring: bool) -> str {
+// The record as it is saved, with its own undone mark.
+priv fn stored(d: Dream) -> str { d.json(true, d.undone) }
+
+priv fn Dream.json(d: Dream, restoring: bool, mark: bool = true) -> str {
     let r = d.record.clone()
     let finished = std.json.encode(field(r, "finishedAt"))
     let status = if text(r, "status") == "failed" { "failed" } else { "done" }
@@ -59,11 +105,11 @@ priv fn Dream.json(d: Dream, restoring: bool) -> str {
     let message = clip(text(r, "error"), 500)
     let err = if message.is_empty() { "null" } else { std.json.encode(message) }
     let links = docs(field(r, "toDocs"))
-    let undone = restoring || d.undone
+    let undone = d.undone || (restoring && mark)
     let out = "{\"finishedAt\":$finished,\"status\":\"$status\",\"merged\":$merged,\"removed\":$removed,\"rewritten\":$rewritten"
     out.push(",\"undone\":$undone,\"error\":$err,\"toDocs\":$links")
     if !restoring {
-        let can = !undone && d.bound && d.snapshot.is_array()
+        let can = !undone && d.snapshot.is_array()
         out.push(",\"canUndo\":$can")
     }
     out.push("}")
@@ -71,16 +117,15 @@ priv fn Dream.json(d: Dream, restoring: bool) -> str {
 }
 
 priv fn preview(t: Target) -> str needs { std.sys.Fs } {
-    let state = dream(t) ?? return "null"
-    state.json(false)
+    let state = dream(t)
+    if state.record.is_null() { "null" } else { state.json(false) }
 }
 
 // Only roll back versions still owned by the pass. A missing current row
 // with an after-version means the user deleted it later.
 priv fn restore(t: Target, state: Dream) -> Vec<Entry> needs { std.sys.Fs } fails { Fault } {
     let before = sanitize(state.snapshot, t.limit, t.now)
-    let after = field(state.data, "after")
-    if !after.is_array() { fail .Conflict }
+    let after = state.after.clone()
     let versions: Map<str, f64> = Map.new()
     for i in 0..after.len() {
         let row = after.at(i) ?? fail .Conflict
@@ -119,17 +164,17 @@ priv fn restore(t: Target, state: Dream) -> Vec<Entry> needs { std.sys.Fs } fail
 }
 
 priv fn undo(t: Target, matcher: regex.Matcher) -> Reply needs { std.sys.Fs } fails { Fault } {
-    let state = dream(t) ?? fail .Conflict
-    if !state.bound || state.undone || !state.snapshot.is_array() { fail .Conflict }
+    let place = (binding(t) ?? fail .Conflict) ?? fail .Conflict
+    let state = dream(t)
+    if state.record.is_null() || state.undone || !state.snapshot.is_array() || !state.after.is_array() { fail .Conflict }
     let rows = render(restore(t, state)?, matcher)
     let record = state.json(true)
-    let last = timestamp(field(state.data, "lastRunAt"), -1.0)
-    let at = if last < 0.0 { "null" } else { std.json.encode(last) }
-    let path = std.json.encode(memory_path(t))
-    let json = "{\"version\":1,\"memoryFile\":$path,\"lastRunAt\":$at,\"record\":$record,\"snapshot\":null,\"after\":null}"
-    let check = dream(t) ?? fail .Conflict
-    if check.file != state.file || std.json.encode(check.data) != std.json.encode(state.data) { fail .Conflict }
-    save(memory_path(t), document(rows))?
-    save(state.file, json) ?? fail .Partial
+    if binding(t)? != .Some(place.clone()) { fail .Conflict }
+    save(place.memory, document(rows))?
+    save(place.target, dream_document(place.memory, state.last, record, "null", "null")) ?? fail .Partial
     Reply { status: 200, body: "{\"entries\":$rows,\"record\":$record}", changed: true }
+}
+
+priv fn dream_document(memory: str, last: str, record: str, snapshot: str, after: str) -> str {
+    "{\"version\":1,\"memoryFile\":${std.json.encode(memory)},\"lastRunAt\":$last,\"record\":$record,\"snapshot\":$snapshot,\"after\":$after}"
 }

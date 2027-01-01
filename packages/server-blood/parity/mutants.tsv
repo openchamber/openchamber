@@ -65,3 +65,9 @@ agent_ask_dropped	opencode	server/agent_wait.blood	let cancel = stopped || !aliv
 tools_unshaped	opencode	server/local_plugin.blood	      if (!known) return tool	      return tool
 restart_forgets_chats	opencode	server/restart_resume.blood	priv const RESUME_GRACE_MS: u64 = 60000	priv const RESUME_GRACE_MS: u64 = 600000
 patience_lost	opencode	server/agent_wait.blood	if now >= ask.beat { out.push_str(" ")	if now >= ask.beat { return .Abort
+todo_waits_kept	knowledge	server/project_context.go	todo["dependsOn"] = deps	todo["dependsOn"] = []any{}
+identity_order_plain	knowledge	domains/ocknowledge/registry.blood	if low != high { return low.cmp(high) }	if low != high { return high.cmp(low) }
+walkthrough_always_fresh	knowledge	domains/ocwalkthrough/jobs.blood	if cached(mut e,last) is .Some(entry) { return loaded(common,entry,d) }	if cached(mut e,last) is .Some(entry) && false { return loaded(common,entry,d) }
+page_short_pin	knowledge	server/page_files.blood	"p" => value.is_str() && page_pin(value.as_str() ?? ""),	"p" => value.is_str(),
+walkthrough_reason_lost	knowledge	domains/ocwalkthrough/jobs.blood	error(400,"There are no changes to review","empty-diff")	error(400,"There are no changes to review","")
+tidying_variant_lost	knowledge	server/memory_dream.blood	let variant = dream_text(settings, "agentMemoryDreamingVariant")	let variant = ""

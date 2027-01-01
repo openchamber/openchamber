@@ -116,30 +116,34 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
     let ui = field_text(call.input,"ui")
     let program = !context_trim(ui).is_empty()
     let title = render_title(call.input,html)
-    let wrong = page_refusal(html,ui,title)
-    if !wrong.is_empty() { return occaller.finish(call,.Error(occaller.Failure { status:400,message:wrong })) }
     let live = queue_flag(call.input,"awaitAnswer")
     let later = queue_flag(call.input,"answerLater")
     if (live || later) && child {
         return occaller.finish(call,.Error(occaller.Failure { status:403,message:"The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message." }))
     }
-    if live && later {
-        return occaller.finish(call,.Error(occaller.Failure { status:400,message:"Send awaitAnswer or answerLater, not both: awaitAnswer waits for the answer, answerLater returns at once and the answer comes later as a message" }))
+    let sharing = !queue_value(call.input,"share").is_null()
+    if !sharing && call.input.get_view("recipients").is_some() {
+        return share_refuse(call,400,"recipients belongs inside share: { \"share\": { \"recipients\": [...] } }. Nothing was shown or sent")
     }
-    let nowhere = call.session.is_empty() || call.call_id.is_empty()
-    if nowhere && (live || later) {
-        return occaller.finish(call,.Error(occaller.Failure { status:400,message:if later { "This connection cannot keep a page open for a later answer; ask in text" }
-            else { "This connection cannot wait for an answer on a page; show the page without awaitAnswer and ask in text" } }))
+    if sharing && live { return share_refuse(call,400,"share and awaitAnswer do not go together: a shared page is answered by other people, later, as messages. Drop awaitAnswer") }
+    if sharing && later { return share_refuse(call,400,"share and answerLater do not go together: a shared page is answered by other people, not in this chat. Drop answerLater") }
+    let ask: Option<ShareAsk> = .None
+    if sharing {
+        match share_ask(queue_value(call.input,"share")) { .Ok(found) => ask = .Some(found.clone()), .Err(text) => return share_refuse(call,400,text) }
+        if !answers.with({ mut owner => local_page_writer(config,owner) }) { return denied }
     }
-    if call.input.get_view("share").is_some() {
-        if live || later || program || child || !answers.with({ mut owner => local_page_writer(config,owner) }) {
-            return denied
-        }
-        let recipients = queue_value(queue_value(call.input,"share"),"recipients")
-        for i in 0..recipients.len() {
-            let .Some(recipient) = recipients.at_view(i) else { return denied }
-            if !(recipient.as_str() ?? "").contains("@") { continue }
-            if !ACCOUNT_IMAGE || !page_online(config) { return denied }
+    if ask is .Some(found) { if found.message.is_some() || found.plan.is_some() {
+        if program || !context_trim(html).is_empty() { return share_refuse(call,400,"share.message and share.plan replace ui and html: send one of them") }
+        let name = context_trim(field_text(call.input,"title"))
+        if name.is_empty() { name = if found.plan.is_some() { "Plan" } else { "Message" } }
+        if action_units(name) > 120 { return share_refuse(call,400,"title is ${action_units(name)} characters; the limit is 120") }
+        return share_draft(config,pages,call,name,"",found)
+    } }
+    let wrong = page_refusal(html,ui,title)
+    if !wrong.is_empty() { return occaller.finish(call,.Error(occaller.Failure { status:400,message:wrong })) }
+    if ask is .Some(found) {
+        for (_, mail) in found.people {
+            if mail.is_empty() || !ACCOUNT_IMAGE || !page_online(config) { continue }
             // Only the private Core invocation reaches this branch. Neither
             // its input nor the window supplies an identity or client grant.
             let execution = std.enc.hex_str(std.sys.Random.bytes(32) ?? return denied)
@@ -151,7 +155,15 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
             let result = page_render(config,request,.Some(move draft)) ?? return denied
             return occaller.finish(call,.Success(move result))
         }
-        return pin_page_draft(config,call,title)
+        return share_draft(config,pages,call,title,html,found)
+    }
+    if live && later {
+        return occaller.finish(call,.Error(occaller.Failure { status:400,message:"Send awaitAnswer or answerLater, not both: awaitAnswer waits for the answer, answerLater returns at once and the answer comes later as a message" }))
+    }
+    let nowhere = call.session.is_empty() || call.call_id.is_empty()
+    if nowhere && (live || later) {
+        return occaller.finish(call,.Error(occaller.Failure { status:400,message:if later { "This connection cannot keep a page open for a later answer; ask in text" }
+            else { "This connection cannot wait for an answer on a page; show the page without awaitAnswer and ask in text" } }))
     }
     if later && space_here(config) {
         return occaller.finish(call,.Error(occaller.Failure { status:503,message:"This server cannot keep a page open for a later answer; ask in text" }))

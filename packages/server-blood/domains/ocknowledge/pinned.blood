@@ -2,7 +2,7 @@ namespace ocknowledge
 
 // Text of the `openchamber.pinned` entry and the writes of an explicit sync,
 // as in `collect`, `buildPinnedBlock` and `syncOnce` of session-knowledge/runtime.ts.
-priv const PINNED_LIMIT: u64 = 8000
+pub const PINNED_LIMIT: u64 = 8000
 
 pub struct SyncRequest {
     pub session: str

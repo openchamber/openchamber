@@ -176,6 +176,10 @@ export const scenes: Scene[] = [
   scene('walk-store-malformed-pointer', [
     get(walkGet()),
   ], { ...simpleRepo(), files: { [`data/walkthroughs/pointers/${pointerName('working-tree:all')}.json`]: '{' }, watch: ['^walkthroughs/'] }),
+  // The first request clears what is kept for folders that are gone.
+  scene('walk-store-folder-gone', [
+    { look: 'start' }, get('/api/walkthrough?directory=/p/project'), { sleep: 1500 }, { look: 'refused' }, get(progressGet()), { sleep: 1500 }, { look: 'after' },
+  ], { ...simpleRepo(), files: Object.fromEntries(([['a', '/p/gone'], ['b', dir], ['c', 7], ['d', '/p/project/a.txt/inside'], ['e', '']] as [string, Json][]).map(([name, repoRoot]) => [`data/walkthroughs/pointers/${name}.json`, { repoRoot, cacheKey: 'x', sourceKey: 'working-tree:all' }])), watch: ['^walkthroughs/'] }),
   scene('walk-store-pointer-bad-shape', [
     get(walkGet()),
   ], { ...simpleRepo(), files: { [`data/walkthroughs/pointers/${pointerName('working-tree:all')}.json`]: { cacheKey: 7 }, [`data/walkthroughs/entries/7.json`]: entry(walked) }, watch: ['^walkthroughs/'] }),
