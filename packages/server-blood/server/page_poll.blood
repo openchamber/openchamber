@@ -99,7 +99,7 @@ priv fn page_poll(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 
 // Uploads that a restart cut short.
 priv fn page_resume(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, side: PageSide)
-    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna } {
     let .Ok(groups) = page_load(config, false) else { return }
     if !side.open() { return }
     for group in groups {

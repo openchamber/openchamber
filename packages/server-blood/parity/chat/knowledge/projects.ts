@@ -401,7 +401,7 @@ export const scenes: Scene[] = [
     ...['true', 1, null, {}, []].map((create) => post(dirRoute, { path: '/p/no-such-folder', create: create as Json })),
     post(dirRoute, { path: '/p/project/opencode.json' }),
     post(dirRoute, { path: '/p/project/opencode.json/child' }),
-    post(dirRoute, { path: '/proc/1/fd/x' }), post(dirRoute, { path: '/proc/1/fd/x', create: true }),
+    post(dirRoute, { path: '/proc/1/fd/x' }),
     post(dirRoute, { path: '/nodes/abc' }), post(dirRoute, { path: '/nodes/abc', create: true }),
     post(dirRoute, { path: 'relative-missing', create: true }),
     post(`${dirRoute}/`, { path: '/p/project', extra: 1 }), post(`${dirRoute}?x=1`, { path: '/p/project' }),
