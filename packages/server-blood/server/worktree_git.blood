@@ -26,7 +26,7 @@ priv fn tree_fault(message: str, code: str = "") -> TreeFault { TreeFault { mess
 
 priv fn tree_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "" }
 
-priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "", seconds: u64 = 600) -> GitRan
+priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "", seconds: u64 = 600, whole: Option<Vec<str>> = .None) -> GitRan
     needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
     let words = "git -C $dir ${std.text.join(args, " ")}"
     let failed = GitRan { code: -1, out: "", err: "", message: "Command failed: $words" }
@@ -42,6 +42,7 @@ priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "
         if std.sys.Env.var(name) is .Some(value) { env.push("$name=$value") }
     }
     for item in extra { env.push(item.clone()) }
+    if whole is .Some(all) { env = all.clone() }
     cmd.env = .Some(env)
     let options = std.sys.SpawnOptions.piped()
     options.own_group = true
@@ -570,7 +571,6 @@ priv fn tree_stage_again(config: Access, dir: str, head: str, parent: str)
         if !entry.deleted && branch.get_view(path).is_none() && index.get_view(path).is_some() { missing.insert(path.clone(), entry.clone()) }
     }
     let input = ""
-    let disk: Option<std.OrderedMap<str, TreeEntry>> = .None
     let any = false
     missing.for_each { _, _ => any = true }
     if !any { return }

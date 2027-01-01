@@ -18,33 +18,34 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     needs { occrypt.Crypto, tls.Tls, ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { signals.close() ?? () }
-    let pool = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let jobs = jobs_checked(std.tasks.Tasks.carrier_limit())
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: 8, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer pool.release()
     // A repository download can take a minute. It must not hold a normal worker.
-    let slow = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let slow = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer slow.release()
-    let usage = git_pool(4)?
+    let usage = git_pool(8)?
     defer usage.release()
-    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 8, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer commands.release()
     let transfers = git_pool(8)?
     defer transfers.release()
-    let repositories = git_pool(2)?
+    let repositories = git_pool(8)?
     defer repositories.release()
     let checkouts = git_pool(16)?
     defer checkouts.release()
     let cancels = git_pool(4)?
     defer cancels.release()
-    let voices = git_pool(4)?
+    let voices = git_pool(8)?
     defer voices.release()
     let forwards = git_pool(FORWARD_WORKERS)?
     defer forwards.release()
-    let calls = git_pool(32)?
+    let calls = git_pool(96)?
     defer calls.release()
-    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
+    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 64, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 64 } })?
     defer helpers.release()
     // What services of extensions ask of this server.
-    let callers = git_pool(4)?
+    let callers = git_pool(16)?
     defer callers.release()
     let cron_ready = std.sync.Channel.new<u8>(1)
     defer cron_ready.release()
@@ -143,25 +144,26 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 if config.native_voice { dictation_lanes(config, pages, voice, bells) }
             }
             let voices_kept = fork { if config.native_voice { voice_lanes(config, pages) } }
-            let forward_workers = fork { forwards.run() }
-            let call_workers = fork { calls.run() }
-            let helper_workers = fork { helpers.run() }
-            let workers = fork { pool.run() }
-            let speaking = fork { voices.run() }
-            let downloads = fork { slow.run() }
-            let running = fork { commands.run() }
-            let readings = fork { usage.run() }
-            let git_transfers = fork { transfers.run() }
-            let git_repositories = fork { repositories.run() }
-            let git_checkouts = fork { checkouts.run() }
-            let git_cancels = fork { cancels.run() }
+            let forward_workers = fork { forwards.run_within(jobs, KEPT_JOBS) }
+            let call_workers = fork { calls.run_within(jobs, KEPT_JOBS) }
+            let helper_workers = fork { helpers.run_within(jobs, KEPT_JOBS) }
+            let workers = fork { pool.run_within(jobs, KEPT_JOBS) }
+            let speaking = fork { voices.run_within(jobs, KEPT_JOBS) }
+            let downloads = fork { slow.run_within(jobs, KEPT_JOBS) }
+            let running = fork { commands.run_within(jobs, KEPT_JOBS) }
+            let readings = fork { usage.run_within(jobs, KEPT_JOBS) }
+            let git_transfers = fork { transfers.run_within(jobs, KEPT_JOBS) }
+            let git_repositories = fork { repositories.run_within(jobs, KEPT_JOBS) }
+            let git_checkouts = fork { checkouts.run_within(jobs, KEPT_JOBS) }
+            let git_cancels = fork { cancels.run_within(jobs, KEPT_JOBS) }
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let asked_env = worker_env()
             let panel_env = worker_env()
             let panels = fork { if ext_open(config) { ext_workers(config, pages, queue, reports, panel_env, bells) } }
             let duty_zone = report_zone(reports)
             let duties = fork { if ext_open(config) { ext_duties(config, pages, queue, reports, panel_env, duty_zone, bells) } }
-            let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers) } }
+            let events = fork { if ext_open(config) { ext_events(config, pages, queue, panel_env, bells) } }
+            let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers, jobs) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
             let share_stop = std.sync.Channel.new<u8>(1)
@@ -307,11 +309,11 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     local_squad_tick(config,pages,queue,mut squads)
                 }
             }
+            let threads = fork { threads_watch(queue) }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
             let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
             let dispatch = fork {
                 let next = boot
-                let away:Vec<str> = []
                 if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
@@ -362,6 +364,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let cleaning = fork { chat_cleanup_loop(config, pages, queue, bells) }
             let recovery_loops = fork { recovery_loop(config, pages, queue, bells) }
             let trees = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { tree_setup_lanes(config, pages, queue, bells) } }
+            let moves = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { move_loop(config, pages, queue, bells) } }
             let renames = fork { rename_loop(config, tree_env.clone(), pages, queue, bells) }
             let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
             defer {
@@ -410,6 +413,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 callers.close()
                 std.tasks.Task.join_ok<()>(move asked)
                 std.tasks.Task.join_ok<()>(move duties)
+                std.tasks.Task.join_ok<()>(move events)
                 std.tasks.Task.join_ok<()>(move panels)
                 std.tasks.Task.join_ok<()>(move restarts)
                 std.tasks.Task.join_ok<()>(move duplex)
@@ -458,7 +462,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move recovery_loops)
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
+                std.tasks.Task.join_ok<()>(move moves)
                 std.tasks.Task.join_ok<()>(move renames)
+                std.tasks.Task.join_ok<()>(move threads)
                 std.tasks.Task.join_ok<()>(move scheduled)
                 std.tasks.Task.join_ok<()>(move waits)
                 std.tasks.Task.join_ok<()>(move workers)
@@ -898,10 +904,10 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                         automation_clock_restore(config,pages,children,report_zone(reports))
                     }
                 }
-                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveClient(config) } {
+                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveBook(config), MoveClient(config) } {
                     let walks = walk_owner(config)
                     defer { let _ = walks.into_inner() }
-                    let pending = std.sync.Channel.new<u64>(2)
+                    let pending = std.sync.Channel.new<u64>(64)
                     defer pending.close_drain(|move _ticket: u64| {})
                     let wake = std.sync.Mutex.new(http.OffloadWake.none())
                     defer wake.into_inner().release()
@@ -909,6 +915,8 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     defer { let _ = answers.into_inner() }
                     let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
                     defer { let _ = account_turn.into_inner() }
+                    let writes: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+                    defer { let _ = writes.into_inner() }
                     let later = config.managed && start_fault.is_some()
                     scope {
                         // What a start of OpenCode has to finish from an earlier run.
@@ -929,7 +937,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                             pages.with_mutex { mut p => p.opencode.stopped = true }
                             std.tasks.Task.join_ok<()>(move recovery)
                         }
-                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, writes, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
                     }
                 }
             }
@@ -952,7 +960,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
 }
 
 priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>, wake: std.sync.Mutex<http.OffloadWake>,
-    db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>, account_turn: std.sync.Mutex<u64>,
+    db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>, account_turn: std.sync.Mutex<u64>, writes: std.sync.Mutex<u64>,
     port: u16, config: Access, home: str, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
@@ -980,7 +988,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer refreshes.release()
     let lists = std.sync.Channel.new<u8>(64)
     defer lists.release()
-    provide { WatchDatabase(db, timer), ReadWorker(spaces_hub, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
+    provide { WatchDatabase(db, timer), ReadWorker(spaces_hub, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, writes, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }
@@ -1002,9 +1010,10 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 std.tasks.Task.join_ok<()>(move second_lists)
                 std.tasks.Task.join_ok<()>(move third_lists)
             }
+            let account_env = worker_env()
             let account_stop = std.sync.Channel.new<u8>(1)
             defer account_stop.release()
-            let account = fork { local_account_loop(config,pages,account_turn,account_stop) }
+            let account = fork { local_account_loop(config,pages,queue,writes,account_env.clone(),account_stop) }
             defer {
                 account_stop.close()
                 std.tasks.Task.join_ok<()>(move account)
@@ -1056,13 +1065,17 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
             }
             let first = fork { walk_loop(config,home,walks,pending,pages,wake) }
             let second = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let third = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let fourth = fork { walk_loop(config,home,walks,pending,pages,wake) }
             defer {
                 walks.with { mut owner => owner.stopped = true }
                 pending.close()
                 std.tasks.Task.join_ok<()>(move first)
                 std.tasks.Task.join_ok<()>(move second)
+                std.tasks.Task.join_ok<()>(move third)
+                std.tasks.Task.join_ok<()>(move fourth)
             }
-            if config.local_guests || local_answer_listener(config) {
+            if config.local_guests || local_share_listener(config) {
                 let access = config.clone()
                 let writer = writer_open(mut access,"wait.lock") ?? return false
                 defer writer_close(move writer)

@@ -76,7 +76,7 @@ async function request(path, body) {
 const phase = process.argv[2];
 const historical = process.argv[3] === 'true' && phase !== 'recreate';
 const health = await request(historical ? '/api/system/info' : '/health');
-assert.equal(health.runtime, historical ? 'web' : 'blood');
+assert.equal(health.runtime, 'web');
 const launch = historical ? health.containerInstanceId : health.serverId;
 assert.ok(launch);
 if (historical) {

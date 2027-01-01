@@ -634,7 +634,7 @@ priv fn ExtChild.said(c: ExtChild) -> str {
 
 priv fn ext_signal_name(number: u8) -> str {
     let names = "SIGHUP SIGINT SIGQUIT SIGILL SIGTRAP SIGABRT SIGBUS SIGFPE SIGKILL SIGUSR1 SIGSEGV SIGUSR2 SIGPIPE SIGALRM SIGTERM".split(" ")
-    if std.os.target() is .MacOs { names[6] = "SIGEMT".clone(); names[9] = "SIGBUS".clone(); names[11] = "SIGSYS".clone() }
+    if std.os.target() is .MacOs { names[6] = "SIGEMT"; names[9] = "SIGBUS"; names[11] = "SIGSYS" }
     if number >= 1 && number.to_u64() <= names.len() { names[number.to_u64() - 1].clone() } else { "SIG$number" }
 }
 

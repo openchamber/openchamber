@@ -49,6 +49,8 @@ priv struct NodePreviews {
     calls: Vec<NodePreviewCall> = [],
     asks: Vec<NodePreviewAsk> = [],
     lengths: Map<u64,u64> = Map.new(),
+    // Machine and port of every preview that is open on the domain of the user.
+    domains: Map<str,(str,str,u16)> = Map.new(),
 }
 
 priv fn node_preview_wake(p: NodePreviews) needs { PreviewIO } {
@@ -90,7 +92,19 @@ priv fn node_preview_host(host: str) -> bool {
     http.parse_ip(parts[0]) is Option.Some { value: http.Ip.V4 { .. } }
 }
 
-priv fn node_preview_elsewhere() -> http.Response needs { std.sys.Fs } {
+// The name a browser elsewhere used for this computer, empty on the computer itself.
+priv fn node_preview_from(req: http.Request, fields: http.ClientHeaders, config: Access) -> str needs { occrypt.Crypto } {
+    let host = fields.get("host") ?? ""
+    if !node_preview_forwarded(fields) && node_preview_host(host) && !relayed(req,config) { return "" }
+    let sent = (fields.get("x-forwarded-host") ?? "").split(",")[0].trim()
+    let name = if sent.is_empty() { host } else { sent }
+    if name.starts_with("[") { return "${name.split("]")[0]}]" }
+    let at = name.split(":")[0].clone()
+    if at.is_empty() { "." } else { at }
+}
+
+priv fn node_preview_elsewhere(hub: bool = false) -> http.Response needs { std.sys.Fs } {
+    if !hub { return json(403,squad_fields([("code",.Str("preview_not_local")),("hub",.Str(server_label()))]).encode()) }
     let body = squad_fields([("error",.Str("A machine's dev server opens in a browser tab only on the computer this OpenChamber runs on")),
         ("code",.Str("preview_not_local")),("hub",.Str(server_label()))])
     json(403,body.encode())
@@ -105,12 +119,12 @@ priv fn node_preview_admit(req: http.Request, config: Access, fields: http.Clien
         return .Reply(problem(400,"Ambiguous credentials"))
     }
     if hub(req,config).is_some() {
-        return .Reply(if req.route_id == NODE_PREVIEW { node_preview_elsewhere() } else { transit() })
+        return .Reply(if req.route_id == NODE_PREVIEW { node_preview_elsewhere(true) } else { transit() })
     }
     if !valid { return .Reply(problem(401,"Authentication required")) }
     if machine_action_guard(req,config) is .Some(answer) { return .Reply(answer) }
     if req.route_id != NODE_PREVIEW { return .Proceed }
-    if !on_hub || node_preview_forwarded(fields) || !node_preview_host(fields.get("host") ?? "") { return .Reply(node_preview_elsewhere()) }
+    if !on_hub && node_preview_from(req,fields,config).is_empty() { return .Reply(node_preview_elsewhere()) }
     if !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
     .Proceed
 }
@@ -177,8 +191,8 @@ priv fn node_preview_listen(mut p: NodePreviews, id: str, binding: str, port: u1
     local
 }
 
-priv fn node_preview_open(body: [u8], config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn node_preview_open(body: [u8], config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, from: str = "") -> http.Response
+    needs { PushDisk, PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let bad = node_failure(400,"invalid_request","Name a folder of a machine and a port")
     let doc = std.json.Value.parse_bytes(body) ?? return bad
     if !doc.is_object() || !answer_unique(doc) { return bad }
@@ -188,6 +202,7 @@ priv fn node_preview_open(body: [u8], config: Access, pages: std.sync.Shared<std
     match node_preview_target(config,pages,id) {
         .Err(answer) => answer,
         .Ok(binding) => {
+            if !from.is_empty() { return node_preview_domain(config,pages,id,binding,port.to_u16(),from) }
             let local = pages.with_mutex { mut p => node_preview_listen(mut p.node_previews,id,binding,port.to_u16(),std.sys.Clock.now()) }
             if local <= 0 { return node_failure(503,"preview_unavailable","A preview address could not be opened") }
             json(200,"{\"url\":\"http://openchamber-preview.localhost:$local\"}")
@@ -195,11 +210,61 @@ priv fn node_preview_open(body: [u8], config: Access, pages: std.sync.Shared<std
     }
 }
 
+// A browser elsewhere gets a one-time link on the domain of the user, when there is one.
+priv fn node_preview_domain(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, binding: str, port: u16, from: str) -> http.Response
+    needs { occapabilities.Idna, PushDisk, PreviewIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let policy = if config.policy is .Some(env) { env.policy() } else { return node_preview_elsewhere() }
+    let domain = field_text(limit_settings(config),"machinePreviewDomain")
+    if policy.networkAccessBlocked || policy.policyError.is_some() || domain.is_empty() { return node_preview_elsewhere() }
+    let key = "$id:$port"
+    let local = pages.with_mutex { mut p =>
+        let found = node_preview_listen(mut p.node_previews,id,binding,port,std.sys.Clock.now())
+        if found > 0 { p.node_previews.domains.insert(key.clone(),(id.clone(),binding.clone(),port)) }
+        found
+    }
+    let failed = node_failure(500,"nodes_failed","The request could not be answered")
+    if local <= 0 { return failed }
+    let text = move_native(config,"preview-open",squad_fields([("domain",.Str(domain)),("hostname",.Str(from.clone())),("machine",.Str(id.clone())),
+        ("port",std.json.Value.from_u64(port.to_u64())),("local",std.json.Value.from_u64(local.to_u64()))]),"",2048) ?? return failed
+    let doc = std.json.Value.parse(text) ?? return failed
+    if !field_text(doc,"error").is_empty() { return node_failure(500,"nodes_failed",field_text(doc,"error")) }
+    let url = field_text(doc,"url")
+    if url.is_empty() { return node_preview_elsewhere() }
+    json(200,squad_fields([("launchUrl",.Str(url))]).encode())
+}
+
+// Every second while such a preview is open: its port stays open, and the
+// domain, the policy or the machine may have gone.
+priv fn node_preview_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, live: Set<str>, now: u64)
+    needs { occapabilities.Idna, PushDisk, PreviewIO, std.sys.Fs, std.os.Libc } {
+    let blocked = if config.policy is .Some(env) { let policy = env.policy(); policy.networkAccessBlocked || policy.policyError.is_some() || !policy.remoteMachines } else { true }
+    let domain = if blocked { "" } else { field_text(limit_settings(config),"machinePreviewDomain") }
+    let locals = std.json.object()
+    let rows: Vec<(str,i32)> = pages.with_mutex { mut p =>
+        let out: Vec<(str,i32)> = []
+        for key in p.node_previews.domains.keys_view() {
+            let (id,binding,port) = p.node_previews.domains.get_cloned(key) ?? continue
+            if !live.contains(binding) { continue }
+            let local = node_preview_listen(mut p.node_previews,id,binding,port,now)
+            if local > 0 { out.push((key.clone(),local)) }
+        }
+        out
+    }
+    for (key,local) in rows { locals.push(key.clone(),std.json.Value.from_u64(local.to_u64())) }
+    let text = move_native(config,"preview-keep",squad_fields([("domain",.Str(domain)),("locals",locals.finish())]),"",32768) ?? return
+    let keys = (std.json.Value.parse(text) ?? return).get("keys") ?? return
+    pages.with_mutex { mut p =>
+        let gone: Vec<str> = []
+        for key in p.node_previews.domains.keys_view() { if keys.get_view(key).is_none() { gone.push(key.clone()) } }
+        for key in gone { let _ = p.node_previews.domains.remove(key) }
+    }
+}
+
 priv fn node_preview_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { occrypt.Crypto, PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { PushDisk, occrypt.Crypto, PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !call_live(pages,meta) { return problem(401,"Authentication required") }
     if machine_action_guard(req,config) is .Some(answer) { return answer }
-    node_preview_open(req.body_bytes(),config,pages)
+    node_preview_open(req.body_bytes(),config,pages,node_preview_from(req,request_headers(req) ?? return problem(400,"Invalid headers"),config))
 }
 
 // The machine's own list, with its folders under the machine's key.
@@ -267,6 +332,7 @@ priv fn node_preview_intercept(meta: http.RequestMeta, req: http.Request, config
     if pages.with_mutex({ mut p => p.admission.closed }) { return .Reply(problem(503,"Server stopping")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
+    if !node_preview_from(req,fields,config).is_empty() { return .Pass }
     let state = scope_state(pages, fields.clone(), meta.conn_id)
     let verdict = session.with { mut current =>
         if state.scope is .Local && local(fields,config,req.route_id,path) {
@@ -313,7 +379,7 @@ priv struct NodePreviewReply {
 }
 
 priv fn node_preview_answer(ask: NodePreviewAsk, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> NodePreviewReply
-    needs { PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { PushDisk, PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let answer = if PreviewIO.near(ask.fd) != 1 { node_preview_elsewhere() }
         else { node_preview_open(ask.input.view_range(0,ask.length),config,pages) }
     let reply = NodePreviewReply { fd:ask.fd,deadline:now + 5000000000,wire:PreviewWire { port:0,fd:ask.fd,connected:true } }
@@ -628,6 +694,7 @@ priv fn node_preview_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<
     let known = Map.new<str,NodeRoutes>()
     let buf = std.bytes.Bytes.zeroed(65536)
     let check: u64 = 0
+    let domains: u64 = 0
     while !queue.with_mutex({ mut q => q.stopped }) {
         let now = std.sys.Clock.now()
         let room = NODE_PREVIEW_LINKS - std.num.min(links.len(),NODE_PREVIEW_LINKS)
@@ -635,6 +702,7 @@ priv fn node_preview_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<
             let calls = node_preview_accept(mut p.node_previews,room,now)
             let bindings: Vec<(str,str)> = []
             for entry in p.node_previews.ports { bindings.push((entry.id.clone(),entry.binding.clone())) }
+            for (id,binding,_) in p.node_previews.domains.values_view() { bindings.push((id.clone(),binding.clone())) }
             (calls,std.mem.take(mut p.node_previews.asks),bindings)
         }
         while !fresh.is_empty() { asks.push(fresh.pop() ?? break) }
@@ -654,6 +722,10 @@ priv fn node_preview_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<
             }
             links = kept
             pages.with_mutex { mut p => node_preview_sweep(mut p.node_previews,live) }
+            if now >= domains && pages.with_mutex({ mut p => !p.node_previews.domains.is_empty() }) {
+                domains = now + 1000000000
+                node_preview_keep(config,pages,live,now)
+            }
             for call in calls {
                 let link: Option<NodeLink> = if book is .Some(current) { node_preview_link(call,config,current,mut known,now) } else { .None }
                 if move link is .Some(ready) { links.push(move ready) } else {

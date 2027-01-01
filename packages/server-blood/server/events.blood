@@ -78,7 +78,7 @@ priv fn new_events(move core: http.ClientReactorCore, instance: str, root: str) 
 
 priv fn upgrade_events(mut e: Events, req: http.Request, id: u64, browser: u64, folder: str) -> http.Outcome needs { std.sys.Clock } {
     let .Some(params) = parameters(req) else { return .Reply(problem(400, "Invalid subscription")) }
-    if e.waiting.len() + e.sockets.len() >= 16 { return .Reply(problem(503, "Event stream full")) }
+    if e.waiting.len() + e.sockets.len() >= OPEN_VIEWS { return .Reply(problem(503, "Event stream full")) }
     let cursor = ""
     let scoped = false
     let lines = false
@@ -399,7 +399,10 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             }
         }
     }
-    if !config.assist_root.path.is_empty() && !home.is_empty() { assist_event(config, queue, payload, home) }
+    if !config.assist_root.path.is_empty() && !home.is_empty() {
+        let chat = field_text(payload.get("data") ?? queue_value(payload,"properties"),"sessionID")
+        assist_event(config, queue, payload, home, pages.with_mutex { mut p => p.lead_time.child(chat) })
+    }
     queue.with_mutex { mut owner => context_enqueue(mut owner, payload) }
     show_notices(mut e, lead_clock_event(config, pages, queue, payload))
     live_event(mut e, delivery, payload, now)

@@ -213,6 +213,7 @@ export type ManifestOptions = {
   mentions?: boolean;
   inlineWidgets?: boolean;
   opencodePlugin?: boolean;
+  skills?: string;
   sessionEvents?: boolean;
   integration?: 'oauth' | 'token' | 'bearer' | 'basic';
   tokenUrl?: string;
@@ -282,6 +283,7 @@ export const manifestOf = (options: ManifestOptions = {}) => {
     content: { path: '/widgets/run' },
   }];
   if (options.sessionEvents) contributes.sessionEvents = { events: ['turn-finished'], content: true };
+  if (options.skills) contributes.skills = options.skills;
   if (options.opencodePlugin) contributes.opencodePlugin = {
     entry: options.pluginMissing ? 'absent-plugin' : 'plugin',
     options: [

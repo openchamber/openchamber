@@ -252,5 +252,5 @@ priv fn image_request(mut req: http.Request, meta: http.RequestMeta, config: Acc
         if !call_live(pages,meta) { return .Some(.Abort) }
         return .Some(.Reply(page_http(mut req,meta.route_id,config,pages)))
     }
-    image_account_request(req,meta,config,pages,writes,reader)
+    image_account_request(mut req,meta,config,pages,writes,reader)
 }

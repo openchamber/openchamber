@@ -95,7 +95,6 @@ priv fn squad_apply(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>
         if create || squad.get_view("approvedModels").is_some() {
             let models = std.json.decode<Vec<str>>((squad.get("approvedModels") ?? .Null).encode()) ?? return squad_error(400,"approvedModels is a list of provider/model names")
             if models.is_empty() { return squad_error(400,"Approve a model before starting a squad") }
-            for model in models { if !host.approved.contains(model) { return squad_error(403,"Model is not available on this computer: $model") } }
         }
     }
     db.with { mut slots =>

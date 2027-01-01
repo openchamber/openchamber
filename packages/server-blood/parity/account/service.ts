@@ -4,6 +4,8 @@ import { createHash, randomBytes } from 'node:crypto';
 
 export const PORT = 28705;
 export const ORIGIN = `http://127.0.0.1:${PORT}`;
+// What the servers are told. https://account.test is reached only through the proxy of outside.ts.
+export const API = process.env.ACCOUNT_API || ORIGIN;
 
 type Json = any;
 type Device = { id: string; account: string; token: string; name: string | null; kind: string; platform: string | null; appVersion: string | null; installId: string | null; createdAt: number; live: boolean };
@@ -96,7 +98,7 @@ export function startService(port = PORT) {
       const userCode = `INV-${String(count).padStart(4, '0')}`;
       const code = `oc_device_invented${String(count).padStart(4, '0')}`;
       flows.set(code, { code, userCode, info: body, state: 'pending' });
-      return json(200, { deviceCode: code, userCode, verificationUri: `${ORIGIN}/device`, verificationUriComplete: `${ORIGIN}/device?code=${userCode}`, expiresIn, interval });
+      return json(200, { deviceCode: code, userCode, verificationUri: `${API}/device`, verificationUriComplete: `${API}/device?code=${userCode}`, expiresIn, interval });
     }
     if (at === 'POST /v1/auth/device/token') {
       const flow = flows.get(body?.deviceCode);

@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard }
 
-priv const BELL_COUNT: u64 = 33
+priv const BELL_COUNT: u64 = 35
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -47,6 +47,8 @@ priv fn bell_index(at: Bell) -> u64 {
         .Duties => 30,
         .Chat => 31,
         .Recovery => 32,
+        .Moves => 33,
+        .Heard => 34,
     }
 }
 
@@ -262,6 +264,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if via_writes(p,now) { bells_ring(bells,.Via); rung = true }
         if !p.via.ends.is_empty() { bells_ring(bells,.ViaHub); rung = true }
         if ext_duties_calls(p) { bells_ring(bells,.Duties); rung = true }
+        if ext_events_calls(p) { bells_ring(bells,.Heard); rung = true }
         if !p.goal_signals.is_empty() { bells_ring(bells,.Goals); rung = true }
         if !p.space_chats.is_empty() { bells_ring(bells,.Space); rung = true }
         if cards_calls(p) { bells_ring(bells,.Cards); rung = true }

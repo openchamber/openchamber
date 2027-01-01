@@ -295,7 +295,9 @@ const compareSeen = (a: Seen, b: Seen, add: (what: string, old: unknown, now: un
   if (JSON.stringify(a.world) !== JSON.stringify(b.world)) add('asked the world', JSON.stringify(a.world), JSON.stringify(b.world));
 };
 const pair = replay ? [other] : [old, other];
-const short = (value: unknown): unknown => (typeof value === 'string' ? (value.length > 4000 ? `${value.slice(0, 300)} ${hashed(value)}` : value)
+// A stack of the old server names the folder it was installed in.
+const placeless = (text: string) => text.replaceAll(/\/[^\s()<>"']*?\/node_modules\//g, '<modules>/');
+const short = (value: unknown): unknown => (typeof value === 'string' ? (value.length > 4000 ? `${placeless(value).slice(0, 300)} ${hashed(placeless(value))}` : placeless(value))
   : Array.isArray(value) ? value.map(short) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, short(item)])) : value);
 const mark = (step: Step) => createHash('sha256').update(JSON.stringify(step)).digest('hex').slice(0, 8);
 type Saved = { mark: string; seen: Seen };
@@ -357,7 +359,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       if (scene.ownOnly) for (const item of seen) item.sent = [];
       const saved = kept.get(scene.id)?.[i];
       if (replay && saved?.mark !== mark(step)) throw new Error('The scene changed since it was recorded');
-      const [a, b] = (replay ? [saved?.seen, short(seen[0])] : seen) as [Seen, Seen];
+      const [a, b] = (replay ? [short(saved?.seen), short(seen[0])] : seen) as [Seen, Seen];
       compareSeen(a, b, (what, x, y) => diffs.push({ scene: scene.id, step: i, request: request.slice(0, 500), what, old: typeof x === 'string' ? x.slice(0, 900) : JSON.stringify(x)?.slice(0, 900) ?? 'nothing', now: typeof y === 'string' ? y.slice(0, 900) : JSON.stringify(y)?.slice(0, 900) ?? 'nothing' }));
       play.push({ mark: mark(step), seen: short(replay ? seen[0] : (results[0] as { seen: Seen }).seen) });
     } catch (error) { diffs.push({ scene: scene.id, step: i, request, what: 'no answer', old: '', now: String(error) }); }

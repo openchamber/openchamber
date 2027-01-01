@@ -38,6 +38,8 @@ bun scenes.ts scenes/providers.ts blood out/found.json out/quota.json  # SCENE=<
 
 `world.ts` starts the stand-in for every public service. Inside the stand all names lead to it, so nothing leaves the machine, and all keys are invented. `unseal.ts` opens web pushes, sealed phone notices and account notices with the test keys, so their text is compared too. The daily check plays about a fifth of the scenes; the search plays all of them.
 
+Some things a server reads only when it starts. `--seed=scenes/<file>.ts` lets that file prepare each server's folder before the start: `scenes/pulls.ts` needs it for the repository, `SHARES=1` with `scenes/notices.ts` for the shared pages. Both wait for a poll of a minute, so the daily check leaves them out. `scenes/keys.ts` gives the stand its variables: `bun scenes/keys.ts folder` prints them as options of `stand.ts`, then play it with `KEYS=folder`.
+
 What is not a difference here: the order of requests that start together, a repeated look at the same OpenCode list, seconds left that moved between two servers, and random ids. Requests and files of a neighbouring group are named in `skip` of a scene.
 
 ## Search
@@ -81,6 +83,7 @@ This group is about what happens over time: a queue that waits for a turn, event
 
 ```sh
 parity/daily.sh sessions                          # recorded old answers against a new build, needs the old checkout for its OpenCode stand-in rules
+parity/daily.sh knowledge                         # projects, notes, memory, shared pages and walkthroughs, in the same way
 parity/chat.sh twice --only '^queue-'             # old against old: what differs is noise
 parity/chat.sh record --only '^queue-slow-send$'  # after you changed a scene
 ```
@@ -104,6 +107,20 @@ bun opencode/report.ts out/routes.json reports/opencode.md # one row per address
 - `opencode/run.ts` plays the scenes of `opencode/*.ts` against running servers. Target `old` with a second old server on the stand shows what is noise. It also stands in for the outside world at `127.0.0.1:45871`: lists of models, a page a sign-in returns to, a classifier.
 - `opencode/life.ts` starts both servers in a namespace without OpenCode, puts `opencode/program.mjs` there as the program and watches it: how it is found, with which arguments, environment and configuration it starts, what happens when it exits, hangs, is too old or is killed, the shared service, chats left over from OpenCode 1.
 - There is no list of accepted differences. Scenes never ask a model or a public service.
+
+## Extensions
+
+Extensions are played as scenes too: what is installed, which permissions were given, then requests of the owner, a paired device, another computer and somebody who is not signed in. Compared are status, body, headers, files with their modes and links, what GitHub, npm and OpenCode were asked, and the words of a panel over its WebSocket.
+
+```sh
+parity/daily.sh extensions                                 # recorded old answers against a new build, 4 minutes
+PARITY_ONLY='schedule|panel' parity/daily.sh extensions    # some scenes
+PARITY_RECORD=<old checkout> parity/daily.sh extensions    # compares both servers and writes the answers again
+bun extensions/report.ts <result.json> reports/extensions.md # one row per address; PARITY_OUT of daily.sh names the result
+```
+
+- `extensions/background.ts` holds the work nobody asks for: session events, services that always run, schedules, changed files, notification channels. The service of these scenes keeps a diary in its own folder, and the diary is compared.
+- There is no list of accepted differences.
 
 ## Sign-in
 

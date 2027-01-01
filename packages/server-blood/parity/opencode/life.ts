@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { PASSWORD, seedFiles, SERVER_ID } from '../fixtures.ts';
+import { pluginKeyFile, seedFiles as extensionFiles, withFiles } from '../extensions/fixtures.ts';
 
 const [checkout = '', binary = '', out = '', ...rest] = process.argv.slice(2);
 if (!out) throw new Error('Usage: life.ts <old checkout> <server binary> <out.json> [--only <regexp>]');
@@ -37,9 +38,9 @@ const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
-type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; synthetic?: number[]; chatty?: boolean; hush?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
-type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
-type Row = { name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
+type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; synthetic?: number[]; chatty?: boolean; hush?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean; answers?: Record<string, unknown> };
+type Life = { name: string; files?: Record<string, string | { text: string; mode?: number }>; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
+type Row = { secrets?: unknown; name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
   chats: () => unknown; leftovers: () => string[];  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
   put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
@@ -81,6 +82,36 @@ const ASKED: [string, unknown, (readonly [string, Record<string, unknown>])[]][]
   ['openchamber_secret', { action: 'secret.run', parameters: { program: 'sh', args: ['-c', 'echo "again $LAB_KEY" >&2'], reason: 'To test', inputs: [{ env: 'LAB_KEY', label: 'Key' }] } }, []],
   ['openchamber_secret', { action: 'secret.forget', parameters: {} }, []],
 ];
+// An approved extension with a plugin and skills. Only the program we ship may read secrets of the plugin.
+const giving = { env: { OPENCHAMBER_PLUGIN_KEY_FILE: '/p/home/plugin-key' }, files: withFiles(pluginKeyFile(),
+  extensionFiles('giver', { name: 'Giver', opencodePlugin: true, skills: 'skills' }, { 'ext/giver/skills/draw/SKILL.md': '---\nname: draw\ndescription: Draws\n---\nDraw it.\n' }, { grants: ['opencodePlugin', 'skills'], storageId: '44444444-4444-4444-8444-444444444444' })) };
+const given = async (run: Run) => {
+  const look = (label: string) => {
+    const told = run.managed() as { plugins: string[]; guides: [string, string][] };
+    // The plugins of OpenChamber itself have scenes of their own.
+    run.note(`${label} given`, { plugins: told.plugins.filter((name) => !/^-?(openchamber|opencode)[-.]/.test(name)), guides: told.guides.filter(([name]) => !name.startsWith('openchamber-')) });
+    run.note(`${label} bindings`, run.seen('data/guest-plugin-secret-bindings.json').replaceAll(/_[\da-f]{8}-[\da-f-]{27}/g, '_<id>'));
+    run.note(`${label} secrets`, run.started().at(-1)?.secrets);
+  };
+  run.note('running', await run.until(run.up));
+  look('first');
+  const at = '/api/guests/giver/opencode-plugin/options';
+  run.note('installed', await run.get('/api/guests'));
+  run.note('options', await run.get(at));
+  run.note('save', await run.put(at, { options: { apiKey: 'sk-secret', maxRetries: 4 } }));
+  run.note('kept', (/sk-secret/.test(run.seen('data/guest-plugin-options.json'))));
+  await Bun.sleep(1000);
+  look('saved');
+  run.note('pause', (await run.put('/api/guests/giver/enabled', { enabled: false }))[0]);
+  await Bun.sleep(1500);
+  look('paused');
+  run.note('resume', (await run.put('/api/guests/giver/enabled', { enabled: true }))[0]);
+  await Bun.sleep(1500);
+  look('resumed');
+  run.note('remove', await run.remove('/api/guests/giver'));
+  await Bun.sleep(1500);
+  look('removed');
+};
 const loaded = async (run: Run) => {
   await run.until(run.up);
   await run.until(() => run.seen('loaded.json') !== '');
@@ -272,7 +303,29 @@ const moved = async (run: Run) => {
   run.note('chats', run.chats());
   run.note('left behind', run.leftovers());
 };
+// A sign-in that is over and cannot be renewed is answered without asking anybody, so it names its source here.
+const ended = JSON.stringify({ claudeAiOauth: { accessToken: 'invented', refreshToken: '', expiresAt: 1700000000000, subscriptionType: 'max' } });
+const link = (id: string, ...names: string[]) => ({ id, name: id, connections: names.map((name) => ({ type: 'env', name })) });
+const KEYS = { '/api/credential': { data: [{ id: 'cred_1', integrationID: 'deepseek', label: 'Work', active: true, value: { type: 'key', key: 'stored' } }] },
+  '/api/integration': { data: [link('openrouter', 'OPENROUTER_API_KEY'), link('deepseek', 'DEEPSEEK_API_KEY'), link('zai-coding-plan', 'NONE', 'ZAI_KEY'), link('mistral', 'BLANK_KEY'), link('nano-gpt', 'NO_SUCH_KEY'), { id: 'kilo', name: 'kilo', connections: [{ type: 'credential', id: 'x' }] }] } };
+// The time of the reading is the server's own clock.
+const usage = async (run: Run, id: string) => JSON.parse(JSON.stringify(await run.get(`/api/quota/${id}`)).replaceAll(/"fetchedAt":\d+/g, '"fetchedAt":0')) as unknown;
 const lives: Life[] = [
+  { name: 'logins of the environment', env: { OPENROUTER_API_KEY: ' one ', DEEPSEEK_API_KEY: 'two', ZAI_KEY: 'three', BLANK_KEY: ' ' }, plan: { answers: KEYS }, steps: async (run) => {
+    run.note('running', await run.until(run.up));
+    run.note('providers', await run.get('/api/quota/providers'));
+    for (const id of ['openrouter', 'deepseek', 'zai-coding-plan', 'mistral', 'nano-gpt', 'kilo']) run.note(id, await usage(run, id));
+  } },
+  // Saving the variable belongs to the routes of the environment page, so here it is saved before the start.
+  ...[undefined, '/p/home/settings', '/p/home/nowhere', ''].map((value): Life => ({ name: `folder of Claude, ${value ?? 'not'} saved`, env: { CLAUDE_CONFIG_DIR: '/p/home/launch' }, ...(value === undefined ? {} : { variables: { CLAUDE_CONFIG_DIR: value } }), steps: async (run) => {
+    run.note('running', await run.until(run.up));
+    const look = async (label: string) => { run.note(label, [await usage(run, 'claude'), await run.get('/api/quota/providers')]); };
+    await look('nobody signed in');
+    for (const name of ['launch', 'settings', 'service', '.claude']) run.file(`home/${name}/.credentials.json`, name === 'settings' ? ended.replace('max', 'pro') : name === 'service' ? ended.replace('invented', 'other') : ended);
+    await look('signed in everywhere');
+    run.file('home/.config/opencode/service.json', JSON.stringify({ env: { CLAUDE_CONFIG_DIR: '/p/home/service' } }));
+    await look('a folder of the service');
+  } })),
   { name: 'chats of OpenCode 1', chats: CHATS, steps: moved },
   { name: 'chats of OpenCode 1 stop halfway', chats: CHATS, plan: { stop: 'ses_c' }, steps: moved },
   { name: 'chats of OpenCode 1 and a newer program', chats: CHATS, plan: { ahead: true }, steps: moved },
@@ -367,6 +420,8 @@ const lives: Life[] = [
   { name: 'plugins wait for minutes', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: patient },
   { name: 'events fall silent', plan: { chatty: true, hush: true }, steps: silent },
   { name: 'restart cuts chats short', plan: { chatty: true }, steps: cut },
+  { name: 'extension gives a plugin to the bundled program', ...giving, env: { ...giving.env, OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: '/p/opencode-server' }, steps: given },
+  { name: 'extension gives a plugin to a chosen program', ...giving, settings: { opencodeBinary: '/p/other/mine' }, steps: given },
   { name: 'setting names nothing', settings: { opencodeBinary: '/p/none' }, steps: async (run) => {
     await failed(run);
     run.note('reload', await run.post('/api/config/reload'));
@@ -424,6 +479,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   const id = `path_${Buffer.from('/p/project').toString('base64url')}`;
   file('data/settings.json', JSON.stringify({ projects: [{ id, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: id, lastDirectory: '/p/project', ...life.settings }));
   for (const [name, text] of Object.entries(seedFiles(PASSWORD))) file(`data/${name}`, text);
+  for (const [name, text] of Object.entries(life.files ?? {})) file(name.replace(/^\/?p\//, ''), typeof text === 'string' ? text : text.text, typeof text === 'string' ? undefined : text.mode);
   const book = path.join(dir, 'home/.local/share/opencode', life.env?.OPENCODE_DB ?? 'opencode.db');
   if (life.chats) { mkdirSync(path.dirname(book), { recursive: true }); const db = new Database(book, { create: true }); db.exec(life.chats); db.close(); }
   else if (life.chats === '') file('home/.local/share/opencode/opencode.db', 'not a database');

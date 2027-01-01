@@ -199,11 +199,14 @@ priv fn lost_row(row: std.json.Value, claim: std.json.Value) -> bool {
 }
 
 // A finished occurrence of a one-time task turns the task off.
-priv fn end_once(mut row: std.json.Value, mut state: std.json.Value, at: u64, device: str) {
+priv fn end_once(mut row: std.json.Value, mut state: std.json.Value, at: u64, device: str, account: str) {
     let sched = get(row,"schedule")
     if at == 0 || text(sched,"kind") != "once" || (next(sched,0) ?? 0) != at { return }
     put(mut row,"enabled",.Bool(false))
-    if !device.is_empty() && text(row,"runsOn") == device {
+    if !account.is_empty() {
+        put(mut row,"syncEnabled",.Bool(get(row,"syncEnabled") != .Bool(false)))
+        put(mut row,"runsOn",.Str(account.clone()))
+    } else if !device.is_empty() && text(row,"runsOn") == device {
         put(mut row,"syncEnabled",.Bool(false))
     } else if yes(row,"takenOver") || yes(row,"syncEnabled") {
         put(mut row,"takenOver",.Bool(true))
@@ -236,7 +239,7 @@ priv fn settle_lost(mut p: Project, s: Scope, key: ocqueue.Task, run_id: str, du
         put(mut ended,"lastSessionId",get(body,"sessionId"))
         put(mut ended,"lastError",get(body,"error"))
         put(mut ended,"updatedAt",.from_u64(s.access.now))
-        end_once(mut row,mut ended,due ?? num(ended,"lastScheduledFor"),s.device)
+        end_once(mut row,mut ended,due ?? num(ended,"lastScheduledFor"),s.device,s.account)
         put(mut row,"state",ended)
         list[i] = row
         store(mut p,list)
@@ -340,7 +343,7 @@ priv fn admit(mut p: Project, s: Scope, ctx: Context, t: std.json.Value, due: Op
             if parse_loop(f) is .Some(data) {
                 valid = text(data,"prompt") == text(exec,"prompt") && text(data,"name") == text(t,"name") &&
                     text(data,"cron") == text(get(t,"schedule"),"cron") && text(data,"check") == text(exec,"check") &&
-                    (text(exec,"check").is_empty() || f.personal || !f.fingerprint.is_empty() && text(get(p.config,"loopApprovals"),file) == f.fingerprint)
+                    (text(exec,"check").is_empty() || f.personal && !f.held || !f.personal && !f.fingerprint.is_empty() && text(get(p.config,"loopApprovals"),file) == f.fingerprint)
             }
         }
         if !valid { return error(409,"Loop changed") }
@@ -665,7 +668,7 @@ pub fn Project.settle(mut p: Project, s: Scope, key: ocqueue.Task, run_id: str, 
     if status != "queued" && status != "running" {
         // A manual run ends the task only when its message counted as the slot.
         let counted = if !target.is_empty() && yes(list[i],"enabled") { num(state,"lastScheduledFor") } else { 0 }
-        end_once(mut list[i],mut state,due ?? counted,s.device)
+        end_once(mut list[i],mut state,due ?? counted,s.device,s.account)
     }
     put(mut list[i],"state",state)
     if !gone { store(mut p,list) }

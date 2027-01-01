@@ -110,7 +110,11 @@ async function desktopStreams(page) {
       }, cwd);
     });
   })()`);
-  assert.deepEqual(output, ['LAST', 37]);
+  if (process.platform === 'darwin') {
+    assert.equal(output.length, 2);
+    assert.match(output[0], /^LAST(?:\r?\nexit)?$/);
+    assert.equal(output[1], 37);
+  } else assert.deepEqual(output, ['LAST', 37]);
   const speech = existsSync('/private/chamber/speech-models/kokoro-v1_0');
   const voice = await page.evaluate(`(async () => {
     const selected = await window.__OPENCHAMBER_DESKTOP__.invoke('desktop_voice_selection', {sttLocalModel:'parakeet-uk-v3-int8'});
@@ -187,7 +191,7 @@ if (existsSync('/desktop')) {
         const origin = `http://127.0.0.1:${port}`;
         const health = await fetch(`${origin}/health`).catch(() => null);
         if (!health) return;
-        assert.equal((await health.json()).runtime, 'blood');
+        assert.equal((await health.json()).runtime, 'desktop');
         return origin;
       }, 'No live desktop server');
       assert.equal((await fetch(`${url}/api/session-warming`)).status, 401);

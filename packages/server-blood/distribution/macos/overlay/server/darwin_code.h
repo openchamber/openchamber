@@ -22,7 +22,12 @@ enum {
 // The caller must hold the PID: an unreaped child, or a parent whose exit
 // and exec are being watched.
 static int ocode_matches(pid_t pid, const unsigned char expected[20]) {
+#if defined(OC_MAC_ADHOC_CLI) && defined(OC_CLI_CLIENT)
+    // direct.sh verifies the ad hoc flags before pinning the CLI targets' CDHashes.
+    const uint32_t required = OCODE_VALID | OCODE_HARD | OCODE_KILL;
+#else
     const uint32_t required = OCODE_VALID | OCODE_HARD | OCODE_KILL | OCODE_RUNTIME;
+#endif
     const uint32_t refused = OCODE_GET_TASK_ALLOW | OCODE_DEBUGGED;
     uint32_t flags = 0;
     unsigned char actual[20] = {0};
