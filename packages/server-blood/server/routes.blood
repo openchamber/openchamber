@@ -441,6 +441,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         b.add_with_plan(http.Method.Post, "/api/session/{id}/fork", 287, forward_copy_plan())?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/move-to-worktree", 288, write)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/watch", 289, read)?
+        b.take_any_tail(289)
         b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/metadata", 300, read)?
         b.add(http.Method.Post, "/api/openchamber/sessions", 301, large_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/openchamber/sessions/{id}/delete-if-archived", 302, large_body(WEB_WIRE))?
