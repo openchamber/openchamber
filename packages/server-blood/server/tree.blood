@@ -236,7 +236,7 @@ priv fn tree_record_hydration(common: str, config: Access, parts: Vec<ocgitnet.H
 
 priv struct TreeShell { code: i32, out: str, err: str }
 
-priv fn tree_shell(root: str, command: str, extra: Vec<str>) -> TreeShell needs { std.sys.Process, std.sys.Env } {
+priv fn tree_shell(root: str, command: str, extra: Vec<str>) -> TreeShell needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let cmd = std.sys.command(if std.os.target() is .Windows { "cmd.exe" } else { "/bin/bash" })
     cmd.cwd = root.clone()
     if std.os.target() is .Windows { cmd.args = ["/c", command.clone()] } else { cmd.args = ["-lc", command.clone()] }

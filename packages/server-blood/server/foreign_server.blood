@@ -7,7 +7,8 @@ namespace server
 priv fn foreign_reads(path: str) -> bool {
     let name = std.text.ascii_lower_str(path)
     if name.ends_with("/") { name = name[0..name.len() - 1].clone() }
-    ["/api/fs/stat", "/api/fs/read", "/api/fs/raw", "/api/fs/preview"].contains(name)
+    let names: Vec<str> = ["/api/fs/stat", "/api/fs/read", "/api/fs/raw", "/api/fs/preview"]
+    names.contains(name)
 }
 
 // An address that a page put into an image, a frame or a link, not a request of the app.

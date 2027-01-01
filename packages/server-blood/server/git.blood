@@ -75,7 +75,7 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { st
 
 
 priv fn git_status_cli(root: str, args: Vec<str>, extra: Vec<str> = []) -> Option<str>
-    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let cmd = std.sys.command("/usr/bin/git")
     cmd.cwd = root.clone()
     let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=${git_home()}", "LC_ALL=C",

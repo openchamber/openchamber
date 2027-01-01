@@ -12,10 +12,10 @@ test "only servers of the person's own folders are asked for a file" {
     }
     assert foreign_reads("/api/fs/RAW/") && foreign_reads("/api/fs/stat") && !foreign_reads("/api/fs/list")
     let page = http.ClientHeaders.new()
-    page.insert("sec-fetch-dest", "image")
+    page.set("sec-fetch-dest", "image") ?? { assert false }
     assert foreign_page(page)
     let app = http.ClientHeaders.new()
-    app.insert("sec-fetch-dest", "empty")
-    app.insert("accept", "image/png")
+    app.set("sec-fetch-dest", "empty") ?? { assert false }
+    app.set("accept", "image/png") ?? { assert false }
     assert !foreign_page(app)
 }
