@@ -244,6 +244,13 @@ pub fn auth_change(provider: str, instance: str, op: (mut std.json.Value) -> Cha
     done.value
 }
 
+pub fn auth_drop(provider: str) needs { Host } fails { Fail } {
+    Host.lock(SOURCE_FILE)?
+    defer Host.unlock(SOURCE_FILE)
+    let state = auth_state(SOURCE_FILE, provider)?
+    if has(state, provider) { Host.save(SOURCE_FILE, source_text(without(state, provider)))? }
+}
+
 pub fn credential_in(one: std.json.Value, id: str) -> std.json.Value {
     for row in arr(g(one, "credentials")) { if t(row, "credentialId") == id { return row.clone() } }
     undef()

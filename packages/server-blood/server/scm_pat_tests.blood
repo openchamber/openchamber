@@ -1,36 +1,5 @@
 namespace server
 
-priv layer ScmListApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
-    needs { occrypt.Crypto, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process,
-        ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        standalone_routes(mut b)?
-    }
-    fn handle(mut req: http.Request) -> http.Response {
-        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
-        sa_http(req,meta,config,pages)
-    }
-}
-
-priv layer PatApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, pin: Profile): http.App
-    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(http.Method.Post,"/{provider}/auth/token",693)?
-        b.add(http.Method.Get,"/{provider}/auth/accounts",684)?
-        b.add(http.Method.Get,"/{provider}/auth/status",685)?
-        b.add(http.Method.Post,"/{provider}/auth/activate",688)?
-        b.add(http.Method.Post,"/{provider}/auth/cli",689)?
-        b.add(http.Method.Delete,"/{provider}/auth",687)?
-    }
-    fn handle(mut req: http.Request) -> http.Response {
-        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Missing profile")
-        defer dir.close_quiet()
-        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
-        let reply = pat_request(req,meta,config,pages,dir,pin)
-        json(reply.status.to_u16(),reply.json.clone())
-    }
-}
-
 test "Gerrit retries protected version discovery with Basic only under /a and refuses old versions" {
     let origin = "https://review.test"
     let state = pat_open("","gerrit",origin) ?? fail std.NotFound {}

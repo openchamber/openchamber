@@ -60,7 +60,8 @@ func inventory() {
 		}
 	}
 	actual := slices.Sorted(maps.Keys(libs))
-	expected := append(slices.Clone(link), "ocgittransport")
+	// Built with the server and linked statically, so the kit carries no dylib for them.
+	expected := append(slices.Clone(link), "anomaly_awslc_crypto", "anomaly_awslc_ssl", "ocgittransport")
 	slices.Sort(expected)
 	need(slices.Equal(actual, expected), fmt.Sprint("OFF library list changed: ", actual))
 	for _, lib := range actual {

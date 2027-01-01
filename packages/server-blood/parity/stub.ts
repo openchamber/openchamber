@@ -53,7 +53,7 @@ export type Sent = {
   headers: Record<string, string>; sha256: string; length: number; cancelled?: boolean;
 };
 
-export type Scene = Record<string, { status?: number; body?: unknown; json?: unknown; wait?: number; events?: unknown[]; headers?: Record<string, string> } | undefined>;
+export type Scene = Record<string, { status?: number; body?: unknown; json?: unknown; wait?: number; events?: unknown[]; headers?: Record<string, string>; base64?: string; drop?: boolean } | undefined>;
 
 // `more` answers reads of this stand beside the common ones.
 export function startStub(more: Record<string, unknown> = {}) {
@@ -94,9 +94,12 @@ export function startStub(more: Record<string, unknown> = {}) {
         return response;
       };
 
-      const set = scene[`${request.method} ${raw}`] ?? scene[`${request.method} ${rawPath}`];
+      let set = scene[`${request.method} ${raw}`] ?? scene[`${request.method} ${rawPath}`];
+      // A list answers one request after another.
+      if (Array.isArray(set)) set = (set.length > 1 ? set.shift() : set[0]) as Scene[string];
       if (set?.status === 204) return finish(new Response(null, { status: 204 }));
-      if (set) { if (set.wait) await Bun.sleep(set.wait); if (set.events) return finish(new Response(set.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })); return finish(json(set.json ?? null, set.status ?? 200)); }
+      if (set) { if (set.wait) await Bun.sleep(set.wait);
+        if (set.base64 !== undefined) return finish(new Response(Buffer.from(set.base64, 'base64'), { status: set.status ?? 200, headers: { 'content-type': 'application/octet-stream', ...set.headers } })); if (set.events) return finish(new Response(set.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })); return finish(json(set.json ?? null, set.status ?? 200)); }
 
       if (rawPath.startsWith('/api/echo-status/')) {
         const requested = Number(rawPath.slice('/api/echo-status/'.length));

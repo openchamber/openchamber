@@ -1,5 +1,9 @@
 namespace server
 
+priv fn cleanup_tick_due(slot: std.sync.Mutex<u64>, now: u64, every_ms: u64) -> bool {
+    slot.with { mut at => if now >= at { at = now + every_ms; true } else { false } }
+}
+
 @derive(std.Json)
 priv struct Compatibility {
     apiVersion: u64 = 1,
@@ -55,7 +59,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
     uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
-    needs { occrypt.Crypto, std.sys.Stdio, AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
+    needs { occrypt.Crypto, std.sys.Stdio, AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
     let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
     defer preview_shutdown(move previews)
@@ -70,6 +74,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     let upload_heads: std.sync.Mutex<Map<u32, UploadHead>> = std.sync.Mutex.new(Map.new())
     let cards: std.sync.Mutex<Cards> = std.sync.Mutex.new(Cards {})
     let flush_at: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let login_cleanup_at: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let policy_cleanup_at: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let policy_seen: std.sync.Mutex<str> = std.sync.Mutex.new("")
     let pace: std.sync.Mutex<Pace> = std.sync.Mutex.new(Pace {})
     defer close_peers(move peers, reg)
     defer close_feeds(move events)
@@ -132,15 +139,13 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dev-tunnel", 832)?
         if ext_open(config) { b.add(http.Method.Get, "/api/guests/{id}/surface/ws", 2698)? }
-        b.add(http.Method.Post, "/api/dictation/models/parakeet-uk-v3-int8/download", 444)?
-        b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
-        b.add_with_plan(http.Method.Post, "/api/dictation/models/{id}/download", 2600, .Worker { max_bytes: .Some(1024) })?
+        b.add(http.Method.Post, "/api/dictation/models/{id}/download", 2600, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Delete, "/api/dictation/models/{id}", 2601, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dictation/status", 441)?
         b.add(http.Method.Get, "/api/dictation/ws", 442)?
         voice_read_routes(mut b)?
         voice_speech_routes(mut b)?
-        b.add_with_plan(http.Method.Post, "/api/dictation/tts/speak", 443, .Worker { max_bytes: .Some(1048576) })?
+        b.add(http.Method.Post, "/api/dictation/tts/speak", 443, large_body(WEB_WIRE))?
         let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
         b.add_with_plan(http.Method.Get, "/api/diagnostics/local-files", 811, read)?
         b.add_with_plan(http.Method.Get, "/api/diagnostics/opencode-load", 812, read)?
@@ -687,9 +692,24 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 current.revoked.push(0)
             }
             if !ended.is_empty() { expire_devices(mut current, ended, std.sys.Clock.now()) }
+            if cleanup_tick_due(login_cleanup_at, _now, 3600000) {
+                sc_login_cleanup(mut current.login_rate, machine_time())
+            }
             if config.web_session { check_generation(config, mut current) }
             expire_browsers(mut current, std.sys.Clock.now())
             std.mem.replace(mut current.revoked, [])
+        }
+        if cleanup_tick_due(policy_cleanup_at, _now, 15000) {
+            let signature = match config.policy { .Some(env) => env.watch_signature(), .None => "" }
+            let changed = policy_seen.with { mut last =>
+                if last.is_empty() { last = signature; false }
+                else if last != signature { last = signature; true }
+                else { false }
+            }
+            if changed {
+                settings_applied(config, pages)
+                pages.with_mutex { mut p => p.guests_changed = true }
+            }
         }
         for id in expired { reset_streams(id, peers, events, reg, pages) }
         for id in expired { voice_revoke(voice, voice_sockets, id) }
@@ -699,7 +719,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             let ack = window.with { mut frame => desktop_ack(mut frame) }
             if !ack { return .Stop }
         }
-        if config.native_voice { voice_tick(voice, voice_sockets, std.sys.Clock.now()) }
+        if config.native_voice { voice_tick(voice, voice_sockets, std.sys.Clock.now(), config, pages) }
         tick(reg, peers)
         let flush = flush_at.with { mut at =>
             if _now < at { return false }
@@ -1051,7 +1071,6 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id {
                 let _ = p.calls.remove(meta.conn_id.slot)
                 if ticket.writing && !ticket.endless { p.written_at = std.sys.Clock.now() }
-                if meta.route_id == 443 && p.speech.request == meta.request_id { speech_cancel(mut p) }
             }
         }
         if git_diff_route(meta.route_id) || queue_take_route(meta.route_id) { output.with_mutex { mut state => git_close(mut state, meta) } }
@@ -1216,16 +1235,6 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             for id in expired { voice_revoke(voice, voice_sockets, id) }
             preview_tick(previews,expired,false,config)
             return .Reply(move response)
-        }
-        if meta.route_id >= 444 && meta.route_id <= 447 {
-            let reply = voice.with_mutex { mut h =>
-                if h.decoding || !h.streams.is_empty() { return problem(409, "Dictation in progress") }
-                pages.with_mutex { mut p =>
-                    if p.speech.busy { return problem(409, "Speech in progress") }
-                    change_model(config.profile.path, meta.route_id)
-                }
-            }
-            return .Reply(move reply)
         }
         if meta.route_id == SYSTEM_INFO {
             return session.with { mut current => http.Outcome.Reply(system_info(req, meta, config, pages, mut current)) }
