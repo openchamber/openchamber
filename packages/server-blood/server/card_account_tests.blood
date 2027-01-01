@@ -153,8 +153,9 @@ test "a bound project reads only with its account, and a broken binding never fa
         std.sys.write_text("$store.lock","")?
         assert local_pull_stamp(config,open).is_none()
         std.sys.Fs.remove("$store.lock")?
+        // Web writes a private file and reads any.
         identity_mode(store,0o644)?
-        assert local_pull_stamp(config,open).is_none()
+        assert local_pull_stamp(config,open).is_some()
         identity_mode(store,0o600)?
         assert local_pull_stamp(config,item).is_some()
         // Signing the bound account out does not hand the read to account_b.

@@ -2,10 +2,12 @@ namespace server
 
 // Folders OpenCode has open and that were trusted when it opened them. As in web, a plugin that appears there
 // meanwhile asks for trust only after OpenCode closes the folder, because only then is it read. Every request asks,
-// from threads that share nothing but the profile, so this lies in a file. It counts for one run of one server and
-// only while its event stream is open, or the closing of a folder would go unheard.
+// from threads that share nothing but the profile, so this lies in a file among those of running servers. It counts
+// for one run of one server and only while its event stream is open, or the closing of a folder would go unheard.
 priv const TRUST_OPEN: str = "opencode-trust.open"
 priv const TRUST_OPEN_LIMIT: u64 = 200
+
+priv fn trust_open_path(config: Access) -> str { "${config.profile.path}/run/${own_name(config, TRUST_OPEN)}" }
 
 @derive(std.Json)
 priv struct TrustFolder { name: str, real: str }
@@ -18,14 +20,15 @@ priv fn trust_run(config: Access) -> str { "${config.started} ${config.port}" }
 
 priv fn trust_open_read(config: Access) -> Option<TrustOpen> needs { std.sys.Fs, std.os.Libc } {
     if config.started.is_empty() || !valid_profile(config) { return .None }
-    let text = occonfig.read_text(own_path(config, TRUST_OPEN)) ?? return .None
+    let text = occonfig.read_text(trust_open_path(config)) ?? return .None
     let open: TrustOpen = std.json.decode(text) ?? return .None
     if open.run == trust_run(config) { .Some(open) } else { .None }
 }
 
 priv fn trust_open_change(config: Access, change: (TrustOpen) -> Option<TrustOpen>) needs { std.sys.Fs, std.os.Libc } {
     if config.started.is_empty() || !valid_profile(config) { return }
-    let path = own_path(config, TRUST_OPEN)
+    let path = trust_open_path(config)
+    std.sys.Fs.create_dir_mode("${config.profile.path}/run", 0o700) ?? ()
     let held = std.os.open("$path.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC, 0o600) ?? return
     let locked = (try std.os.flock(held, .Exclusive)).is_ok()
     // Without the lock or the write nothing may stay trusted.
