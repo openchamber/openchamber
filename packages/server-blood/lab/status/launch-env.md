@@ -28,6 +28,7 @@ Not run: macOS, Windows, a real Docker image (its start script ran in a sandbox 
 | A broken `OPENCODE_HOST` stopped the start, and a login in it was refused | The old server ignores the value, and drops the login | `server/external_core.blood` | `89deef8c63`, `0d76369beb` |
 | Plugins in the Linux app could not read their secrets | The bundled OpenCode did not count as bundled | `server/health_fields.blood` | `99dce5a5b2` |
 | A program that embeds the npm package gave its OpenCode only `/usr/bin:/bin` and none of its variables | A short list of names | `distribution/npm/api.mjs` | `0d76369beb` |
+| A plugin that appeared in an open project stopped the chat with a trust question at once. The old server asked only after OpenCode closed the folder | Every request looked at the folder again | `server/trust_open.blood` | `5d6325e47f` |
 
 ### Open
 
@@ -36,8 +37,6 @@ Not run: macOS, Windows, a real Docker image (its start script ran in a sandbox 
 | The desktop app without a password asks a browser on the same computer to sign in. The old one let it in | `server/access_image.blood` | "Прибрати packages/web" | run, group 13 |
 | On Windows a program installed after sign-in may be missing for agents until the next sign-in. The old server added the PATH of the registry | no counterpart of `windows-registry-path.ts` | Windows | from code |
 | On Linux `/snap/bin` is not added to PATH. Only matters when the login shell does not add it | `server/durable.blood` | OpenCode | run |
-| The Windows app drops `OPENCODE_HOST`, `OPENCODE_PORT` and `OPENCODE_SKIP_START`. The server can use them since `284a36fb3a` | `WINDOWS_UNSUPPORTED` in `packages/electron/server-service/blood.mjs` | Windows desktop | from code |
-| A plugin that appears in an open project asks for trust at once. The old server trusted the folder until it was closed | folder trust | OpenCode | run |
 
 ## Differences that are left on purpose
 

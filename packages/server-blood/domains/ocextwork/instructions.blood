@@ -58,7 +58,8 @@ priv fn write_store(data_dir: str, value: std.json.Value) -> bool needs { std.sy
 
 // path.relative(root, directory) is empty or does not begin with "..".
 priv fn inside(directory: str, root: str) -> bool {
-    let relative = std.path.relative(root, directory)
+    let relative = if std.os.target() is .Windows { std.path.relative(std.text.lower(ocdirlock.wire(root)), std.text.lower(ocdirlock.wire(directory))) }
+        else { std.path.relative(root, directory) }
     relative == "" || (!relative.starts_with("..") && !std.path.is_abs(relative))
 }
 

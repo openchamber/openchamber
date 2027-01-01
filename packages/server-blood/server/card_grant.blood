@@ -19,7 +19,7 @@ priv fn card_raw(config: Access, name: str) -> Option<str> needs { std.sys.Fs, s
     let path = "${config.profile.path}/$name"
     if !repo_missing("$path.lock") { return .None }
     let st = std.os.lstat(path) ?? return .None
-    if !private_mode(path, st, 0o077) { return .None }
+    if std.sys.stat_meta(st).kind != .File { return .None }
     repo_text(path)
 }
 

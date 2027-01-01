@@ -46,6 +46,14 @@ test "a change keeps every other entry and the file stays readable" {
     assert(!(again.text() ?? "").contains("\"p\""))
 }
 
+test "the person's own entry changes alone and has no command" {
+    let file = environment_file(r#"{"version":1,"user":{"variables":{"U":"1"}},"projects":{"p":{"variables":{"A":"1"}}}}"#) catch { _ => { assert false; return } }
+    assert(file.patch("", r#"{"variables":{"U":null,"V":"2"},"secrets":{"K":"v"}}"#)?)
+    assert(file.user.variables == list([("V", "2")]) && file.user.secrets == list([("K", "v")]))
+    assert(file.project("p").variables == list([("A", "1")]) && file.project("").variables.is_empty())
+    for body in [r#"{"command":"run"}"#, r#"{"agents":false}"#] { assert((try file.patch("", body)) is .Err(.Invalid)) }
+}
+
 test "refusals say what web says" {
     let invalid = r#"{"error":"Invalid environment update"}"#
     for body in ["", "[]", "{\"x\":1}", r#"{"variables":{"1A":"x"}}"#, r#"{"variables":{"A":1}}"#, r#"{"command":"  "}"#,

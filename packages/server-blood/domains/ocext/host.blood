@@ -107,7 +107,7 @@ pub fn icon_ref(parts: Vec<str>) -> bool {
 pub fn reserved_id(id: str) -> bool { id.starts_with("openchamber-builtin-") }
 
 pub fn package_root(raw: str) -> Option<str> needs { std.sys.Fs } {
-    if !raw.starts_with("/") || raw.contains("\0") { return .None }
+    if !ocdirlock.rooted(raw) || raw.contains("\0") { return .None }
     let root = real(raw)?
     if is_dir(root) { .Some(root) } else { .None }
 }
@@ -142,7 +142,10 @@ priv fn with_policy(guests: Vec<std.json.Value>, policy: Policy) -> Vec<std.json
 
 pub fn expand_home(value: str, home: str) -> str {
     if value == "~" { return home.clone() }
-    if value.starts_with("~/") || value.starts_with("~\\") { return std.path.normalize("$home/${value[2..value.len()]}") }
+    if value.starts_with("~/") || value.starts_with("~\\") {
+        let rest = value[2..value.len()].clone()
+        return std.path.normalize("$home/${if std.os.target() is .Windows { rest.replace("\\", "/") } else { rest }}")
+    }
     value.clone()
 }
 
@@ -153,16 +156,16 @@ pub fn socket_bindings(guest: std.json.Value, overrides: std.json.Value, home: s
     for binding in items(field(field(field(guest, "service"), "permissions"), "sockets")) {
         let id = text(binding, "id")
         let candidates: Vec<str> = []
-        for path in strings(field(field(binding, "candidatesByPlatform"), platform)) { candidates.push(expand_home(path, home)) }
+        for path in strings(field(field(binding, "candidatesByPlatform"), platform)) { candidates.push(native(expand_home(path, home))) }
         let chosen = occonfig.js_trim(text(overrides, id))
         let found: std.json.Value = .Null
-        if !chosen.is_empty() { found = .Str(expand_home(chosen, home)) }
+        if !chosen.is_empty() { found = .Str(native(expand_home(chosen, home))) }
         else { for path in candidates { if found.is_null() && exists(path) { found = .Str(path.clone()) } } }
         let row = std.json.object()
         row.push("id", .Str(id))
         row.push("candidates", string_list(candidates))
         row.push("resolved", found)
-        row.push("override", if chosen.is_empty() { .Null } else { .Str(expand_home(chosen, home)) })
+        row.push("override", if chosen.is_empty() { .Null } else { .Str(native(expand_home(chosen, home))) })
         rows.push(row.finish())
     }
     list(rows)

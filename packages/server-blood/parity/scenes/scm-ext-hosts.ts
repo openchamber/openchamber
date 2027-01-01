@@ -1,6 +1,6 @@
 // Git hosts that an extension brings: descriptors, sign-in, reads, writes and what stays after it is gone.
 import { account, look, ok, query, repository, scene, signedIn, type Json, type Provider, type Scene, type Step, type World } from '../scm/build.ts';
-import { installed, type Guest, type Rule } from '../scm/guest.ts';
+import { dropped, granted, installed, type Guest, type Rule } from '../scm/guest.ts';
 
 const site = 'https://forge.example.com';
 const repoUrl = `${site}/acme/widget.git`;
@@ -176,7 +176,7 @@ const add = (name: string, steps: Step[], one: Guest = guest(), more: { world?: 
   const files = installed(one);
   files[`ext/${one.id}/service/main.mjs`] = serviceProgram;
   // An empty list of secrets says the same as no file.
-  out.push(scene(`extension git hosts: ${name}`, steps, { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, files: { ...repository({ origin: repoUrl }), ...files, ...more.files } }));
+  out.push(scene(`extension git hosts: ${name}`, [granted(one), ...steps, dropped(one)], { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, files: { ...repository({ origin: repoUrl }), ...files, ...more.files } }));
 };
 const views = [capsUrl(), statusUrl(), accountsUrl()].map((path) => get(path));
 const allStill = Object.fromEntries(Object.entries(rules).map(([method, rule]) => [method, { ...rule, still: true }])) as Record<string, Rule>;
@@ -197,6 +197,8 @@ add('several accounts and sign-out', [look, login(), get(statusUrl(), { take: { 
   send('POST', `${T}/auth/activate?${instanceQ()}`, { accountId: 'nobody' }), send('POST', `${T}/auth/activate?${instanceQ()}`, {}),
   send('DELETE', `${T}/auth?${query({ instance: site, accountId: '{{account}}' })}`), get(statusUrl()), get(accountsUrl()),
   send('DELETE', `${T}/auth?${query({ instance: site, accountId: '{{account}}' })}`), send('DELETE', `${T}/auth?${instanceQ()}`), send('DELETE', `${T}/auth?${instanceQ()}`, { accountId: '{{account2}}' }), get(statusUrl())]);
+for (const verb of ['POST', 'DELETE', 'HEAD', 'get']) add(`a read that sends ${verb}`, [...enter(), read('/pulls/list'), read('/issues/list')],
+  guest({}, { listChangeRequests: { ...(rules.listChangeRequests as Rule), verb }, listIssues: { ...(rules.listIssues as Rule), verb } }));
 add('basic sign-in', [look, login(), login(site, { username: 'worker' }), get(statusUrl(), { take: { account: 'accounts.0.id' } }), get(accountsUrl()), read('/pulls/list'),
   login(site, { username: 'a:b' }), login(site, { username: '  ' })], guest({}, {}, { token: { header: 'authorization', scheme: 'basic', username: true, scopes: [] } }));
 add('service signs in itself', [look, get('/api/source-control/providers'), get(statusUrl()), get(accountsUrl()), get(capsUrl()), login(), get(statusUrl(), { take: { account: 'accounts.0.id' } }), read('/pulls/list'),
