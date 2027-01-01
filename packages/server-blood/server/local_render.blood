@@ -92,15 +92,26 @@ priv fn local_page_read(config:Access, mut owner:AnswerOwner, text:str,pages:std
     closed
 }
 
-priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<std.sync.Mutex<Pages>>, answers:std.sync.Mutex<AnswerOwner>)
+priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<std.sync.Mutex<Pages>>, answers:std.sync.Mutex<AnswerOwner>, address:bool=false)
     -> occaller.Reply needs { ocrepo.Native, LaunchImage,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
     let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"This session cannot show a page." }))
-    if !(call.caller is .Agent) || call.tool != "openchamber_render" || !local_answer_listener(config) ||
+    // Whoever holds the token of the tools address needs nothing but the setting, as on the old server.
+    let child = false
+    if address {
+        if !local_answer_listener(config) { return denied }
+        if duplex_settings(config,true).is_none() {
+            return occaller.finish(call,.Error(occaller.Failure { status:403,message:"The render tool is turned off in OpenChamber settings" }))
+        }
+        if !call.session.is_empty() { child = field_text(squad_link(move_read(config,"/${call.session}") ?? .Null),"kind") == "operator-child" }
+    } else if !(call.caller is .Agent) || call.tool != "openchamber_render" || !local_answer_listener(config) ||
         call.directory != config.root || !call.squad.is_empty() ||
         !pages.with_mutex({ mut p => !p.admission.closed && p.render_port != 0 && p.render_port == p.opencode.port }) { return denied }
-    let session = dispatch_session(config,call.session) ?? return denied
-    if !local_team_allowed(session,call.action) || render_access(config,session.row,"") != .Some(true) ||
-        !dispatch_allowed(config) { return denied }
+    if !address {
+        let session = dispatch_session(config,call.session) ?? return denied
+        if !local_team_allowed(session,call.action) || render_access(config,session.row,"") != .Some(true) ||
+            !dispatch_allowed(config) { return denied }
+        child = !session.parent.is_empty()
+    }
     let html = field_text(call.input,"html")
     let ui = field_text(call.input,"ui")
     let program = !context_trim(ui).is_empty()
@@ -109,15 +120,19 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
     if !wrong.is_empty() { return occaller.finish(call,.Error(occaller.Failure { status:400,message:wrong })) }
     let live = queue_flag(call.input,"awaitAnswer")
     let later = queue_flag(call.input,"answerLater")
-    if (live || later) && !session.parent.is_empty() {
+    if (live || later) && child {
         return occaller.finish(call,.Error(occaller.Failure { status:403,message:"The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message." }))
     }
-    if program == !context_trim(html).is_empty() || action_units(if program { ui.clone() } else { html.clone() }) > 200000 ||
-        action_units(title) > 120 || (live && later) {
-        return occaller.finish(call,.Error(occaller.Failure { status:400,message:"Send one html or ui page up to 200000 characters, a title up to 120 characters and at most one answer mode." }))
+    if live && later {
+        return occaller.finish(call,.Error(occaller.Failure { status:400,message:"Send awaitAnswer or answerLater, not both: awaitAnswer waits for the answer, answerLater returns at once and the answer comes later as a message" }))
+    }
+    let nowhere = call.session.is_empty() || call.call_id.is_empty()
+    if nowhere && (live || later) {
+        return occaller.finish(call,.Error(occaller.Failure { status:400,message:if later { "This connection cannot keep a page open for a later answer; ask in text" }
+            else { "This connection cannot wait for an answer on a page; show the page without awaitAnswer and ask in text" } }))
     }
     if call.input.get_view("share").is_some() {
-        if live || later || program || !session.parent.is_empty() || !answers.with({ mut owner => local_page_writer(config,owner) }) {
+        if live || later || program || child || !answers.with({ mut owner => local_page_writer(config,owner) }) {
             return denied
         }
         let recipients = queue_value(queue_value(call.input,"share"),"recipients")
@@ -155,6 +170,7 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
         occhatassets.describe_page(config.root,html,mut early,PAGE_EARLIER)
         return occaller.finish(call,.Success(early.finish()))
     }
+    if nowhere { return occaller.finish(call,.Success(page_told(config,LocalPage { key:ocanswers.Key { session:"",call:"" },ticket:"",draw_until:1,title:title.clone(),html:html.clone() }))) }
     let key = ocanswers.Key { session:call.session.clone(),call:call.call_id.clone() }
     answers.with { mut owner =>
         if !local_page_writer(config,owner) || !dispatch_allowed(config) { return denied }
@@ -176,7 +192,11 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
             return occaller.finish(call,.Success(later_told(config,html,title)))
         }
         let ticket = std.enc.hex_str(std.sys.Random.bytes(32) ?? return denied)
-        if owner.pending.len() >= 500 || !owner.runtimes[0].wait(key,if live { .Live } else { .Draw }) { return denied }
+        if owner.pending.len() >= 500 { return denied }
+        if !owner.runtimes[0].wait(key,if live { .Live } else { .Draw }) {
+            return occaller.finish(call,if live { .Error(occaller.Failure { status:409,message:"This call already shows a page that waits for an answer" }) }
+                else { .Success(page_told(config,LocalPage { key:key.clone(),ticket:"",draw_until:1,title:title.clone(),html:html.clone() })) })
+        }
         owner.pending.push(LocalPage { key:key.clone(),ticket:ticket.clone(),draw_until:if live { 0 } else { machine_time()+5000 }, title:title.clone(), html:html.clone() })
         if live {
             local_page_events(pages,["{\"type\":\"openchamber:page-waiting\",\"properties\":{\"sessionID\":${std.json.encode(key.session)},\"directory\":${std.json.encode(config.root)},\"page\":{\"id\":${std.json.encode(key.call)},\"title\":${std.json.encode(title)}}}}"])

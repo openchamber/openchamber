@@ -92,6 +92,8 @@ priv struct Pages {
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},
+    // Pages and secrets asked for over the tools address, by request.
+    priv agent_asks: Map<u64, AgentAsk> = Map.new(),
     priv tool_streams: Map<u64, ToolStream> = Map.new(),
     priv notice_streams: Map<u64, NoticeStream> = Map.new(),
     // Merge frames wait for the reactor to check window visibility before delivery.

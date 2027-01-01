@@ -134,9 +134,11 @@ priv fn tools_entry(config: Access) -> str {
 }
 
 priv fn tools_source(config: Access) -> str {
+    let quoted = std.json.encode(browser_temp(config))
     bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode("${config.profile.path}/$TOOLS_FILE"))
         .replace("  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }\n", "")
         .replace("!process.env.OPENCHAMBER_AGENT_TOOL_URL", "true")
+        .replace("for a page in /tmp/opencode.", "for a page in ${quoted[1..quoted.len() - 1]}.")
         .replace("await fetch(endpoint, {", "await (globalThis[Symbol.for('openchamber.managed.send')] ?? fetch)(endpoint, {")
 }
 

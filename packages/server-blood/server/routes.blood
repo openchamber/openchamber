@@ -1008,9 +1008,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
         if flight.raw() != meta.request_id || !call_live(pages, meta) { return .Abort }
         // A waiting body is asked again on every turn. Desktop work comes from the feed.
-        if meta.route_id != 1597 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
+        if meta.route_id != 1597 && meta.route_id != 181 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
         if meta.route_id == 18 || meta.route_id == 1783 { return chat_pull(pages, meta.request_id, mut out) }
         if meta.route_id == 2 || meta.route_id == 407 { return node_event_pull(meta,config,pages,mut out) }
+        if meta.route_id == 181 { return pages.with_mutex { mut p => ask_pull(mut p.agent_asks, meta.request_id, std.sys.Clock.now(), mut out) } }
         if meta.route_id == 410 { return tool_pull(meta, config, pages, mut out) }
         if meta.route_id == 1597 {
             return events.with { mut feeds =>
@@ -1027,6 +1028,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         pages.with_mutex { mut p =>
             if meta.route_id == 407 { let _ = p.browser_commands.beats.remove(meta.request_id) }
+            if meta.route_id == 181 { let _ = p.agent_asks.remove(meta.request_id) }
             if meta.route_id == 1760 { let _ = p.notice_streams.remove(meta.request_id) }
             if meta.route_id == 410 {
                 let _ = p.tool_streams.remove(meta.request_id)

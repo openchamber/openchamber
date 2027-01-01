@@ -194,6 +194,10 @@ priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.S
     let member = if pull { local_pull_caller(config,call.session,config.session_work_root) }
         else if call.action == "wait.start" { dispatch_session(config,call.session,call.action) }
         else { agent_action_session(config,call,call.session,transfer) }
+    let alone = report && (if member is .Some(found) { found.parent.is_empty() } else { true })
+    if alone {
+        return occaller.finish(call,.Error(occaller.Failure { status:403,message:"openchamber_report is only for a session another agent runs; end your turn with your answer" }))
+    }
     let .Some(session) = member else { return denied }
     if !local_team_allowed(session,call.action) || !dispatch_allowed(config) { return denied }
     match occaller.target(call.input) {

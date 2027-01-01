@@ -401,6 +401,8 @@ priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
         if meta.route_id == 1960 && !file_here(req, config) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
+        if !meta.cancelled && ask_callback(req) { return ask_called(req, meta, config, pages) }
+        if !meta.cancelled && terminal_callback(req) { return .Reply(terminal_called(req, meta, config, pages, reg)) }
         if action_callback(req) && !meta.cancelled { return .Reply(action_called(req, meta, config, pages, reg)) }
         if !environment_slow(meta.route_id) && (!terminal_route(meta.route_id) || request_folder(req).starts_with("/nodes/")) {
             return http.WorkerHandler.handle(meta, mut req, body)

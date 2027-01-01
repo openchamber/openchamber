@@ -35,7 +35,7 @@ priv fn agent_signed(req: http.Request, meta: http.RequestMeta, config: Access, 
 
 priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { AutomationVM, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     if !agent_signed(req, meta, config, pages) {
         return if meta.route_id == AGENT_REVIEW { web_send_status(401) } else { json(401, r#"{"error":"Unauthorized"}"#) }
     }
@@ -57,7 +57,7 @@ priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config
 
 priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { AutomationVM, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let call = match occaller.callback(body) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
     if callback_worker(config, call) is .Some(reason) { return call_reply(occaller.finish(call, .Error(reason.clone()))) }
     if call.directory.is_empty() && !call.session.is_empty() { call.directory = control_home(config, call.session) }
@@ -85,7 +85,10 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
     let transfer = std.sync.Mutex.new(none)
     defer { let _ = transfer.into_inner() }
     provide { AnswerGate(meta, pages) } {
-        call_reply(local_team_action(scoped, call, pages, queue, quota, transfer))
+        let fence = field_text(body, "poolFence")
+        call_reply(if call.action.starts_with("workflow.") { local_workflow(scoped, call, pages) }
+            else if local_squad_action(call.action) || !fence.is_empty() { local_squad_call(scoped, call, fence, queue) }
+            else { local_team_action(scoped, call, pages, queue, quota, transfer) })
     }
 }
 
@@ -95,7 +98,7 @@ priv fn callback_tool(config: Access, call: occaller.Call, meta: http.RequestMet
     needs { ProjectFiles, ModelCollation, http.Client, http.SseHub, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     if !valid_profile(config) { return call_error(call, 503, "Private profile unavailable") }
     if call.action.starts_with("knowledge.") { return control_knowledge(call, config, meta, pages) }
-    if call.action == "notify.send" { return control_notify(call, config, meta, pages, queue) }
+    if call.action == "notify.send" { return callback_finished(call, control_notify(call, config, meta, pages, queue)) }
     if call.action.starts_with("memory.") { return callback_finished(call, control_memory(call, config, meta, pages)) }
     let doc = service_settings(config)
     if call.action.starts_with("browser.") {

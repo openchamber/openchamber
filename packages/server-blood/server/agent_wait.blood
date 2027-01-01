@@ -1,0 +1,175 @@
+namespace server
+
+// Pages and secrets an OpenCode asks for over the tools address. The call
+// waits for the user, so its answer is a stream: one loop beside the private
+// channel starts the call and watches it, the reactor sends what came out.
+
+priv const ASK_ALIVE_NS: u64 = 60000000000
+
+@derive(std.Eq)
+priv enum AskStage { Asked, Waiting, Done }
+
+priv struct AgentAsk {
+    call: occaller.Call,
+    stage: AskStage = .Asked,
+    // What the call waits with. Empty until it waits.
+    ticket: str = "",
+    reply: str = "",
+    accepted: bool = false,
+    beat: u64 = 0,
+    pos: u64 = 0,
+}
+
+priv fn ask_callback(req: http.Request) -> bool {
+    if req.route_id != 181 { return false }
+    let tool = field_text(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, "tool")
+    tool == "openchamber_render" || tool == "openchamber_secret"
+}
+
+priv fn terminal_callback(req: http.Request) -> bool {
+    req.route_id == 181 && field_text(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, "tool") == "openchamber_terminal"
+}
+
+// The call of a request to the tools address, with the folder of its session.
+priv fn ask_call(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<(Access, occaller.Call), http.Response>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    if !agent_signed(req, meta, given, pages) { return .Err(json(401, r#"{"error":"Unauthorized"}"#)) }
+    let config = opencode_here(given, pages)
+    let call = match occaller.callback(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) { .Ok(value) => value, .Err(reason) => return .Err(call_reply(reason.clone())) }
+    if callback_worker(config, call) is .Some(reason) { return .Err(call_reply(occaller.finish(call, .Error(reason.clone())))) }
+    if (call.directory.is_empty() || call.action.starts_with("secret.")) && !call.session.is_empty() { call.directory = control_home(config, call.session) }
+    .Ok((config, call))
+}
+
+priv fn terminal_called(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    match ask_call(req, meta, given, pages) {
+        .Ok((config, call)) => call_reply(local_terminal(config, call, reg)),
+        .Err(answer) => answer,
+    }
+}
+
+priv fn ask_called(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let call = match ask_call(req, meta, given, pages) { .Ok((_, call)) => call, .Err(answer) => return .Reply(answer) }
+    let id = meta.request_id
+    let now = std.sys.Clock.now()
+    let held = pages.with_mutex { mut p =>
+        if p.admission.closed || p.opencode.stopped { return false }
+        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+        if ticket.id != id { return false }
+        p.agent_asks.insert(id, AgentAsk { call: call.clone(), beat: now + ASK_ALIVE_NS })
+        true
+    }
+    if !held { return .Abort }
+    loop {
+        // Gone when the caller hung up.
+        let state = pages.with_mutex { mut p =>
+            let .Some(ask) = p.agent_asks.get_view(id) else { return (true, "", false, false) }
+            (false, ask.reply.clone(), ask.stage == .Waiting, ask.accepted)
+        }
+        let (gone, reply, waiting, accepted) = state
+        if gone || pages.with_mutex({ mut p => p.opencode.stopped }) { return .Abort }
+        if !reply.is_empty() {
+            pages.with_mutex { mut p => let _ = p.agent_asks.remove(id) }
+            return .Reply(call_reply(occaller.Reply { status: 200, body: reply }))
+        }
+        if waiting {
+            let head = http.ResponseHead.new(200)
+            head.headers.set("content-type", "application/json; charset=utf-8") ?? ()
+            head.headers.set("cache-control", "no-transform") ?? ()
+            if accepted { head.headers.set("x-openchamber-render-accepted", "1") ?? () }
+            return .Pull { head, flight: http.FlightId.new(id) }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+}
+
+priv fn ask_pull(mut asks: Map<u64, AgentAsk>, id: u64, now: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+    let .Some(ask) = asks.remove(id) else { return .Abort }
+    if ask.stage != .Done {
+        if now >= ask.beat { out.push_str(" "); ask.beat = now + ASK_ALIVE_NS }
+        asks.insert(id, ask)
+        return .Wait
+    }
+    let end = std.num.min(ask.reply.len(), ask.pos + 32768)
+    out.push_str(ask.reply[ask.pos..end])
+    ask.pos = end
+    if end == ask.reply.len() { return .Done }
+    asks.insert(id, ask)
+    .More
+}
+
+priv layer AskGate(id: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate {
+    fn current() -> bool { pages.with_mutex { mut p => !p.admission.closed && p.agent_asks.contains(id) } }
+}
+
+// One call in hand: its request, its ticket and whether it asks for a secret.
+priv struct AskHeld { id: u64, ticket: str, secret: bool, config: Access }
+
+priv fn ask_start(given: Access, id: u64, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, answers: std.sync.Mutex<AnswerOwner>,
+    jobs: std.sync.Channel<SecretJob>, runs: std.sync.Mutex<SecretRuns>) -> Option<AskHeld>
+    needs { ocrepo.Native, LaunchImage, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let config = opencode_here(given, pages)
+    let secret = call.action.starts_with("secret.")
+    if !call.directory.is_empty() { config = service_scope(config, call.directory) }
+    let body = provide { AskGate(id, pages) } {
+        if secret { local_secret(config, call, pages, answers, jobs, runs) } else { local_render(config, call, pages, answers, true).body }
+    }
+    let doc = std.json.Value.parse(body) ?? .Null
+    let ticket = field_text(doc, if secret { "secret" } else { "page" })
+    pages.with_mutex { mut p =>
+        let .Some(ask) = p.agent_asks.remove(id) else { return () }
+        if ticket.is_empty() { ask.stage = .Done; ask.reply = body.clone() }
+        else {
+            ask.stage = .Waiting
+            ask.ticket = ticket.clone()
+            // The old server says a page was accepted only while the chat tries to draw it.
+            ask.accepted = !secret && !queue_flag(call.input, "awaitAnswer")
+        }
+        p.agent_asks.insert(id, ask)
+    }
+    if ticket.is_empty() { return .None }
+    .Some(AskHeld { id, ticket, secret, config })
+}
+
+priv fn ask_loop(given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, answers: std.sync.Mutex<AnswerOwner>,
+    jobs: std.sync.Channel<SecretJob>, runs: std.sync.Mutex<SecretRuns>)
+    needs { ocrepo.Native, LaunchImage, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let held: Vec<AskHeld> = []
+    loop {
+        let fresh: Vec<(u64, occaller.Call)> = []
+        let (stopped, alive) = pages.with_mutex { mut p =>
+            let live: Vec<u64> = []
+            if !p.agent_asks.is_empty() {
+                p.agent_asks.for_each { id, ask =>
+                    live.push(id)
+                    if ask.stage == .Asked { fresh.push((id, ask.call.clone())) }
+                }
+            }
+            (p.opencode.stopped, live)
+        }
+        let kept: Vec<AskHeld> = []
+        for one in held {
+            let cancel = stopped || !alive.contains(one.id)
+            let name = if one.secret { "secret" } else { "page" }
+            let text = "{\"$name\":${std.json.encode(one.ticket)},\"cancel\":$cancel}"
+            let reply = if one.secret { secret_frame(one.config, text, pages, answers, jobs, runs) }
+                else { answers.with { mut owner => local_page_read(one.config, mut owner, text, pages) } }
+            if cancel { continue }
+            if reply == "{\"waiting\":true}" { kept.push(one.clone()); continue }
+            pages.with_mutex { mut p =>
+                let .Some(ask) = p.agent_asks.remove(one.id) else { return () }
+                ask.stage = .Done
+                ask.reply = reply.clone()
+                p.agent_asks.insert(one.id, ask)
+            }
+        }
+        held = kept
+        if stopped { return }
+        for (id, call) in fresh {
+            if ask_start(given, id, call, pages, answers, jobs, runs) is .Some(one) { held.push(one.clone()) }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: if held.is_empty() { 20000000 } else { 100000000 } })
+    }
+}
