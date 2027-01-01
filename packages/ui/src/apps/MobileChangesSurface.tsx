@@ -1127,7 +1127,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         {visible && mode === 'branch' && (
           <BranchComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])}
             branches={branches?.all ?? []} defaultBranches={branches?.defaultBranches} primaryRemote={binding.contexts[0]?.primaryRemote} currentBranch={currentBranch} base={branchComparison.base}
-            automatic={branchComparison.source !== 'chosen'}
+            automatic={branchComparison.source !== 'chosen'} {...{ chain: branchComparison.chain, onOpenChain: branchComparison.requestChain, providerId: binding.contexts[0]?.provider, changeRequestTerm: prChangeRequestTerm }}
             onSelect={(base) => { commentJump.leave(); if (currentBranch) setBaseOverride(currentDirectory, currentBranch, base); }}
             onSelectAutomatic={() => { commentJump.leave(); if (currentBranch) clearBaseOverride(currentDirectory, currentBranch); }} />
         )}

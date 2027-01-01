@@ -153,7 +153,7 @@ export function registerGitRangeRoutes(
         return res.status(400).json({ error: 'branch parameter is required' });
       }
 
-      const result = await getBranchBase(directory, branch);
+      const result = await getBranchBase(directory, branch, { includeCandidates: req.query.includeCandidates === 'true' });
       res.json(result);
     } catch (error) {
       console.error('Failed to get branch base:', error);

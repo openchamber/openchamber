@@ -83,6 +83,7 @@ import { overviewI18n } from './overview.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
 import { sourceBoardI18n } from './source-board.i18n';
 import { stacksI18n } from './stacks.i18n';
+import { branchBaseI18n } from './branch-base.i18n';
 import { prReviewI18n } from './pr-review.i18n';
 import { changeReviewI18n } from './change-review.i18n';
 import { projectActionsI18n } from './project-actions.i18n';
@@ -349,6 +350,7 @@ export const dict: Record<I18nKey, string> = {
   ...isolatedSpacesI18n.es,
   ...sourceBoardI18n.es,
   ...stacksI18n.es,
+  ...branchBaseI18n.es,
   ...prReviewI18n.es,
   ...changeReviewI18n.es,
   ...projectActionsI18n.es,

@@ -208,7 +208,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         lastTurnDiffs, turnFileCount, turnDiffLoaded, turnDiffSettled, turnDiffError, retryTurnDiff, lastTurnDiffData,
         workingFileCount, stagedFileCount, currentBranch, prComparison, pullRequestContext, selectedPr,
         prChangeRequestTerm, commitComparison, selectedCommitHash, branches, setBaseOverride, clearBaseOverride,
-        qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, showBranchOption, setComparisonRetryRevision,
+        qualifiedBranchBase, branchBaseSource, branchBaseChain, requestBranchBaseChain, isBranchBaseResolved, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
         branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, readComparisonPatch, comparisonDiffData, comparisonRangeKey, branchFileCount,
         comparisonPathRevisions, changedFiles, changedFilePathsKey, commentScope, commentedPaths } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, visible,
@@ -672,6 +672,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
                             currentBranch={currentBranch}
                             base={qualifiedBranchBase}
                             automatic={branchBaseSource !== 'chosen'}
+                            chain={branchBaseChain}
+                            onOpenChain={requestBranchBaseChain}
+                            providerId={pullRequestContext?.provider}
+                            changeRequestTerm={prChangeRequestTerm}
                             onSelect={(base) => {
                                 if (effectiveDirectory && currentBranch) setBaseOverride(effectiveDirectory, currentBranch, base);
                             }}

@@ -177,6 +177,73 @@ for (const mobile of [false, true]) for (const { name, primaryRemote, expected }
   }
 });
 
+test('shows the inferred chain with source labels above the branch list', async () => {
+  const dom = new Window({ url: 'http://localhost' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  const globals = {
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location,
+    Element: dom.Element, HTMLElement: dom.HTMLElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node,
+    Event: dom.Event, KeyboardEvent: dom.KeyboardEvent, MouseEvent: dom.MouseEvent,
+    MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import('react-dom/client');
+  const { BranchComparisonSelector } = await import('./BranchComparisonSelector');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  let chainOpened = 0;
+  const choices: string[] = [];
+  try {
+    await act(async () => root.render(<I18nProvider><BranchComparisonSelector
+      branches={['feature', 'parent', 'middle', 'alpha', 'remotes/origin/main', 'remotes/origin/parent']}
+      defaultBranches={{ origin: 'main' }}
+      primaryRemote="origin"
+      currentBranch="feature"
+      base="origin/middle"
+      chain={[
+        { ref: 'origin/main', source: 'default' },
+        { ref: 'origin/middle', source: 'pull-request' },
+        { ref: 'origin/parent', source: 'recorded-parent' },
+      ]}
+      onOpenChain={() => { chainOpened += 1; }}
+      onSelect={(ref) => choices.push(ref)}
+    /></I18nProvider>));
+    await act(async () => container.querySelector('button')?.click());
+    expect(chainOpened).toBe(1);
+    const headings = Array.from(document.querySelectorAll('[cmdk-group-heading]'), (heading) => heading.textContent);
+    expect(headings).toEqual(['Inferred base']);
+    const values = Array.from(document.querySelectorAll('[cmdk-item]'), (item) => item.getAttribute('data-value'));
+    expect(values).toEqual([
+      'refs/remotes/origin/middle',
+      'refs/remotes/origin/parent',
+      'refs/remotes/origin/main',
+      'refs/heads/alpha',
+      'refs/heads/middle',
+      'refs/heads/parent',
+    ]);
+    expect(document.querySelector('[data-value="refs/remotes/origin/middle"]')?.textContent).toContain('Pull request base');
+    expect(document.querySelector('[data-value="refs/remotes/origin/parent"]')?.textContent).toContain('Created from');
+    expect(document.querySelector('[data-value="refs/remotes/origin/middle"] svg')).not.toBeNull();
+    await act(async () => document.querySelector<HTMLElement>('[data-value="refs/remotes/origin/parent"]')?.click());
+    expect(choices).toEqual(['refs/remotes/origin/parent']);
+  } finally {
+    await act(async () => root.unmount());
+    await dom.happyDOM.abort();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
 test('offers going back to the detected base once one was chosen', async () => {
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();

@@ -151,7 +151,7 @@ export function useDiffViewComparisons({
     const readContext = binding.contexts[0] ?? null;
     const primaryRemote = readContext?.primaryRemote;
     const {
-        base: qualifiedBranchBase, source: branchBaseSource, resolved: isBranchBaseResolved, revision: branchRevision, shownBaseMissing,
+        base: qualifiedBranchBase, source: branchBaseSource, chain: branchBaseChain, requestChain: requestBranchBaseChain, resolved: isBranchBaseResolved, revision: branchRevision, shownBaseMissing,
     } = useBranchComparisonBase(
         effectiveDirectory ?? null,
         currentBranch,
@@ -400,7 +400,7 @@ export function useDiffViewComparisons({
         lastTurnDiffs, turnFileCount, turnDiffLoaded, turnDiffSettled, turnDiffError, retryTurnDiff, lastTurnDiffData,
         workingFileCount, stagedFileCount, currentBranch, prComparison, pullRequestContext, selectedPr,
         prChangeRequestTerm, commitComparison, selectedCommitHash, chooseCommit, branches, setBaseOverride, clearBaseOverride,
-        qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
+        qualifiedBranchBase, branchBaseSource, branchBaseChain, requestBranchBaseChain, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
         branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, readComparisonPatch, comparisonDiffData, comparisonRangeKey, branchFileCount,
         comparisonPathRevisions: branchDiffRevisions, changedFiles, changedFilePathsKey, commentScope, commentedPaths,

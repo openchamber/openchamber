@@ -9,6 +9,7 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { getBranchBase as getBranchBaseHttp } from './gitBranchBase';
 import { type GeneratedCommitMessage, type GeneratedPullRequestDescription, GitNetworkOperationRequestError } from './api/types';
 import { runtimeStatusMutation } from './git-status/mutation';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
@@ -105,13 +106,11 @@ export async function getGitRangeFiles(
   return gitHttp.getGitRangeFiles(directory, options);
 }
 
-export async function getBranchBase(
-  directory: string,
-  branch: string
-): Promise<import('./api/types').GitBranchBaseResponse> {
+export async function getBranchBase(directory: string, branch: string, options?: { includeCandidates?: boolean }): Promise<import('./api/types').GitBranchBaseResponse> {
   const runtime = getRuntimeGit();
-  if (runtime) return runtime.getBranchBase ? runtime.getBranchBase(directory, branch) : unsupportedByRuntime('getBranchBase');
-  return gitHttp.getBranchBase(directory, branch);
+  return runtime
+    ? (runtime.getBranchBase ? runtime.getBranchBase(directory, branch, options) : unsupportedByRuntime('getBranchBase'))
+    : getBranchBaseHttp(directory, branch, options);
 }
 
 export async function stageGitFile(directory: string, filePath: string): Promise<void> {

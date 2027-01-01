@@ -5,6 +5,8 @@ import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type { GitWorktreeValidationResult } from './worktree-validation';
 import type { GitWorktreeInfo } from './git-worktree-info';
+import type { GitBranchBaseResponse } from './git-branch-base';
+export type { GitBranchBaseCandidate, GitBranchBaseCandidateSource, GitBranchBaseResponse } from './git-branch-base';
 export type { GitWorktreeInfo } from './git-worktree-info';
 export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
@@ -315,10 +317,6 @@ export interface GitRangeFileEntry {
   status: string;
   previousPath?: string;
   revision?: string;
-}
-
-export interface GitBranchBaseResponse {
-  base: string | null;
 }
 
 export interface GitFileDiffResponse {
@@ -1070,7 +1068,7 @@ export interface GitAPI {
   getGitFileDiff?(directory: string, options: GetGitFileDiffOptions): Promise<GitFileDiffResponse>;
   getGitRangeDiff?(directory: string, options: GetGitRangeDiffOptions): Promise<GitDiffResponse>;
   getGitRangeFiles?(directory: string, options: GetGitRangeFilesOptions): Promise<GitRangeFileEntry[]>;
-  getBranchBase?(directory: string, branch: string): Promise<GitBranchBaseResponse>;
+  getBranchBase?(directory: string, branch: string, options?: { includeCandidates?: boolean }): Promise<GitBranchBaseResponse>;
   revertGitFile(directory: string, filePath: string, options?: { scope?: 'all' | 'working' | 'unstaged' }): Promise<void>;
   stageGitFile(directory: string, filePath: string): Promise<void>;
   stageGitFiles?(directory: string, filePaths: string[]): Promise<void>;
