@@ -1,8 +1,67 @@
 namespace ocforge
 
-// Sends each write to the service that knows it.
+// Sends each question to the service that knows it.
+priv fn cannot() -> Fail { err("This source control provider does not support this operation", "SOURCE_CONTROL_CAPABILITY_UNSUPPORTED", 501) }
 pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent fails { Fail } { gitea_intent(provider, route, input, context)? }
 pub fn writes(provider: str, route: str) -> bool { !standard_kind(provider, route).is_empty() }
 pub fn resolve(work: Work) -> Resolved needs { Host } fails { Fail } { gitea_resolve(work)? }
 pub fn perform(work: Work) -> std.json.Value needs { Host } fails { Fail } { gitea_perform(work)? }
 pub fn reconcile(work: Work) -> Settled needs { Host } fails { Fail } { gitea_reconcile(work)? }
+// After a write that succeeded; its failure changes nothing.
+pub fn after_write(work: Work, target: std.json.Value) needs { Host } {}
+
+pub fn read_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } { gitea_status(session, context.directory, branch, context.remote)? }
+pub fn read_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { gitea_pulls(session, context.directory, context.remote, ask)? }
+pub fn read_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } { gitea_issues(session, context.directory, context.remote, ask)? }
+pub fn read_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } { gitea_context(session, context, ask)? }
+pub fn read_issue(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } { gitea_issue_read(session, context, number, project, links)? }
+pub fn read_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_issue_comments(session, context, number, project)? }
+pub fn read_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } { gitea_upstream(session, context.directory, context.remote)? }
+pub fn read_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_branches(session, context.directory, project, context.remote)? }
+pub fn read_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_label_list(session, context.directory, project, context.remote)? }
+pub fn read_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } { gitea_people(session, context.directory, project, context.remote, role)? }
+pub fn read_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_review_state(session, context, number, project)? }
+pub fn read_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { gitea_across(provider, body)? }
+pub fn read_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } { gitea_patch(session, context, number, project)? }
+pub fn read_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } { gitea_file_pair(session, context, ask)? }
+pub fn read_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } { gitea_head(session, context, number)? }
+pub fn read_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } { gitea_source(session, context, number, project, expected, remote)? }
+pub fn read_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } { gitea_live(session, refs, issues)? }
+
+// Reference search and uploads, which only some services have.
+pub struct Search {
+    pub kind: str
+    pub list: Listing
+    pub cursor: str = ""
+}
+pub fn searches(provider: str) -> bool { false }
+pub fn read_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn read_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn read_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
+pub fn read_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } { fail cannot() }
+
+// Sign-in in a browser on another device.
+pub struct Device {
+    pub device: str
+    pub client: str
+    pub expires: std.json.Value
+    pub result: std.json.Value
+}
+pub struct Signed {
+    pub pending: bool = false
+    pub body: std.json.Value
+}
+pub fn has_device(provider: str) -> bool { gg(describe(provider), "authMethods.device").as_bool() == .Some(true) }
+pub fn device_start(provider: str, instance: str) -> Device needs { Host } fails { Fail } { fail cannot() }
+// Consumes the flow once the service has given a token.
+pub fn device_complete(provider: str, instance: str, flow: std.json.Value, id: str) -> Signed needs { Host } fails { Fail } { fail cannot() }
+
+pub fn capabilities_of(provider: str, instance: str, no_device: bool) -> std.json.Value needs { Host } fails { Fail } { pat_capabilities(provider, instance)? }
+pub fn accounts_of(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } { pat_accounts(provider, instance)? }
+pub fn connect_of(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } { pat_connect(provider, instance, token, username)? }
+pub fn activate_of(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { pat_activate(provider, instance, account)? }
+pub fn cli_switch_of(provider: str, instance: str, disabled: bool) -> std.json.Value needs { Host } fails { Fail } { pat_cli_switch(provider, instance, disabled)? }
+pub fn remove_of(provider: str, instance: str, account: str) -> std.json.Value needs { Host } fails { Fail } { pat_remove(provider, instance, account)? }
+pub fn current_of_provider(provider: str, instance: str) -> str needs { Host } fails { Fail } { pat_current(provider, instance)? }
+// A provider's own words for a refused write; None takes the shared ones.
+pub fn write_error(provider: str, why: Fail) -> Option<Answer> { .None }

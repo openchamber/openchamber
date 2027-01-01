@@ -1,16 +1,41 @@
 namespace ocforge
 
-// Every change of accounts or reviews ends the statuses kept for them.
+priv const STATUS_MS: u64 = 90000
+// Statuses of pull requests by branch. Every change of accounts or reviews ends those kept for them.
+priv fn status_index(provider: str) -> std.json.Value needs { Host } { std.json.Value.parse(Host.recall("status:$provider") ?? "{}") ?? obj([]) }
 pub fn status_forget(provider: str, scope: Vec<(str, str)>) needs { Host } {
-    let key = "status:$provider"
-    let held = std.json.Value.parse(Host.recall(key) ?? "{}") ?? obj([])
+    Host.enter("status:$provider")
+    defer Host.leave("status:$provider")
+    let held = status_index(provider)
     let rows: Vec<std.json.Value> = []
     for row in arr(g(held, "rows")) {
         let hit = true
         for (name, value) in scope { if t(row, name) != value { hit = false } }
-        if !hit { rows.push(row.clone()) }
+        if hit { Host.keep("status:$provider:${t(row, "key")}", .None) } else { rows.push(row.clone()) }
     }
-    Host.keep(key, .Some(dump(obj([("epoch", n(count(held, "epoch") + 1)), ("rows", list(rows))]))))
+    Host.keep("status:$provider", .Some(dump(obj([("epoch", n(count(held, "epoch") + 1)), ("rows", list(rows))]))))
+}
+pub fn status_epoch(provider: str) -> u64 needs { Host } { count(status_index(provider), "epoch") }
+// The status kept for a branch, None when there is none or it is too old for `fresh`.
+pub fn status_held(provider: str, key: str, fresh: bool) -> Option<std.json.Value> needs { Host } {
+    let held = std.json.Value.parse(Host.recall("status:$provider:$key") ?? return .None) ?? return .None
+    if fresh && Host.now() >= count(held, "at") + STATUS_MS { .None } else { .Some(g(held, "data")) }
+}
+pub fn status_store(provider: str, key: str, row: std.json.Value, status: std.json.Value, epoch: u64) -> std.json.Value needs { Host } {
+    let at_ms = if g(status, "fetchedAt").as_f64().is_some() { g(status, "fetchedAt") } else { n(Host.now()) }
+    let data = with(status, "fetchedAt", at_ms.clone())
+    Host.enter("status:$provider")
+    defer Host.leave("status:$provider")
+    let held = status_index(provider)
+    if count(held, "epoch") != epoch { return data }
+    let rows = arr(g(held, "rows"))
+    let known = false
+    for x in rows { if t(x, "key") == key { known = true } }
+    if !known && rows.len() >= 500 { Host.keep("status:$provider:${t(rows[0], "key")}", .None); rows = [rows[i].clone() for i in 1..rows.len()] }
+    if !known { rows.push(with(row, "key", s(key))) }
+    Host.keep("status:$provider:$key", .Some(dump(obj([("at", at_ms), ("data", data.clone())]))))
+    Host.keep("status:$provider", .Some(dump(obj([("epoch", n(epoch)), ("rows", list(rows))]))))
+    data
 }
 // What Git over HTTPS needs from a saved account. Revision 0 takes the current one.
 pub fn transport_credential(provider: str, instance: str, account: str, revision: u64) -> std.json.Value needs { Host } fails { Fail } {
@@ -18,4 +43,47 @@ pub fn transport_credential(provider: str, instance: str, account: str, revision
     if is_undef(row) || revision > 0 && count(row, "revision") != revision { return undef() }
     obj([("credentialId", g(row, "credentialId")), ("credentialRevision", g(row, "revision")), ("providerUserId", g(row, "providerUserId")), ("status", g(row, "status")),
         ("source", g(row, "source")), ("secret", g(row, "token")), ("user", g(row, "user"))])
+}
+
+// Device sign-ins waiting for the person, as oauth-flow-registry.ts keeps them.
+priv fn flows(now: u64) -> std.json.Value needs { Host } {
+    let out = obj([])
+    let held = std.json.Value.parse(Host.recall("oauth") ?? "{}") ?? obj([])
+    for id in names(held) { if count(g(held, id), "expiresAt") > now { out = with(out, id, g(held, id)) } }
+    out
+}
+priv fn flows_keep(rows: std.json.Value) needs { Host } { Host.keep("oauth", .Some(dump(rows))) }
+pub fn flow_register(provider: str, instance: str, device: str, client: str, expires: std.json.Value) -> str needs { Host } fails { Fail } {
+    if device.is_empty() || client.is_empty() { fail err("OAuth flow is invalid", "INVALID_SOURCE_CONTROL_OAUTH_FLOW") }
+    Host.enter("oauth")
+    defer Host.leave("oauth")
+    let now = Host.now()
+    let rows = flows(now)
+    if rows.len() >= 256 { fail err("OAuth flow capacity reached", "SOURCE_CONTROL_OAUTH_FLOW_CAPACITY") }
+    let asked = expires.as_f64() ?? 0.0
+    let ms: u64 = if asked > 0.0 { std.num.min((asked * 1000.0).to_u64(), 900000) } else { 600000 }
+    let id = "oauth_${std.enc.base64_str(Host.random(32), .UrlNoPad)}"
+    flows_keep(with(rows, id, obj([("provider", s(provider)), ("instance", s(instance)), ("deviceCode", s(device)), ("clientId", s(client)), ("expiresAt", n(now + std.num.max(1u64, ms))), ("state", s("pending"))])))
+    id
+}
+pub fn flow_acquire(id: str, provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } {
+    Host.enter("oauth")
+    defer Host.leave("oauth")
+    let rows = flows(Host.now())
+    let row = g(rows, id)
+    if is_undef(row) || t(row, "provider") != provider || t(row, "instance") != instance { fail err("OAuth flow is unavailable", "SOURCE_CONTROL_OAUTH_FLOW_UNAVAILABLE", 410) }
+    if t(row, "state") != "pending" { fail err("OAuth flow is busy", "SOURCE_CONTROL_OAUTH_FLOW_BUSY", 409) }
+    flows_keep(with(rows, id, with(row, "state", s("acquired"))))
+    row
+}
+pub fn flow_release(id: str) needs { Host } {
+    Host.enter("oauth")
+    defer Host.leave("oauth")
+    let rows = flows(Host.now())
+    if t(g(rows, id), "state") == "acquired" { flows_keep(with(rows, id, with(g(rows, id), "state", s("pending")))) }
+}
+pub fn flow_consume(id: str) needs { Host } {
+    Host.enter("oauth")
+    defer Host.leave("oauth")
+    flows_keep(without(flows(Host.now()), id))
 }

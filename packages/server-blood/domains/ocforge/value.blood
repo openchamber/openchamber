@@ -138,6 +138,17 @@ pub fn units(x: str) -> u64 {
     for c in x.chars() { total += if c > 65535 { 2 } else { 1 } }
     total
 }
+// slice(0, limit), which may split no pair here.
+pub fn first_units(x: str, limit: u64) -> str {
+    let out = ""
+    let total: u64 = 0
+    for c in x.chars() {
+        total += if c > 65535 { 2 } else { 1 }
+        if total > limit { break }
+        out.push_char(c)
+    }
+    out
+}
 pub fn all_digits(x: str) -> bool {
     if x.is_empty() { return false }
     for i in 0..x.len() { if x.byte(i) < '0' || x.byte(i) > '9' { return false } }

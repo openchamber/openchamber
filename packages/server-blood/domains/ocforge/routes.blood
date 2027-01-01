@@ -1,0 +1,650 @@
+namespace ocforge
+
+// Answers of /api/source-control and the older /api/github names, as provider-routes.ts and routes.ts give them.
+pub struct Req {
+    pub method: str
+    // After /api/source-control, without a trailing slash: /gitea/pr/status.
+    pub path: str
+    // Query as Express reads it: a repeated name is an array.
+    pub query: std.json.Value = .Null
+    pub body: std.json.Value = .Null
+    pub range: str = ""
+}
+priv struct Hit {
+    provider: str
+    title: str
+    route: str
+    req: Req
+}
+priv fn q(req: Req, key: str) -> str { trim(t(req.query, key)) }
+priv fn whole_number(x: str) -> u64 {
+    if !all_digits(x) || x.starts_with("0") || x.len() > 16 { return 0 }
+    let out = std.num.parse_u64(x) ?? 0
+    if out > 9007199254740991 { 0 } else { out }
+}
+// Number.parseInt of a query value, positive only.
+priv fn loose_number(v: std.json.Value) -> u64 {
+    let x = trim(if v.is_array() { show(at(v, 0)) } else { show(v) })
+    if x.starts_with("+") { x = tail(x, 1) }
+    let end: u64 = 0
+    while end < x.len() && x.byte(end) >= '0' && x.byte(end) <= '9' { end += 1 }
+    std.num.parse_u64(cut(x, 0, end)) ?? 0
+}
+// Number(value) for the binding revision.
+priv fn revision_number(v: std.json.Value) -> std.json.Value {
+    if !is_text(v) { return undef() }
+    let x = trim(text(v))
+    if x.is_empty() { return n(0) }
+    let value = (try std.num.parse_f64(x)).ok() ?? return undef()
+    if value == value.to_i64().to_f64() { std.json.Value.from_i64(value.to_i64()) } else { undef() }
+}
+priv fn listing(req: Req) -> Listing {
+    let state = q(req, "state")
+    let people = q(req, "people")
+    let states: Vec<str> = if q(req, "kind") == "discussion" { ["open", "closed", "all", "unanswered"] } else { ["open", "closed", "merged", "all"] }
+    let raw = g(req.query, "label")
+    let labels: Vec<str> = []
+    let asked = if raw.is_array() { arr(raw) } else { arr(list([raw])) }
+    for x in asked {
+        let name = trim(text(x))
+        if !name.is_empty() && units(name) <= 256 && !labels.contains(name) && labels.len() < 20 { labels.push(name) }
+    }
+    Listing { page: std.num.max(1u64, loose_number(g(req.query, "page"))), query: q(req, "query"), state: if states.contains(state) { state } else { "open" },
+        people: if one_of(people, ["any", "assigned", "created", "reviewRequested"]) { people } else { "any" }, labels }
+}
+// Undefined without a selector, null for half of one.
+priv fn project_of(hit: Hit) -> std.json.Value {
+    let owner = q(hit.req, "owner")
+    let name = q(hit.req, "repo")
+    if !name.is_empty() && (!owner.is_empty() || hit.provider == "gerrit") { return obj([("owner", s(owner)), ("name", s(name))]) }
+    if owner.is_empty() && name.is_empty() { undef() } else { .Null }
+}
+
+priv fn kind_status(kind: str) -> u16 { if kind == "temporarily-unavailable" { 503 } else if kind == "unreachable" { 502 } else { 500 } }
+priv fn kind_of(why: Fail) -> str { if one_of(why.kind, ["invalid-token", "unreachable", "temporarily-unavailable", "insufficient-permission", "unsupported-version"]) { why.kind.clone() } else { "provider-error" } }
+priv fn words(why: Fail, other: str) -> str { if why.message.is_empty() { other.clone() } else { why.message.clone() } }
+priv fn own_body(why: Fail) -> Option<Answer> {
+    if why.body.is_null() { return .None }
+    .Some(reply(count(why.body, "status").to_u16(), g(why.body, "body")))
+}
+priv fn coded(why: Fail, status: u16) -> Answer {
+    let out = obj([("error", s(why.message)), ("code", text_or_undef(why.code))])
+    if has(why.extra, "current") { out = with(out, "current", g(why.extra, "current")) }
+    reply(if why.status > 0 { why.status } else { status }, out)
+}
+priv fn context_problem(why: Fail) -> bool {
+    why.code.starts_with("SOURCE_CONTROL_BINDING_") || why.code.starts_with("SOURCE_CONTROL_LOCK_") ||
+        one_of(why.code, ["SOURCE_CONTROL_PROVIDER_UNAVAILABLE", "INVALID_SOURCE_CONTROL_READ_CONTEXT", "INVALID_SOURCE_CONTROL_BINDING"])
+}
+// Storage trouble behind a sign-in address.
+priv fn auth_problem(why: Fail) -> Option<Answer> {
+    if own_body(why) is .Some(x) { return .Some(x) }
+    if why.code.starts_with("SOURCE_CONTROL_LOCK_") { return .Some(reply(why.status, obj([("error", s(why.message)), ("code", s(why.code))]))) }
+    if why.code == "INVALID_SOURCE_CONTROL_AUTH" { return .Some(reply(500, obj([("error", s(why.message)), ("code", s(why.code))]))) }
+    .None
+}
+// A refused account stops being used before the refusal is passed on.
+priv fn drop_refused(session: Option<Session>, why: Fail) -> Option<Answer> needs { Host } fails { Fail } {
+    let .Some(who) = session.clone() else { return .None }
+    if why.answered() != 401 || why.kind == "account-unavailable" { return .None }
+    status_forget(who.provider, [("instance", who.instance.clone()), ("accountId", who.account.clone())])
+    invalidate_account(who.provider, who.instance, who.account, who.persisted) catch { Fail { message, code, status, kind, .. } => {
+        if code.starts_with("SOURCE_CONTROL_LOCK_") { return .Some(reply(status, obj([("error", s(message)), ("code", s(code))]))) }
+        fail Fail { message, code, status, kind }
+    } }
+    .None
+}
+priv fn resource_problem(provider: str, session: Option<Session>, why: Fail) -> Answer needs { Host } {
+    match try drop_refused(session, why) { .Ok(.Some(x)) => return x.clone(), .Ok(_) => (), .Err(other) => return reply(500, obj([("error", s(other.message))])) }
+    let status = why.answered()
+    reply(if status >= 400 && status < 600 { status } else { kind_status(kind_of(why)) }, obj([("error", s(words(why, "${label(provider)} resource request failed")))]))
+}
+priv fn unsupported() -> Answer { said(501, "This source control provider does not support this operation", "SOURCE_CONTROL_CAPABILITY_UNSUPPORTED") }
+priv fn bad(message: str) -> Answer { reply(400, obj([("error", s(message))])) }
+pub fn no_provider() -> Answer { said(404, "Source control provider is unavailable", "SOURCE_CONTROL_PROVIDER_UNAVAILABLE") }
+
+priv fn instance_in(hit: Hit) -> str fails { Fail } {
+    let asked = q(hit.req, "instance")
+    normalize(hit.provider, if asked.is_empty() && hit.provider == "github" { "github.com" } else { asked })?
+}
+priv fn trusted_read(hit: Hit, instance: str) -> Context needs { Host } fails { Fail } {
+    let query = hit.req.query.clone()
+    let linked = t(query, "linked") == "1"
+    read_context(obj([("directory", s(q(hit.req, "directory"))), ("repositoryId", g(query, "repositoryId")), ("provider", s(hit.provider)), ("instance", s(instance)), ("accountId", g(query, "accountId")),
+        ("bindingRevision", revision_number(g(query, "bindingRevision"))), ("primaryRemote", g(query, "primaryRemote")), ("linked", if linked { b(true) } else { undef() })]))?
+}
+
+// What each bound read needs and refuses.
+priv const READS: [(str, str); 14] = [("/pr/status", "changeRequests"), ("/references/labels", "labels"), ("/references/reviewers", "reviewers"), ("/references", "referencePicker"),
+    ("/references/detail", "referencePicker"), ("/pr/review/state", "reviewDrafts"), ("/references/status", "referencePicker"), ("/pulls/list", "changeRequests"), ("/pulls/context", "changeRequests"),
+    ("/issues/list", "issues"), ("/issues/get", "issues"), ("/issues/comments", "issues"), ("/repo/upstream", "projects"), ("/repo/branches", "projects")]
+priv fn revision_problem(provider: str, v: std.json.Value) -> str {
+    if is_undef(v) || is_text(v) && text(v).is_empty() { return "" }
+    if !truthy(cap(provider, "revisions")) { return "This source control provider does not keep change request revisions" }
+    let x = lower(trim(text(v)))
+    if is_text(v) && x.len() == 40 && all_hex(x) { "" } else { "revision must be a full commit SHA" }
+}
+priv fn read_refusal(hit: Hit) -> Option<Answer> {
+    let req = hit.req.clone()
+    let project = project_of(hit)
+    let named = project.is_object()
+    let no_folder = q(req, "directory").is_empty()
+    let number = whole_number(q(req, "number"))
+    match hit.route {
+        "/references/labels" => if !named { return .Some(bad("a complete project selector is required")) },
+        "/references/reviewers" => {
+            if !named { return .Some(bad("a complete project selector is required")) }
+            if !one_of(q(req, "role"), ["", "assignee", "reviewer"]) { return .Some(bad("role must be assignee or reviewer")) }
+        },
+        "/references" => if no_folder || !one_of(q(req, "kind"), ["issue", "pull", "discussion"]) { return .Some(bad("directory and kind (issue, pull or discussion) are required")) },
+        "/references/detail" => if no_folder || !named || number == 0 { return .Some(bad("directory, owner, repo and number are required")) },
+        "/pr/review/state" => if no_folder || !named || number == 0 { return .Some(bad("directory, owner, repo and number are required")) },
+        "/references/status" => if no_folder || q(req, "pulls").is_empty() { return .Some(bad("directory and pulls (owner/repo#number, comma separated) are required")) },
+        "/pulls/context" => {
+            if project.is_null() { return .Some(bad("complete project selector is required")) }
+            let problem = revision_problem(hit.provider, g(req.query, "revision"))
+            if !problem.is_empty() { return .Some(said(400, problem, "INVALID_SOURCE_CONTROL_READ_CONTEXT")) }
+        },
+        "/repo/branches" => if !named { return .Some(bad("owner and repo are required")) },
+        _ => if (hit.route == "/issues/get" || hit.route == "/issues/comments") && (number == 0 || project.is_null()) { return .Some(bad("valid number and complete project selector are required")) },
+    }
+    .None
+}
+priv struct Read { session: Option<Session>, answer: Answer }
+priv fn bound_read(hit: Hit) -> Answer needs { Host } {
+    let session: Option<Session> = .None
+    let got = try read_steps(hit, mut session)
+    Host.until(0)
+    match got {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            if context_problem(why) { return coded(why, 400) }
+            if own_body(why) is .Some(x) { return x }
+            resource_problem(hit.provider, session, why)
+        },
+    }
+}
+priv fn read_steps(hit: Hit, mut who: Option<Session>) -> Answer needs { Host } fails { Fail } {
+    if read_refusal(hit) is .Some(x) { return x }
+    let req = hit.req.clone()
+    let instance = instance_in(hit)?
+    if hit.route == "/pr/status" && (q(req, "directory").is_empty() || q(req, "branch").is_empty()) { return bad("directory and branch are required") }
+    let context = trusted_read(hit, instance)?
+    let project = project_of(hit)
+    let number = whole_number(q(req, "number"))
+    let links = t(req.query, "references") == "1"
+    let kind = q(req, "kind")
+    let discussions = truthy(cap(hit.provider, "discussions"))
+    if hit.route == "/references" && kind == "discussion" && !discussions || hit.route == "/references/detail" && kind == "discussion" && !discussions { return unsupported() }
+    if one_of(hit.route, ["/references", "/references/detail", "/references/status"]) && !searches(hit.provider) { fail cannot() }
+    if hit.route == "/references/status" { return ok(read_states(context, q(req, "pulls"))?) }
+    if hit.route == "/pulls/context" && loose_number(g(req.query, "number")) == 0 { return bad("number is required") }
+    let session = session_of(hit.provider, instance, context.account)?
+    who = .Some(session.clone())
+    match hit.route {
+        "/pr/status" => pull_status(hit, session, context)?,
+        "/references/labels" => ok(obj([("connected", b(true)), ("items", read_labels(session, context, project)?)])),
+        "/references/reviewers" => ok(obj([("connected", b(true)), ("items", read_people(session, context, project, q(req, "role"))?)])),
+        "/references" => ok(read_search(session, context, Search { kind, list: listing(req), cursor: q(req, "cursor") })?),
+        "/references/detail" => ok(read_detail(session, context, number, project, q(req, "host"), if kind == "discussion" { kind } else { "item" }, links)?),
+        "/pr/review/state" => ok(read_review_state(session, context, number, project)?),
+        "/pulls/list" => ok(read_pulls(session, context, listing(req))?),
+        "/pulls/context" => ok(read_pull(session, context, ContextAsk { number: loose_number(g(req.query, "number")), project: nul(project), diff: t(req.query, "diff") == "1", checks: t(req.query, "checkDetails") == "1",
+            timeline: t(req.query, "timeline") == "1", references: links, revision: lower(q(req, "revision")) })?),
+        "/issues/list" => ok(read_issues(session, context, listing(req))?),
+        "/issues/get" => ok(read_issue(session, context, number, nul(project), links)?),
+        "/issues/comments" => ok(read_issue_comments(session, context, number, nul(project))?),
+        "/repo/upstream" => ok(read_upstream(session, context)?),
+        _ => ok(obj([("branches", read_branches(session, context, project)?)])),
+    }
+}
+priv fn branch_tip(directory: str, branch: str) -> str needs { Host } {
+    if branch.starts_with("-") || branch.contains("\0") { return "" }
+    let ran = Host.git(directory, ["rev-parse", "-q", "--verify", "--end-of-options", "refs/heads/$branch^{commit}"], "", [])
+    let sha = trim(ran.out)
+    if ran.code == 0 && is_sha(sha) { sha } else { "" }
+}
+priv fn pull_status(hit: Hit, session: Session, context: Context) -> Answer needs { Host } fails { Fail } {
+    let branch = q(hit.req, "branch")
+    let force = one_of(t(hit.req.query, "force"), ["true", "1"])
+    let tip = if text(cap(hit.provider, "createVia")) == "push" { branch_tip(context.directory, branch) } else { "" }
+    let key = dump(list([s(session.instance), s(session.account), n(session.revision), s(context.repository), n(context.revision), s(context.directory), s(branch), s(context.remote), s(tip)]))
+    if !force && status_held(hit.provider, key, true) is .Some(x) { return ok(x) }
+    let epoch = status_epoch(hit.provider)
+    let deadline = Host.now() + 12000
+    Host.until(deadline)
+    let got = try read_status(session, context, branch, force)
+    Host.until(0)
+    let why = match got {
+        .Ok(x) => {
+            let row = obj([("instance", s(session.instance)), ("accountId", s(session.account)), ("repositoryId", s(context.repository)), ("directory", s(context.directory)), ("branch", s(branch))])
+            return ok(status_store(hit.provider, key, row, x, epoch))
+        },
+        .Err(x) => x.clone(),
+    }
+    if Host.now() >= deadline { why = Fail { message: "${hit.title} change request status timed out after 12000ms", code: "ETIMEDOUT", kind: "unreachable" } }
+    let status = why.answered()
+    let passing = status == 429 || status >= 500 || status == 0 && one_of(kind_of(why), ["unreachable", "temporarily-unavailable"])
+    if !passing { fail why }
+    if status_held(hit.provider, key, false) is .Some(x) { return ok(x) }
+    reply(503, obj([("error", s(words(why, "${hit.title} is temporarily unavailable")))]))
+}
+
+// The receipt of a write, with a created number moved to its target.
+priv fn receipt(record: std.json.Value, replayed: bool, user: str) -> std.json.Value {
+    let actor = g(record, "actor")
+    let target = g(record, "target")
+    let result = g(record, "result")
+    if !has(target, "number") && safe_int(g(result, "number"), -9007199254740991) {
+        target = with(target, "number", g(result, "number"))
+        result = without(result, "number")
+    }
+    obj([("status", s("succeeded")), ("actor", obj([("provider", g(actor, "provider")), ("instance", g(actor, "instance")), ("providerAccountId", s(user))])), ("target", target), ("replayed", b(replayed)), ("result", result)])
+}
+priv fn replay_fits(record: std.json.Value, kind: str, actor: std.json.Value, context: Context) -> bool {
+    let target = g(record, "target")
+    if t(record, "kind") != kind || t(target, "repositoryId") != context.repository || count(target, "bindingRevision") != context.revision || t(target, "primaryRemote") != context.remote { return false }
+    for key in ["provider", "instance", "accountId"] { if t(g(record, "actor"), key) != t(actor, key) { return false } }
+    let asked = context.target.clone()
+    for key in ["id", "owner", "name"] { if has(g(asked, "project"), key) && !same(g(g(target, "project"), key), g(g(asked, "project"), key)) { return false } }
+    for key in ["number", "head", "base", "headSha"] { if has(asked, key) && !same(g(target, key), g(asked, key)) { return false } }
+    true
+}
+priv fn write_steps(hit: Hit, mut who: Option<Session>) -> Answer needs { Host } fails { Fail } {
+    let body = if gone(hit.req.body) { obj([]) } else { hit.req.body.clone() }
+    let context = write_context(body)?
+    let session = session_of(hit.provider, context.instance, context.account)?
+    who = .Some(session.clone())
+    if session.account != context.account || session.revision < 1 || !is_user_id(hit.provider, context.instance, session.user_id) {
+        fail Fail { message: "${hit.title} account is unavailable", code: "SOURCE_CONTROL_ACCOUNT_UNAVAILABLE", status: 401, kind: "account-unavailable" }
+    }
+    let actor = identity(hit.provider, context.instance, context.account)
+    let credential = obj([("accountId", s(session.account)), ("credentialRevision", n(session.revision))])
+    let existing = mutation_read(context.key)?
+    let intent = intent_of(hit.provider, hit.route, body, context)?
+    let notice = obj([("context", context.json()), ("kind", s(intent.kind)), ("input", intent.input.clone())])
+    let work = Work { session: session.clone(), context: context.clone(), route: hit.route.clone(), intent: intent.clone(), record: .Null, resolved: Resolved {} }
+    if is_undef(existing) { work.resolved = resolve(work)? } else {
+        if !replay_fits(existing, intent.kind, actor, context) { fail conflict_err() }
+        work.replay = true
+        work.resolved = Resolved { target: g(existing, "target") }
+    }
+    let target = work.resolved.target.clone()
+    notice = with(notice, "target", target.clone())
+    (try Host.event("write-starting", notice)).ok()
+    defer { (try Host.event("write-settled", notice)).ok(); () }
+    work.record = obj([("key", s(context.key)), ("inputDigest", s(digest_of(intent, actor, credential, target))), ("kind", s(intent.kind)), ("actor", actor), ("target", target)])
+    let done = execute(work)?
+    status_forget(hit.provider, [("instance", context.instance.clone()), ("accountId", context.account.clone()), ("repositoryId", context.repository.clone())])
+    match try Host.event("write-done", with(with(notice, "record", done.record.clone()), "replayed", b(done.replayed))) {
+        .Ok(_) => (),
+        .Err(why) => Host.log("[source-control] post-mutation follow failed: ${if why.code.is_empty() { "FOLLOW_FAILED" } else { why.code.clone() }}"),
+    }
+    after_write(work, g(done.record, "target"))
+    ok(receipt(done.record, done.replayed, session.user_id))
+}
+priv fn bound_write(hit: Hit) -> Answer needs { Host } {
+    if !writes(hit.provider, hit.route) { return unsupported() }
+    let session: Option<Session> = .None
+    let got = try write_steps(hit, mut session)
+    match got {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            if write_error(hit.provider, why) is .Some(x) {
+                match try drop_refused(session, why) { .Ok(.Some(y)) => return y.clone(), _ => () }
+                return x
+            }
+            if why.local() { return coded(why, 409) }
+            resource_problem(hit.provider, session, why)
+        },
+    }
+}
+
+priv fn capabilities_answer(hit: Hit) -> Answer needs { Host } {
+    let got = try capabilities_steps(hit)
+    match got { .Ok(x) => x.clone(), .Err(why) => reply(kind_status(kind_of(why)), obj([("error", s(words(why, "Failed to probe ${hit.title}"))), ("status", s(kind_of(why)))])) }
+}
+priv fn capabilities_steps(hit: Hit) -> Answer needs { Host } fails { Fail } {
+    let instance = instance_in(hit)?
+    let out = spread(obj([("identity", obj([("provider", s(hit.provider)), ("instance", s(instance))]))]), capabilities_of(hit.provider, instance, t(hit.req.query, "noDeviceGrant") == "1")?)
+    for key in ["multipleAccounts", "projects", "issues", "changeRequests", "draftChangeRequests"] { out = with(out, key, cap(hit.provider, key)) }
+    let merge = cap(hit.provider, "merge")
+    out = with(with(with(out, "mergeChangeRequests", b(truthy(merge))), "mergeMethods", if truthy(merge) { g(merge, "methods") } else { list([]) }), "ci", cap(hit.provider, "ci"))
+    ok(if truthy(cap(hit.provider, "draftConversion")) { with(out, "draftConversion", b(true)) } else { out })
+}
+// Plain HTTP beyond this machine needs the owner's word once.
+priv fn plain_http_refusal(hit: Hit) -> Option<Answer> needs { Host } {
+    let instance = instance_in(hit) ?? return .None
+    if !insecure(instance) || t(hit.req.query, "allowInsecureHttp") == "1" { return .None }
+    let listed = instances_of(hit.provider) catch { Fail { message, .. } => return .Some(reply(500, obj([("error", s(message))]))) }
+    if listed.contains(instance) { return .None }
+    .Some(said(403, "${hit.title} over plain HTTP is used only after you allow it when adding the instance", "SOURCE_CONTROL_INSECURE_HTTP_UNCONFIRMED"))
+}
+priv fn auth_answer(hit: Hit) -> Answer needs { Host } {
+    let name = hit.title.clone()
+    let got = try auth_steps(hit)
+    let answer = match got {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            let kind = kind_of(why)
+            if auth_problem(why) is .Some(x) { x }
+            else if hit.route == "/auth/status" {
+                if one_of(why.kind, ["unreachable", "temporarily-unavailable"]) {
+                    match try instance_in(hit) {
+                        .Ok(instance) => ok(obj([("provider", s(hit.provider)), ("instance", s(instance)), ("status", s(why.kind)), ("connected", b(false)), ("message", s(why.message))])),
+                        .Err(_) => bad("Invalid $name instance URL"),
+                    }
+                } else { bad(words(why, "Failed to get $name auth status")) }
+            }
+            else if hit.route == "/auth/accounts" { bad(words(why, "Failed to list $name accounts")) }
+            else if hit.route == "/auth/start" { reply(kind_status(kind), obj([("error", s(words(why, "Failed to start $name device flow"))), ("status", s(kind))])) }
+            else if hit.route == "/auth/complete" { reply(kind_status(kind), obj([("error", s(words(why, "Failed to complete $name device flow"))), ("status", s(kind))])) }
+            else if hit.route == "/auth/token" {
+                if why.kind == "invalid-token" { said(401, words(why, "$name token is invalid"), "INVALID_TOKEN") } else { reply(kind_status(kind), obj([("error", s(words(why, "Failed to verify $name token")))])) }
+            }
+            else if hit.route == "/auth/ssh-url" { reply(kind_status(kind), obj([("error", s(words(why, "Failed to save $name SSH URL")))])) }
+            else if hit.route == "/auth/activate" { bad(words(why, "Failed to activate $name account")) }
+            else if hit.route == "/auth/cli" { bad(words(why, "Failed to inspect ${text(gg(describe(hit.provider), "authMethods.cli.tool"))} authentication")) }
+            else { bad(words(why, "Failed to disconnect $name")) }
+        },
+    }
+    if hit.route == "/auth/start" || hit.route == "/auth/complete" { answer.headers.push(("Cache-Control", "no-store")) }
+    answer
+}
+priv fn auth_steps(hit: Hit) -> Answer needs { Host } fails { Fail } {
+    let provider = hit.provider.clone()
+    let body = hit.req.body.clone()
+    match hit.route {
+        "/auth/status" => ok(status_of(provider, instance_in(hit)?)?),
+        "/auth/accounts" => {
+            let instance = instance_in(hit)?
+            ok(obj([("provider", s(provider)), ("instance", s(instance)), ("accounts", accounts_of(provider, instance)?)]))
+        },
+        "/auth/start" => {
+            if !has_device(provider) { return unsupported() }
+            let instance = instance_in(hit)?
+            let flow = device_start(provider, instance)?
+            let id = flow_register(provider, instance, flow.device, flow.client, flow.expires)?
+            ok(spread(obj([("flowId", s(id))]), flow.result))
+        },
+        "/auth/complete" => {
+            if !has_device(provider) { return unsupported() }
+            let instance = instance_in(hit)?
+            let id = trim(t(body, "flowId"))
+            if id.is_empty() { return bad("flowId is required") }
+            let flow = flow_acquire(id, provider, instance) catch { Fail { message, code, status, kind, .. } => {
+                if status > 0 { return said(status, message, code) }
+                fail Fail { message, code, kind }
+            } }
+            let done = try device_complete(provider, instance, flow, id)
+            match done {
+                .Ok(x) => { if x.pending { flow_release(id) }; ok(x.body) },
+                .Err(why) => { flow_release(id); fail why.clone() },
+            }
+        },
+        "/auth/token" => {
+            let instance = instance_in(hit) catch { Fail { message, .. } => return bad(message) }
+            let token = trim(t(body, "token"))
+            if token.is_empty() { return bad("token is required") }
+            let username = if takes_username(provider) { trim(t(body, "username")) } else { "" }
+            if takes_username(provider) && !is_username(username) { return bad("username is required") }
+            ok(connect_of(provider, instance, token, username)?)
+        },
+        "/auth/ssh-url" => {
+            if !takes_ssh(provider) { return unsupported() }
+            let instance = instance_in(hit) catch { Fail { message, .. } => return bad(message) }
+            let value = g(body, "sshUrl")
+            if !gone(value) && !is_text(value) { return bad("sshUrl must be a string") }
+            ok(set_ssh(provider, instance, text(value))?)
+        },
+        "/auth/activate" => ok(activate_of(provider, instance_in(hit)?, t(body, "accountId"))?),
+        "/auth/cli" => {
+            if !has_cli(provider) { return unsupported() }
+            ok(cli_switch_of(provider, instance_in(hit)?, truthy(g(body, "disabled")))?)
+        },
+        _ => {
+            let instance = instance_in(hit)?
+            let asked = or(g(hit.req.query, "accountId"), g(body, "accountId"))
+            if text(asked).is_empty() || trim(text(asked)) != text(asked) { return bad("accountId is required") }
+            ok(remove_of(provider, instance, text(asked))?)
+        },
+    }
+}
+priv fn upload_type(raw: str, filename: str) -> str {
+    let kind = lower(trim(raw.split(";")[0]))
+    if one_of(kind, ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "video/mp4", "video/webm", "video/quicktime"]) { return kind }
+    if !kind.is_empty() && kind != "application/octet-stream" { return "" }
+    let parts = filename.split(".")
+    match lower(parts[parts.len() - 1]) { "png" => "image/png", "jpg" => "image/jpeg", "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "avif" => "image/avif",
+        "mp4" => "video/mp4", "m4v" => "video/mp4", "webm" => "video/webm", "mov" => "video/quicktime", _ => "" }
+}
+priv fn upload_answer(hit: Hit) -> Answer needs { Host } {
+    let session: Option<Session> = .None
+    let got = try upload_steps(hit, mut session)
+    match got {
+        .Ok(x) => x.clone(),
+        .Err(why) => if context_problem(why) { coded(why, 400) } else { resource_problem(hit.provider, session, why) },
+    }
+}
+priv fn upload_steps(hit: Hit, mut who: Option<Session>) -> Answer needs { Host } fails { Fail } {
+    let parts = tail(hit.route, 9).split("/")
+    let secret = trim(unescape(parts[0]) ?? "")
+    let filename = unescape(parts[1]) ?? ""
+    let sound = secret.len() >= 16 && secret.len() <= 8192 && ssh_word(secret, "_-") && !filename.is_empty() && filename != "." && filename != ".." && !filename.contains("/") && !filename.contains("\\")
+    let project = project_of(hit)
+    if !project.is_object() || !sound { return bad("a project selector and an upload path are required") }
+    let instance = instance_in(hit)?
+    let context = trusted_read(hit, instance)?
+    let session = session_of(hit.provider, instance, context.account)?
+    who = .Some(session.clone())
+    let heard = read_upload(session, context, project, secret, filename, trim(hit.req.range))?
+    let kind = upload_type(heard.header("content-type"), filename)
+    if !heard.ok() || kind.is_empty() { return Answer { status: if heard.ok() { 415 } else if heard.status == 416 { 416 } else { 404 }, kind: "none" } }
+    let headers: Vec<(str, str)> = []
+    for name in ["content-length", "content-range", "accept-ranges", "etag", "last-modified"] { let value = heard.header(name); if !value.is_empty() { headers.push((name.clone(), value)) } }
+    headers.push(("Cache-Control", "private, max-age=3600"))
+    headers.push(("X-Content-Type-Options", "nosniff"))
+    headers.push(("Content-Security-Policy", "default-src 'none'; sandbox"))
+    Answer { status: heard.status, bytes: heard.body.clone(), kind, headers }
+}
+
+// An address of one service. None when the method or the name is not one of its.
+pub fn provider_answer(provider: str, route: str, req: Req) -> Option<Answer> needs { Host } {
+    let hit = Hit { provider: provider.clone(), title: label(provider), route: route.clone(), req: req.clone() }
+    let get = req.method == "GET" || req.method == "HEAD"
+    if (route == "/capabilities" || route.starts_with("/capabilities/") || route == "/auth" || route.starts_with("/auth/")) && plain_http_refusal(hit) is .Some(x) { return .Some(x) }
+    if get {
+        if route == "/capabilities" { return .Some(capabilities_answer(hit)) }
+        if route == "/me" { return .Some(said(410, "${hit.title} account user route is retired", "SOURCE_CONTROL_ACCOUNT_CONTEXT_REQUIRED")) }
+        if route == "/auth/status" || route == "/auth/accounts" { return .Some(auth_answer(hit)) }
+        for (name, needed) in READS { if name == route { return .Some(if truthy(cap(provider, needed)) { bound_read(hit) } else { unsupported() }) } }
+        if route.starts_with("/uploads/") {
+            let parts = tail(route, 9).split("/")
+            if parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() { return .Some(if truthy(cap(provider, "uploads")) { upload_answer(hit) } else { unsupported() }) }
+        }
+        return .None
+    }
+    if req.method == "DELETE" { return if route == "/auth" { .Some(auth_answer(hit)) } else { .None } }
+    if req.method != "POST" { return .None }
+    if one_of(route, ["/auth/start", "/auth/complete", "/auth/token", "/auth/ssh-url", "/auth/activate", "/auth/cli"]) { return .Some(auth_answer(hit)) }
+    if route == "/references/across" {
+        if !truthy(cap(provider, "referencePicker")) { return .Some(unsupported()) }
+        return .Some(match try read_across(provider, if gone(req.body) { obj([]) } else { req.body.clone() }) {
+            .Ok(x) => ok(x),
+            .Err(why) => if own_body(why) is .Some(x) { x } else { reply(if why.status > 0 { why.status } else { 500 }, obj([("error", s(words(why, "${hit.title} references request failed")))])) },
+        })
+    }
+    for (name, needed) in MUTATION_ROUTES { if name == route { return .Some(if truthy(cap(provider, needed)) { bound_write(hit) } else { unsupported() }) } }
+    .None
+}
+
+priv const GITHUB_RETIRED_GET: [str; 8] = ["/pr/status", "/repo/upstream", "/repo/branches", "/issues/list", "/issues/get", "/issues/comments", "/pulls/list", "/pulls/context"]
+priv const GITHUB_RETIRED_POST: [str; 4] = ["/pr/create", "/pr/update", "/pr/merge", "/pr/ready"]
+// The older /api/github names. `route` follows that prefix.
+pub fn github_answer(route: str, req: Req) -> Option<Answer> needs { Host } {
+    let get = req.method == "GET" || req.method == "HEAD"
+    let retired = said(410, "Legacy GitHub repository API is retired", "SOURCE_CONTROL_CONTEXT_REQUIRED")
+    for x in GITHUB_RETIRED_GET { if get && x == route { return .Some(retired) } }
+    for x in GITHUB_RETIRED_POST { if req.method == "POST" && x == route { return .Some(retired) } }
+    if route != "/me" && route != "/auth" && !route.starts_with("/auth/") { return .None }
+    let hit = Hit { provider: "github", title: "GitHub", route: if route == "/auth/gh-cli" { "/auth/cli" } else { route.clone() }, req: req.clone() }
+    if get && route == "/me" { return .Some(said(410, "GitHub account user route is retired", "SOURCE_CONTROL_ACCOUNT_CONTEXT_REQUIRED")) }
+    let known_get = route == "/auth/status" || route == "/auth/accounts"
+    if get && known_get || req.method == "DELETE" && route == "/auth" || req.method == "POST" && route != "/auth" && !known_get && one_of(hit.route, ["/auth/start", "/auth/complete", "/auth/token", "/auth/ssh-url", "/auth/activate", "/auth/cli"]) { .Some(auth_answer(hit)) } else { .None }
+}
+
+// Everything under /api/source-control.
+pub fn answer(req: Req) -> Answer needs { Host } {
+    let get = req.method == "GET" || req.method == "HEAD"
+    let post = req.method == "POST"
+    let path = req.path.clone()
+    if get && path == "/providers" { return ok(obj([("providers", public_list())])) }
+    if get && path == "/instances" { return ok(instance_list()) }
+    if post && path == "/instances/aliases" { return alias_answer(req.body) }
+    if get && (path == "/repository-context" || path == "/binding") {
+        let raw = g(req.query, "directory")
+        let directory = text(if raw.is_array() { at(raw, 0) } else { raw })
+        let got = if path == "/binding" { try binding_read(directory) } else { try repository_context(directory) }
+        let out = match got { .Ok(x) => ok(x), .Err(why) => binding_problem(why) }
+        if path == "/binding" { out.headers.push(("Cache-Control", "no-store")) }
+        return out
+    }
+    if post && path.starts_with("/binding/") {
+        let body = if gone(req.body) { obj([]) } else { req.body.clone() }
+        let got = match path {
+            "/binding/provider" => try bind_provider(body),
+            "/binding/transport" => try bind_transport(body),
+            "/binding/transport/remove" => try unbind_transport(body),
+            "/binding/reset" => try reset_binding(body),
+            "/binding/auxiliary" => try bind_auxiliary(body),
+            _ => return no_provider(),
+        }
+        let read = match got { .Ok(x) => x.clone(), .Err(why) => return binding_problem(why) }
+        if one_of(path, ["/binding/transport", "/binding/transport/remove", "/binding/reset"]) {
+            match try Host.event("transport-changed", obj([("directory", g(body, "directory")), ("read", read.clone())])) {
+                .Ok(_) => (),
+                .Err(why) => {
+                    Host.log("Repository transport configuration was not updated: ${why.message}")
+                    return reply(500, obj([("error", s("The repository binding was saved, but its Git configuration could not be updated. Git in a terminal still uses the previous credentials; retry to apply it.")), ("code", s("SOURCE_CONTROL_TRANSPORT_CONFIG_PARTIAL")), ("committed", b(true))]))
+                },
+            }
+        }
+        return ok(if path == "/binding/reset" { read } else { present(read) })
+    }
+    for provider in PROVIDERS {
+        if path.starts_with("/$provider/") && provider_answer(provider, tail(path, provider.len() + 1), req) is .Some(x) { return x }
+    }
+    no_provider()
+}
+priv fn binding_problem(why: Fail) -> Answer needs { Host } {
+    if why.code.starts_with("SOURCE_CONTROL_LOCK_") { return reply(why.status, obj([("error", s(why.message)), ("code", s(why.code))])) }
+    match why.code {
+        "RUNTIME_UNSUPPORTED" => said(501, words(why, "Source control operation is unavailable"), why.code),
+        "INVALID_SOURCE_CONTROL_BINDING" => said(400, why.message, why.code),
+        "UNSUPPORTED_SOURCE_CONTROL_REPOSITORY" => reply(422, obj([("error", s(why.message)), ("code", s(why.code)), ("reason", g(why.extra, "reason"))])),
+        _ => {
+            if one_of(why.code, ["SOURCE_CONTROL_BINDING_STALE", "SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH", "SOURCE_CONTROL_BINDING_CONFLICT"]) {
+                let message = if why.code == "SOURCE_CONTROL_BINDING_CONFLICT" { "Source control binding changed" } else { why.message.clone() }
+                return reply(409, obj([("error", s(message)), ("code", s(why.code)), ("current", g(why.extra, "current"))]))
+            }
+            Host.log("Source control binding request failed: ${why.message}")
+            reply(500, obj([("error", s("Source control binding request failed"))]))
+        },
+    }
+}
+
+// Names an instance may also be reached by.
+priv const ALIASES: str = "source-control-instance-aliases.json"
+priv fn alias_state() -> std.json.Value needs { Host } fails { Fail } {
+    let .Some(raw) = Host.load(ALIASES)? else { return obj([]) }
+    let broken = err("Source control instance aliases storage is invalid", "INVALID_SOURCE_CONTROL_INSTANCE_ALIASES")
+    let v = std.json.Value.parse(raw) ?? fail broken
+    if !v.is_object() || !only_keys(v, ["version", "providers"], []) || int(g(v, "version")) != .Some(1) || !g(v, "providers").is_object() { fail broken }
+    for provider in names(g(v, "providers")) {
+        let one = g(g(v, "providers"), provider)
+        if !is_provider_id(provider) || !one.is_object() { fail broken }
+        for instance in names(one) {
+            let rows = g(one, instance)
+            if instance.is_empty() || !rows.is_array() || rows.len() == 0 || rows.len() > 8 { fail broken }
+            for x in arr(rows) { if text(x).is_empty() || trim(text(x)) != text(x) { fail broken } }
+        }
+    }
+    g(v, "providers")
+}
+priv fn host_of(instance: str) -> str { if parse_url(if instance.contains("://") { instance.clone() } else { "https://$instance" }) is .Some(u) { lower(u.hostname) } else { lower(instance) } }
+priv fn alias_of(provider: str, v: std.json.Value) -> str fails { Fail } {
+    let raw = trim(text(v))
+    let bad_alias = Fail { message: "Not a web address: ${if raw.is_empty() { if gone(v) { "" } else { show(v) } } else { raw.clone() }}", code: "INVALID_INSTANCE_ALIAS", extra: obj([("alias", if raw.is_empty() { s(if gone(v) { "" } else { show(v) }) } else { s(raw) })]) }
+    if raw.is_empty() { fail bad_alias }
+    if provider != "github" { return origin_instance(raw, "Alias", false) ?? fail bad_alias }
+    let u = parse_url(if raw.contains("://") { raw } else { "https://$raw" }) ?? fail bad_alias
+    if u.protocol != "https:" || !u.port.is_empty() || !u.bare() { fail bad_alias }
+    let host = lower(u.hostname)
+    if host.ends_with(".") { cut(host, 0, host.len() - 1) } else { host }
+}
+priv fn listed_of(provider: str, aliases: std.json.Value) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let defaults = [text(x) for x in arr(g(describe(provider), "defaultInstances"))]
+    let all = defaults.clone()
+    for x in instances_of(provider)? { if !all.contains(x) { all.push(x.clone()) } }
+    let saved = if takes_ssh(provider) { auth_instances(provider)? } else { obj([]) }
+    let out: Vec<std.json.Value> = []
+    for instance in all {
+        let more = if defaults.contains(instance) { undef() } else { g(g(aliases, provider), instance) }
+        out.push(obj([("provider", s(provider)), ("instance", s(instance)), ("instanceSshUrl", filled_or_undef(g(saved, instance), "sshUrl")), ("instanceAliases", if more.len() > 0 { more } else { undef() })]))
+    }
+    out
+}
+priv fn instance_list() -> std.json.Value needs { Host } {
+    let aliases = alias_state() catch { Fail { message, .. } => { Host.log("Failed to read source control instance aliases: $message"); obj([]) } }
+    let rows: Vec<std.json.Value> = []
+    let lost: Vec<str> = []
+    for provider in PROVIDERS {
+        match try listed_of(provider, aliases) {
+            .Ok(more) => { for x in more { rows.push(x.clone()) } },
+            .Err(why) => { lost.push(provider.clone()); Host.log("Failed to list ${label(provider)} instances: ${why.message}") },
+        }
+    }
+    obj([("instances", list(rows)), ("unavailableProviders", if lost.is_empty() { undef() } else { texts(lost) })])
+}
+priv fn alias_answer(body: std.json.Value) -> Answer needs { Host } {
+    let provider = t(body, "provider")
+    if !known(provider) { return no_provider() }
+    let asked = g(body, "instance")
+    let instance = normalize(provider, if gone(asked) { "" } else { show(asked) }) ?? return said(400, "Source control instance is invalid", "INVALID_SOURCE_CONTROL_INSTANCE")
+    if !g(body, "aliases").is_array() || g(body, "aliases").len() > 8 { return said(400, "At most 8 aliases", "INVALID_INSTANCE_ALIAS") }
+    let aliases: Vec<str> = []
+    for x in arr(g(body, "aliases")) {
+        let name = alias_of(provider, x) catch { Fail { message, extra, .. } => return reply(400, obj([("error", s(message)), ("code", s("INVALID_INSTANCE_ALIAS")), ("alias", g(extra, "alias"))])) }
+        if !aliases.contains(name) { aliases.push(name) }
+    }
+    let listed: Vec<std.json.Value> = []
+    for id in PROVIDERS { for x in listed_of(id, obj([])) ?? [] { listed.push(x.clone()) } }
+    let there = false
+    for x in listed { if t(x, "provider") == provider && t(x, "instance") == instance { there = true } }
+    if !there || default_instance(provider) == instance { return said(404, "Source control instance is unknown", "SOURCE_CONTROL_INSTANCE_UNKNOWN") }
+    match try alias_save(provider, instance, aliases, listed) {
+        .Ok(_) => ok(obj([("aliases", texts(aliases))])),
+        .Err(why) => {
+            if why.code == "INSTANCE_ALIAS_TAKEN" { return reply(409, obj([("error", s(why.message)), ("code", s(why.code)), ("alias", g(why.extra, "alias"))])) }
+            if why.code.starts_with("SOURCE_CONTROL_LOCK_") { return said(why.status, why.message, why.code) }
+            Host.log("Failed to save source control instance aliases: ${why.message}")
+            said(500, "Failed to save instance aliases", if why.code.is_empty() { "INSTANCE_ALIASES_FAILED" } else { why.code.clone() })
+        },
+    }
+}
+priv fn alias_save(provider: str, instance: str, aliases: Vec<str>, listed: Vec<std.json.Value>) needs { Host } fails { Fail } {
+    Host.lock(ALIASES)?
+    defer Host.unlock(ALIASES)
+    let state = alias_state()?
+    let taken: Vec<str> = [host_of(instance)]
+    for x in listed {
+        if t(x, "provider") == provider && t(x, "instance") == instance { continue }
+        taken.push(host_of(t(x, "instance")))
+        for y in arr(g(g(state, t(x, "provider")), t(x, "instance"))) { taken.push(host_of(text(y))) }
+    }
+    for x in aliases { if taken.contains(host_of(x)) { fail Fail { message: "$x is already the address of an instance", code: "INSTANCE_ALIAS_TAKEN", extra: obj([("alias", s(x))]) } } }
+    let rows = or(g(state, provider), obj([]))
+    rows = if aliases.is_empty() { without(rows, instance) } else { with(rows, instance, texts(aliases)) }
+    state = if rows.len() == 0 { without(state, provider) } else { with(state, provider, rows) }
+    Host.save(ALIASES, "${pretty(obj([("version", n(1)), ("providers", state)]))}\n")?
+}

@@ -48,6 +48,8 @@ layer Host.Fake(files: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
     fn read(path: str) -> Option<str> { .None }
     fn home() -> str { "/home/me" }
     fn log(text: str) {}
+    fn until(ms: u64) {}
+    fn event(name: str, detail: std.json.Value) fails { Fail } {}
 }
 
 test "saved accounts keep the file shape of the old server" {

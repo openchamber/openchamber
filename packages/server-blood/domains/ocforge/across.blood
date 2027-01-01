@@ -1,0 +1,355 @@
+namespace ocforge
+
+// One list of issues or pull requests out of many folders, as gitea/references-across.ts builds it.
+priv const ACROSS_MS: u64 = 30000
+priv const ACROSS_KEPT: u64 = 400
+pub struct Candidates {
+    pub repo: std.json.Value
+    pub rows: Vec<(std.json.Value, bool)> = []
+    pub more: bool = false
+    pub order: str = "created"
+    pub detail: bool = false
+}
+priv struct Row { raw: std.json.Value, item: std.json.Value, keep: bool }
+priv struct Lane {
+    context: std.json.Value,
+    session: Option<Session> = .None,
+    trusted: Context,
+    page: u64 = 1,
+    at: u64 = 0,
+    loaded: bool = false,
+    rows: Vec<Row> = [],
+    source: Candidates,
+    reads: u64 = 0,
+    done: bool = false,
+    repo: std.json.Value = .Null,
+    status: str = "",
+    last: std.json.Value = .Null,
+    resume: std.json.Value = .Null,
+}
+priv struct Wish { kind: str, state: str, people: str, query: str }
+
+priv fn bad_cursor() -> Fail { err("Invalid references cursor", "INVALID_REFERENCES_CURSOR", 400) }
+priv fn trimmed_text(v: std.json.Value) -> bool { is_text(v) && !trim(text(v)).is_empty() }
+priv fn maybe_text(v: std.json.Value) -> bool { gone(v) || is_text(v) }
+priv fn soft(v: std.json.Value, key: str) -> std.json.Value { if trimmed_text(g(v, key)) { g(v, key) } else { .Null } }
+priv fn word_in(v: std.json.Value, names: Vec<str>) -> bool { is_undef(v) || is_text(v) && one_of(text(v), names) }
+
+// The fields a row needs, or undefined when it is not an issue or a pull request.
+priv fn candidate(raw: std.json.Value) -> std.json.Value {
+    if !safe_int(g(raw, "number"), -9007199254740991) || !trimmed_text(g(raw, "title")) || !trimmed_text(g(raw, "html_url")) || !is_text(g(raw, "state")) { return undef() }
+    for key in ["body", "created_at", "updated_at"] { if !maybe_text(g(raw, key)) { return undef() } }
+    if !gone(g(raw, "labels")) && !g(raw, "labels").is_array() { return undef() }
+    let user = g(raw, "user")
+    let named = user.is_object() && maybe_text(g(user, "login")) && maybe_text(g(user, "avatar_url")) && !soft(user, "login").is_null()
+    let labels: Vec<std.json.Value> = []
+    for x in arr(g(raw, "labels")) {
+        if !trimmed_text(g(x, "name")) || !maybe_text(g(x, "color")) { continue }
+        let color = text(soft(x, "color"))
+        labels.push(obj([("name", s(trim(t(x, "name")))), ("color", if color.is_empty() { undef() } else { s(no_hash(color)) })]))
+    }
+    obj([("number", g(raw, "number")), ("title", s(trim(t(raw, "title")))), ("url", s(trim(t(raw, "html_url")))), ("state", g(raw, "state")), ("body", s(t(raw, "body"))),
+        ("createdAt", soft(raw, "created_at")), ("updatedAt", soft(raw, "updated_at")),
+        ("author", if named { obj([("login", g(user, "login")), ("avatarUrl", text_or_undef(text(soft(user, "avatar_url"))))]) } else { .Null }),
+        ("labels", list(labels)), ("commentCount", if safe_int(g(raw, "comments"), -9007199254740991) { g(raw, "comments") } else { n(0) })])
+}
+priv fn common(item: std.json.Value, kind: str, repo: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let body = t(item, "body")
+    let long = units(body) > 20000
+    [("kind", s(kind)), ("number", g(item, "number")), ("title", g(item, "title")), ("url", g(item, "url")), ("body", s(if long { first_units(body, 20000) } else { body })), ("bodyTruncated", b(long)),
+        ("createdAt", g(item, "createdAt")), ("updatedAt", g(item, "updatedAt")), ("author", g(item, "author")), ("labels", g(item, "labels")), ("commentCount", g(item, "commentCount")),
+        ("sourceRepo", obj([("owner", g(repo, "owner")), ("repo", g(repo, "name")), ("source", g(repo, "source"))]))]
+}
+priv fn issue_row(raw: std.json.Value, item: std.json.Value, repo: std.json.Value, directory: str) -> std.json.Value {
+    let state = t(item, "state")
+    if !gone(g(raw, "pull_request")) || state != "open" && state != "closed" { return undef() }
+    let rows = common(item, "issue", repo)
+    rows.push(("state", s(if state == "open" { "open" } else { "completed" })))
+    rows.push(("directory", s(directory)))
+    obj(rows)
+}
+priv fn pull_row(raw: std.json.Value, repo: std.json.Value, directory: str) -> std.json.Value {
+    let item = candidate(raw)
+    let head = g(raw, "head")
+    let base = g(raw, "base")
+    let sound = !is_undef(item) && maybe_text(g(head, "ref")) && maybe_text(g(head, "sha")) && maybe_text(g(base, "ref"))
+    if !sound || soft(head, "ref").is_null() || soft(head, "sha").is_null() || soft(base, "ref").is_null() { return undef() }
+    let state = if flag(raw, "merged") { "merged" } else { t(item, "state") }
+    if !one_of(state, ["open", "closed", "merged"]) { return undef() }
+    let fork = g(head, "repo")
+    let known = trimmed_text(g(fork, "name")) && trimmed_text(g(g(fork, "owner"), "login")) && trimmed_text(g(fork, "html_url")) && maybe_text(g(fork, "clone_url")) && maybe_text(g(fork, "ssh_url"))
+    let rows = common(item, "pull", repo)
+    for (key, value) in [("state", s(state)), ("draft", b(flag(raw, "draft") || is_draft(t(item, "title")))), ("head", g(head, "ref")), ("base", g(base, "ref")), ("headSha", g(head, "sha")),
+        ("headRepo", if !known { .Null } else { obj([("owner", s(trim(t(g(fork, "owner"), "login")))), ("repo", s(trim(t(fork, "name")))), ("url", s(trim(t(fork, "html_url")))),
+            ("cloneUrl", text_or_undef(text(soft(fork, "clone_url")))), ("sshUrl", text_or_undef(text(soft(fork, "ssh_url"))))]) }), ("directory", s(directory))] { rows.push((key.clone(), value.clone())) }
+    obj(rows)
+}
+
+priv fn digits_at(x: str, from: u64, len: u64) -> i64 {
+    if from + len > x.len() { return -1 }
+    let out: i64 = 0
+    for i in from..from + len { let c = x.byte(i); if c < '0' || c > '9' { return -1 }; out = out * 10 + (c - 48).to_i64() }
+    out
+}
+// Date.parse of the forms code hosts send. 0 when it is none of them.
+pub fn date_ms(x: str) -> i64 {
+    let (y, m, d) = (digits_at(x, 0, 4), digits_at(x, 5, 2), digits_at(x, 8, 2))
+    if y < 0 || m < 1 || m > 12 || d < 1 || d > 31 { return 0 }
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = yy / 400
+    let yoe = yy - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    let out = (era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400000
+    if x.len() == 10 { return out }
+    let (h, mi, sec) = (digits_at(x, 11, 2), digits_at(x, 14, 2), digits_at(x, 17, 2))
+    if h < 0 || mi < 0 || sec < 0 { return 0 }
+    out += h * 3600000 + mi * 60000 + sec * 1000
+    let at_byte: u64 = 19
+    if at_byte < x.len() && x.byte(at_byte) == '.' {
+        let scale: i64 = 100
+        at_byte += 1
+        while at_byte < x.len() && x.byte(at_byte) >= '0' && x.byte(at_byte) <= '9' { out += (x.byte(at_byte) - 48).to_i64() * scale; scale = scale / 10; at_byte += 1 }
+    }
+    if at_byte >= x.len() || x.byte(at_byte) == 'Z' { return out }
+    let shift = digits_at(x, at_byte + 1, 2) * 60 + digits_at(x, at_byte + 4, 2)
+    if x.byte(at_byte) == '-' { out + shift * 60000 } else { out - shift * 60000 }
+}
+priv fn rank(item: std.json.Value, order: str) -> i64 { date_ms(t(item, if order == "updated" { "updatedAt" } else { "createdAt" })) }
+
+priv fn lane_status(why: Fail) -> str {
+    if why.kind == "account-unavailable" || why.answered() == 401 { return "disconnected" }
+    if why.code == "GITEA_NO_REPOSITORY" { return "no-repo" }
+    if why.code.starts_with("SOURCE_CONTROL_BINDING_") || why.code.starts_with("SOURCE_CONTROL_LOCK_") || one_of(why.code, ["INVALID_SOURCE_CONTROL_READ_CONTEXT", "INVALID_SOURCE_CONTROL_BINDING"]) { return "invalid-context" }
+    "error"
+}
+priv fn lane_fail(mut lane: Lane, why: Fail, provider: str) needs { Host } {
+    if !lane.status.is_empty() { return }
+    lane.status = lane_status(why)
+    lane.done = true
+    if lane.status == "error" { Host.log("Failed to search $provider references across repositories: ${why.answered()} ${why.code}") }
+    if why.answered() == 401 && why.kind != "account-unavailable" && lane.session is .Some(session) {
+        (try invalidate_account(provider, session.instance, session.account, session.persisted)).ok()
+        ()
+    }
+}
+priv fn page_load(mut lane: Lane, wish: Wish) needs { Host } fails { Fail } {
+    let trusted = lane.trusted.clone()
+    let .Some(session) = lane.session.clone() else { return }
+    let key = "across:${dump(list([s(trusted.provider), s(trusted.instance), s(trusted.account), s(t(lane.context, "directory")), s(trusted.repository), n(trusted.revision), s(trusted.remote), s(wish.kind), s(wish.state), s(wish.people), s(wish.query), n(lane.page)]))}"
+    let now = Host.now()
+    let held = std.json.Value.parse(Host.recall(key) ?? "") ?? std.json.Value.Null
+    if held.is_null() || now - count(held, "at") >= ACROSS_MS {
+        let got = gitea_candidates(session, t(lane.context, "directory"), trusted.remote, wish, lane.page)?
+        let rows = [obj([("raw", x.0.clone()), ("keep", b(x.1))]) for x in got.rows]
+        held = obj([("at", n(now)), ("repo", got.repo.clone()), ("rows", list(rows)), ("more", b(got.more)), ("order", s(got.order)), ("detail", b(got.detail))])
+        remember("across", key, dump(held), ACROSS_KEPT)
+    }
+    lane.source = Candidates { repo: g(held, "repo"), more: flag(held, "more"), order: t(held, "order"), detail: flag(held, "detail") }
+    lane.rows = []
+    for x in arr(g(held, "rows")) {
+        let item = candidate(g(x, "raw"))
+        lane.rows.push(Row { raw: g(x, "raw"), keep: flag(x, "keep") && !is_undef(item), item })
+    }
+    lane.loaded = true
+}
+// Keeps a value in this process and drops the oldest of its family past a limit.
+pub fn remember(family: str, key: str, value: str, limit: u64) needs { Host } {
+    Host.enter("kept:$family")
+    defer Host.leave("kept:$family")
+    let order = [text(x) for x in arr(std.json.Value.parse(Host.recall("kept:$family") ?? "[]") ?? std.json.Value.Null)].filter { x => x != key }
+    order.push(key.clone())
+    let from = if order.len() > limit { order.len() - limit } else { 0 }
+    for i in 0..from { Host.keep(order[i], .None) }
+    Host.keep(key, .Some(value.clone()))
+    Host.keep("kept:$family", .Some(dump(texts([order[i].clone() for i in from..order.len()]))))
+}
+// head, done, or empty when another page is needed.
+priv fn lane_settle(mut lane: Lane) -> str {
+    if !lane.loaded { return "" }
+    while lane.at < lane.rows.len() && !lane.rows[lane.at].keep { lane.at += 1 }
+    if lane.at < lane.rows.len() { return "head" }
+    if !lane.source.more || lane.rows.is_empty() { lane.done = true; return "done" }
+    lane.page += 1
+    lane.at = 0
+    lane.loaded = false
+    ""
+}
+priv fn resume_at(lane: Lane) -> u64 {
+    let wanted = int(g(lane.resume, "order")) ?? 0
+    let number = int(g(lane.resume, "number")) ?? 0
+    for i in 0..lane.rows.len() { let x = lane.rows[i].clone(); if x.keep && (int(g(x.item, "number")) ?? 0) == number && rank(x.item, lane.source.order) == wanted { return i + 1 } }
+    for i in 0..lane.rows.len() {
+        let x = lane.rows[i].clone()
+        let value = rank(x.item, lane.source.order)
+        if x.keep && (value < wanted || value == wanted && (int(g(x.item, "number")) ?? 0) < number) { return i }
+    }
+    lane.rows.len()
+}
+// True when the lane may read no more pages in this request.
+priv fn lane_fill(mut lane: Lane, wish: Wish) -> bool needs { Host } {
+    loop {
+        if !lane_settle(mut lane).is_empty() { return false }
+        if lane.reads >= 4 { return true }
+        lane.reads += 1
+        match try page_load(mut lane, wish) { .Ok(_) => (), .Err(why) => { lane_fail(mut lane, why, lane.trusted.provider); return false } }
+        if !lane.resume.is_null() { lane.at = resume_at(lane); lane.resume = .Null }
+        if gone(lane.repo) { lane.repo = obj([("owner", g(lane.source.repo, "owner")), ("repo", g(lane.source.repo, "name")), ("url", g(lane.source.repo, "url"))]) }
+    }
+}
+priv fn has_head(lane: Lane) -> bool { lane.loaded && lane.at < lane.rows.len() }
+priv fn leads(a: Lane, other: Lane) -> bool {
+    let (x, y) = (a.rows[a.at].item.clone(), other.rows[other.at].item.clone())
+    let (left, right) = (rank(x, a.source.order), rank(y, a.source.order))
+    if left != right { return left > right }
+    let (i, j) = (int(g(x, "number")) ?? 0, int(g(y, "number")) ?? 0)
+    if i != j { return i > j }
+    t(a.context, "directory") < t(other.context, "directory")
+}
+
+priv fn across_contexts(body: std.json.Value, provider: str) -> Option<Vec<std.json.Value>> {
+    if !body.is_object() || !only_keys(body, ["contexts", "kind"], ["state", "people", "labels", "query", "cursor"]) || !g(body, "contexts").is_array() { return .None }
+    if !is_text(g(body, "kind")) || !word_in(g(body, "kind"), ["issue", "pull", "discussion"]) || !word_in(g(body, "state"), ["open", "closed", "merged", "all", "unanswered"]) || !word_in(g(body, "people"), ["any", "assigned", "created", "reviewRequested"]) { return .None }
+    if has(body, "labels") && (!g(body, "labels").is_array() || g(body, "labels").len() > 0) || has(body, "query") && !is_text(g(body, "query")) { return .None }
+    if !maybe_text(g(body, "cursor")) || units(t(body, "cursor")) > 100000 { return .None }
+    let out: Vec<std.json.Value> = []
+    for x in arr(g(body, "contexts")) {
+        if !x.is_object() || !only_keys(x, ["directory", "repositoryId", "provider", "instance", "accountId", "bindingRevision", "primaryRemote"], []) || !safe_int(g(x, "bindingRevision"), 0) { return .None }
+        for key in ["directory", "repositoryId", "provider", "instance", "accountId", "primaryRemote"] { if t(x, key).is_empty() { return .None } }
+        if trim(t(x, "directory")).is_empty() || t(x, "provider") != provider { return .None }
+        out.push(with(x, "directory", s(trim(t(x, "directory")))))
+    }
+    .Some(out)
+}
+priv fn cursor_lists(cursor: str, scope: str, total: u64) -> Option<Vec<std.json.Value>> {
+    for i in 0..cursor.len() { let c = cursor.byte(i); if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return .None } }
+    let raw = (try std.enc.base64_decode_vec(cursor, .UrlNoPad)).ok() ?? return .None
+    if std.enc.base64_str(raw, .UrlNoPad) != cursor { return .None }
+    let v = std.json.Value.parse(std.text.from_utf8_lossy(raw)) ?? return .None
+    if !v.is_object() || !only_keys(v, ["version", "scope", "lists"], []) || int(g(v, "version")) != .Some(1) || t(v, "scope") != scope || g(v, "lists").len() != total { return .None }
+    for x in arr(g(v, "lists")) {
+        if !x.is_object() || !only_keys(x, ["page", "index", "done", "repo", "status", "last"], []) || !safe_int(g(x, "page"), 1) || !safe_int(g(x, "index"), 0) || g(x, "done").as_bool().is_none() { return .None }
+        let repo = g(x, "repo")
+        if !repo.is_null() && !(repo.is_object() && only_keys(repo, ["owner", "repo", "url"], []) && is_text(g(repo, "owner")) && is_text(g(repo, "repo")) && is_text(g(repo, "url"))) { return .None }
+        if !g(x, "status").is_null() && !(is_text(g(x, "status")) && word_in(g(x, "status"), ["no-repo", "disconnected", "invalid-context", "error"])) { return .None }
+        let last = g(x, "last")
+        if !last.is_null() && !(last.is_object() && only_keys(last, ["page", "number", "order"], []) && safe_int(g(last, "page"), 1) && safe_int(g(last, "number"), -9007199254740991) && g(last, "order").as_f64().is_some()) { return .None }
+    }
+    .Some(arr(g(v, "lists")))
+}
+pub fn gitea_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let asked = across_contexts(body, provider) ?? fail Fail { message: "Invalid references request; at most 100 unique contexts are allowed", status: 400 }
+    let contexts: Vec<std.json.Value> = []
+    for x in asked {
+        let seen = false
+        for y in contexts { if t(y, "directory") == t(x, "directory") { seen = true } }
+        if !seen { contexts.push(x.clone()) }
+    }
+    if contexts.len() > 100 { fail Fail { message: "Invalid references request; at most 100 unique contexts are allowed", status: 400 } }
+    let wish = Wish { kind: t(body, "kind"), state: if has(body, "state") { t(body, "state") } else { "open" }, people: if has(body, "people") { t(body, "people") } else { "any" }, query: trim(t(body, "query")) }
+    let cursor = t(body, "cursor")
+    if wish.kind == "discussion" {
+        if !cursor.is_empty() { fail bad_cursor() }
+        return obj([("items", list([])), ("cursor", .Null), ("hasMore", b(false)), ("total", n(0)), ("repositories", list([obj([("directory", g(x, "directory")), ("status", s("no-repo"))]) for x in asked]))])
+    }
+    let scope = hex(Host.sha256(dump(obj([("providerId", s(provider)), ("kind", s(wish.kind)), ("state", s(wish.state)), ("people", s(wish.people)), ("query", s(wish.query)),
+        ("contexts", list([list([g(x, "directory"), g(x, "repositoryId"), g(x, "instance"), g(x, "accountId"), g(x, "bindingRevision"), g(x, "primaryRemote")]) for x in contexts]))]))))
+    let places: Vec<std.json.Value> = if cursor.is_empty() { [] } else { cursor_lists(cursor, scope, contexts.len()) ?? fail bad_cursor() }
+    let lanes: Vec<Lane> = []
+    for i in 0..contexts.len() {
+        let lane = Lane { context: contexts[i].clone(), trusted: Context {}, source: Candidates { repo: .Null } }
+        if i < places.len() {
+            let x = places[i].clone()
+            lane.last = g(x, "last")
+            lane.resume = lane.last.clone()
+            lane.page = count(x, "page")
+            if lane.last.is_null() { lane.at = count(x, "index") } else { lane.page = std.num.max(count(lane.last, "page"), lane.page - 1) }
+            lane.done = flag(x, "done")
+            lane.repo = g(x, "repo")
+            lane.status = t(x, "status")
+        }
+        if !lane.done {
+            match try read_context(with(lane.context, "provider", s(provider))) {
+                .Ok(trusted) => {
+                    lane.trusted = trusted.clone()
+                    match try session_of(provider, trusted.instance, trusted.account) { .Ok(session) => { lane.session = .Some(session.clone()) }, .Err(why) => lane_fail(mut lane, why, provider) }
+                },
+                .Err(why) => lane_fail(mut lane, why, provider),
+            }
+        }
+        lanes.push(lane)
+    }
+    let picked: Vec<(u64, std.json.Value, std.json.Value, bool)> = []
+    while picked.len() < 30 {
+        let blocked = false
+        for i in 0..lanes.len() { if !lanes[i].done && !has_head(lanes[i]) && lane_fill(mut lanes[i], wish) { blocked = true } }
+        if blocked { break }
+        let best = lanes.len()
+        for i in 0..lanes.len() { if !lanes[i].done && has_head(lanes[i]) && (best == lanes.len() || leads(lanes[i], lanes[best])) { best = i } }
+        if best == lanes.len() { break }
+        let row = lanes[best].rows[lanes[best].at].clone()
+        picked.push((best, row.raw.clone(), lanes[best].source.repo.clone(), lanes[best].source.detail))
+        lanes[best].last = obj([("page", n(lanes[best].page)), ("number", g(row.item, "number")), ("order", std.json.Value.from_i64(rank(row.item, lanes[best].source.order)))])
+        lanes[best].at += 1
+        lane_settle(mut lanes[best])
+        ()
+    }
+    for i in 0..lanes.len() { if !lanes[i].done && !has_head(lanes[i]) { lane_settle(mut lanes[i]); () } }
+    let items: Vec<std.json.Value> = []
+    for (i, raw, repo, detail) in picked {
+        let directory = t(lanes[i].context, "directory")
+        let found = raw.clone()
+        if wish.kind == "pull" && detail {
+            let .Some(session) = lanes[i].session.clone() else { continue }
+            match try gitea_get(api_of(session), "${repo_path(repo)}/pulls/${show(g(raw, "number"))}") {
+                .Ok(x) => { found = x.clone() },
+                .Err(why) => { if why.answered() != 404 { lane_fail(mut lanes[i], why, provider) }; continue },
+            }
+        }
+        let row = if wish.kind == "pull" { pull_row(found, repo, directory) } else { issue_row(found, candidate(found), repo, directory) }
+        if !is_undef(row) { items.push(row) }
+    }
+    let more = false
+    for x in lanes { if !x.done { more = true } }
+    let repositories: Vec<std.json.Value> = []
+    for x in asked {
+        for lane in lanes {
+            if t(lane.context, "directory") != t(x, "directory") { continue }
+            repositories.push(if !lane.status.is_empty() { obj([("directory", g(x, "directory")), ("status", s(lane.status))]) } else if gone(lane.repo) { obj([("directory", g(x, "directory")), ("status", s("no-repo"))]) }
+                else { obj([("directory", g(x, "directory")), ("status", s("included")), ("repo", lane.repo.clone())]) })
+        }
+    }
+    let next = [obj([("page", n(x.page)), ("index", n(x.at)), ("done", b(x.done)), ("repo", nul(x.repo)), ("status", text_or_null(x.status)), ("last", nul(x.last))]) for x in lanes]
+    let total = n(items.len())
+    obj([("items", list(items)), ("cursor", if more { s(std.enc.base64_str(std.bytes.of_str(dump(obj([("version", n(1)), ("scope", s(scope)), ("lists", list(next))]))), .UrlNoPad)) } else { .Null }),
+        ("hasMore", b(more)), ("total", total), ("repositories", list(repositories))])
+}
+// One page of a folder's issues or pull requests.
+priv fn gitea_candidates(session: Session, directory: str, remote: str, wish: Wish, page: u64) -> Candidates needs { Host } fails { Fail } {
+    let api = api_of(session)
+    let net = network(session, directory, .Null, remote)?
+    let state = list_state(wish.state)
+    if wish.kind == "issue" {
+        let got = gitea_page(api, "${repo_path(net.primary.project)}/issues", with_people(api, [("type", "issues"), ("state", state), ("q", wish.query.clone())], wish.people)?, page, 50)?
+        return Candidates { repo: candidate_repo(net, net.primary), rows: [(x.clone(), x.is_object() && gone(g(x, "pull_request"))) for x in got.items], more: got.more }
+    }
+    let target = net.targets[net.targets.len() - 1].clone()
+    let repo = candidate_repo(net, target)
+    if wish.people == "any" && wish.query.is_empty() && wish.state != "merged" {
+        let got = gitea_page(api, "${repo_path(target.project)}/pulls", [("state", state), ("sort", "recentupdate")], page, 50)?
+        return Candidates { repo, rows: [(x.clone(), x.is_object()) for x in got.items], more: got.more, order: "updated" }
+    }
+    let mine = wish.people == "reviewRequested"
+    let rows: Vec<(str, str)> = [("type", "pulls"), ("state", state), ("q", wish.query.clone())]
+    if mine { rows.push(("owner", t(target.project, "owner"))); rows.push(("review_requested", "true")) } else { rows = with_people(api, rows, wish.people)? }
+    let got = gitea_page(api, if mine { "/repos/issues/search" } else { "${repo_path(target.project)}/issues" }, rows, page, 50)?
+    let out: Vec<(std.json.Value, bool)> = []
+    for x in got.items {
+        let pull = g(x, "pull_request")
+        let keep = x.is_object() && !gone(pull) && (wish.state != "merged" || flag(pull, "merged")) && (!mine || int(g(g(x, "repository"), "id")) == int(g(target.raw, "id")))
+        out.push((x.clone(), keep))
+    }
+    Candidates { repo, rows: out, more: got.more, detail: true }
+}
+priv fn candidate_repo(net: Net, repo: Repo) -> std.json.Value {
+    obj([("owner", g(repo.project, "owner")), ("name", g(repo.project, "name")), ("url", g(repo.project, "url")), ("source", s(if repo.same(net.primary) { "origin" } else { "upstream" }))])
+}

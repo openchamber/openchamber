@@ -81,6 +81,10 @@ pub service Host {
     fn home() -> str;
     // Tells git transport and bindings about accounts.
     fn log(text: str);
+    // Requests of this work end at that moment. 0 lifts the limit.
+    fn until(ms: u64);
+    // Tells the rest of the server: write-starting, write-settled, write-done, transport-changed, reads-changed, item-refreshed.
+    fn event(name: str, detail: std.json.Value) fails { Fail };
 }
 
 pub fn uuid() -> str needs { Host } {
