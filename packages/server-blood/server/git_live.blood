@@ -117,7 +117,7 @@ priv fn git_binding_scope(original: Access) -> Access needs { std.sys.Fs, std.os
 }
 
 priv fn git_network_granted(config: Access, a: ocgitnet.Authority) -> bool {
-    if config.durable.home.is_empty() { return true }
+    if config.git_group_access || config.durable.home.is_empty() { return true }
     if a.target.mode != "managed" { return !config.git_live.metadata_only && a.endpoint == config.git_live.url }
     let limit = config.git_live.managed_limit
     config.git_writes && config.git_store && config.durable.profile.path == config.profile.path &&
@@ -131,8 +131,50 @@ priv fn git_current(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
         refusal(config, config.root, false).is_none()
 }
 
+
+priv fn git_live_remote(root: str, args: Vec<str>) -> Option<str>
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LC_ALL=C",
+        "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_CONFIG_NOSYSTEM=1"])
+    cmd.args = args.clone()
+    let data = sb_run(cmd, false, "", 15000000000) ?? return .None
+    .Some(data.to_str() ?? "")
+}
+
+priv fn git_live_local_url(url: str) -> bool {
+    url.starts_with("/") || url.starts_with("file://") || url.starts_with("./") ||
+        url.starts_with("../") || (!url.contains(":") && !url.contains("@"))
+}
+
+priv fn git_live_local_remotes(root: str) -> Vec<(str, str)>
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let list: Vec<(str, str)> = []
+    let raw = git_live_remote(root, ["remote", "-v"]) ?? return list
+    for line in raw.lines() {
+        let tab = line.find("\t") ?? continue
+        let marker = line.find(" (fetch)") ?? continue
+        if marker <= tab { continue }
+        list.push((line[0..tab].clone(), line[tab + 1..marker].clone()))
+    }
+    list
+}
+
+priv fn git_live_local_heads(root: str, name: str) -> Option<Vec<str>>
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let raw = git_live_remote(root, ["ls-remote", "--heads", "--", name.clone()]) ?? return .None
+    let names: Vec<str> = []
+    for line in raw.lines() {
+        let tab = line.find("\t") ?? continue
+        let ref = line[tab + 1..line.len()].trim()
+        if ref.starts_with("refs/heads/") { names.push(ref[11..ref.len()].clone()) }
+    }
+    .Some(names)
+}
+
 priv fn git_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ocgitlive.Native, std.tasks.Tasks } {
+    -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, ocgitlive.Native, std.tasks.Tasks } {
     if !git_current(config) {
         if !config.git_live.pin.is_empty() && valid_profile(config) &&
             !git_pin(config.root, config.git_live.home, config.git_live.xdg, config.profile.path).is_empty() &&
@@ -151,6 +193,20 @@ priv fn git_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<
         "${config.profile.dev}:${config.profile.inode}:$generation:${config.git_live.pin}"
     }
     if scope.is_empty() { return problem(401, "Unauthorized") }
+    let remotes = git_live_local_remotes(config.root)
+    let total_remotes: u64 = remotes.len()
+    let local: Map<str, Option<Vec<str>>> = Map.new()
+    let local_count: u64 = 0
+    for (name, url) in remotes {
+        if !git_live_local_url(url) { continue }
+        local_count += 1
+        local.insert(name.clone(), git_live_local_heads(config.root, name))
+    }
+    if total_remotes > 0 && local_count == total_remotes {
+        let local_result = ocgit.branches_live(config.root, local)
+        if !git_current(config) || !call_live(pages, meta) { return problem(403, "Git read cancelled") }
+        return json(local_result.code.to_u16(), local_result.body)
+    }
     let urls: Vec<str> = []
     if !config.git_live.url.is_empty() { urls.push(config.git_live.url.clone()) }
     let access = ocgitlive.Access { trusted: true, scope, anonymous: urls }

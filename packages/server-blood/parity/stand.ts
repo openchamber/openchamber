@@ -1,4 +1,5 @@
-// Starts every server of a comparison once and keeps them until Ctrl+C.
+// Starts every server of a comparison once and keeps them until Ctrl+C, or until nobody used them
+// for 15 minutes: three servers hold over 1 GB of memory.
 //   bun stand.ts <state.json> <old checkout> [name=server binary ...]
 // `a` and `b` are the old server twice, what differs between them is noise.
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
@@ -16,12 +17,15 @@ const [statePath, checkout, ...rest] = process.argv.slice(2);
 if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [name=server ...]');
 const here = import.meta.dir;
 const old = realpathSync(checkout);
+const fixedGit = process.env.PARITY_FIXED_GIT === '1';
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
 // No name resolves inside a stand: both servers look up public services on their own.
 const offline = { 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' };
 for (const [name, text] of Object.entries(offline)) writeFileSync(path.join(root, name), text, { mode: 0o644 });
+const gitWrap = fixedGit ? path.join(root, 'git-wrap') : '';
+if (gitWrap) { mkdirSync(gitWrap); writeFileSync(path.join(gitWrap, 'git'), '#!/bin/sh\n[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z\n[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z\nexec /usr/lib/git-core/git "$@"\n', { mode: 0o755 }); }
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => {
     const address = probe.address();
@@ -74,7 +78,7 @@ async function start(name: string, binary: string): Promise<Server> {
     Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password, PARITY_HOOK_PORT: String(hookPort),
       PARITY_ZOD: realpathSync(path.join(old, 'packages/web/node_modules/zod')) + '/index.js' });
   }
-  const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
+  const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', ...(gitWrap ? ['--ro-bind', path.join(gitWrap, 'git'), '/usr/bin/git'] : []), '--ro-bind', '/etc', '/etc',
     ...Object.keys(offline).flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
@@ -98,7 +102,9 @@ async function start(name: string, binary: string): Promise<Server> {
 
 // What each server asked OpenCode, for the comparison process.
 const names: string[] = [];
+let used = Date.now();
 const control = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+  used = Date.now();
   const stub = stubs[names.indexOf(new URL(request.url).pathname.slice(1))];
   if (!stub) return new Response(null, { status: 404 });
   // A scene can change what OpenCode answers: { "GET /api/skill": { status, body } }.
@@ -114,6 +120,7 @@ const stop = async () => {
   rmSync(statePath, { force: true });
 };
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop().then(() => process.exit(0)));
+setInterval(() => { if (Date.now() - used > 15 * 60_000) { console.log('nobody used the servers for 15 minutes, stopped'); void stop().then(() => process.exit(0)); } }, 30_000);
 try {
   const began = performance.now();
   const servers: Server[] = [];

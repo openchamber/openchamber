@@ -70,7 +70,7 @@ priv fn assist_change(config: Access, id: str, change: std.json.Value -> Option<
 }
 
 priv fn assist_keep_sign(config: Access, id: str, context: AssistContext, before: std.json.Value) -> bool
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     // The agent goes on by itself when its own work ends, so nobody waits yet.
     if context.reply != context.last || notice_paused(config, id, context.asked) { return false }
     assist_change(config, id) { metadata =>

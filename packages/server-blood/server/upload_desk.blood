@@ -134,7 +134,7 @@ priv fn upload_desk(uploads: std.sync.Channel<UploadJob>, ready: std.sync.Channe
 // build refuses the forks that come after them, although `blood check` passes.
 priv fn upload_crew(ready: std.sync.Channel<UploadJob>, gone: std.sync.Channel<UploadExit>, idle: std.sync.Atomic<u64>, config: Access,
     rules: WebRules, limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    needs { ocrepo.Native, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
     scope {
         let lanes = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..UPLOAD_LANES { lanes.push_linear(fork { upload_loop(ready, gone, idle, config, rules, limit, root, pages) }) }
@@ -143,7 +143,7 @@ priv fn upload_crew(ready: std.sync.Channel<UploadJob>, gone: std.sync.Channel<U
 }
 
 priv fn upload_lanes(uploads: std.sync.Channel<UploadJob>, config: Access, rules: WebRules, limit: u64, root: Option<ocfiles.Root>,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { ocrepo.Native, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
     let ready = std.sync.Channel.new<UploadJob>(UPLOAD_LANES)
     defer ready.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
     let gone = std.sync.Channel.new<UploadExit>(UPLOAD_OPEN)

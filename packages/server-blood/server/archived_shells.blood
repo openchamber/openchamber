@@ -34,7 +34,7 @@ priv fn shell_parent(session: std.json.Value) -> str {
 
 // None when a record on the way up cannot be read. Such a command keeps running.
 priv fn shell_descends(config: Access, session: str, ancestor: str, mut parents: Map<str, str>) -> Option<bool>
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
     let current = session.clone()
     for _ in 0..=SHELL_LINEAGE_DEPTH {
         if current == ancestor { return .Some(true) }
@@ -52,7 +52,7 @@ priv fn shell_descends(config: Access, session: str, ancestor: str, mut parents:
 }
 
 priv fn shell_owned(config: Access, ancestor: str) -> Option<Vec<ShellJob>>
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     let .Some(rows) = queue_read(config,"/api/experimental/job?status=running&kind=shell") else { return .None }
     if !rows.is_array() { return .None }
     let owned: Vec<ShellJob> = []
@@ -100,7 +100,7 @@ priv fn shell_done(reply: Option<http.ClientResponse>) -> bool {
 // The note goes first: OpenCode may tell the agent about the stop at once.
 // Without a stored note the commands of this session keep running.
 priv fn shell_stop(config: Access, session: str, jobs: Vec<ShellJob>) -> bool
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     let .Some(row) = queue_read(config,"/api/session/$session") else { return false }
     if !shell_done(queue_fetch(config,"/api/session/$session/synthetic",.Some(shell_note(jobs)))) { return false }
     // A command belongs to the folder of its session, which can be a worktree.
@@ -120,7 +120,7 @@ priv fn shell_stop(config: Access, session: str, jobs: Vec<ShellJob>) -> bool
 }
 
 priv fn shell_run(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, order: ShellOrder)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     if !shell_allowed(config,queue,order) { return }
     let .Some(jobs) = shell_owned(config,order.id) else {
         std.sys.Stdio.eprintln("Could not list the background commands of archived ${order.id}")
@@ -141,7 +141,7 @@ priv fn shell_run(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
 }
 
 priv fn shell_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
     while !queue.with_mutex({ mut q => q.stopped }) {
         let orders = pages.with_mutex { mut p => std.mem.replace(mut p.shell_orders,[]) }
         for order in orders { shell_run(config,queue,order) }

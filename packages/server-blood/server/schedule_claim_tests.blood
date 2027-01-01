@@ -4,7 +4,7 @@ namespace server
 // counts how many times its coordinator was taken from the queue.
 priv fn claim_squad(config: Access, owner: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> u64
-    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,DesktopChannel,PushDisk,ocsatellite.Native,
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,DesktopChannel,PushDisk,ocsatellite.Native,
         occapabilities.Idna,ocorchestrator.Native,ocsquad.Files } {
     let call = occaller.Call { caller:.Agent,action:"squad.create",session:owner.clone(),directory:config.root.clone(),
         input:std.json.Value.parse(r#"{"squad":{"goal":"Review","authority":"Read","approvedModels":["fixture/local"]}}"#) ?? .Null }
@@ -36,7 +36,7 @@ priv fn claim_squad(config: Access, owner: str, pages: std.sync.Shared<std.sync.
 
 test "one server per profile runs scheduled work, with or without a UI password" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host,std.os.Libc,DesktopChannel,PushDisk,ocsatellite.Native,occapabilities.Idna,ocorchestrator.Native,ocsquad.Files } {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc,DesktopChannel,PushDisk,ocsatellite.Native,occapabilities.Idna,ocorchestrator.Native,ocsquad.Files } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("claim-profile")? }

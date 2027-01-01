@@ -81,6 +81,280 @@ priv fn tree_drop_branch(run: TreeRun, co: ocrepo.Checkout, name: str, config: A
     .Some(octree.Output { code: if dropped { 0 } else { 1 }, out: "" })
 }
 
+priv fn tree_uuid(text: str) -> str {
+    "${text[0..8]}-${text[8..12]}-${text[12..16]}-${text[16..20]}-${text[20..32]}"
+}
+
+priv fn tree_hashed_uuid(seed: str) -> str {
+    tree_uuid(std.enc.hex_32(std.crypto.sha256(seed)))
+}
+
+priv fn tree_runtime_id(config: Access) -> str {
+    let seed = if !config.server_id.is_empty() { config.server_id.clone() } else { config.profile.path.clone() }
+    "server_${tree_hashed_uuid("runtime\0$seed")}"
+}
+
+priv fn tree_owner_instance(config: Access) -> str {
+    let seed = if !config.server_id.is_empty() { config.server_id.clone() } else { config.profile.path.clone() }
+    tree_hashed_uuid("instance\0$seed")
+}
+
+// The name this machine has now. /etc/hostname may be missing in a container.
+priv fn tree_host() -> str needs { std.sys.Env, std.sys.Fs } {
+    let told = std.sys.Env.hostname() ?? ""
+    if !told.trim().is_empty() { return told.trim() }
+    (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "localhost").trim()
+}
+
+priv fn tree_network_message(code: str) -> str {
+    match code {
+        "INVALID_REQUEST" => "Git operation input was invalid",
+        "NOT_FOUND" => "Git operation target was not found",
+        "STALE_REPOSITORY" => "Git repository authority changed",
+        "STALE_BINDING" => "Source control binding changed",
+        "STALE_CONFIG" => "Git repository configuration changed",
+        "REMOTE_CHANGED" => "Git remote or transport authority changed",
+        "AUTHENTICATION_REQUIRED" => "Git authentication is required",
+        "AUTHENTICATION_FAILED" => "Git authentication failed",
+        "TRANSPORT_FAILED" => "Git transport failed",
+        "CONFLICT" => "Git operation left a conflict that requires inspection",
+        "CANCELLED" => "Git operation was cancelled",
+        "TIMEOUT" => "Git operation timed out",
+        "OUTCOME_UNKNOWN" => "Git operation outcome is unknown; inspect repository and remote state before retrying",
+        "RUNTIME_UNSUPPORTED" => "Git operation is unsupported by this runtime",
+        "GIT_LFS_CLIENT_MISSING" => "Git LFS is required but unavailable",
+        "CHECKOUT_TOO_LARGE" => "Checkout has too many files to inspect",
+        _ => "Git operation failed; inspect repository state before retrying",
+    }
+}
+
+priv fn tree_bootstrap_message(code: str) -> str {
+    match code {
+        "INVALID_REQUEST" => "Worktree checkout hydration configuration is invalid",
+        "NOT_FOUND" => "Worktree checkout target was not found",
+        "STALE_REPOSITORY" => "Worktree repository authority changed",
+        "STALE_BINDING" => "Worktree source control binding changed",
+        "STALE_CONFIG" => "Worktree repository configuration changed",
+        "REMOTE_CHANGED" => "Worktree checkout transport authority changed",
+        "AUTHENTICATION_REQUIRED" => "Worktree checkout authentication is required",
+        "AUTHENTICATION_FAILED" => "Worktree checkout authentication failed",
+        "TRANSPORT_FAILED" => "Worktree checkout hydration failed",
+        "CONFLICT" => "Worktree checkout requires conflict repair",
+        "CANCELLED" => "Worktree checkout hydration was cancelled",
+        "TIMEOUT" => "Worktree checkout hydration timed out",
+        "OUTCOME_UNKNOWN" => "Worktree bootstrap completion is unknown. Inspect the checkout and repair setup before use.",
+        "RUNTIME_UNSUPPORTED" => "Worktree checkout hydration is unsupported by this runtime",
+        "GIT_LFS_CLIENT_MISSING" => "Install Git LFS on the server if needed, then run git lfs install and retry.",
+        "CHECKOUT_TOO_LARGE" => "Worktree checkout has too many files to inspect",
+        _ => "Worktree setup failed. Git's message is in the server log.",
+    }
+}
+
+priv fn tree_part_status(code: str) -> str {
+    match code {
+        "" => "succeeded",
+        "CANCELLED" | "TIMEOUT" => "cancelled",
+        "INVALID_REQUEST" => "invalid",
+        "AUTHENTICATION_REQUIRED" => "authorization-required",
+        "GIT_LFS_CLIENT_MISSING" => "client-missing",
+        _ => "failed",
+    }
+}
+
+priv fn tree_part_state(item: ocgitnet.Hydrated) -> str { if item.status.is_empty() { tree_part_status(item.code) } else { item.status.clone() } }
+
+priv fn tree_part_rank(item: ocgitnet.Hydrated) -> u64 {
+    match tree_part_state(item) {
+        "cancelled" => 1,
+        "invalid" => 2,
+        "client-missing" => 3,
+        "authorization-required" => 4,
+        "failed" => 5,
+        _ => 0,
+    }
+}
+
+priv fn tree_hydration_code(parts: Vec<ocgitnet.Hydrated>) -> str {
+    let best = ""
+    let rank: u64 = 0
+    for item in parts {
+        let value = tree_part_rank(item)
+        if value > 0 && (rank == 0 || value < rank) { rank = value; best = item.code.clone() }
+    }
+    best
+}
+
+priv fn tree_hydration_json(parts: Vec<ocgitnet.Hydrated>, network: bool) -> str {
+    let modules: Vec<str> = []
+    let files: Vec<str> = []
+    for item in parts {
+        let part = "{\"path\":${std.json.encode(item.path)},\"status\":${std.json.encode(tree_part_state(item))}"
+        if item.endpoint is .Some(end) { part.push(",\"endpoint\":{\"displayUrl\":${std.json.encode(end.displayUrl)},\"fingerprint\":${std.json.encode(end.fingerprint)}}") }
+        if !item.code.is_empty() {
+            let message = if network { tree_network_message(item.code) } else { tree_bootstrap_message(item.code) }
+            part.push(",\"error\":{\"code\":${std.json.encode(item.code)},\"message\":${std.json.encode(message)}}")
+        }
+        part.push("}")
+        if item.kind == "lfs" { files.push(move part) } else { modules.push(move part) }
+    }
+    if network && parts.len() == 0 && files.len() == 0 {
+        files.push("{\"path\":\".\",\"status\":\"not-needed\"}")
+    }
+    let status = ocgitnet.hydration_status(parts)
+    "{\"status\":${std.json.encode(status)},\"submodules\":[${std.text.join(modules,",")}],\"lfs\":[${std.text.join(files,",")}]}"
+}
+
+priv fn tree_network_now() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1000000).to_u64()
+}
+
+// Requests and worktree setups write these files at the same time.
+priv fn tree_store_merge(file: str, key: str, value: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let lock = "$file.lock"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
+    let end = std.sys.Clock.now() + 2000000000
+    while true {
+        let fd: Option<std.os.Fd> = .Some(std.os.open(lock, flags, 0o600) catch { std.os.Errno { code } => {
+            if code != std.os.EEXIST { return false }
+            // No writer needs two seconds. A server that died here left it.
+            if std.sys.Clock.now() >= end { std.os.unlink_quiet(lock); end += 2000000000 }
+            std.sys.Clock.sleep(NATIVE_WAIT)
+            continue
+        } })
+        if move fd is .Some(held) { std.os.close_quiet(move held) }
+        break
+    }
+    defer std.os.unlink_quiet(lock)
+    let records = std.json.object()
+    if repo_text(file) is .Some(raw) {
+        let doc = std.json.Value.parse(raw) ?? return false
+        let rows = doc.get("records") ?? return false
+        if rows is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if keys[i] == key { continue }
+                records.push(keys[i], values[i])
+            }
+        } else { return false }
+    }
+    records.push(key, value)
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("records", records.finish())
+    let _ = std.sys.Fs.write_atomic(file, out.finish().encode()) ?? return false
+    true
+}
+
+priv fn tree_record_hydration(common: str, config: Access, parts: Vec<ocgitnet.Hydrated>, now: u64)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Random, FetchNative } {
+    if config.profile.path.is_empty() { return }
+    let profile = config.profile.path.clone()
+    let runtime_id = tree_runtime_id(config)
+    let instance = tree_owner_instance(config)
+    let host = tree_host()
+    let pid = std.os.current_pid().to_u64()
+    let random = std.sys.Random.bytes(16) ?? return
+    let opid = "git_${tree_uuid(std.enc.hex_str(random))}"
+    let code = tree_hydration_code(parts)
+    let state = if code.is_empty() { "succeeded" } else { "failed" }
+    let steps = if code.is_empty() { "[\"validated\",\"checked-out\"]" } else { "[]" }
+    let hydration = tree_hydration_json(parts, true)
+    let error = if code.is_empty() { "" } else { ",\"error\":{\"code\":${std.json.encode(code)},\"message\":${std.json.encode(tree_network_message(code))}}" }
+    let snapshot = "{\"operationId\":${std.json.encode(opid)},\"runtimeIdentity\":{\"id\":${std.json.encode(runtime_id)},\"platform\":\"web\"},\"transport\":null,\"target\":{\"operation\":\"checkout-hydration\"},\"completedSteps\":$steps,\"state\":\"$state\"$error,\"hydration\":$hydration}"
+    let record = "{\"operationId\":${std.json.encode(opid)},\"runtimeIdentity\":{\"id\":${std.json.encode(runtime_id)},\"platform\":\"web\"},\"repositoryId\":null,\"targetFingerprints\":[],\"snapshot\":$snapshot,\"state\":\"$state\",\"completedSteps\":$steps,\"createdAt\":$now,\"startedAt\":$now,\"finishedAt\":$now,\"expiresAt\":${now + 3600000},\"remotePublicationStarted\":false,\"localIntegrationStarted\":false,\"owner\":{\"pid\":$pid,\"host\":${std.json.encode(host)},\"instance\":${std.json.encode(instance)}}}"
+    let record_value = std.json.Value.parse(record) ?? return
+    let _ = tree_store_merge("$profile/git-network-operations.json", opid.clone(), record_value)
+    if !common.is_empty() {
+        let primary = contributor_repository(common, profile)
+        if primary is .Some(repository_id) {
+            let error_code = if code.is_empty() { "null" } else { std.json.encode(code) }
+            let audit = "{\"id\":${std.json.encode("git:$opid")},\"initiator\":\"user\",\"executorKind\":\"openchamber-server-git\",\"runtime\":{\"id\":${std.json.encode(runtime_id)},\"platform\":\"web\"},\"repositoryId\":${std.json.encode(repository_id)},\"providerAccountId\":null,\"transportReference\":null,\"target\":{\"kind\":\"git-network\",\"operation\":\"checkout-hydration\",\"remotes\":[],\"auxiliaries\":[]},\"state\":\"$state\",\"plannedAt\":$now,\"startedAt\":$now,\"finishedAt\":$now,\"result\":{\"state\":\"$state\",\"errorCode\":$error_code,\"steps\":$steps},\"expiresAt\":${now + 2592000000}}"
+            let audit_value = std.json.Value.parse(audit) ?? return
+            let _ = tree_store_merge("$profile/source-control-audit.json", "git:$opid", audit_value)
+        }
+    }
+}
+
+priv struct TreeShell { code: i32, out: str, err: str }
+
+priv fn tree_shell(root: str, command: str, extra: Vec<str>) -> TreeShell needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command("/bin/bash")
+    cmd.cwd = root.clone()
+    cmd.args = ["-lc", command.clone()]
+    let env: Vec<str> = [
+        "PATH=/usr/local/bin:/usr/bin:/bin",
+        "HOME=${std.sys.Env.var("HOME") ?? ""}",
+        "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}",
+        "LANG=C.UTF-8", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0",
+    ]
+    for item in extra { env.push(item.clone()) }
+    cmd.env = .Some(env)
+    cmd.timeout_ns = 300000000000
+    let output = std.sys.Process.run_status(cmd) ?? return TreeShell { code: -1, out: "", err: "" }
+    let code: i32 = 1
+    if output.status == .Code(0) { code = 0 } else if output.status is .Code(value) { code = value.to_i32() }
+    TreeShell { code, out: output.stdout.clone(), err: output.stderr.clone() }
+}
+
+priv fn tree_shell_detail(shell: TreeShell, command: str) -> str {
+    let detail = "${shell.err.trim()}\n${shell.out.trim()}".trim()
+    if detail.is_empty() { detail = "Command failed: $command" }
+    detail
+}
+
+priv fn tree_carried(git_dir: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let .Some(text) = repo_text("$git_dir/openchamber-carried-files.json") else { return [] }
+    let names: Vec<str> = std.json.decode(text) ?? return []
+    let out: Vec<str> = []
+    for name in names {
+        if name.is_empty() || name.starts_with("/") || name.contains("\0") || name.contains("\\") { continue }
+        let ok = true
+        for part in name.split("/") {
+            if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") { ok = false }
+        }
+        if ok { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn tree_carry_file(from: str, to: str, name: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let source = std.os.DirFd.open_dir_nofollow(from) ?? return false
+    defer source.close_quiet()
+    let target = std.os.DirFd.open_dir_nofollow(to) ?? return false
+    defer target.close_quiet()
+    let parts = name.split("/")
+    for i in 0..parts.len() - 1 {
+        std.os.DirFd.close_quiet(std.mem.replace(mut source, source.open_dir_at_nofollow(parts[i]) ?? return false))
+        if (try target.fstatat(parts[i], std.os.AT_SYMLINK_NOFOLLOW)).is_err() {
+            target.mkdir_at_bytes(std.bytes.of_str(parts[i]), 0o700) ?? return false
+        }
+        std.os.DirFd.close_quiet(std.mem.replace(mut target, target.open_dir_at_nofollow(parts[i]) ?? return false))
+    }
+    let leaf = std.bytes.of_str(parts[parts.len() - 1])
+    let file = source.open_at_bytes(leaf, std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow(), 0) ?? return false
+    defer std.os.close_quiet(move file)
+    let st = file.fstat() ?? return false
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return false }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(file, 1048576) ?? return false
+    let mode: u32 = (std.sys.stat_mode(st) & 0o777).to_u32()
+    let made = target.open_at_bytes(leaf, std.os.O_CLOEXEC | std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.o_nofollow(), mode) ?? return false
+    // The copy keeps the permissions of the original, whatever the server's own default is.
+    let wrote = (try std.os.fchmod(std.os.Fd.borrow(made).raw_fd(), mode)).is_ok() && (try std.os.write_all(made, bytes.view_of())).is_ok()
+    std.os.close_quiet(move made)
+    if !wrote { let _ = try target.unlink_at_bytes(leaf, 0) }
+    wrote
+}
+
+priv fn tree_carry(run: TreeRun, co: ocrepo.Checkout, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock } {
+    let source = run.scope.query.clone()
+    for name in tree_carried(source.git_dir) {
+        let ask = octree.Command { root: co.root.clone(), args: ["check-ignore", "-q", "--", name.clone()] }
+        let ignored = tree_git(run, co, ask, config, meta, pages) ?? continue
+        if ignored.code == 0 { let _ = tree_carry_file(source.root, co.root, name) }
+    }
+}
+
 priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut extra: Vec<RefTicket>, pending: str = "") -> Option<octree.Output>
     needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client, std.sys.Process, std.sys.Random } {
@@ -89,6 +363,20 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
     let .Some(co) = tree_owned(scope, cmd.root) else { return .None }
     if !tree_pinned(scope,config,co) { return .None }
     if co != scope.origin && !refs_begin(mut extra, co) { return .None }
+    if cmd.kind == "source-fetch" {
+        if cmd.args.len() != 2 { return .None }
+        let got = tree_call(co.root, ["fetch", "--", cmd.args[0].clone(), "+refs/heads/${cmd.args[1]}:refs/remotes/${cmd.args[0]}/${cmd.args[1]}"], [], "", 30)
+        return .Some(octree.Output { code: if got.code == 0 { 0 } else { 1 }, out: if got.code == 0 { "" } else { got.message.clone() } })
+    }
+    if cmd.kind == "create-command" {
+        if cmd.args.len() != 3 || co.root != scope.query.root || !refs_peer(config, co) {
+            return .Some(octree.Output { code: 401, out: "" })
+        }
+        let shell = tree_shell(co.root, cmd.args[2], ["WORKTREE_PATH=${cmd.args[0]}", "WORKTREE_BRANCH=${cmd.args[1]}"])
+        if shell.code == 0 { return .Some(octree.Output { code: 0, out: "" }) }
+        let detail = tree_shell_detail(shell, cmd.args[2])
+        return .Some(octree.Output { code: 1, out: detail })
+    }
     if cmd.kind == "trust" {
         let (inspection,setup) = contributor_inspection(scope,config)?
         if co != scope.query || cmd.args != [inspection.digest.clone()] || !tree_safe(run,co,config,meta,pages) {
@@ -103,6 +391,16 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
         } else { ocrepo.Reply { status: 200, body: r#"{"state":"completed"}"# } }
         return .Some(octree.Output { code: 0, out: std.json.encode(reply) })
     }
+    if cmd.kind == "setup-later" {
+        if cmd.args.len() != 7 { return .None }
+        let (remote,url) = checkout_source(scope.query.root,cmd.args[0..3].to_vec())
+        pages.with_mutex { mut p =>
+            p.tree_busy.push(co.root.clone())
+            p.tree_jobs.push(TreeJob { config: config.clone(), scope: scope.clone(), path: co.root.clone(), branch: cmd.args[5].clone(),
+                remote, url, command: cmd.args[1].clone(), track_remote: cmd.args[3].clone(), track_branch: cmd.args[4].clone(), filled: !cmd.args[6].is_empty() })
+        }
+        return .Some(octree.Output { code: 202, out: "" })
+    }
     if cmd.kind == "setup" {
         let .Some(row) = tree_registration(co) else { return .None }
         if cmd.args.len() < 2 || row.head != cmd.args[0] || !refs_peer(config, co) { return .None }
@@ -113,7 +411,9 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
         let (remote,url) = checkout_source(scope.query.root,cmd.args)
         if !tree_safe(run,co,config,meta,pages) || checkout_head(co.root) != .Some(row.head.clone()) { return .None }
         let parts = checkout_hydrate(config,co.root,remote,url)
-        let failure = ocgitnet.hydration_error(parts)
+        let now = tree_network_now()
+        tree_record_hydration(scope.query.common_dir, config, parts, now)
+        let failure = tree_hydration_code(parts)
         if !failure.is_empty() {
             let code = failure.clone()
             if url.is_empty() && failure == "AUTHENTICATION_REQUIRED" {
@@ -122,22 +422,23 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
                     if item.kind == "submodule" && !item.code.is_empty() { code = "SUBMODULE_SOURCE_LOCAL" }
                 }
             }
-            let detail = "{\"errorCode\":${std.json.encode(code)},\"hydration\":${ocgitnet.hydration_json(parts)}}"
+            let detail = "{\"errorCode\":${std.json.encode(code)},\"hydration\":${tree_hydration_json(parts, false)}}"
             return .Some(octree.Output { code: 422, out: detail })
         }
         let .Some(current) = tree_registration(co) else { return .None }
         if current.head != row.head || current.branch != row.branch || !repo_live(config,meta,pages) ||
             tree_owned(scope,co.root) != .Some(co.clone()) || !tree_pinned(scope,config,co) || !refs_peer(config,co) { return .None }
-        if cmd.args[1].trim().is_empty() { return .Some(result) }
-        // Like web, a nonzero start command is advisory after hydration.
-        // Refusing an unsupported command is not a completed attempt.
-        let code = tree_condition(co.root,cmd.args[1])
-        return .Some(octree.Output { code: if code == 501 { 501 } else { 0 }, out: "" })
+        let _ = tree_carry(run, co, config, meta, pages)
+        let first = tree_project_start(config, run.scope.query.root)
+        if !first.is_empty() && tree_shell(co.root, first, []).code != 0 { return .Some(result) }
+        if !cmd.args[1].trim().is_empty() { let _ = tree_shell(co.root, cmd.args[1], []) }
+        return .Some(result)
     }
     if cmd.kind == "teardown" {
         if scope.target != .Some(co.clone()) || scope.target_pin.revision != 0 ||
             co == scope.origin || cmd.args.len() != 1 || !refs_peer(config,co) { return .None }
-        return .Some(octree.Output { code: tree_condition(co.root,cmd.args[0]), out: "" })
+        let shell = tree_shell(co.root, cmd.args[0], [])
+        return .Some(octree.Output { code: shell.code, out: tree_shell_detail(shell, cmd.args[0]) })
     }
     if cmd.kind != "git" { return .Some(octree.Output { code: 501, out: "" }) }
     if meta.route_id == 282 && (cmd.args.contains("-u") || cmd.args.contains("stash") || cmd.args.contains("cherry-pick")) &&
@@ -150,22 +451,28 @@ priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.R
     if worktree && cmd.args.get_cloned(1) == .Some("remove") { return tree_remove(run, cmd, config, meta, pages) }
     if worktree && cmd.args.get_cloned(1) == .Some("add") {
         if cmd.args.len() < 4 { return .None }
-        let path = cmd.args[cmd.args.len()-2].clone()
+        let path = ""
+        for arg in cmd.args { if arg.starts_with("${scope.root}/") { path = arg.clone() } }
         let marker = tree_marker(scope, path)
         if (std.path.parent(path) ?? "") != scope.root || directory(scope.root).is_empty() ||
-            !repo_missing(path) || !repo_missing(marker) { return .None }
-        let .Some(out) = tree_git(run, co, cmd, config, meta, pages) else { return .None }
-        if out.code != 0 { return .Some(out) }
+            !repo_missing(path) { return .None }
+        if cmd.args.contains("--no-checkout") {
+            let ran = tree_call(std.path.parent(co.common_dir) ?? co.root, cmd.args.clone())
+            if ran.code != 0 { return .Some(octree.Output { code: 1, out: ran.message.clone() }) }
+        } else {
+            let .Some(out) = tree_git(run, co, cmd, config, meta, pages) else { return .None }
+            if out.code != 0 { return .Some(out) }
+        }
         let .Some(created) = repo_bind(path) else { return .None }
         let stamp = refs_stamp(created)
         if stamp.is_empty() || created.common_dir != co.common_dir || created.git_dir == co.common_dir ||
-            tree_registration(created).is_none() || !repo_missing(marker) { return .None }
+            tree_registration(created).is_none() { return .None }
         // A pending marker cannot pass tree_owned. Persist the exact checkout
         // before any further read of the independently locked provenance store.
         if !pending.is_empty() { std.sys.Fs.write_atomic(marker, "${scope.owner}:$stamp:$pending") ?? return .None }
         if contributor_checkout(config,created) != .Some(ContributorPin {}) || !refs_begin(mut extra, created) { return .None }
         if pending.is_empty() { std.sys.Fs.write_atomic(marker, "${scope.owner}:$stamp") ?? return .None }
-        return .Some(out)
+        return .Some(octree.Output { code: 0, out: "" })
     }
     tree_git(run, co, cmd, config, meta, pages)
 }
@@ -206,7 +513,7 @@ priv fn tree_finish(mut items: Vec<RefTicket>) -> bool needs { std.sys.Fs, std.s
     for item in mut items {
         let co = item.co.clone()
         if !(repo_missing(co.root) && repo_missing(co.git_dir)) &&
-            (!ocrepo.current(co) || ocgit.status(co.root, false).code != 200) { stable = false }
+            !ocrepo.current(co) { stable = false }
         else if !item.queue.finish(item.ticket) { stable = false }
     }
     stable

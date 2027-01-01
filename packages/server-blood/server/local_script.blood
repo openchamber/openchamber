@@ -42,7 +42,7 @@ priv fn script_fingerprint(config:Access,row:std.json.Value,session:str,id:str) 
 }
 
 priv fn script_read(config:Access,row:ScriptReceipt,now:u64) -> Option<ocwait.Observation>
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
     if row.directory != config.root || !dispatch_allowed(config) { return .None }
     let result = ocwait.Observation { requested:now,status:0,data:.Null }
     let reply = queue_fetch(config,"$SCRIPT_API/${row.id}",.None) ?? return .Some(move result)
@@ -56,7 +56,7 @@ priv fn script_read(config:Access,row:ScriptReceipt,now:u64) -> Option<ocwait.Ob
 }
 
 priv fn script_erase(config:Access,row:ScriptReceipt) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
     let live = script_read(config,row,0) ?? return false
     if live.status == 404 { return true }
     if live.status != 200 || !dispatch_allowed(config) { return false }
@@ -66,7 +66,7 @@ priv fn script_erase(config:Access,row:ScriptReceipt) -> bool
 }
 
 priv fn script_register(config:Access,dir:std.os.DirFd,scope:ocdispatch.Scope,plan:str,mut context:ocwait.Context)
-    -> Option<ocdispatch.Reply> needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    -> Option<ocdispatch.Reply> needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
     let failed = dispatch_failure(503,"Script registration unavailable")
     let raw = result_raw(dir,SCRIPT_RECEIPTS) ?? return .Some(failed)
     let rows = script_receipts(raw) ?? return .Some(failed)
@@ -109,7 +109,7 @@ priv fn script_can_retire(dir:std.os.DirFd,before:ocwait.Journal,after:ocwait.Jo
 // With the wait writer held, a receipt absent from the committed journal
 // is retired. A crash between registration and commit gets five minutes.
 priv fn script_collect(config:Access,dir:std.os.DirFd,journal:ocwait.Journal,previous:Option<ocwait.Journal>)
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     let raw = result_raw(dir,SCRIPT_RECEIPTS) ?? return
     let rows = script_receipts(raw) ?? return
     let kept:Vec<ScriptReceipt> = []

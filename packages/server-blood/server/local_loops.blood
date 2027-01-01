@@ -153,7 +153,7 @@ priv fn loop_permitted(config:Access,row:std.json.Value) -> bool needs { std.sys
 // 200 is the claimed session, 404 a proven absence and 409 a session that no
 // longer matches the task. Zero proves nothing.
 priv fn loop_read(config:Access,id:str,exec:std.json.Value) -> u16
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     if !work_id(id) || !dispatch_allowed(config) { return 0 }
     let reply = queue_fetch(config,"/api/session/$id",.None) ?? return 0
     let doc = std.json.Value.parse_bytes(reply.body) ?? return 0
@@ -167,7 +167,7 @@ priv fn loop_read(config:Access,id:str,exec:std.json.Value) -> u16
 // only when no request that could still create it is in flight.
 priv fn loop_resolve(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,view:LocalSchedule,
     task:std.json.Value,saved:Creation,settled:bool) -> Option<str>
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     let session = "ses_${saved.run}"
     let key = ocqueue.Task { project:view.source.id.clone(),id:saved.task.clone() }
     let scoped = loop_access(config,loop_tree_claim(view,saved.task)) ?? return .None
@@ -276,7 +276,7 @@ priv fn loop_cancel(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwne
 // exact message in the history and never posts again.
 priv fn loop_drain(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule,
     task:std.json.Value,claim:std.json.Value,boot:u64)
-    needs { MoveWriters,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    needs { ocrepo.Native, MoveWriters,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     let raw = field_text(claim,"creationV1")
     let entry = std.json.decode<Creation>(raw) ?? return
     if std.json.encode(entry) != raw || entry.task != field_text(task,"id") || entry.run != field_text(claim,"run") ||
@@ -368,7 +368,7 @@ priv fn loop_drain(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner
 // its claim, because the next one would wait behind the same message. True when
 // the claim ended, so the slot can start.
 priv fn loop_left(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,view:LocalSchedule,id:str) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     let claim = queue_value(queue_value(view.base.project.config,"nativeScheduleClaims"),id)
     if claim.get_view("creationV1").is_none() { return false }
     let found:Option<QueueRun> = queue.with_mutex { mut q =>

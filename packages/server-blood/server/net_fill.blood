@@ -1,0 +1,588 @@
+namespace server
+
+// Fetches the submodules and Git LFS files of a checkout with the sign-in the
+// person chose for each address, as the old server did.
+
+@derive(std.Eq)
+priv struct NetAux { kind: str, finger: str, mode: str, credential: str = "", transport: str = "" }
+
+priv struct NetFill {
+    config: Access
+    // The folder whose saved binding decides, as the request saw it.
+    scope: str
+    repository: str = ""
+    binding: u64 = 0
+    revision: str = ""
+    remote: str = ""
+    modules: bool = true
+    // A clone has no binding yet, only what the person confirmed for it.
+    grants: Option<std.json.Value> = .None
+    pinned: Option<Vec<NetAux>> = .None
+}
+
+priv struct NetParts { modules: Vec<ocgitnet.Hydrated> = [], files: Vec<ocgitnet.Hydrated> = [], extra: Vec<ocgitnet.Hydrated> = [], count: u64 = 0 }
+
+priv const NET_NO_SOURCE: str = "OpenChamber fetches them only through a network remote, and this worktree has none to use. The repository's remote is a folder on this computer, it has no remote, or its branch tracks none. Work in the repository folder itself, or start the worktree from a branch whose upstream is a network remote."
+priv const NET_LFS_MISSING: str = "Install Git LFS on the server if needed, then run git lfs install and retry."
+
+// Git inside a checkout: no network, no hooks, and no filter when asked.
+priv fn net_local(turn: NetTurn, dir: str, args: Vec<str>, codes: Vec<i32> = [0], plain: bool = false) -> NetRan
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
+    net_phase(turn)?
+    let all: Vec<str> = ["-C", dir.clone(), "-c", "core.hooksPath=/dev/null"]
+    if plain { for item in ["filter.lfs.process=", "filter.lfs.smudge=", "filter.lfs.required=false"] { all.push("-c"); all.push(item.clone()) } }
+    for arg in args { all.push(arg.clone()) }
+    let env = net_env(["GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1"])
+    let ran = net_spawn(turn, all, env, false, NET_LISTING)?
+    if ran.cancelled || ran.timed {
+        fail NetStop { code: if ran.timed { "TIMEOUT" } else { "CANCELLED" }, text: "Checkout hydration was interrupted", cancelled: ran.cancelled, timed: ran.timed }
+    }
+    if !codes.contains(ran.code) { fail NetStop { code: "TRANSPORT_FAILED", text: "Checkout hydration Git query failed", err: ran.err.clone(), out: "" } }
+    ran
+}
+
+// ---- Which sign-in may reach an address
+
+priv fn net_grant_named(list: std.json.Value, kind: str, url: str) -> std.json.Value {
+    let point = net_point(url)
+    for i in 0..list.len() {
+        let item = list.at(i) ?? .Null
+        let end = item.get("endpoint") ?? .Null
+        if field_text(item, "kind") == kind && field_text(end, "fingerprint") == field_text(point, "fingerprint") &&
+            field_text(end, "displayUrl") == field_text(point, "displayUrl") { return item }
+    }
+    .Null
+}
+
+priv fn net_serves(reference: str, url: str) -> bool {
+    let ssh = !url.contains("://") || std.text.ascii_lower_str(url).starts_with("ssh://")
+    if ssh { reference.starts_with("ocgit:v1:ssh:") } else { reference.starts_with("ocgit:v2:https:") && std.text.ascii_lower_str(url).starts_with("https://") }
+}
+
+priv fn net_host_of(url: str) -> str {
+    let at = net_discovery(url, true, true) catch { _ => return "" }
+    at.host
+}
+
+priv fn net_aux(fill: NetFill, kind: str, url: str, parent: str) -> NetAux
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { NetStop } {
+    let refused = net_stop("GIT_AUXILIARY_AUTHORIZATION_REQUIRED", "Git auxiliary endpoint authorization is required")
+    let stale = net_stop("SOURCE_CONTROL_BINDING_STALE", "Git auxiliary binding changed")
+    let finger = field_text(net_point(url), "fingerprint")
+    if fill.grants is .Some(list) {
+        let grant = net_grant_named(list, kind, url)
+        if grant.is_null() { fail refused }
+        return NetAux { kind: kind.clone(), finger, mode: field_text(grant, "transportMode"), credential: field_text(grant, "credentialId") }
+    }
+    let repo = net_repository(fill.config, fill.scope) catch { _ => fail stale }
+    net_bound(fill.config, mut repo) catch { _ => fail stale }
+    if repo.id != fill.repository || repo.config != fill.revision || repo.revision != fill.binding { fail stale }
+    let out = NetAux { kind: kind.clone(), finger: finger.clone(), mode: "system", transport: repo.transport.clone() }
+    if repo.binding.is_null() { return out }
+    let saved = repo.binding.get("auxiliary") ?? .Null
+    let grant = net_grant_named(saved, kind, url)
+    if grant.is_null() && kind == "lfs" && std.text.ascii_lower_str(parent).starts_with("https://") && url.ends_with(".git/info/lfs") {
+        // The address of a remote without .git used to be saved without it.
+        let shown = field_text(net_point(parent), "displayUrl")
+        if !shown.ends_with(".git") && field_text(net_point("$shown.git/info/lfs"), "fingerprint") == finger {
+            grant = net_grant_named(saved, kind, "${url[0..url.len() - 13]}/info/lfs")
+            if !grant.is_null() && (field_text(grant, "readiness") != "ready" || field_text(grant, "mode") == "managed" && !net_serves(field_text(grant, "credentialId"), url)) { fail refused }
+        }
+    }
+    if !grant.is_null() {
+        if field_text(grant, "readiness") != "ready" { fail refused }
+        out.mode = field_text(grant, "mode")
+        out.credential = field_text(grant, "credentialId")
+        return out
+    }
+    let remote = sb_remote(repo.binding, fill.remote)
+    if remote.is_null() || field_text(remote, "readiness") != "ready" { fail refused }
+    out.mode = field_text(remote, "mode")
+    if out.mode == "system" { return out }
+    let host = net_host_of(url)
+    if host.is_empty() || host != net_host_of(field_text(remote.get("fetch") ?? .Null, "displayUrl")) { fail refused }
+    out.credential = field_text(remote, "credentialId")
+    if out.mode == "managed" && !net_serves(out.credential, url) { fail refused }
+    out
+}
+
+priv fn net_aux_now(fill: NetFill, kind: str, url: str, parent: str, found: bool) -> NetAux
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { NetStop } {
+    let now = net_aux(fill, kind, url, parent)?
+    if fill.pinned is .Some(list) {
+        for item in list {
+            if item.kind != kind || item.finger != now.finger { continue }
+            if item != now { fail net_stop("REMOTE_CHANGED", "Git auxiliary endpoint grant changed") }
+            return now
+        }
+        if !found { fail net_stop("GIT_AUXILIARY_AUTHORIZATION_REQUIRED", "Git auxiliary endpoint authorization is required") }
+    }
+    now
+}
+
+// The arguments and environment that let Git reach one address.
+priv fn net_way(config: Access, mode: str, credential: str, url: str) -> (Vec<str>, Vec<str>)
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    if mode == "system" { return ([], net_env(["GIT_LFS_SKIP_SMUDGE=1"])) }
+    let grant = CheckoutGrant { repository: "", kind: "", fingerprint: "", mode: mode.clone(), reference: credential.clone() }
+    let auth = checkout_module_auth(config, grant, url) ?? fail net_stop("AUTHENTICATION_REQUIRED", "Git transport credential is unavailable")
+    let (prefix, env) = checkout_way(auth) ?? fail net_stop("RUNTIME_UNSUPPORTED", "Git transport is unavailable")
+    (prefix, env)
+}
+
+// ---- The record of a transfer nobody planned
+
+priv fn net_aux_audit(turn: NetTurn, fill: NetFill, aux: NetAux, id: str, state: str, code: str, steps: str)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let profile = fill.config.profile.path
+    if profile.is_empty() { return }
+    let file = "$profile/source-control-audit.json"
+    let now = machine_time()
+    let old = stored_record(file, id)
+    let at = (old.get("plannedAt") ?? .Null).as_u64() ?? now
+    let way = if aux.mode == "managed" { "{\"kind\":\"managed\",\"credentialId\":${std.json.encode(aux.credential)}}" }
+        else if aux.mode == "anonymous" { "{\"kind\":\"anonymous\"}" } else { "{\"kind\":\"system\",\"marker\":\"system-credentials\"}" }
+    let side = "{\"kind\":\"${aux.kind}\",\"endpointFingerprint\":\"${aux.finger}\""
+    let done = state != "running"
+    let row = "{\"id\":${std.json.encode(id)},\"initiator\":\"user\",\"executorKind\":\"openchamber-server-git\",\"runtime\":{\"id\":${std.json.encode(tree_runtime_id(fill.config))},\"platform\":\"web\"},\"repositoryId\":${if fill.repository.is_empty() { "null" } else { std.json.encode(fill.repository) }},\"providerAccountId\":null,\"transportReference\":{\"kind\":\"auxiliary\",\"entries\":[$side,\"transport\":$way}]},\"target\":{\"kind\":\"git-network\",\"operation\":\"checkout-hydration\",\"remotes\":[],\"auxiliaries\":[$side}]},\"state\":\"$state\",\"plannedAt\":$at,\"startedAt\":$at,\"finishedAt\":${if done { "$now" } else { "null" }},\"result\":${if done { "{\"state\":\"$state\",\"errorCode\":${if code.is_empty() { "null" } else { std.json.encode(code) }},\"steps\":$steps}" } else { "null" }},\"expiresAt\":${if done { "${now + 2592000000}" } else { "null" }}}"
+    let value = std.json.Value.parse(row) ?? return
+    let _ = tree_store_merge(file, id, value)
+}
+
+priv fn net_transfer(turn: NetTurn, fill: NetFill, aux: NetAux, audited: bool, args: Vec<str>, env: Vec<str>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random } fails { NetStop } {
+    net_phase(turn)?
+    if !audited {
+        let _ = net_command(turn, args, env)?
+        return
+    }
+    let id = "git:${turn.id}:auxiliary:${net_uuid()}"
+    net_aux_audit(turn, fill, aux, id, "running", "", "")
+    let _ = net_command(turn, args, env) catch { err => {
+        net_aux_audit(turn, fill, aux, id, if err.cancelled || err.timed { "cancelled" } else { "failed" }, net_part(err, "submodule", ".").code, "[\"validated\"]")
+        fail err
+    } }
+    net_aux_audit(turn, fill, aux, id, "succeeded", "", "[\"validated\",\"transferred\"]")
+}
+
+// ---- What a failure means for one part
+
+priv fn net_part(stop: NetStop, kind: str, path: str) -> ocgitnet.Hydrated {
+    let (status, code, text) = if stop.code == "RUNTIME_UNSUPPORTED" { ("failed", "RUNTIME_UNSUPPORTED", "Checkout hydration transport is unavailable") }
+        else if stop.timed || stop.code == "TIMEOUT" { ("cancelled", "TIMEOUT", "Checkout hydration timed out") }
+        else if stop.cancelled || stop.code == "CANCELLED" { ("cancelled", "CANCELLED", "Checkout hydration was cancelled") }
+        else if stop.code == "GIT_AUXILIARY_AUTHORIZATION_REQUIRED" { ("authorization-required", "AUTHENTICATION_REQUIRED", "This checkout endpoint requires an explicit credential grant") }
+        else if stop.code == "SOURCE_CONTROL_BINDING_STALE" { ("failed", "STALE_BINDING", "Source control binding changed") }
+        else if stop.code == "LFS_DISCOVERY_LIMIT_EXCEEDED" { ("invalid", "CHECKOUT_TOO_LARGE", "Checkout has too many files to inspect") }
+        else if stop.code.contains("INVALID") || stop.code.contains("LIMIT_EXCEEDED") || stop.code == "UNSAFE_LFS_EXECUTABLE_CONFIG" { ("invalid", "INVALID_REQUEST", "Checkout hydration configuration is invalid") }
+        else { ("failed", "TRANSPORT_FAILED", "Checkout hydration failed") }
+    ocgitnet.Hydrated { kind: kind.clone(), path: path.clone(), code, status, text }
+}
+
+priv fn net_part_whole(stop: NetStop) -> ocgitnet.Hydrated {
+    if stop.code == "INVALID_SUBMODULE_MANIFEST" && !stop.path.is_empty() { return net_part(stop, "submodule", stop.path) }
+    net_part(stop, "lfs", ".")
+}
+
+priv fn net_end(url: str) -> Option<ocgitnet.CheckoutEndpoint> {
+    let point = net_point(url)
+    .Some(ocgitnet.CheckoutEndpoint { displayUrl: field_text(point, "displayUrl"), fingerprint: field_text(point, "fingerprint") })
+}
+
+// ---- Fetching
+
+priv fn net_checkout_fill(turn: NetTurn, fill: NetFill, dir: str, url: str) -> Vec<ocgitnet.Hydrated>
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    let parts = NetParts {}
+    let stopped: Option<NetStop> = .None
+    net_fill_one(turn, fill, dir, url, fill.remote, "", 0, false, mut parts) catch { err => { stopped = .Some(err) } }
+    let out = parts.modules.clone()
+    for item in parts.extra { if out.len() < NET_MODULES { out.push(item.clone()) } }
+    for item in parts.files { out.push(item.clone()) }
+    if stopped is .Some(err) {
+        let last = net_part_whole(err)
+        let known = false
+        for item in out { if item.status == last.status { known = true } }
+        if !known { out.push(last) }
+    }
+    out
+}
+
+priv fn net_fill_one(turn: NetTurn, fill: NetFill, dir: str, parent: str, remote: str, prefix: str, depth: u64, found: bool, mut parts: NetParts)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    if depth > 8 { fail net_stop("SUBMODULE_DISCOVERY_LIMIT_EXCEEDED", "Submodule recursion exceeds its depth limit") }
+    let sourced = !parent.is_empty() && !remote.is_empty()
+    let links = net_links(turn, dir, prefix)?
+    if fill.modules {
+        for link in links {
+            net_phase(turn)?
+            parts.count += 1
+            if parts.count > NET_MODULES { fail net_stop("SUBMODULE_DISCOVERY_LIMIT_EXCEEDED", "Submodule result limit exceeded") }
+            let path = net_scoped(link.path, prefix)
+            if !sourced {
+                parts.modules.push(ocgitnet.Hydrated { kind: "submodule", path, code: "SUBMODULE_SOURCE_LOCAL", status: "invalid", text: "Submodules weren't fetched: $NET_NO_SOURCE" })
+                continue
+            }
+            let known: Option<ocgitnet.CheckoutEndpoint> = .None
+            net_fill_module(turn, fill, dir, link, parent, prefix, path, depth, found, mut parts, mut known) catch { err => {
+                let failed = net_part(err, "submodule", path)
+                failed.endpoint = known.clone()
+                let at: Option<u64> = .None
+                for i in 0..parts.modules.len() { if parts.modules[i].path == path { at = .Some(i) } }
+                if at is .Some(i) { if failed.status != "cancelled" { parts.modules[i] = failed.clone() } } else { parts.modules.push(failed.clone()) }
+                if err.code == "INVALID_SUBMODULE_MANIFEST" && !err.path.is_empty() && err.path != path { parts.extra.push(net_part(err, "submodule", err.path)) }
+                if failed.status == "cancelled" { fail err }
+            } }
+        }
+    }
+    let files = net_files(turn, dir)?
+    let place = if prefix.is_empty() { "." } else { prefix.clone() }
+    if !files.marked && !files.pointers {
+        parts.files.push(ocgitnet.Hydrated { kind: "lfs", path: place, status: "not-needed" })
+        return
+    }
+    if !sourced {
+        parts.files.push(ocgitnet.Hydrated { kind: "lfs", path: place, code: "LFS_SOURCE_LOCAL", status: "invalid", text: "Git LFS files weren't fetched: $NET_NO_SOURCE" })
+        return
+    }
+    let large = net_large(turn, dir, files, remote, parent)?
+    if large.missing {
+        parts.files.push(ocgitnet.Hydrated { kind: "lfs", path: place, code: "GIT_LFS_CLIENT_MISSING", status: "client-missing", text: NET_LFS_MISSING, endpoint: net_end(large.url) })
+        return
+    }
+    let done = ocgitnet.Hydrated { kind: "lfs", path: place.clone(), status: "succeeded" }
+    net_fill_large(turn, fill, dir, large, parent, remote, found) catch { err => { done = net_part(err, "lfs", place) } }
+    done.endpoint = net_end(large.url)
+    parts.files.push(done)
+}
+
+priv fn net_fill_module(turn: NetTurn, fill: NetFill, dir: str, link: NetLink, parent: str, prefix: str, path: str, depth: u64, found: bool,
+    mut parts: NetParts, mut known: Option<ocgitnet.CheckoutEndpoint>)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    let url = net_module_address(link, parent, prefix)?
+    known = net_end(url)
+    let (exists, owns) = net_module_place(dir, link.path)?
+    let child = "$dir/${link.path}"
+    if owns && net_head(turn, child)? != link.oid { fail net_stop("INVALID_SUBMODULE_GITLINK", "Existing submodule checkout does not match its gitlink") }
+    if !owns { net_module_clone(turn, fill, dir, child, exists, link.oid, url, found)? }
+    parts.modules.push(ocgitnet.Hydrated { kind: "submodule", path: path.clone(), status: "succeeded", endpoint: known.clone() })
+    net_fill_one(turn, fill, child, url, "origin", path, depth + 1, found || !owns, mut parts)?
+}
+
+priv fn net_module_clone(turn: NetTurn, fill: NetFill, dir: str, child: str, exists: bool, oid: str, url: str, found: bool)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    let aux = net_aux_now(fill, "submodule", url, "", found)?
+    let (prefix, env) = net_way(fill.config, aux.mode, aux.credential, url)?
+    if aux.mode == "managed" { net_step(turn, "authenticated")? }
+    net_phase(turn)?
+    if !exists {
+        let parent = std.path.parent(child) ?? dir.clone()
+        std.sys.Fs.make_dir_all(parent) catch { _ => fail net_stop("TRANSPORT_FAILED", "Submodule folder could not be created") }
+        std.os.mkdir(child, 0o777) catch { _ => fail net_stop("CONFLICT", "Submodule checkout path ownership changed") }
+    }
+    let made = if exists { "" } else { net_file_id(child) }
+    let inner = ""
+    net_module_fetch(turn, fill, child, oid, url, aux, prefix, env, found, mut inner) catch { err => {
+        // Only what this clone made, and only while it is still the same folder.
+        if !made.is_empty() && net_file_id(child) == made { std.sys.Fs.remove_tree(child) ?? () }
+        else if exists && !inner.is_empty() && net_file_id("$child/.git") == inner { std.sys.Fs.remove_tree("$child/.git") ?? () }
+        fail err
+    } }
+}
+
+priv fn net_file_id(path: str) -> str needs { std.os.Libc } {
+    let info = std.os.lstat(path) ?? return ""
+    "${std.sys.stat_dev(info)}:${std.sys.stat_ino(info)}"
+}
+
+priv fn net_module_fetch(turn: NetTurn, fill: NetFill, child: str, oid: str, url: str, aux: NetAux, prefix: Vec<str>, env: Vec<str>, found: bool, mut inner: str)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    let args = prefix.clone()
+    for arg in ["clone", "--no-checkout", "--no-tags", "--", url.clone(), child.clone()] { args.push(arg.clone()) }
+    net_transfer(turn, fill, aux, found, args, env)?
+    inner = net_file_id("$child/.git")
+    net_step(turn, "transferred")?
+    if net_local(turn, child, ["cat-file", "-e", oid.clone()], [0, 1, 128])?.code != 0 {
+        // A commit no branch of the submodule reaches has to be asked for by name.
+        let now = net_aux_now(fill, "submodule", url, "", true)?
+        if now != aux { fail net_stop("REMOTE_CHANGED", "Git auxiliary endpoint grant changed") }
+        let more: Vec<str> = ["-C", child.clone()]
+        for arg in prefix { more.push(arg.clone()) }
+        for arg in ["fetch", "--no-tags", "--no-recurse-submodules", "--", url.clone(), oid.clone()] { more.push(arg.clone()) }
+        net_transfer(turn, fill, aux, true, more, env)?
+    }
+    let _ = net_local(turn, child, ["checkout", "--force", "--detach", oid.clone()], [0], true)?
+    if net_head(turn, child)? != oid { fail net_stop("INVALID_SUBMODULE_GITLINK", "Submodule checkout does not match its gitlink") }
+}
+
+priv fn net_fill_large(turn: NetTurn, fill: NetFill, dir: str, large: NetLarge, parent: str, remote: str, found: bool)
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    let aux = net_aux_now(fill, "lfs", large.url, if large.own { parent.clone() } else { "" }, found)?
+    let (prefix, env) = net_way(fill.config, aux.mode, aux.credential, large.url)?
+    if aux.mode == "managed" { net_step(turn, "authenticated")? }
+    let url = large.url.clone()
+    let base: Vec<str> = ["-C", dir.clone()]
+    for arg in prefix { base.push(arg.clone()) }
+    if aux.mode == "managed" { base.push("-c"); base.push("lfs.$url.access=basic") }
+    if aux.mode == "system" && large.own {
+        if net_large_login(turn, dir, parent, url, env)? is .Some((to, login)) {
+            // The remote may name another address for the files.
+            let other = net_aux(fill, "lfs", to, "") catch { _ => NetAux { kind: "", finger: "", mode: "" } }
+            if to == url || other.mode == "system" {
+                url = to
+                env = login
+            }
+        }
+    }
+    let fetch = base.clone()
+    for arg in ["-c", "lfs.url=$url", "lfs", "fetch", remote.clone(), "HEAD"] { fetch.push(arg.clone()) }
+    net_transfer(turn, fill, aux, found, fetch, env)?
+    net_step(turn, "transferred")?
+    let place = base
+    place.push("-c")
+    place.push("lfs.url=${large.url}")
+    if large.clean { place.push("-c"); place.push("filter.lfs.clean=git-lfs clean -- %f") }
+    place.push("lfs")
+    place.push("checkout")
+    let _ = net_command(turn, place, env)?
+}
+
+// An ssh remote hands out a short login for its files over https.
+priv fn net_large_login(turn: NetTurn, dir: str, parent: str, url: str, env: Vec<str>) -> Option<(str, Vec<str>)>
+    needs { std.sys.Process, std.sys.Clock } fails { NetStop } {
+    let at = net_discovery(parent, true) catch { _ => return .None }
+    if !at.ssh { return .None }
+    for c in at.path.chars() { if c < 128 && !(stored_git_alnum(c) || c == '_' || c == '.' || c == '+' || c == '@' || c == '%' || c == '/' || c == '~' || c == '-') { return .None } }
+    if at.user.starts_with("-") { return .None }
+    for c in at.user.chars() { if !(stored_git_alnum(c) || c == '.' || c == '+' || c == '-' || c == '_') { return .None } }
+    let alias = r#"!f() { c=${GIT_SSH_COMMAND:-$(git config --get core.sshCommand)}; if [ -n "$c" ]; then eval "$c \"\$@\""; else "${GIT_SSH:-ssh}" "$@"; fi; }; f"#
+    let args: Vec<str> = ["-C", dir.clone(), "-c", "alias.openchamber-ssh=$alias", "openchamber-ssh"]
+    if !at.port.is_empty() { args.push("-p"); args.push(at.port.clone()) }
+    args.push(if at.user.is_empty() { at.host.clone() } else { "${at.user}@${at.host}" })
+    args.push("git-lfs-authenticate ${at.path} download")
+    let quiet = env.clone()
+    quiet.push("GIT_TERMINAL_PROMPT=0")
+    let ran = net_spawn(turn, args, quiet)?
+    if ran.cancelled || ran.timed { fail NetStop { code: if ran.timed { "TIMEOUT" } else { "CANCELLED" }, text: "Git LFS authentication was interrupted", cancelled: ran.cancelled, timed: ran.timed } }
+    if ran.code != 0 { return .None }
+    let answer = std.json.Value.parse(ran.out) ?? return .None
+    let href = field_text(answer, "href")
+    let end = net_discovery(if href.is_empty() { url } else { href }, false, true) catch { _ => return .None }
+    if end.ssh { return .None }
+    let to = net_address_text(end)
+    let .Object { keys, values } = answer.get("header") ?? .Null else { return .None }
+    let out: Vec<str> = []
+    let count: u64 = 0
+    for item in env {
+        if item.starts_with("GIT_CONFIG_COUNT=") { count = std.num.parse_u64(item[17..]) ?? 0 } else { out.push(item.clone()) }
+    }
+    let before = count
+    for i in 0..keys.len() {
+        let value = values[i].as_str() ?? continue
+        if value.is_empty() || net_controls(value, true) || keys[i].is_empty() || keys[i].contains(":") || net_controls(keys[i]) { continue }
+        out.push("GIT_CONFIG_KEY_$count=http.$to/objects/batch.extraHeader")
+        out.push("GIT_CONFIG_VALUE_$count=${keys[i]}: $value")
+        count += 1
+    }
+    if count == before { return .None }
+    out.push("GIT_CONFIG_COUNT=$count")
+    .Some((to, out))
+}
+
+// ---- The result of a whole checkout
+
+priv fn net_filled(parts: Vec<ocgitnet.Hydrated>, whole: bool) -> NetDone {
+    let code = ocgitnet.hydration_status(parts)
+    let named = ""
+    let text = ""
+    for want in ["CHECKOUT_TOO_LARGE", "RUNTIME_UNSUPPORTED"] { for item in parts { if item.code == want && named.is_empty() { named = item.code.clone(); text = item.text.clone() } } }
+    match code {
+        "succeeded" | "not-needed" => NetDone { state: "succeeded" },
+        "cancelled" => {
+            let timed = false
+            for item in parts { if item.code == "TIMEOUT" { timed = true } }
+            NetDone { state: "cancelled", code: if timed { "TIMEOUT" } else { "CANCELLED" }, text: if timed { "Checkout hydration timed out" } else { "Checkout hydration was cancelled" } }
+        },
+        "client-missing" => NetDone { state: "failed", code: "GIT_LFS_CLIENT_MISSING", text: NET_LFS_MISSING },
+        "authorization-required" => NetDone { state: "failed", code: "AUTHENTICATION_REQUIRED", text: "Checkout hydration requires an explicit endpoint grant" },
+        "invalid" => if named == "CHECKOUT_TOO_LARGE" { NetDone { state: "failed", code: named, text } } else { NetDone { state: "failed", code: "INVALID_REQUEST", text: "Checkout hydration configuration is invalid" } },
+        _ => if named == "RUNTIME_UNSUPPORTED" { NetDone { state: "failed", code: named, text } } else { NetDone { state: "failed", code: "TRANSPORT_FAILED", text: "Checkout hydration failed" } },
+    }
+}
+
+priv fn net_fill_keep(turn: NetTurn, parts: Vec<ocgitnet.Hydrated>) {
+    turn.pages.with_mutex { mut p =>
+        if p.net_ops.lookup(turn.id) is .Some(now) { now.hydration = .Some(parts.clone()); p.net_ops.insert(turn.id.clone(), now) }
+    }
+}
+
+priv fn net_fill_of(op: NetOp) -> NetFill {
+    NetFill { config: op.config.clone(), scope: op.root.clone(), repository: op.repository.clone(), binding: op.binding, revision: op.revision.clone(),
+        remote: op.part.remote.clone(), pinned: if op.scan.head.is_empty() { .None } else { .Some(op.aux.clone()) } }
+}
+
+priv fn net_run_fill(turn: NetTurn, op: NetOp) -> NetDone
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
+    if op.broken is .Some(part) {
+        net_fill_keep(turn, [part.clone()])
+        return NetDone { state: if part.status == "cancelled" { "cancelled" } else { "failed" }, code: part.code.clone(), text: part.text.clone() }
+    }
+    let early = net_fill_check(turn, op) catch { err => .Some(net_fill_refused(turn, err)) }
+    if early is .Some(done) { return done }
+    let parts = net_checkout_fill(turn, net_fill_of(op), turn.root, op.part.endpoint)
+    let done = net_filled(parts, true)
+    net_fill_keep(turn, parts)
+    if done.state == "succeeded" { net_step(turn, "checked-out") catch { err => return NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: err.text } } }
+    if done.state == "succeeded" && !op.bare { tree_filled(op.config, op.root) }
+    done
+}
+
+priv fn net_fill_check(turn: NetTurn, op: NetOp) -> Option<NetDone>
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env } fails { NetStop } {
+    if !op.bare {
+        net_phase(turn)?
+        let (repo, auth) = net_current(op, op.part) catch { NetFault { code, .. } => fail net_stop(net_authority(code), NET_STALE) }
+        if auth.endpoint != op.part.endpoint || auth.finger != op.part.finger || auth.mode != op.mode || repo.transport != op.part.transport || auth.credential != op.credential {
+            fail net_stop("REMOTE_CHANGED", "Git remote or transport binding changed")
+        }
+    }
+    if net_inspect(turn, turn.root, op.part.endpoint, op.part.remote)? != op.scan {
+        return .Some(NetDone { state: "conflicted", code: "STALE_CONFIG", text: "Checkout hydration requirements changed; plan again" })
+    }
+    net_step(turn, "validated")?
+    .None
+}
+
+priv fn net_fill_refused(turn: NetTurn, err: NetStop) -> NetDone {
+    if err.code == "UNSAVED" { return NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: err.text.clone() } }
+    if err.cancelled || err.timed || net_halted(turn) {
+        return if err.timed { NetDone { state: "cancelled", code: "TIMEOUT", text: "Git network operation timed out and the process exited" } } else { NetDone { state: "cancelled", code: "CANCELLED", text: "Git network operation was cancelled" } }
+    }
+    let code = if net_in(["STALE_REPOSITORY", "STALE_BINDING", "STALE_CONFIG", "REMOTE_CHANGED"], err.code) { err.code.clone() } else { net_authority(err.code) }
+    if code == "AUTHENTICATION_REQUIRED" { return NetDone { state: "failed", code, text: "Checkout hydration needs the repository access fixed" } }
+    NetDone { state: "conflicted", code, text: "Checkout hydration authority changed; plan again" }
+}
+
+// ---- Planning
+
+priv fn net_plan_fill(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, body: std.json.Value) -> NetOp
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative } fails { NetFault } {
+    if !net_keys(body, ["operation", "directory", "repositoryId", "bindingRevision", "configRevision", "remote"]) { fail net_bad("Git checkout hydration input is invalid") }
+    let folder = net_word(body, "directory", "directory")?
+    let id = net_word(body, "repositoryId", "repositoryId")?
+    let revision = net_word(body, "configRevision", "configRevision", true)?
+    let binding = net_revision(body)?
+    let remote = net_named_remote(body)?
+    let repo = net_repository(config, folder)?
+    net_bound(config, mut repo)?
+    let auth = net_authorize(repo, id, binding, revision, remote.name, false)?
+    net_admitted(config, auth, remote, auth.mode)?
+    let op = NetOp { id: "git_${net_uuid()}", config: config.clone(), root: folder.clone(), action: "checkout-hydration", repository: id, binding, revision, runtime: tree_runtime_id(config),
+        part: NetPart { remote: remote.name.clone(), display: auth.display.clone(), finger: auth.finger.clone(), endpoint: auth.endpoint.clone(), transport: repo.transport.clone() },
+        mode: auth.mode.clone(), credential: auth.credential.clone(), head: net_commit(folder, "HEAD")?, created: machine_time() }
+    net_plan_scan(pages, mut op)?
+    op
+}
+
+// A broken list of submodules is the answer of the operation, not of its plan.
+priv fn net_plan_scan(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut op: NetOp)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { NetFault } {
+    let turn = NetTurn { pages: pages.share(), id: op.id.clone(), root: op.root.clone(), end: std.sys.Clock.now() + NET_LIMIT }
+    defer net_over(move turn)
+    let broken: Option<NetStop> = .None
+    let scan = net_inspect(turn, op.root, op.part.endpoint, op.part.remote) catch { err => { broken = .Some(err); NetScan {} } }
+    if broken is .Some(err) {
+        if !op.bare && !(err.code == "INVALID_SUBMODULE_MANIFEST" && !err.path.is_empty()) {
+            if err.code.contains("INVALID") { fail net_bad(err.text) }
+            fail NetFault { status: if err.code.starts_with("STALE_") { 409 } else { 500 }, code: if err.code.starts_with("STALE_") { err.code.clone() } else { net_known(err.code) } }
+        }
+        op.broken = .Some(net_part_whole(err))
+        return
+    }
+    if !op.head.is_empty() && scan.head != op.head { fail net_changed("REMOTE_CHANGED") }
+    op.scan = scan
+    let fill = net_fill_of(op)
+    fill.pinned = .None
+    for need in op.scan.needs {
+        if !need.ready { continue }
+        let known = false
+        for item in op.aux { if item.kind == need.kind && item.finger == need.finger { known = true } }
+        if known { continue }
+        let aux = net_aux(fill, need.kind, need.url, need.parent) catch { err => {
+            if err.code == "GIT_AUXILIARY_AUTHORIZATION_REQUIRED" { continue }
+            fail net_changed("STALE_BINDING")
+        } }
+        op.aux.push(aux)
+    }
+}
+
+priv fn net_needs_json(scan: NetScan) -> std.json.Value {
+    let rows = std.buf.new<std.json.Value>()
+    for need in scan.needs {
+        let point = std.json.object()
+        point.push("displayUrl", .Str(need.display.clone()))
+        point.push("fingerprint", .Str(need.finger.clone()))
+        let row = std.json.object()
+        row.push("kind", .Str(need.kind.clone()))
+        row.push("path", .Str(need.path.clone()))
+        row.push("endpoint", point.finish())
+        rows.push(row.finish())
+    }
+    .List { items: rows }
+}
+
+// Addresses the operation is going to fetch from.
+priv fn net_sides_json(scan: NetScan) -> std.json.Value {
+    let rows = std.buf.new<std.json.Value>()
+    let seen: Vec<str> = []
+    for need in scan.needs {
+        let key = "${need.kind}\0${need.finger}"
+        if !need.ready || seen.contains(key) { continue }
+        seen.push(key)
+        rows.push(service_replace(net_pair("kind", need.kind), "endpointFingerprint", .Some(.Str(need.finger.clone()))))
+    }
+    .List { items: rows }
+}
+
+// What the audit says about the sign-ins: one entry for every address.
+priv fn net_aux_json(op: NetOp) -> std.json.Value {
+    if op.aux.is_empty() { return .Null }
+    let rows = std.buf.new<std.json.Value>()
+    for item in op.aux {
+        let way = net_pair("kind", item.mode)
+        if item.mode == "managed" { way = service_replace(way, "credentialId", .Some(.Str(item.credential.clone()))) }
+        if item.mode == "system" { way = service_replace(way, "marker", .Some(.Str("system-credentials"))) }
+        let row = std.json.object()
+        row.push("kind", .Str(item.kind.clone()))
+        row.push("endpointFingerprint", .Str(item.finger.clone()))
+        row.push("transport", way)
+        rows.push(row.finish())
+    }
+    let out = std.json.object()
+    out.push("kind", .Str("auxiliary"))
+    out.push("entries", .List { items: rows })
+    out.finish()
+}
+
+// The checkout of a new worktree, recorded like any other operation.
+priv fn net_fill_tree(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, folder: str, remote: str, url: str) -> Vec<ocgitnet.Hydrated>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
+    let gone = net_part(net_stop("TRANSPORT_FAILED", ""), "lfs", ".")
+    let repo = net_repository(config, folder) catch { _ => return [gone] }
+    net_bound(config, mut repo) catch { _ => return [gone] }
+    let op = NetOp { id: "git_${net_uuid()}", config: config.clone(), root: folder.clone(), action: "checkout-hydration", repository: repo.id.clone(), binding: repo.revision,
+        revision: repo.config.clone(), runtime: tree_runtime_id(config), part: NetPart { remote: remote.clone(), endpoint: url.clone(), transport: repo.transport.clone() },
+        created: machine_time(), bare: true }
+    net_plan_scan(pages, mut op) catch { _ => return [net_part(net_stop("SOURCE_CONTROL_BINDING_STALE", ""), "lfs", ".")] }
+    if !net_room(pages, op) { return [gone] }
+    let _ = net_saved(op)
+    let done = net_start(pages, op.id) catch { _ => return [gone] }
+    if done.hydration is .Some(parts) { return parts }
+    [ocgitnet.Hydrated { kind: "lfs", path: ".", code: done.code.clone(), status: if done.state == "cancelled" { "cancelled" } else { "failed" }, text: done.text.clone() }]
+}
+
+priv fn net_fill_drop(turn: NetTurn) {
+    turn.pages.with_mutex { mut p =>
+        if p.net_ops.lookup(turn.id) is .Some(now) { now.hydration = .None; p.net_ops.insert(turn.id.clone(), now) }
+    }
+}

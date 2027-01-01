@@ -163,6 +163,8 @@ priv fn folder_trust(config: Access, path: str, activation: bool, server_name: s
 
 priv fn refusal(config: Access, requested: str, activation: bool, server_name: str = "") -> Option<http.Response>
     needs { std.sys.Fs, std.os.Libc } {
+    // The old server's Git routes never consult OpenCode's folder trust.
+    if config.git_group_access && !activation { return .None }
     let .Some(_canonical) = checked_path(config, requested) else { return .Some(problem(403, "Directory not authorized")) }
     folder_trust(config, requested, activation, server_name)
 }

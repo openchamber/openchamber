@@ -23,7 +23,7 @@ priv fn tool_reachable(agent:std.json.Value, session:std.json.Value, tool:str) -
 }
 
 priv fn render_rules(config:Access, row:std.json.Value, next:str) -> Option<std.json.Value>
-    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
     let agent = if !next.is_empty() { next.clone() } else { field_text(row,"agent") }
     let found = if agent.is_empty() {
         let list = queue_catalog(config,"agent")?
@@ -41,7 +41,7 @@ priv fn render_rules(config:Access, row:std.json.Value, next:str) -> Option<std.
 }
 
 priv fn render_access(config:Access, row:std.json.Value, next:str) -> Option<bool>
-    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
     let link = squad_link(row)
     if !config.managed || !managed_tool_host(config) || !config.queue_root.is_empty() ||
         !queue_value(row,"parentID").is_null() || !queue_value(link,"remoteOwner").is_null() ||
@@ -56,13 +56,13 @@ priv fn render_access(config:Access, row:std.json.Value, next:str) -> Option<boo
 
 // Unlike a page, a secret can be asked for by any session whose rules keep the tool.
 priv fn secret_access(config:Access, row:std.json.Value, next:str) -> bool
-    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
     config.managed && managed_tool_host(config) && secret_enabled(config) &&
         tool_reachable(render_rules(config,row,next) ?? .Null,row.get("permissions") ?? queue_list([]),"openchamber_secret") == .Some(true)
 }
 
 priv fn render_guidance(config:Access, row:std.json.Value, next:str, pages:std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> Vec<ocknowledge.Entry> needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    -> Vec<ocknowledge.Entry> needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
     let .Some(on) = render_access(config,row,next) else { return [] }
     let ready = on && pages.with_mutex({ mut p => p.render_port == config.upstream && !p.admission.closed })
     let lead = ready && queue_value(queue_value(squad_link(row),"lead"),"at").as_f64().is_some() &&

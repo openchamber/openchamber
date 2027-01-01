@@ -135,9 +135,70 @@ priv fn terminal_project_route(id: u32) -> bool {
     (id >= 5 && id <= 9) || id == 11 || id == 12 || (id >= 840 && id <= 842)
 }
 
+// The Git group of the old server: anyone signed in may use the folder the
+// request names, without confirming it as a project here.
+priv fn git_group_route(id: u32) -> bool {
+    id == 4 || id == 13 || (id >= 23 && id <= 26) || (id >= 80 && id <= 93) || (id >= 143 && id <= 147) ||
+        (id >= 220 && id <= 229) || (id >= 235 && id <= 268) || (id >= 270 && id <= 286) ||
+        (id >= 390 && id <= 404) || id == 2709 ||
+        // The repository and its binding, which a network operation has to name.
+        id == 682 || id == 683
+}
+
+// The folder an old Git handler reads: query directory, or the body field
+// of an integrate or validation route.
+priv fn git_group_folder(req: http.Request) -> str {
+    let body = req.body_bytes()
+    let doc = if body.is_empty() { std.json.Value.Null } else { std.json.Value.parse_bytes(body) ?? .Null }
+    match req.route_id {
+        220 | 221 | 222 | 223 | 224 | 393 | 397 | 399 | 400 | 404 => "",
+        228 | 229 | 263 => field_text(doc, "directory"),
+        262 => field_text(doc, "repoRoot"),
+        264 | 265 => field_text(doc, "tempWorktreePath"),
+        266 => field_text(doc.get("plan") ?? .Null, "repoRoot"),
+        267 | 268 => field_text(doc.get("state") ?? .Null, "repoRoot"),
+        395 | 398 | 2709 => field_text(doc, "directory"),
+        _ => {
+            let query = std.text.from_utf8_slice(req.query()) ?? return ""
+            for (name, value) in request_query(query) ?? return "" {
+                if name == "directory" { return value.clone() }
+            }
+            ""
+        },
+    }
+}
+
+priv fn git_group_grant(config: Access, folder: str) -> GitGrant needs { std.sys.Fs, std.os.Libc } {
+    if folder == config.root && !config.git_live.pin.is_empty() { return config.git_live.clone() }
+    let home = if !config.profile.path.is_empty() { config.profile.path.clone() } else { config.git_live.home.clone() }
+    let pin = if !home.is_empty() && !folder.is_empty() { git_pin(folder, home.clone(), home.clone(), config.profile.path.clone()) } else { "" }
+    if !pin.is_empty() {
+        return GitGrant { url: config.git_live.url.clone(), managed_limit: config.git_live.managed_limit.clone(), pin: pin,
+            home: home.clone(), xdg: home.clone(), binding_pin: git_local_pin(folder) }
+    }
+    let local = if !folder.is_empty() { git_local_pin(folder) } else { "" }
+    if !local.is_empty() && !config.profile.path.is_empty() {
+        return GitGrant { url: config.git_live.url.clone(), managed_limit: config.git_live.managed_limit.clone(), pin: local.clone(),
+            home: home.clone(), xdg: home.clone(), binding_pin: local.clone(), metadata_only: true }
+    }
+    GitGrant {}
+}
+
+priv fn git_group_scope(config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    let scope = if folder.is_empty() || folder == config.root { config.clone() } else { project_scoped(config, folder) }
+    scope.queue_root = ""
+    scope.git_group_access = true
+    scope.git_writes = true
+    scope.git_primary = ""
+    scope.git_origin = if folder.is_empty() || folder == config.root { config.git_origin.clone() } else { .None }
+    scope.git_live = git_group_grant(config, if folder.is_empty() { config.root.clone() } else { folder.clone() })
+    scope
+}
+
 // Requests that work in the folder they name and answer 400 when it cannot be used. Other requests go there
 // too when the folder is in their query, and a header alone does not concern them.
 priv fn project_route(id: u32) -> bool {
+    if git_group_route(id) { return true }
     if forward_proxy(id) { return true }
     if terminal_project_route(id) { return true }
     if id == 100 || id == 2215 || node_bootstrap(id) || file_open_route(id) { return true }
@@ -152,8 +213,8 @@ priv fn project_route(id: u32) -> bool {
     // Walkthroughs of the folder's own changes.
     if id >= 610 && id <= 615 { return true }
     match id {
-        2 | 4 | 10 | 48 | 60 | 61 | 90 | 91 | 92 | 93 | 144 | 148 | 149 | 843 | 1548 | 1549 | 1706 | 1707 | 1741 | 1743 | 1744 | 1780 | 2041 => true,
-        _ => (id >= 15 && id <= 32) || (id >= 38 && id <= 40) || (id >= 80 && id <= 85) || id == 89 || git_init_route(id) ||
+        2 | 10 | 48 | 60 | 61 | 148 | 149 | 843 | 1548 | 1549 | 1706 | 1707 | 1741 | 1743 | 1744 | 1780 | 2041 => true,
+        _ => (id >= 15 && id <= 32) || (id >= 38 && id <= 40) ||
             id == 165 || id == 166 || id == 168,
     }
 }
@@ -258,12 +319,26 @@ priv fn checkout_request(req: http.Request, config: Access, folder: str) -> bool
     checkout_open(config, folder, id, checkout_read, save || checkout_action(req.route_id))
 }
 
+// The checkout access check only needs the journal and owner of this folder;
+// the worktree root is its parent, so it does not need libgit2 for a project id.
+priv fn checkout_tree(config: Access, origin: ocrepo.Checkout, folder: str) -> Option<TreeScope> needs { std.sys.Fs, std.os.Libc } {
+    let stamp = refs_stamp(origin)
+    if stamp.is_empty() || !valid_profile(config) { return .None }
+    let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
+    let profile = config.profile
+    let runtime = if config.managed { "managed" } else if config.external_core { "external" } else { "local:${config.upstream}" }
+    let owner = std.enc.hex_32(std.crypto.sha256("${profile.path}:${profile.dev}:${profile.inode}:$runtime:$stamp"))
+    let state = tree_state(config)
+    if state.is_empty() { return .None }
+    .Some(TreeScope { origin: origin.clone(), query: origin.clone(), owner, root: std.path.parent(folder) ?? "", journal: "$state/$key.json" })
+}
+
 // Whether the folder is a ready worktree of the launch project now.
 priv fn checkout_open(config: Access, folder: str, id: str, checkout_read: bool, save: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
     if !config.managed || config.supervised.is_some() || !config.git_writes ||
         !folder.starts_with("${config.profile.path}/worktrees/") { return false }
     let .Some(origin) = config.git_origin else { return false }
-    let tree = tree_identity(config,origin) ?? return false
+    let tree = checkout_tree(config, origin, folder) ?? return false
     if origin.root != config.root || (std.path.parent(folder) ?? "") != tree.root || resolved_path(folder) != folder ||
         worktree_primary(folder) != config.root || !repo_missing("${tree.journal}.pending") { return false }
     let .Some((admin,head)) = chat_checkout(tree,folder) else { return false }
@@ -335,6 +410,7 @@ priv fn chat_checkout(tree: TreeScope, folder: str) -> Option<(str,str)> needs {
 // Archive requests can name the chat in the JSON body alone. Pin that leaf
 // for the work gate. No automation or fork grant follows from the launch folder.
 priv fn project_request_scope(req: http.Request, config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    if git_group_route(req.route_id) { return git_group_scope(config, git_group_folder(req)) }
     if checkout_request(req, config, folder) {
         let scope = project_scoped(config, folder)
         if req.method() == .Get || req.route_id == 1743 || checkout_change(req) || req.route_id == 1700 || req.route_id == 1782 || req.route_id == 1785 ||
@@ -369,8 +445,7 @@ priv fn project_request_scope(req: http.Request, config: Access, folder: str) ->
 // Git in a folder the owner opened: a confirmed project, or a checkout this
 // profile made. The worker binds the repository before anything runs.
 priv fn git_folder_route(id: u32) -> bool {
-    id == 4 || id == 13 || (id >= 80 && id <= 89) || (id >= 90 && id <= 93) || id == 144 || id == 145 || git_init_route(id) ||
-        (id >= 225 && id <= 227) || (id >= 235 && id <= 268) || tree_route(id) || id == 394 || (id >= 610 && id <= 615)
+    git_group_route(id) || (id >= 610 && id <= 615)
 }
 
 priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
@@ -388,7 +463,7 @@ priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access>
 }
 
 priv fn git_folder_bound(id: u32, mut config: Access) -> Option<http.Response>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Env, ocrepo.Native } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     if config.git_primary.is_empty() {
         // The launch folder can get its repository after the server started.
         if config.git_writes && config.git_origin.is_none() { config.git_origin = repo_bind(config.root) }
@@ -403,7 +478,7 @@ priv fn git_folder_bound(id: u32, mut config: Access) -> Option<http.Response>
         if owned.is_none() || owned != config.git_origin { return .Some(denied) }
     }
     // Reading needs no repository of ours. A change without one is refused.
-    if config.git_origin.is_none() && !repo_route(id) && !git_init_route(id) { config.git_writes = false }
+    if config.git_origin.is_none() && !repo_route(id) { config.git_writes = false }
     .None
 }
 
@@ -446,6 +521,7 @@ priv fn project_scoped(config: Access, folder: str) -> Access {
 // A request that works in a folder never falls back to the launch folder when the named one cannot be used.
 // A request about a chat goes where the chat is.
 priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    if git_group_route(req.route_id) { return .None }
     let named = request_folder(req)
     if named.is_empty() || settings_folder_route(req.route_id) || forward_proxy(req.route_id) || !project_route(req.route_id) || !request_chat(req).is_empty() || named == scope.root ||
         folder_real(config, named) == scope.root || named == config.root { return .None }
@@ -455,6 +531,9 @@ priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Opt
 // Asked again when a worker starts, because the folder may be gone by then.
 priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs { std.sys.Fs, std.os.Libc } {
     if settings_folder_route(req.route_id) && !folder_away(request_folder(req)) { return ChatScope { config: config.clone() } }
+    if git_group_route(req.route_id) {
+        return ChatScope { config: project_request_scope(req, config, git_group_folder(req)), refused: .None }
+    }
     let named = folder_named(req, config)
     // The query selects a checkout within the launch repository, not a
     // different project. git_write_pinned verifies it through tree_scope.

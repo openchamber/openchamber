@@ -1,0 +1,89 @@
+namespace server
+
+// The first look at the Git profiles after a start gives every connected
+// account one, as the old server does.
+
+priv struct SignedIn { provider: str, instance: str, id: str, user: std.json.Value }
+
+priv fn signed_in(config: Access) -> Vec<SignedIn> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<SignedIn> = []
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return out
+    defer dir.close_quiet()
+    let hub = result_raw(dir, "github-auth.json") ?? ""
+    signed_in_rows(mut out, hub, "github", "github.com")
+    let raw = result_raw(dir, "source-control-auth.json") ?? ""
+    let doc = std.json.Value.parse(raw) ?? return out
+    for provider in ["github", "gitlab", "gitea", "gerrit", "forgejo"] {
+        let section = ((doc.get("providers") ?? .Null).get(provider) ?? .Null).get("instances") ?? .Null
+        if section is .Object { keys, .. } {
+            for i in 0..keys.len() { signed_in_rows(mut out, raw, provider, keys[i]) }
+        }
+    }
+    out
+}
+
+priv fn signed_in_rows(mut out: Vec<SignedIn>, raw: str, provider: str, instance: str) {
+    if raw.is_empty() { return }
+    let state = si_open(raw, provider, instance) ?? return
+    let rows = state.item.get("credentials") ?? return
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let id = field_text(row, "credentialId")
+        if field_text(row, "status") != "valid" || id.is_empty() { continue }
+        out.push(SignedIn { provider: provider.clone(), instance: instance.clone(), id, user: row.get("user") ?? .Null })
+    }
+}
+
+priv fn identity_backfill(config: Access, context: ocrepo.Context) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
+    for account in signed_in(config) {
+        let listed = ocrepo.apply(context, .List)
+        if listed.status != 200 { return }
+        let op = identity_wanted(account, std.json.Value.parse(listed.body) ?? return) ?? continue
+        let _ = ocrepo.apply(context, op)
+    }
+}
+
+// None when the account already has a profile, or too little is known for one.
+priv fn identity_wanted(account: SignedIn, rows: std.json.Value) -> Option<ocrepo.Operation> needs { std.sys.Clock, std.sys.Random } {
+    let login = field_text(account.user, "login").trim()
+    if login.is_empty() { login = field_text(account.user, "username").trim() }
+    let person = field_text(account.user, "name").trim()
+    if person.is_empty() { person = login.clone() }
+    let mail = field_text(account.user, "email").trim()
+    if mail.is_empty() && account.provider == "github" && !login.is_empty() {
+        if (account.user.get("id") ?? .Null).as_u64() is .Some(id) { mail = "$id+$login@users.noreply.github.com" }
+    }
+    let owner = net_pair("provider", account.provider)
+    owner = service_replace(owner, "instance", .Some(.Str(account.instance.clone())))
+    owner = service_replace(owner, "accountId", .Some(.Str(account.id.clone())))
+    let names: Vec<str> = []
+    let same: Option<std.json.Value> = .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let known = row.get("account") ?? .Null
+        names.push(std.text.ascii_lower_str(field_text(row, "name").trim()))
+        if field_text(known, "provider") != account.provider || field_text(known, "instance") != account.instance { continue }
+        if field_text(known, "accountId") == account.id { return .None }
+        if same.is_none() && !mail.is_empty() && field_text(row, "userEmail") == mail { same = .Some(row.clone()) }
+    }
+    if same is .Some(row) { return .Some(.Update(field_text(row, "id"), service_replace(row, "account", .Some(owner)).encode())) }
+    if person.is_empty() || mail.is_empty() { return .None }
+    let wanted = if login.is_empty() { person.clone() } else { login.clone() }
+    let label = match account.provider { "github" => "GitHub", "gitlab" => "GitLab", "gitea" => "Gitea", "gerrit" => "Gerrit", _ => "Forgejo" }
+    let host = account.instance.clone()
+    if net_at(host, "://") is .Some(at) { host = host[at + 3..].clone() }
+    host = host.split("/")[0].clone()
+    let name = wanted.clone()
+    let tries: Vec<str> = ["$wanted ($label)", "$wanted ($host)"]
+    for n in 2..100 { tries.push("$wanted $n") }
+    for item in tries {
+        if !names.contains(std.text.ascii_lower_str(name)) { break }
+        name = item.clone()
+    }
+    let tail = std.text.ascii_lower_str(net_uuid()).replace("-", "")
+    let row = net_pair("id", "identity-${machine_time()}-${tail[0..7]}")
+    for (key, value) in [("name", name), ("userName", person), ("userEmail", mail)] { row = service_replace(row, key, .Some(.Str(value.clone()))) }
+    row = service_replace(row, "account", .Some(owner))
+    for (key, value) in [("transport", "account"), ("color", "keyword"), ("icon", account.provider.clone())] { row = service_replace(row, key, .Some(.Str(value.clone()))) }
+    .Some(.Create(row.encode()))
+}

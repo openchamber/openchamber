@@ -280,7 +280,7 @@ priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
 }
 
 priv fn push_job(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native } {
+    needs { ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native } {
     if job.kind == "read" || job.kind == "turn" {
         let _ = push_clear(config,job,queue)
         notice_after(config,job,queue)

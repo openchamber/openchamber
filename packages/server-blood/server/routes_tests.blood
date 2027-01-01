@@ -15,7 +15,7 @@ test "paired dispatch distinguishes the current desktop window from a hub" {
 
 test "health and desktop preflights are live before OpenCode is ready" {
     let config = Access { port: 4321, token: "oc_client_desktop_first", root: "", upstream: 0, web_session: true, ui_password: "test" }
-    provide { tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+    provide { ocrepo.Native, tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
         let reg = octerminal.init("")
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())
@@ -145,7 +145,7 @@ test "health is live with an inert watch shortage" {
 
 test "queue, wait, lead and review updates reach each live control stream once" {
     provide { std.sys.Host, std.os.Libc } {
-        provide { http.SseHub.Memory(http.SseHubConfig {}) } {
+        provide { ocrepo.Native, http.SseHub.Memory(http.SseHubConfig {}) } {
             std.sys.Fs.make_dir_all(temporary_prefix())?
             let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
             let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("events")? }

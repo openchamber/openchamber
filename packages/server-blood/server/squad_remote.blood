@@ -15,7 +15,7 @@ priv fn squad_claim_matches(row:std.json.Value,turn:MachineTurn) -> bool {
 // The same named worker may move between tasks within one pool. Only the
 // paired owner may advance its fence, and only at an idle boundary.
 priv fn squad_remote_follow(config:Access,row:std.json.Value,turn:MachineTurn) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     let link = squad_link(row)
     if !machine_turn_owned(row,turn.owner) || field_text(link,"poolId") != turn.run ||
         field_text(row,"id") != turn.session { return false }

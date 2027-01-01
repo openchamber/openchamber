@@ -41,7 +41,7 @@ priv fn goal_start(config: Access, id: str, goal_id: str, objective: str, budget
 }
 
 // The queue may save a goal only where goal_loop carries it on.
-priv fn queue_goal_scope(config: Access) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_goal_scope(config: Access) -> Option<Access> needs { ocrepo.Native, std.sys.Fs, std.os.Libc } {
     let scope = config.clone()
     let pin = fork_root(scope.root)
     // Another folder has no pin of its own. queue_authorized opened it.
@@ -55,14 +55,14 @@ priv fn queue_goal_scope(config: Access) -> Option<Access> needs { std.sys.Fs, s
 
 // Open while the ticket still holds its message.
 priv layer QueueGoalGate(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ticket: ocqueue.Ticket):
-    DispatchGate needs { std.sys.Fs, std.os.Libc } {
+    DispatchGate needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     fn current() -> bool {
         fork_root(config.root) == config.session_work_root && work_clean(config.profile.path) && queue_can_send(config,owner,ticket)
     }
 }
 
 priv fn queue_goal(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ticket: ocqueue.Ticket,
-    goal: std.json.Value, text: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    goal: std.json.Value, text: str) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let scope = queue_goal_scope(config) ?? return false
     let session = queue_target(scope,ticket.session) ?? return false
     let given = field_text(goal,"objective")

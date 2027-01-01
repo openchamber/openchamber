@@ -83,14 +83,18 @@ priv fn transport_urls(raw: str) -> Option<Map<str,str>> {
                 remote = line[9..line.len()-2].clone()
                 if !ocgitnet.valid_id(remote) || remote.starts_with("-") || !names.insert(remote.clone()) ||
                     names.len() > 64 { return .None }
+                section = line.clone()
             } else if line.starts_with("[lfs \"https://") && line.ends_with("\"]") {
                 let url = line[6..line.len()-2].clone()
                 if url.ends_with("/") { url = url[0..url.len()-1].clone() }
                 if !url.ends_with("/info/lfs") || !fetch_endpoint(url) { return .None }
-            } else if line != "[core]" && line != "[lfs]" && !(line.starts_with("[branch \"") && line.ends_with("\"]")) { return .None }
-            section = line.clone()
+                section = line.clone()
+            } else if line == "[core]" || line == "[lfs]" || (line.starts_with("[branch \"") && line.ends_with("\"]")) {
+                section = line.clone()
+            } else { section = "" }
             continue
         }
+        if section.is_empty() { continue }
         if section == "[core]" {
             let allowed: Vec<str> = ["repositoryformatversion = 0", "filemode = true", "filemode = false", "bare = false", "logallrefupdates = true"]
             if !allowed.contains(line) { return .None }
@@ -198,7 +202,7 @@ priv fn fetch_policy(config: Access, checkout: ocrepo.Checkout, profile: str, re
     let dir = checkout.common_dir
     let info = std.os.lstat(dir) ?? return .None
     let ino = std.sys.stat_ino(info)
-    let repository = contributor_repository(dir,profile) ?? return .None
+    let repository = contributor_repository(dir,profile,false) ?? return .None
     let raw = repo_text("$dir/config") ?? return .None
     let endpoints = transport_urls(sb_uninstall(raw)?)?
     let urls = transport_displays(endpoints)?
@@ -223,7 +227,9 @@ priv fn fetch_binding(config: Access, checkout: ocrepo.Checkout, profile: str, r
     let policy = fetch_policy(config,checkout,profile,remote) ?? return .None
     if policy.metadata_only || policy.contributor.provenance != .Some(0) { return .None }
     if git_ssh_endpoint(policy.endpoint) && !policy.credential_id.starts_with("ocgit:v1:ssh:") { return .None }
-    let authority = ocgitnet.Authority { checkout: checkout.clone(), target: policy.target.clone(), endpoint: policy.endpoint.clone(),
+    let runtime_target = policy.target.clone()
+    runtime_target.runtime = tree_runtime_id(config)
+    let authority = ocgitnet.Authority { checkout: checkout.clone(), target: runtime_target, endpoint: policy.endpoint.clone(),
         transport_revision: policy.pin.clone(), credential_id: policy.credential_id.clone(), source_oid: "", expected_oid: "",
         review_remote: policy.review_remote }
     // Keep recovery and observation scoped to the same repository on restart.
@@ -252,7 +258,7 @@ priv struct GitTransportAuth {
 priv fn git_https_auth(config: Access, endpoint: str, reference: str) -> Option<GitTransportAuth>
     needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
     let parts = reference.split(":")
-    if parts.len() != 8 || !reference.starts_with("ocgit:v2:https:") || !endpoint.starts_with("https://") { return .None }
+    if parts.len() != 8 || !reference.starts_with("ocgit:v2:https:") || !endpoint.starts_with("https://") && !endpoint.starts_with("http://") { return .None }
     let provider = parts[3]
     let instance = sb_decoded(parts[4])?
     let account = sb_decoded(parts[5])?
@@ -287,18 +293,29 @@ priv fn git_transport_auth(config: Access, a: ocgitnet.Authority) -> Option<GitT
     git_https_auth(config,a.endpoint,a.credential_id)
 }
 
+priv fn net_bound_config(config: Access, root: str) -> Access
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    if root.is_empty() { return config.clone() }
+    let scope = if root == config.root && !config.git_live.pin.is_empty() { config.clone() } else { git_group_scope(config, root) }
+    scope.queue_root = ""
+    scope.git_writes = true
+    scope.git_origin = repo_bind(root)
+    scope
+}
+
 priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap):
     GitNetHost needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, std.sys.Process, http.Client } {
     fn contributor(checkout: ocrepo.Checkout, profile: str) -> Option<ocgitnet.Context> {
-        contributor_context(config,checkout,profile)
+        contributor_context(net_bound_config(config,checkout.root),checkout,profile)
     }
     fn resolve(checkout: ocrepo.Checkout, profile: str, remote: str) -> Option<GitNetBinding> {
-        fetch_binding(config, checkout, profile, remote)
+        fetch_binding(net_bound_config(config,checkout.root), checkout, profile, remote)
     }
     fn project(base: GitNetBinding, operation: str, scope: str, source: str, destination: str, upstream: bool) -> Option<GitNetBinding> {
         // A saved endpoint isn't consent for this launch. Recheck when
         // planning and before execution without hiding journal reads.
-        if !git_network_granted(config,base.authority) { return .None }
+        let current = net_bound_config(config,base.authority.checkout.root)
+        if !git_network_granted(current,base.authority) { return .None }
         if operation == "checkout-hydration" { return checkout_project(base) }
         let b = action_binding(base,operation,scope,source,destination,upstream) ?? return .None
         if upstream {
@@ -311,12 +328,13 @@ priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync
     }
     fn hydrate(binding: GitNetBinding) -> Vec<ocgitnet.Hydrated> {
         let a = binding.authority
-        if !repo_live(config,meta,pages) || !ocrepo.current(a.checkout) {
+        let current = net_bound_config(config,a.checkout.root)
+        if !repo_live(current,meta,pages) || !ocrepo.current(a.checkout) {
             return [ocgitnet.Hydrated { kind: "lfs", path: ".", code: "INVALID_REQUEST" }]
         }
         let pin = if a.target.operation == "checkout-hydration" { a.expected_oid.clone() } else { "" }
         provide { std.sys.Env.Fixed(env.clone()) } {
-            checkout_hydrate(config,a.checkout.root,a.target.remote,a.endpoint,pin,a.target.requirements,binding.operation_id)
+            checkout_hydrate(current,a.checkout.root,a.target.remote,a.endpoint,pin,a.target.requirements,binding.operation_id)
         }
     }
     fn temporary(binding: GitNetBinding) -> Option<str> {
@@ -329,6 +347,7 @@ priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync
     }
     fn local(binding: GitNetBinding, args: Vec<str>) -> Option<str> {
         let a = binding.authority
+        let current = net_bound_config(config,a.checkout.root)
         if args == ["integrated-tip"] {
             provide { std.mem.Arena } {
                 let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .None
@@ -347,11 +366,11 @@ priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync
                 FetchNative.prune(root,remote)
                 let handle = git_wait().to_u64()
                 if handle == 0 { return .None }
-                let live = fetch_binding(config,a.checkout,config.profile.path,a.target.remote)
+                let live = fetch_binding(current,a.checkout,current.profile.path,a.target.remote)
                 let allow: i32 = 0
-                if live is .Some(current) {
-                    if current.authority == a && current.journal == binding.journal &&
-                        repo_live(config,meta,pages) && repo_bind(config.root) == config.git_origin { allow = 1 }
+                if live is .Some(found) {
+                    if found.authority == a && found.journal == binding.journal &&
+                        repo_live(current,meta,pages) && repo_bind(current.root) == current.git_origin { allow = 1 }
                 }
                 FetchNative.prune_finish(handle,allow)
                 if git_wait() == 0 { return .Some("") }
@@ -364,7 +383,7 @@ priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync
         if args.len() == 1 && args[0] == "remote" { return .Some(binding.authority.target.remote.clone()) }
         if args.len() == 1 && args[0] == "tracking-tip" {
             provide { std.mem.Arena } {
-                let root = std.ffi.CStr.from_str(config.root) ?? return .None
+                let root = std.ffi.CStr.from_str(current.root) ?? return .None
                 let dst = std.ffi.CStr.from_str(binding.authority.target.destination) ?? return .None
                 let data = std.bytes.Bytes.zeroed(40)
                 let rc = FetchNative.tip(root,dst,mut data.slice_mut(0,40))
@@ -385,8 +404,9 @@ priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync
         .Partial
     }
     fn transfer(binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome {
+        let current = net_bound_config(config,binding.authority.checkout.root)
         provide { std.sys.Env.Fixed(env.clone()) } {
-            git_transport_run(config,meta,pages,binding,args)
+            git_transport_run(current,meta,pages,binding,args)
         }
     }
     fn interrupt(profile: str, id: str) {

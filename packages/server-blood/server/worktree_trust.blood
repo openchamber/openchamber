@@ -1,0 +1,173 @@
+namespace server
+
+// What a contributor checkout would run, and the person's answer to it. The
+// hook and the commands are this machine's own, as on the old server.
+
+priv struct TreeAction { kind: str, command: str = "", path: str = "", content: Option<std.bytes.Bytes> = .None, fingerprint: str = "", admin: str = "" }
+
+priv const TREE_NO_COMMIT: str = "0000000000000000000000000000000000000000"
+
+priv fn tree_asked(config: Access, directory: str, route: str) -> std.json.Value needs { http.Client } {
+    let folder = ""
+    std.enc.push_percent(mut folder, directory, .Component)
+    let req = http.ClientRequest.get("http://127.0.0.1:${config.upstream}/api/$route")
+    req = req.with_header("Authorization", config.upstream_auth) ?? return .Null
+    req = req.with_header("accept", "application/json") ?? return .Null
+    req = req.with_header("x-opencode-directory", folder) ?? return .Null
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 30000 }).with_max_response_bytes(4194304)) ?? return .Null
+    if reply.status != 200 { return .Null }
+    std.json.Value.parse_bytes(reply.body) ?? .Null
+}
+
+// The start command saved for this project in OpenCode.
+priv fn tree_project_start(config: Access, directory: str) -> str needs { http.Client } {
+    if config.upstream == 0 { return "" }
+    let place = tree_asked(config, directory, "location")
+    let listed = tree_asked(config, directory, "project")
+    if listed.is_object() { listed = listed.get("data") ?? .Null }
+    let id = field_text(place.get("project") ?? .Null, "id")
+    if id.is_empty() || !listed.is_array() { return "" }
+    for i in 0..listed.len() {
+        let item = listed.at(i) ?? continue
+        if field_text(item, "id") == id { return field_text(item.get("commands") ?? .Null, "start").trim() }
+    }
+    ""
+}
+
+priv fn tree_checkout_hook(directory: str) -> Option<TreeAction>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let hooks = tree_probe(directory, ["rev-parse", "--git-path", "hooks"])
+    if hooks.is_empty() { return .None }
+    let path = "${tree_from(directory, hooks)}/post-checkout"
+    let st = std.os.lstat(path) ?? return .None
+    if std.sys.stat_meta(st).kind != .File || (std.sys.stat_mode(st) & 0o111) == 0 { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 67108864) ?? return .None
+    let admin = tree_probe(directory, ["rev-parse", "--absolute-git-dir"])
+    if admin.is_empty() { return .None }
+    .Some(TreeAction { kind: "post-checkout-hook", path,
+        fingerprint: std.enc.base64_str(std.crypto.sha256(bytes.view_of()), .UrlNoPad), admin, content: .Some(bytes.clone()) })
+}
+
+priv fn tree_checkout_actions(config: Access, directory: str, fork: std.json.Value) -> (str, Vec<TreeAction>, str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, http.Client } fails { TreeFault } {
+    let head = std.text.ascii_lower_str(tree_need(directory, ["rev-parse", "HEAD"])?.trim())
+    if head != field_text(fork, "sourceSha") { fail tree_fault("Git repository configuration changed", "STALE_CONFIG") }
+    let actions: Vec<TreeAction> = []
+    if tree_checkout_hook(directory) is .Some(hook) { actions.push(hook) }
+    let common = tree_from(directory, tree_probe(directory, ["rev-parse", "--git-common-dir"]))
+    let primary = if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { directory.clone() }
+    let start = tree_project_start(config, primary)
+    if !start.is_empty() { actions.push(TreeAction { kind: "project-start-command", command: start }) }
+    let setup = field_text(fork, "setupCommand").trim()
+    if !setup.is_empty() { actions.push(TreeAction { kind: "setup-command", command: setup }) }
+    let rows: Vec<str> = []
+    for item in actions {
+        rows.push(if item.command.is_empty() {
+            "{\"kind\":${std.json.encode(item.kind)},\"path\":${std.json.encode(item.path)},\"contentDigest\":${std.json.encode(item.fingerprint)},\"gitDir\":${std.json.encode(item.admin)},\"workTree\":${std.json.encode(directory)},\"args\":[\"$TREE_NO_COMMIT\",${std.json.encode(head)},\"1\"]}"
+        } else { "{\"kind\":${std.json.encode(item.kind)},\"command\":${std.json.encode(item.command)}}" })
+    }
+    let digest = std.enc.base64_str(std.crypto.sha256("{\"head\":${std.json.encode(head)},\"actions\":[${std.text.join(rows, ",")}]}"), .UrlNoPad)
+    (digest, actions, head)
+}
+
+priv fn tree_run_program(directory: str, program: str, args: Vec<str>, extra: Vec<str>) -> bool
+    needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command(program)
+    cmd.cwd = directory.clone()
+    cmd.args = args.clone()
+    let env: Vec<str> = []
+    for name in ["PATH", "HOME", "USER", "SHELL", "LANG", "TMPDIR"] {
+        if std.sys.Env.var(name) is .Some(text) { env.push("$name=$text") }
+    }
+    for item in extra { env.push(item.clone()) }
+    cmd.env = .Some(env)
+    cmd.timeout_ns = 600000000000
+    let output = std.sys.Process.run_status(cmd) ?? return false
+    output.status == .Code(0)
+}
+
+priv fn tree_run_hook(directory: str, head: str, id: str, hook: TreeAction) -> bool
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let root = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/openchamber-checkout-hook-$id"
+    std.os.mkdir(root, 0o700) ?? return false
+    defer { let _ = try std.sys.Fs.remove_tree(root) }
+    let place = "$root/post-checkout"
+    let .Some(bytes) = hook.content else { return false }
+    let dir = std.os.DirFd.open_dir_nofollow(root) ?? return false
+    defer dir.close_quiet()
+    let made = dir.open_at_bytes(std.bytes.of_str("post-checkout"), std.os.O_CLOEXEC | std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.o_nofollow(), 0o500) ?? return false
+    let wrote = (try std.os.write_all(made, bytes.view_of())).is_ok()
+    std.os.close_quiet(move made)
+    if !wrote { return false }
+    tree_run_program(directory, place, [TREE_NO_COMMIT, head.clone(), "1"], ["GIT_DIR=${hook.admin}", "GIT_WORK_TREE=$directory"])
+}
+
+priv fn tree_checkout_run(config: Access, directory: str, repository: str, head: str, body: std.json.Value, fork: std.json.Value) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client } fails { TreeFault } {
+    let now = tree_network_now()
+    let random = std.sys.Random.bytes(16) ?? fail tree_fault("Git network operation request failed", "UNKNOWN")
+    let id = "git_${tree_uuid(std.enc.hex_str(random))}"
+    let done = true
+    // Another look right before running: nothing may have changed meanwhile.
+    let (digest, now_actions, _) = tree_checkout_actions(config, directory, fork)?
+    if digest != field_text(body, "digest") { fail tree_fault("Git repository configuration changed", "STALE_CONFIG") }
+    for item in now_actions {
+        done = if item.command.is_empty() { tree_run_hook(directory, head, id, item) }
+            else { tree_run_program(directory, "/bin/sh", ["-c", item.command.clone()], []) }
+        if !done { break }
+    }
+    let end = tree_network_now()
+    let runtime = "{\"id\":${std.json.encode(tree_runtime_id(config))},\"platform\":\"web\"}"
+    let state = if done { "succeeded" } else { "failed" }
+    let error = if done { "" } else { ",\"error\":{\"code\":\"UNKNOWN\",\"message\":\"Checkout action failed\"}" }
+    let snapshot = "{\"operationId\":\"$id\",\"runtimeIdentity\":$runtime,\"transport\":{\"mode\":\"system\",\"verification\":{\"status\":\"unverified\",\"reason\":\"local-checkout-actions\"}},\"target\":{\"operation\":\"checkout-actions\"},\"completedSteps\":[\"validated\"],\"state\":\"$state\"$error}"
+    let owner = "{\"pid\":${std.os.current_pid()},\"host\":${std.json.encode(tree_host())},\"instance\":${std.json.encode(tree_owner_instance(config))}}"
+    let record = "{\"operationId\":\"$id\",\"runtimeIdentity\":$runtime,\"repositoryId\":null,\"targetFingerprints\":[],\"snapshot\":$snapshot,\"state\":\"$state\",\"completedSteps\":[\"validated\"],\"createdAt\":$now,\"startedAt\":$now,\"finishedAt\":$end,\"expiresAt\":${end + 3600000},\"remotePublicationStarted\":false,\"localIntegrationStarted\":false,\"owner\":$owner}"
+    let audit = "{\"id\":\"git:$id\",\"initiator\":\"user\",\"executorKind\":\"openchamber-server-git\",\"runtime\":$runtime,\"repositoryId\":${std.json.encode(repository)},\"providerAccountId\":null,\"transportReference\":{\"kind\":\"system\",\"marker\":\"local-checkout-actions\"},\"target\":{\"kind\":\"git-network\",\"operation\":\"checkout-actions\",\"remotes\":[]},\"state\":\"$state\",\"plannedAt\":$now,\"startedAt\":$now,\"finishedAt\":$end,\"result\":{\"state\":\"$state\",\"errorCode\":${if done { "null" } else { "\"UNKNOWN\"" }},\"steps\":[\"validated\"]},\"expiresAt\":${end + 2592000000}}"
+    if !config.profile.path.is_empty() {
+        if (try std.json.Value.parse(record)) is .Ok(value) { let _ = tree_store_merge("${config.profile.path}/git-network-operations.json", id, value) }
+        if (try std.json.Value.parse(audit)) is .Ok(value) { let _ = tree_store_merge("${config.profile.path}/source-control-audit.json", "git:$id", value) }
+    }
+    snapshot
+}
+
+// One answer for both routes of a contributor checkout.
+priv fn tree_trust(id: u32, raw: str, body: std.json.Value, config: Access) -> http.Response
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, ocrepo.Native, FetchNative, http.Client } {
+    let asked = raw.trim()
+    let decision = field_text(body, "decision")
+    if id == 277 && (asked.is_empty() || !(body.get("digest") ?? .Null).is_str() || body.len() != 2 || (decision != "run" && decision != "skip")) {
+        return json(400, r#"{"error":"Invalid checkout trust decision","code":"INVALID_REQUEST"}"#)
+    }
+    if asked.is_empty() { return json(400, r#"{"error":"Contributor worktree is required","code":"INVALID_REQUEST"}"#) }
+    let directory = write_dir_target(asked)
+    let index = contributor_read(config) ?? return json(400, r#"{"error":"Contributor provenance store is invalid","code":"INVALID_REQUEST"}"#)
+    let admin = tree_real(tree_probe(directory, ["rev-parse", "--absolute-git-dir"]))
+    let known = index.marked.lookup(admin) ?? ""
+    let record = index.records.lookup(known) ?? std.json.Value.Null
+    let fork = record.get("provenance") ?? .Null
+    if field_text(fork, "kind") != "contributor-fork" {
+        let message = if id == 276 { "Contributor worktree is required" } else { "Contributor worktree changed" }
+        return json(409, "{\"error\":\"$message\",\"code\":\"STALE_CONFIG\"}")
+    }
+    let result: Result<str, TreeFault> = try {
+        let (digest, actions, head) = tree_checkout_actions(config, directory, fork)?
+        if id == 276 {
+            let rows: Vec<str> = []
+            for item in actions {
+                let label = if item.command.is_empty() { "post-checkout" } else { item.command.clone() }
+                rows.push("{\"kind\":${std.json.encode(item.kind)},\"label\":${std.json.encode(label)}}")
+            }
+            "{\"state\":\"awaiting-trust\",\"digest\":${std.json.encode(digest)},\"actions\":[${std.text.join(rows, ",")}]}"
+        } else {
+            if digest != field_text(body, "digest") { fail tree_fault("Git repository configuration changed", "STALE_CONFIG") }
+            if decision == "skip" { "{\"state\":\"skipped\",\"digest\":${std.json.encode(digest)}}" }
+            else { tree_checkout_run(config, directory, field_text(record, "repositoryId"), head, body, fork)? }
+        }
+    }
+    match result {
+        .Ok(text) => json(200, text),
+        .Err(fault) => if fault.code == "STALE_CONFIG" { json(409, "{\"error\":${std.json.encode(fault.message)},\"code\":\"STALE_CONFIG\"}") }
+            else { json(500, r#"{"error":"Git network operation request failed","code":"UNKNOWN"}"#) },
+    }
+}
