@@ -112,7 +112,7 @@ test "forwarded headers make a request secure only through a trusted proxy" {
 test "secret channel follows the old secure or local connection rule" {
     provide { occrypt.Crypto, std.sys.Host } {
         let config = Access { root: "", port: 4321, token: "owner", upstream: 0, trusted_proxies: "10.0.0.5" }
-        let near_peer: Option<u32> = .Some(2130706433u32)
+        let near_peer = "127.0.0.1"
         assert(sc_text_units("abc") == 3 && sc_text_units("a😀") == 3)
         assert(secret_channel(scope_fields([("host", "localhost:4321")]), config, near_peer))
         assert(secret_channel(scope_fields([("host", "127.0.0.1:4321")]), config, near_peer))
@@ -122,7 +122,7 @@ test "secret channel follows the old secure or local connection rule" {
         assert(!secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-for", "203.0.113.9")]), config, near_peer))
         assert(secret_channel(scope_fields([("host", "localhost:4321"), ("forwarded", "for=203.0.113.9;proto=https")]), config, near_peer))
         assert(!secret_channel(scope_fields([("host", "localhost:4321"), ("forwarded", "proto=https"), ("x-forwarded-proto", "http")]), config, near_peer))
-        let far: Option<u32> = .Some(167772165u32)
+        let far = "10.0.0.5"
         let strict = Access { root: "", port: 4321, token: "owner", upstream: 0 }
         assert(!secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-proto", "https")]), strict, far))
         assert(secret_channel(scope_fields([("host", "localhost:4321"), ("x-forwarded-proto", "https")]), config, far))

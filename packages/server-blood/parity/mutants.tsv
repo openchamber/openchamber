@@ -96,6 +96,7 @@ lead_recovery_late	leads	server/lead_clock.blood	q.team_due = 0; q.squad_due = 0
 lead_last_words_lost	leads	domains/oclead/reports.blood	["title","assignment","lastReply","wait"]	["title","assignment","wait"]
 lead_idle_at_once	leads	domains/oclead/board_items.blood	w.since + 120000 > now	w.since + 1 > now
 review_runs_on	leads	server/lead_review.blood	if p.lead_reviews.owner == owner { p.lead_reviews.stopped = true }	if p.lead_reviews.owner == "" { p.lead_reviews.stopped = true }
+extension_late_untagged	extensions	server/ext_room.blood	let reply = web_reply(rules, ask, ext_reply(frame, said))	let reply = ext_reply(frame, said)
 lead_background_unheard	leads	domains/oclead/clock.blood	if key.starts_with("job:") { t.work.push((owner.clone(),.Started)) }	if key == "job:" { t.work.push((owner.clone(),.Started)) }
 lead_foreign_report	leads	server/team_host.blood	["complete", "snapshot", "waits", "lead"]	["complete", "snapshot", "waits"]
 held_answer_lost_on_delete	leads	domains/ocdispatch/journal.blood	if deleted || last.turn == "" { for body in before.kept	if false { for body in before.kept

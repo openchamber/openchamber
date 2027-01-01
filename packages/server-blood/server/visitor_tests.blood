@@ -7,7 +7,7 @@ test "a visitor of a server without a password hears its events and has a name f
         for (headers, name) in [("", VISITOR), ("Cookie: other=1\r\n", VISITOR), ("Cookie: oc_ui_session_4321=mine\r\n", "mine")] {
             let req = forward_test_req("GET", "/api/openchamber/events", headers, "", 407)?
             assert admission(req, config, BrowserSession { open: true }) is .Proceed
-            assert ui_token(config, req, 4321) == .Some((name, false))
+            assert ui_token(config, req, 4321) == .Some((name.clone(), false))
         }
         let closed = forward_test_req("GET", "/api/openchamber/events", "", "", 407)?
         let locked = Access { root: "/project", port: 4321, upstream: 4096, token: "owner", web_session: true, ui_password: "invented" }

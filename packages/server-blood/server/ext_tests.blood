@@ -56,3 +56,35 @@ priv fn ext_t_skill(text: str) -> str {
     let row = bridge_skill("own", "/s/own/SKILL.md", text)
     "${field_text(row, "name")}|${field_text(row, "description")}|${field_text(row, "content")}"
 }
+
+test "a page reads files for twelve hours after its last read" {
+    let grants: Vec<ExtGrant> = []
+    let hour: u64 = 3600000
+    assert ext_grant_new(mut grants, "one", "a", hour) == 13 * hour
+    assert ext_grant_use(mut grants, "one", 13 * hour - 1) == "a"
+    assert ext_grant_use(mut grants, "one", 25 * hour - 2) == "a"
+    assert ext_grant_use(mut grants, "one", 37 * hour - 2) == "" && ext_grant_use(mut grants, "two", hour) == ""
+    // The oldest of 512 makes room.
+    for i in 0..513 { let _ = ext_grant_new(mut grants, "g$i", "b", 40 * hour) }
+    assert grants.len() == 512 && ext_grant_use(mut grants, "g0", 40 * hour) == "" && ext_grant_use(mut grants, "g1", 40 * hour) == "b"
+}
+
+test "a service nobody asks stops after its ten minutes" {
+    let s = ExtServices {}
+    let minute: u64 = 60000000000
+    for (id, seq) in [("a", 1u64), ("b", 2u64), ("c", 3u64)] {
+        s.runs.push(ExtRun { seq, id: id.clone(), port: 1, token: "", entry: "" })
+        s.current.insert(id.clone(), seq)
+        s.arm(id.clone(), 600000, minute)
+    }
+    s.arm("a", 600000, 5 * minute)
+    // One request is under way, and a window holds another service.
+    s.idle.insert("b", ExtIdle { ms: 600000, due: 11 * minute, inflight: 1 })
+    s.holds.insert("c", 1)
+    ext_end_idle(mut s, 11 * minute)
+    assert s.current.len() == 3
+    ext_end_idle(mut s, 15 * minute - 1)
+    assert s.current.lookup("a").is_some()
+    ext_end_idle(mut s, 15 * minute)
+    assert s.current.lookup("a").is_none() && s.current.lookup("b").is_some() && s.current.lookup("c").is_some()
+}

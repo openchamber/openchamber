@@ -8,7 +8,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { PASSWORD, seedFiles } from '../fixtures.ts';
+import { ordinaryFolders, PASSWORD, seedFiles } from '../fixtures.ts';
 import { pluginKeyFile, seedFiles as extensionFiles, withFiles } from '../extensions/fixtures.ts';
 
 const [checkout = '', binary = '', out = '', ...rest] = process.argv.slice(2);
@@ -520,6 +520,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   // Runs the server again and again inside one space of processes, so that what it left can be seen.
   if (life.keeper) command = ['/bin/sh', '-c', 'while :; do "$@" & s=$!; until [ -s /p/signal ]; do sleep 0.1; done; kill -$(cat /p/signal) $s; wait $s; rm /p/signal; until [ -e /p/again ]; do sleep 0.1; done; rm /p/again; done', 'sh', ...command];
   // The space of processes ends with the scene, also when somebody kills the scene halfway.
+  ordinaryFolders(dir);
   const child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['resolv.conf', 'nsswitch.conf'].flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old,

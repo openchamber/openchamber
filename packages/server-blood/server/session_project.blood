@@ -69,8 +69,8 @@ priv fn environment_key(req: http.Request, config: Access) -> Result<str, http.R
 priv fn environment_connection_secure(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { occrypt.Crypto } {
     let .Some(fields) = request_headers(req) else { return false }
-    let peer = pages.with_mutex { mut p => peer_of(p.peers, meta.conn_id) }
-    sc_secure_or_local(fields, sc_peer_text(peer), relayed(req,config), config.trusted_proxies)
+    let peer = route_peer(pages, meta.conn_id)
+    sc_secure_or_local(fields, peer, relayed(req,config), config.trusted_proxies)
 }
 
 priv fn project_environment_view(req: http.Request, meta: http.RequestMeta, config: Access,

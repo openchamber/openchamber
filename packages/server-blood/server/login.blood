@@ -49,6 +49,8 @@ priv struct BrowserGrant {
     priv until: u64,
     exp: u64 = 0,
     generation: str = "",
+    // When the profile and its secret last confirmed the cookie.
+    checked: u64 = 0,
     // Set for a device key instead of the cookie: its client and the digest of
     // its header. The id then closes the device's streams like a browser's.
     client: str = "",

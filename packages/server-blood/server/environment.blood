@@ -582,7 +582,7 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
     next.extra = ["OPENCHAMBER_AGENT_SHELL_TOKEN=${config.shell_token}", "OPENCHAMBER_AGENT_SHELL_GENERATION=${config.shell_generation}",
         "OPENCHAMBER_AGENT_SHELL_BINDING=${config.profile.path}/$SHELL_BINDING"]
     // Plugins of the user read from it that this OpenCode belongs to OpenChamber.
-    next.extra.push("OPENCHAMBER_AGENT_TOOL_URL=http://127.0.0.1:${config.port}/api/openchamber/agent-tool")
+    next.extra.push("OPENCHAMBER_AGENT_TOOL_URL=${own_url(config)}/api/openchamber/agent-tool")
     // Only the OpenCode we ship reads secrets of extension plugins itself.
     if ext_open(config) && ext_bundled(config) {
         next.extra.push("OPENCHAMBER_PLUGIN_SECRETS_DIR=${config.profile.path}")
@@ -604,7 +604,7 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
 
 priv fn environment_bind(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     if config.shell_generation.is_empty() { return true }
-    limit_save(config, SHELL_BINDING, "{\"port\":${config.port},\"generation\":\"${config.shell_generation}\"}")
+    limit_save(config, SHELL_BINDING, "{\"port\":${config.port},\"origin\":\"${own_url(config)}\",\"generation\":\"${config.shell_generation}\"}")
 }
 
 // The hook of createAgentShellSetupCode without the Windows shell choice. Any
@@ -662,10 +662,10 @@ const reaches = (path, folder) => {
   return false
 }
 const target = () => {
-  const { port, generation } = JSON.parse(readFileSync(process.env.OPENCHAMBER_AGENT_SHELL_BINDING, 'utf8'))
+  const { port, origin, generation } = JSON.parse(readFileSync(process.env.OPENCHAMBER_AGENT_SHELL_BINDING, 'utf8'))
   const token = process.env.OPENCHAMBER_AGENT_SHELL_TOKEN
   if (!token || !generation || generation !== process.env.OPENCHAMBER_AGENT_SHELL_GENERATION || !Number.isInteger(port) || port < 1 || port > 65535) return null
-  return { url: 'http://127.0.0.1:' + port + '/api/openchamber/agent-shell-environment', token }
+  return { url: (origin || 'http://127.0.0.1:' + port) + '/api/openchamber/agent-shell-environment', token }
 }
 export default {
   id: 'openchamber-agent-shell-env',
