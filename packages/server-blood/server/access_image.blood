@@ -38,7 +38,7 @@ priv struct Access {
     // The session the user hands to a lead right now.
     handing: str = "",
     lead_private: bool = false,
-    // Agents of the lead in question with work in the background, and since when.
+    // Who of the team of the lead in question works and since when, `job:<chat>` for its background commands.
     lead_jobs: Map<str, u64> = Map.new(),
     // A background command of its team runs.
     lead_works: bool = false,

@@ -99,10 +99,13 @@ priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option
         worker.push("cost",queue_value(row,"cost"))
         worker.push("tokens",team_tokens(queue_value(row,"tokens")))
         worker.push("idle",queue_value(time,"idle"))
-        if config.lead_jobs.lookup(id) is .Some(since) { worker.push("job",std.json.Value.from_u64(since)) }
+        if config.lead_jobs.lookup("job:$id") is .Some(since) { worker.push("job",std.json.Value.from_u64(since)) }
         worker.push("known",.Bool(true))
         worker.push("held",.Bool(held.get_view(id).is_some()))
-        if !archived && active.get_view(id).is_some() { worker.push("live",queue_value(time,"busy")) }
+        if !archived && active.get_view(id).is_some() {
+            // A chat taken over while it works counts from then.
+            worker.push("live",if config.lead_jobs.lookup(id) is .Some(since) { std.json.Value.from_u64(since) } else { queue_value(time,"busy") })
+        }
         workers.push(worker.finish())
     }?
     if !ids.contains(owner) || dispatch_active(config)? != active { return .None }
