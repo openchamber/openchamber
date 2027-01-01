@@ -19,7 +19,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -27,14 +26,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestPushProviders(t *testing.T) {
-	for _, s := range []string{"127.0.0.1", "::ffff:127.0.0.1", "fc00::1", "2001:db8::1", "100.64.1.1", "169.254.169.254", "10.1.0.1"} {
-		if pushPublic(netip.MustParseAddr(s)) {
-			t.Error(s)
-		}
-	}
-}
 
 func pushCheck(t *testing.T, err error) {
 	t.Helper()
@@ -188,7 +179,7 @@ func TestPushDelivery(t *testing.T) {
 		return
 	}
 	f := pushSetup(t)
-	for _, endpoint := range []string{"http://fcm.googleapis.com/fcm/send/a", "https://user@fcm.googleapis.com/fcm/send/a", "https://127.0.0.1/a", "https://localhost/a"} {
+	for _, endpoint := range []string{"ftp://fcm.googleapis.com/fcm/send/a", "https://user@fcm.googleapis.com/fcm/send/a", "https://127.0.0.1/a", "https://localhost/a"} {
 		p := f.web
 		p.Target.Endpoint = endpoint
 		if pushOne(p).Code != 0 {

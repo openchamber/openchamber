@@ -132,8 +132,16 @@ func webRecord(p pushRequest) ([]byte, error) {
 
 func webRequest(p pushRequest) (*http.Request, error) {
 	u, err := url.Parse(p.Target.Endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return nil, badPush
+	}
+	// An http address is named as it was given and still asked over TLS.
+	audience := u.Scheme + "://" + strings.ToLower(u.Host)
+	if u.Scheme == "https" {
+		audience = strings.TrimSuffix(audience, ":443")
+	} else {
+		audience = strings.TrimSuffix(audience, ":80")
+		u.Scheme = "https"
 	}
 	sub, err := url.Parse(p.Config.Subject)
 	if err != nil || !(sub.Scheme == "mailto" && sub.Opaque != "" || sub.Scheme == "https" && sub.Hostname() != "") {
@@ -152,7 +160,7 @@ func webRequest(p pushRequest) (*http.Request, error) {
 		return nil, badPush
 	}
 	jwt, err := jwtES256(key, map[string]string{"alg": "ES256", "typ": "JWT"},
-		map[string]any{"aud": "https://" + strings.ToLower(strings.TrimSuffix(u.Host, ":443")), "exp": time.Now().Unix() + 43200, "sub": p.Config.Subject})
+		map[string]any{"aud": audience, "exp": time.Now().Unix() + 43200, "sub": p.Config.Subject})
 	if err != nil {
 		return nil, err
 	}

@@ -64,7 +64,8 @@ const config = {
   productName: release.productName,
   electronVersion: process.env.OC_NIX_ELECTRON_VERSION || manifest.devDependencies.electron,
   ...(process.env.OC_NIX_ELECTRON_VERSION ? { electronDist: process.env.ELECTRON_OVERRIDE_DIST_PATH } : {}),
-  electronDownload: { checksums: createRequire(import.meta.url)('electron/checksums.json') },
+  // electron-builder 26.8.1 refuses `checksums`; this verifies against the release's own list.
+  electronDownload: { isVerifyChecksum: true },
   npmRebuild: false,
   directories: { buildResources: release.directories.buildResources, output: path.join(root, 'dist') },
   files: ['dist-bundle/**/*', 'preload.cjs', 'browser-panel-preload.cjs'],

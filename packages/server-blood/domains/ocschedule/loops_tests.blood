@@ -20,3 +20,22 @@ test "a changed project loop loses its timer until the new contents are approved
     assert held.len() == 1 && !yes(held[0],"enabled") && text(held[0],"loopApproval") == "outdated"
     assert num(get(held[0],"state"),"nextRunAt") == 0
 }
+
+test "a loop that account sync brought waits for a person, and no other computer may turn it on" {
+    let project = fixture()
+    let ctx = context()
+    ctx.loops = [Loop { path:"/home/.agents/loops/daily.md", personal:true, synced:true, held:true,
+        markdown:"---\nname: daily\ncron: 0 9 * * *\nmodel: demo/small\nenabled: true\n---\nRun" }]
+    assert reconcile(mut project,ctx,caller().access.now)
+    let rows = visible(project,ctx)
+    assert rows.len() == 1 && !yes(rows[0],"enabled")
+    let id = text(rows[0],"id")
+    let on = std.json.Value.parse(r#"{"enabled":true,"disabled":false}"#) ?? .Null
+    let hub = caller()
+    hub.hub = "hub"
+    hub.access.caller = .Hub
+    let refused = project.apply(hub,ctx,"schedule.toggle",id,on).reply
+    assert refused.status == 409 && refused.json.contains("approve_on_machine")
+    assert project.apply(caller(),ctx,"loop.patch",id,on).reply.status == 200
+    assert yes(visible(project,ctx)[0],"enabled")
+}

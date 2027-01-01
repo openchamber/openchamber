@@ -84,8 +84,9 @@ priv fn page_row(group: std.json.Value, index: u64, row: std.json.Value) -> std.
 priv fn page_put(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
     if doc.get_view(key).is_none() { return page_set(doc, key, value.clone()) }
     let out = std.json.object()
+    let next = value.clone()
     if doc is .Object { keys, values } {
-        for i in 0..keys.len() { out.push(keys[i], if keys[i] == key { value.clone() } else { values[i].clone() }) }
+        for i in 0..keys.len() { out.push(keys[i], if keys[i] == key { std.mem.replace(mut next, .Null) } else { values[i].clone() }) }
     }
     out.finish()
 }

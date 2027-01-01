@@ -43,7 +43,7 @@ const first = token();
 const second = token();
 const check = async (port, bearer, status) => {
   const base = `http://127.0.0.1:${port}`;
-  assert.equal((await (await fetch(`${base}/health`)).json()).runtime, 'blood');
+  assert.equal((await (await fetch(`${base}/health`)).json()).runtime, 'desktop');
   const headers = { origin: 'openchamber-ui://app', authorization: `Bearer ${bearer}` };
   const response = await fetch(`${base}/api/config/settings`, { headers });
   assert.equal(response.status, status);
@@ -183,7 +183,12 @@ try {
   });
   assert.equal(browserGrant.status, 200);
   const browserKey = (await browserGrant.json()).token;
-  for (const route of routes) await desktopSocket(base, route, browserKey, false);
+  // A signed-in browser's URL key opens sockets from the packaged app's origin,
+  // as it did on the Node server. A key nobody issued opens nothing.
+  for (const route of routes) {
+    (await desktopSocket(base, route, browserKey, true)).close();
+    await desktopSocket(base, route, 'not-issued', false);
+  }
   const independent = await notifications(base, { cookie, 'sec-fetch-site': 'same-origin' });
   const old = await notifications(base, { authorization: `Bearer ${first}` });
   const revoked = old.read().then(({ done }) => done, (error) => error.name === 'TypeError');

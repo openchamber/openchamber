@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings|files|quota|speech
+#   daily.sh account|machines|opencode
 #   daily.sh sessions|knowledge [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
@@ -16,7 +17,7 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh $group  writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=roles,notices,usage,logins,resets,saved,providers
+  scenes=roles,notices,updates,keys,usage,logins,resets,saved,providers
   own=()
   if [[ $group == speech ]]; then
     scenes=speech
@@ -33,12 +34,22 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
     [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
     servers+=("blood=$server")
   fi
-  bun stand.ts "$out/state.json" "$place" --world "${own[@]}" "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
-  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
-  # OpenCode itself starts after the server does.
-  [[ $group != speech ]] || sleep 15
-  rc=0; bun scenes.ts "$scenes" "$mode" "cases/$group.jsonl" "$out/state.json" > "$out/play" || rc=$?
-  tail -1 "$out/play"
+  rc=0
+  # Logins out of the launch environment need a start of their own for each set of variables.
+  kinds=(plain)
+  [[ $group != quota ]] || kinds+=(folder token files)
+  for kind in "${kinds[@]}"; do
+    play=$scenes cases=cases/$group.jsonl more=()
+    if [[ $kind != plain ]]; then play=keys cases=cases/$group-$kind.jsonl; mapfile -t more < <(bun scenes/keys.ts "$kind"); fi
+    rm -f "$out/state.json"
+    bun stand.ts "$out/state.json" "$place" --world "${own[@]}" "${more[@]}" "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
+    for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+    # OpenCode itself starts after the server does.
+    [[ $group != speech ]] || sleep 15
+    KEYS=$kind bun scenes.ts "$play" "$mode" "$cases" "$out/state.json" > "$out/one" || rc=$?
+    tail -1 "$out/one"; cat "$out/one" >> "$out/play"
+    kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
+  done
   # One line per difference with the first scene that shows it, the most frequent first.
   awk -F '\t' '$1 == "DIFFERENT" { place = substr($3, 1, 240); if (!count[place]++) first[place] = $2 } END { for (place in count) printf "%7d %s  [%s]\n", count[place], place, first[place] }' "$out/play" | sort -rn | head -40
   [[ -z $accept ]] || { grep '^DIFFERENT' "$out/play" | cut -f2-; } > "cases/$group.accepted.tsv" || :
@@ -90,6 +101,18 @@ if [[ $group == machines ]]; then
   place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
   if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record cases/machines.jsonl; else set -- blood-blood --replay cases/machines.jsonl --accepted cases/machines.accepted.tsv; fi
   exec unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+fi
+if [[ $group == account ]]; then
+  # Two computers of one person and a stand-in for the account service, several pairs at once, each pair in a
+  # network of its own. Both run Blood built for the address of the stand-in. There is no list of accepted differences.
+  #   PARITY_RECORD=<old checkout> daily.sh account   writes down what three pairs of the old server did
+  #   PARITY_CHAINS=sync,kinds PARITY_ONLY="two computers|tasks"   only these chains and scenes; a scene needs the ones that set it up
+  place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
+  chains=${PARITY_CHAINS:-signin,keys,sync,machines,kinds}
+  if [[ -n ${PARITY_RECORD:-} ]]; then exec bun account/run.ts "$place" - --pairs old-old --chains "$chains" --record cases/account.jsonl; fi
+  server=${PARITY_SERVER:-$(cd .. && ./dev.sh --account-loopback | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  exec bun account/run.ts "$place" "$server" --pairs blood-blood --chains "$chains" --replay cases/account.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"}
 fi
 log=$(mktemp)
 own=

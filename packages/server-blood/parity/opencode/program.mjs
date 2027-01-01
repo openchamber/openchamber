@@ -48,6 +48,7 @@ const server = createServer((request, response) => {
     appendFileSync('/p/handoff.log', `${request.method}\n`);
     return send(200, { handoff: { directory: '/p/tmp', instanceID: 'one', ticket: 'two', expiresAt: Date.now() + 30000 } });
   }
+  if (plan.answers?.[path]) return send(200, plan.answers[path]);
   if (plan.forward) {
     const headers = { ...request.headers };
     delete headers.authorization;

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { hubIdentity, peerIdentity, startServer, stopAll, type Server } from '../machines/world.ts';
 import { PASSWORD } from '../fixtures.ts';
 import type { Json } from '../model.ts';
-import { ORIGIN, startService, type Logged, type Service } from './service.ts';
+import { API, startService, type Logged, type Service } from './service.ts';
 import { openCore, type Core } from './core.ts';
 import { startOutside, type Outside } from './outside.ts';
 import { chains } from './scenes.ts';
@@ -50,6 +50,7 @@ export class Play {
   records: Record[] = [];
   private names = new Map<string, string>();
   private seen = 0;
+  private lastTold = new Map<Machine, string>();
   private scene = '';
   constructor(readonly a: Machine, readonly b: Machine, readonly service: Service, readonly core: Core, readonly outside: Outside, readonly options: Options) {}
 
@@ -60,6 +61,7 @@ export class Play {
     return found;
   }
   // Keys, codes and sealed bytes are random. The same value keeps its name, so a mixed up one still shows.
+  // Names are given in the order of sorted fields: two servers may write the same object in another order.
   calm(value: Json, key = ''): Json {
     // A sealed object is a few bytes longer or shorter by what its random ids compress to.
     if (key === 'size' && typeof value === 'number') return `<about ${Math.round(value / 64) * 64}>`;
@@ -69,9 +71,12 @@ export class Play {
       if ((key === 'x' || key === 'y') && value.length === 43) return `<${key}>`;
       if (['match', 'check', 'choices'].includes(key) && /^\d{6}$/.test(value)) return '<six digits>';
       let text = value;
-      for (const [own, name] of [[this.a.server.url, '<a>'], [this.b.server.url, '<b>'], [this.a.server.serverId, '<a id>'], [this.b.server.serverId, '<b id>'], [ORIGIN, '<service>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
-      return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<now>')
+      for (const [own, name] of [[this.a.server.url, '<a>'], [this.b.server.url, '<b>'], [this.a.server.serverId, '<a id>'], [this.b.server.serverId, '<b id>'], [API, '<service>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
+      if (key === 'notesTodosStore') return text.replace(/local:\w+/, 'local:<store>');
+      return text.replace(/ssh_candidate_\w+/g, 'ssh_candidate_<id>').replace(/SHA256:[\w+/]{43}/g, (found) => this.name('fingerprint', found)).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<now>')
         .replace(/\b1[789]\d{11}\b/g, '<now>').replace(/openchamber-export-\d{4}-\d\d-\d\d/g, 'openchamber-export-<day>')
+        // Express prints its own stack there, with paths on the disk.
+        .replace(/<pre>[\s\S]*<\/pre>/g, '<pre><an error page></pre>')
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/OCK1(-[0-9A-Z]{4,5})+|(?:[0-9A-Z]{4,5}-){6,}[0-9A-Z]{1,5}/g, (found) => this.name('kit', found))
         .replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, (found) => this.name('code', found))
@@ -81,8 +86,10 @@ export class Play {
         .replace(/\b[0-9a-f]{32,64}\b/g, (found) => this.name('hash', found))
         .replace(/\b127\.0\.0\.1:\d+\b/g, '127.0.0.1:<port>').replace(/localhost:\d+/g, 'localhost:<port>');
     }
+    // Tasks of another machine arrive in the order of their sealed names, which are random.
+    if (Array.isArray(value) && ['tasks', 'scheduledTasks'].includes(key)) value = [...value].sort((a: any, b: any) => (String(a?.id) < String(b?.id) ? -1 : 1));
     if (Array.isArray(value)) return value.map((item) => this.calm(item, key));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [this.calm(name) as string, this.calm(item, name)]));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([name, item]) => [this.calm(name) as string, this.calm(item, name)]));
     return value;
   }
   note(step: string, value: Json) {
@@ -143,6 +150,8 @@ export class Play {
     this.note(`${step}: ${folder}/`, existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((name) => statSync(path.join(root, name)).isFile()).sort() : '<missing>');
   }
   // Events of a server since the last look, each different one once.
+  // Forgets what was told so far: how much of it came before this moment is chance.
+  async drained(at: Machine) { await this.told('', at); this.records.pop(); this.lastTold.delete(at); }
   async told(step: string, at: Machine, type = /^openchamber:account/) {
     await Bun.sleep(300);
     const list = at.events.slice(at.from).filter((event: any) => type.test(event?.type ?? event?.payload?.type ?? ''));
@@ -150,13 +159,18 @@ export class Play {
     const shown: string[] = [];
     // Which kind was on its way when an event left is a matter of milliseconds.
     for (const event of list as any[]) for (const item of [event?.properties?.status, ...Object.values(event?.properties?.status?.namespaces ?? {})] as any[]) if (item && ['syncing', 'idle'].includes(item.state)) { item.state = 'idle or syncing'; if ('lastSyncedAt' in item) item.lastSyncedAt = Date.now(); }
-    for (const event of list) { const text = JSON.stringify(this.calm(event)); if (shown.at(-1) !== text) shown.push(text); }
+    // The old server names a waiting device a moment after it first shows it.
+    const named = list.filter((event: any) => !(event?.properties?.accounts ?? []).some((account: any) => account.pendingEnrolments?.some((item: any) => item.deviceName === null)));
+    // The last state may be told again, and whether that is before or after this look is chance.
+    const last = this.lastTold.get(at);
+    for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
+    if (shown.length) this.lastTold.set(at, shown.at(-1) as string);
     this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));
   }
   async signIn(at: Machine, account = 'acc_first', note = false) {
     const started = await this.send(at, 'POST', '/sign-in', { body: {} });
     this.service.answer(started.body.userCode, account);
-    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account), 20);
+    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account) && (!note || body.machine?.instanceId), 20);
     if (note) this.note('signed in', { status: reply.status, body: reply.body });
     return (this.read(at, 'openchamber-account.json')?.accounts ?? []).find((item: any) => item.accountId === account)?.deviceId as string;
   }
@@ -190,7 +204,7 @@ export class Play {
 
 async function open(at: Machine, kind: Kind, { old, blood, binds }: Options, name: string, keep = false, extra: { [name: string]: string } = {}) {
   at.server = await startServer(name, kind, { old, blood, identity: name === 'a' ? hubIdentity : peerIdentity, keep, binds, answers: { '*': at.code.answer },
-    extra: { OPENCHAMBER_ACCOUNT_API_URL: ORIGIN, OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.test', NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/parity-ca.pem', ...Object.fromEntries((process.env.ACCOUNT_ENV ?? '').split(' ').filter(Boolean).map((item) => item.split('=') as [string, string])), ...extra } });
+    extra: { OPENCHAMBER_ACCOUNT_API_URL: API, OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.test', NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/parity-ca.pem', ...Object.fromEntries((process.env.ACCOUNT_ENV ?? '').split(' ').filter(Boolean).map((item) => item.split('=') as [string, string])), ...extra } });
   at.kind = kind;
   const listening = new AbortController();
   at.listening = listening;

@@ -23,6 +23,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     // A repository download can take a minute. It must not hold a normal worker.
     let slow = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer slow.release()
+    // Blood runs at most 254 tasks at once, and a task above that never starts.
+    // Pools and loops take about 226 here. The rest is for tasks of single
+    // requests, such as the model call of a walkthrough. Count before adding.
     let usage = git_pool(4)?
     defer usage.release()
     let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
@@ -31,7 +34,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer transfers.release()
     let repositories = git_pool(2)?
     defer repositories.release()
-    let checkouts = git_pool(16)?
+    let checkouts = git_pool(8)?
     defer checkouts.release()
     let cancels = git_pool(4)?
     defer cancels.release()
@@ -39,9 +42,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer voices.release()
     let forwards = git_pool(FORWARD_WORKERS)?
     defer forwards.release()
-    let calls = git_pool(32)?
+    let calls = git_pool(28)?
     defer calls.release()
-    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
+    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 12, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 12 } })?
     defer helpers.release()
     // What services of extensions ask of this server.
     let callers = git_pool(4)?
@@ -311,7 +314,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
             let dispatch = fork {
                 let next = boot
-                let away:Vec<str> = []
                 if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
@@ -362,6 +364,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let cleaning = fork { chat_cleanup_loop(config, pages, queue, bells) }
             let recovery_loops = fork { recovery_loop(config, pages, queue, bells) }
             let trees = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { tree_setup_lanes(config, pages, queue, bells) } }
+            let moves = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { move_loop(config, pages, queue, bells) } }
             let renames = fork { rename_loop(config, tree_env.clone(), pages, queue, bells) }
             let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
             defer {
@@ -458,6 +461,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move recovery_loops)
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
+                std.tasks.Task.join_ok<()>(move moves)
                 std.tasks.Task.join_ok<()>(move renames)
                 std.tasks.Task.join_ok<()>(move scheduled)
                 std.tasks.Task.join_ok<()>(move waits)
@@ -898,10 +902,10 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                         automation_clock_restore(config,pages,children,report_zone(reports))
                     }
                 }
-                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveClient(config) } {
+                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveBook(config), MoveClient(config) } {
                     let walks = walk_owner(config)
                     defer { let _ = walks.into_inner() }
-                    let pending = std.sync.Channel.new<u64>(2)
+                    let pending = std.sync.Channel.new<u64>(64)
                     defer pending.close_drain(|move _ticket: u64| {})
                     let wake = std.sync.Mutex.new(http.OffloadWake.none())
                     defer wake.into_inner().release()
@@ -909,6 +913,8 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     defer { let _ = answers.into_inner() }
                     let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
                     defer { let _ = account_turn.into_inner() }
+                    let writes: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+                    defer { let _ = writes.into_inner() }
                     let later = config.managed && start_fault.is_some()
                     scope {
                         // What a start of OpenCode has to finish from an earlier run.
@@ -929,7 +935,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                             pages.with_mutex { mut p => p.opencode.stopped = true }
                             std.tasks.Task.join_ok<()>(move recovery)
                         }
-                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, writes, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
                     }
                 }
             }
@@ -952,7 +958,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
 }
 
 priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>, wake: std.sync.Mutex<http.OffloadWake>,
-    db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>, account_turn: std.sync.Mutex<u64>,
+    db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>, account_turn: std.sync.Mutex<u64>, writes: std.sync.Mutex<u64>,
     port: u16, config: Access, home: str, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
@@ -980,7 +986,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer refreshes.release()
     let lists = std.sync.Channel.new<u8>(64)
     defer lists.release()
-    provide { WatchDatabase(db, timer), ReadWorker(spaces_hub, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
+    provide { WatchDatabase(db, timer), ReadWorker(spaces_hub, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, writes, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }
@@ -1002,9 +1008,10 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 std.tasks.Task.join_ok<()>(move second_lists)
                 std.tasks.Task.join_ok<()>(move third_lists)
             }
+            let account_env = worker_env()
             let account_stop = std.sync.Channel.new<u8>(1)
             defer account_stop.release()
-            let account = fork { local_account_loop(config,pages,account_turn,account_stop) }
+            let account = fork { local_account_loop(config,pages,queue,writes,account_env.clone(),account_stop) }
             defer {
                 account_stop.close()
                 std.tasks.Task.join_ok<()>(move account)
@@ -1056,13 +1063,17 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
             }
             let first = fork { walk_loop(config,home,walks,pending,pages,wake) }
             let second = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let third = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let fourth = fork { walk_loop(config,home,walks,pending,pages,wake) }
             defer {
                 walks.with { mut owner => owner.stopped = true }
                 pending.close()
                 std.tasks.Task.join_ok<()>(move first)
                 std.tasks.Task.join_ok<()>(move second)
+                std.tasks.Task.join_ok<()>(move third)
+                std.tasks.Task.join_ok<()>(move fourth)
             }
-            if config.local_guests || local_answer_listener(config) {
+            if config.local_guests || local_share_listener(config) {
                 let access = config.clone()
                 let writer = writer_open(mut access,"wait.lock") ?? return false
                 defer writer_close(move writer)

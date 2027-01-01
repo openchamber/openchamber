@@ -80,7 +80,7 @@ try {
     }
     const health = await (await get('/health')).json();
     assert.equal(health.status, 'ok');
-    assert.equal(health.runtime, 'blood');
+    assert.match(health.runtime, /^(desktop|web)$/);
     if (bundled) assert.equal(health.isOpenCodeReady, true);
     const headers = { authorization: `Bearer ${voiceEnv.OPENCHAMBER_LOCAL_TOKEN}` };
     const status = await fetch(`${origin}/api/dictation/status`, { headers });
