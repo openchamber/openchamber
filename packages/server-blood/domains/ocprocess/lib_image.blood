@@ -121,7 +121,7 @@ priv fn matches(dir: std.os.DirFd, info: std.sys.CStat) -> bool needs { std.os.L
 
 priv fn validate(lock: Option<ocdirlock.Held>, path: str) needs { std.sys.Fs, std.os.Libc } fails { Error } {
     if lock is .Some(held) {
-        let actual = std.sys.Fs.resolve(path) ?? fail .Profile
+        let actual = ocdirlock.resolve(path) ?? fail .Profile
         let info = std.os.lstat(path) ?? fail .Profile
         // Windows resolves to backslashes whichever separator the caller used.
         let moved = if std.os.target() is .Windows {

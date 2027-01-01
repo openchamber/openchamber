@@ -123,8 +123,8 @@ priv fn environment_primary(checkout: str) -> Option<str> needs { std.sys.Fs } {
     let back = environment_line("$git/gitdir").trim()
     if back.is_empty() { return .None }
     if !ocdirlock.rooted(back) { back = "$git/$back" }
-    let linked = ocdirlock.wire(std.sys.Fs.resolve(std.path.normalize(back)) ?? return .None)
-    let real = ocdirlock.wire(std.sys.Fs.resolve(checkout) ?? return .None)
+    let linked = ocdirlock.wire(ocdirlock.resolve(std.path.normalize(back)) ?? return .None)
+    let real = ocdirlock.wire(ocdirlock.resolve(checkout) ?? return .None)
     if linked != "$real/.git" || !(std.sys.Fs.exists(linked) ?? false) { return .None }
     let at = git.find("/.git/worktrees/") ?? return .None
     if at == 0 { return .None }
@@ -161,8 +161,8 @@ priv fn environment_linked(projects: Vec<str>, dir: str) -> Option<EnvironmentSp
             if info.kind != .File { return .None }
             break
         }
-        let up = std.path.parent(checkout) ?? return .None
-        if up == checkout || up == "/" || up.is_empty() { return .None }
+        let up = ocdirlock.above(checkout)
+        if up.is_empty() || up == "/" { return .None }
         checkout = up
     }
     let primary = environment_primary(checkout)?
@@ -470,7 +470,7 @@ priv fn environment_shell(req: http.Request, config: Access, pages: std.sync.Sha
     needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let bad = problem(400, "Invalid shell command")
     if !session_project_json(req) { return bad }
-    let home = occapabilities.found(config.shell_env, "HOME") ?? ""
+    let home = occapabilities.found(config.shell_env, "HOME") ?? config.options.home
     let ask = occapabilities.shell_request(std.text.from_utf8_slice(req.body_bytes()) ?? return bad, home) ?? return bad
     json(200, occapabilities.shell_changes(ask, environment_agent(config, pages, ask.directory)))
 }
@@ -598,29 +598,29 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
     if config.shell_generation.is_empty() { return .Some(plugin) }
     if !plugin_folder(config, SHELL_PLUGIN, SHELL_SOURCE) { return .None }
     let next = move plugin
-    let assets: Vec<str> = [std.json.encode("${config.profile.path}/$SHELL_PLUGIN")]
+    let assets: Vec<str> = [std.json.encode(own_path(config,SHELL_PLUGIN))]
     if !config.limit_generation.is_empty() {
         // The plugin of an OpenCode without our tool channel answers permissions itself.
         if managed_tool_host(config) {
             if !permission_plugin(config) { return .None }
-            assets.push(std.json.encode("${config.profile.path}/$PERMISSION_PLUGIN"))
+            assets.push(std.json.encode(own_path(config,PERMISSION_PLUGIN)))
         }
         // Every launch learns the token: the permission hook and the other callbacks use it.
         next.token = config.limit_token.clone()
         next.generation = config.limit_generation.clone()
-        next.binding = "${config.profile.path}/$LIMIT_BINDING"
+        next.binding = own_path(config,LIMIT_BINDING)
     }
-    if !next.config.is_empty() { assets.push(std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")) }
+    if !next.config.is_empty() { assets.push(std.json.encode(own_path(config,LIMIT_PLUGIN))) }
     // The plugin of an OpenCode without our tool channel brings these two itself.
     if managed_tool_host(config) {
         for (name, source) in own_plugins() {
             if !plugin_folder(config, name, source) { return .None }
-            assets.push(std.json.encode("${config.profile.path}/$name"))
+            assets.push(std.json.encode(own_path(config,name)))
         }
     }
     next.config = "{\"plugins\":[${std.text.join(assets, ",")}]}"
     next.extra = ["OPENCHAMBER_AGENT_SHELL_TOKEN=${config.shell_token}", "OPENCHAMBER_AGENT_SHELL_GENERATION=${config.shell_generation}",
-        "OPENCHAMBER_AGENT_SHELL_BINDING=${config.profile.path}/$SHELL_BINDING"]
+        "OPENCHAMBER_AGENT_SHELL_BINDING=${own_path(config,SHELL_BINDING)}"]
     // Plugins of the user read from it that this OpenCode belongs to OpenChamber.
     next.extra.push("OPENCHAMBER_AGENT_TOOL_URL=${own_url(config)}/api/openchamber/agent-tool")
     // Only the OpenCode we ship reads secrets of extension plugins itself.

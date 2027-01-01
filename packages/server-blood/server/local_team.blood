@@ -421,8 +421,8 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files, occapabilities.Idna } {
-    let checkpoint = "${config.profile.path}/$RESULTS"
-    let receipts = "${config.profile.path}/$RECEIPTS"
+    let checkpoint = own_path(config,RESULTS)
+    let receipts = own_path(config,RECEIPTS)
     let pending = (std.sys.Fs.exists(checkpoint) ?? return false) || (std.sys.Fs.exists(receipts) ?? return false)
     if !pending && !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return false) { return true }
     provide { TimerGate(config,pages) } {
@@ -434,7 +434,7 @@ priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             let _ = timer.into_inner()
         }
         let owners: Vec<str> = db.with { mut slots =>
-            if slots.is_empty() { return [] }
+            if slots.is_empty() || !leads(config) { return [] }
             let found = slots[0].access(.Lead,.Existing) { conn => try oclead.owners(conn) } ?? return []
             found ?? []
         }
@@ -466,7 +466,7 @@ priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         // A batch survives the SEND cursor that admitted it, including
         // after restart or when watch.stop released the last subscription.
         let recipients: Vec<str> = db.with { mut slots =>
-            if slots.is_empty() { return [] }
+            if slots.is_empty() || !leads(config) { return [] }
             let found = slots[0].access(.Watch,.Existing) { conn => try ocwatch.recipients(conn) } ?? return []
             found ?? []
         }
@@ -507,7 +507,7 @@ priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
     let reached: Vec<bool> = []
     provide { WatchDatabase(db,timer) } {
-        for due in WatchStore.due(machine_time()) ?? [] {
+        for due in if leads(config) { WatchStore.due(machine_time()) ?? [] } else { [] } {
             if due.provider.is_empty() { let _ = parents.insert(due.owner.clone()) }
         }
         for parent in parents.items_view() {

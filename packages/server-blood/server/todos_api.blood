@@ -53,6 +53,8 @@ priv fn todos_save(config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOw
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return false }
     let now = todos_now()
+    let turn = store_turn(config.profile.path, "session-todos")
+    defer store_done(turn)
     owner.with_mutex { mut state =>
         let .Some(runtime) = std.mem.replace(mut state.runtime, .None) else { return false }
         let ok = if stop { (try runtime.stop()).is_ok() } else { (try runtime.flush(now)).is_ok() }

@@ -29,7 +29,7 @@ priv fn portable_enabled(config: Access) -> bool needs { std.sys.Fs, std.os.Libc
 
 priv fn portable_bytes(c: LocalCatalog, pin: LocalPin) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let path = "${pin.directory}/source.zip"
-    if !portable_supported(pin) || ocdirlock.wire(std.sys.Fs.resolve(path) ?? "") != path { return .None }
+    if !portable_supported(pin) || ocdirlock.wire(ocdirlock.resolve(path) ?? "") != path { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path,3749000) ?? return .None
     let checked = archive_pin(c,raw.view_of())?
     if checked.directory != pin.directory { return .None }

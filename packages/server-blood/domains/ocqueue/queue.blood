@@ -275,6 +275,40 @@ pub fn Queue.restore(snapshot: str, epoch: str, started_ms: u64) -> Queue fails 
     return q
 }
 
+/// Joins two snapshots, for the queue of a server that is gone. Messages of `other` follow those of the same chat in
+/// `own`. Fails where the result would not be a queue, and then both stay as they are.
+pub fn merge_snapshots(own: str, other: str) -> str fails { Error } {
+    let .Some(mine) = (try std.json.decode<State>(own)).ok() else { fail .Corrupt }
+    let .Some(theirs) = (try std.json.decode<State>(other)).ok() else { fail .Corrupt }
+    for r in theirs.receipts {
+        if !mine.receipts.any({ one => one.session == r.session && (one.id == r.id || one.message_id == r.message_id) }) { mine.receipts.push(r.clone()) }
+    }
+    for d in theirs.doubts {
+        if !mine.doubts.any({ one => one.session == d.session && one.item.id == d.item.id }) { mine.doubts.push(d.clone()) }
+    }
+    for slot in theirs.slots {
+        let known = false
+        for one in mut mine.slots {
+            if one.task.project != slot.task.project || one.task.id != slot.task.id { continue }
+            known = true
+            if slot.due > one.due { one.due = slot.due; one.at = slot.at }
+        }
+        if !known { mine.slots.push(slot.clone()) }
+    }
+    for s in theirs.sessions {
+        let at = mine.sessions.len()
+        for i in 0..mine.sessions.len() { if mine.sessions[i].id == s.id { at = i } }
+        if at == mine.sessions.len() { mine.sessions.push(Session { id: s.id.clone(), directory: s.directory.clone(), rows: [] }) }
+        for row in s.rows {
+            if mine.receipts.any({ one => one.session == s.id && one.id == row.item.id }) || mine.sessions[at].rows.any({ one => one.item.id == row.item.id }) { continue }
+            mine.sessions[at].rows.push(row.clone())
+        }
+    }
+    mine.sessions.retain { s => !s.rows.is_empty() }
+    mine.revision = std.num.max(mine.revision, theirs.revision) + 1
+    std.json.encode(mine)
+}
+
 priv fn evict(mut q: Queue) fails { Error } {
     let oldest: Option<u64> = .None
     for i in 0..q.state.sessions.len() {

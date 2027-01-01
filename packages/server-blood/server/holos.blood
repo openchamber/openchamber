@@ -21,7 +21,7 @@ priv fn holos_bundle(config: Access) -> str needs { std.sys.Fs } {
     }
     let module = if directory("$base/runtime/holos_onnx").is_empty() { "runtime/holos_onnx.py" } else { "runtime/holos_onnx/__init__.py" }
     for name in ["SHA256SUMS", "python/bin/python3.11", "runtime/numpy/__init__.py", "runtime/onnxruntime/__init__.py", module] {
-        if (std.sys.Fs.resolve("$base/$name") ?? "") != "$base/$name" { return "" }
+        if (ocdirlock.resolve("$base/$name") ?? "") != "$base/$name" { return "" }
         let info = std.sys.Fs.lstat("$base/$name") ?? return ""
         if info.kind != std.sys.FileKind.File || info.len == 0 { return "" }
     }

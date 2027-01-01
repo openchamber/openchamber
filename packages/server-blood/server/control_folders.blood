@@ -28,7 +28,7 @@ priv fn folder_validation(call: occaller.Call, dir: str, project: str) -> Option
 }
 
 priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str, mut q: QueueOwner, tree: str = "", gone: str = "") -> http.Response
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
     let creating = call.action == "folder.create"
     let failure = if creating { "Failed to create sidebar folder" } else { "Failed to update sidebar folders" }
     let snapshot = ocfolders.read(profile) catch {
@@ -126,6 +126,8 @@ priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str
         let body = std.json.object()
         body.push("changes", .List { items: changes.items })
         let batch = ocfolders.parse(body.finish().encode()) ?? return call_error(call, 400, "Invalid session folder changes")
+        let turn = store_turn(profile, FOLDERS_TURN)
+        defer store_done(turn)
         let saved = ocfolders.apply(profile, batch, now, []) catch {
             ocfolders.Error.TooLarge(_) => return call_error(call, 413, "Session folders too large"),
             ocfolders.Error.Invalid(_) | ocfolders.Error.Io | ocfolders.Error.Corrupt(_) => return call_error(call, 500, failure),

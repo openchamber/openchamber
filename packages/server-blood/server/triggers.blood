@@ -146,6 +146,8 @@ priv fn trigger_update(config: Access, queue: std.sync.Shared<std.sync.Mutex<Que
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { ServiceStop } {
     trigger_hold(queue, TRIGGERS_FILE)
     defer { trigger_let(queue, TRIGGERS_FILE) }
+    let turn = store_turn(config.profile.path, TRIGGERS_FILE)
+    defer store_done(turn)
     let key = octasks.text(start, "key")
     let rows = triggers_list(config)?
     let found = std.json.Value.Null

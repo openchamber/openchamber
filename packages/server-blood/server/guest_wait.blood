@@ -27,7 +27,7 @@ priv fn guest_wait_load(c: LocalCatalog, dir: std.os.DirFd, paired: bool = false
     let a = c.access
     if c.closed || a.managed == paired || a.supervised.is_some() != paired || !a.satellite.is_empty() ||
         !guest_policy(a) || !guest_current(dir,a) || !writer_current(a) { return .None }
-    let raw = result_raw(dir,COMBINED)?
+    let raw = result_raw(dir,own_name(a,COMBINED))?
     if raw.is_empty() { return .None }
     let lease = safe_lease(a.guest_lease)?
     let file = combined(raw,a,lease)?
