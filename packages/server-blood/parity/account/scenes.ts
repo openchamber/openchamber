@@ -1,5 +1,6 @@
 // What people do with an account. Scenes of a chain follow one another on the same two computers.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tokens } from '../fixtures.ts';
 import type { Machine, Play } from './play.ts';
@@ -100,7 +101,7 @@ const signin: Chain = {
     play.service.fail(token, { status: 503 });
     const started = await play.ask('start', play.a, 'POST', '/sign-in', { body: {} });
     play.service.answer(started.body.userCode, 'acc_first');
-    await play.until('signed in after an error', play.a, '/status', (body) => body.accounts?.length === 1, 20);
+    await play.until('signed in after an error', play.a, '/status', (body) => body.accounts?.length === 1 && body.machine?.instanceId, 20);
     await settle();
     await play.told('after', play.a);
     play.passed('after');
@@ -184,12 +185,14 @@ const signin: Chain = {
     store(play, 'signed out', play.a);
   },
   'removed on the website': async (play) => {
+    // A picture and the first heartbeat race each other.
+    Object.assign(play.service.accounts.acc_first, { avatarUrl: null });
     const first = await play.signIn(play.a, 'acc_first');
     await play.signIn(play.a, 'acc_second');
     await settle();
-    await play.told('before', play.a);
+    await play.drained(play.a);
     play.service.remove(first);
-    await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1, 20);
+    await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1 && body.machine?.instanceId, 20);
     await settle();
     await play.ask('keys', play.a, 'GET', '/keys');
     await play.told('after', play.a);
@@ -201,7 +204,8 @@ const signin: Chain = {
     await play.ask('status', play.a, 'GET', '/status');
     await play.until('keys', play.a, '/keys', (body) => body.accounts?.[0]?.keys !== 'checking', 15);
     store(play, 'after', play.a);
-    await play.wait(() => play.service.log.slice(-40).some((item) => item.path === '/v1/instances/heartbeat'), 15);
+    await play.wait(() => play.service.log.slice(play.seen).some((item) => item.path === '/v1/instances/heartbeat'), 15);
+    await settle(1500);
     play.passed('after', (item) => item.path !== '/v1/account');
   },
   'damaged files': async (play) => {
@@ -211,6 +215,7 @@ const signin: Chain = {
       await play.ask(`${name}: keys`, play.a, 'GET', '/keys');
     }
     await play.signIn(play.a, 'acc_first', true);
+    await settle(1500);
     play.file('a sign-in replaces it', play.a, 'openchamber-account.json');
     await play.keysAre(play.a, 'needs-setup');
     await settle(3000);
@@ -283,12 +288,12 @@ const keys: Chain = {
     play.passed('after', (item) => !item.path.startsWith('/v1/sync'));
     const again = await play.core.phone(play.service);
     await again.runtime.startEnrolment('acc_first');
-    const next = await play.until('another request', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15);
+    const next = await play.until('another request', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15);
     const other = mine(next.body)?.pendingEnrolments[0]?.id;
     for (let n = 1; n <= 3; n += 1) await play.ask(`three mistakes: ${n}`, play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/approve`, { body: { code: 'AAAA-AAAA-AAAA' } });
     await play.ask('a fourth', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/approve`, { body: { code: 'AAAA-AAAA-AAAA' } });
     await again.runtime.startEnrolment('acc_first');
-    const last = await play.until('and another', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0 && mine(body).pendingEnrolments[0].id !== other, 15);
+    const last = await play.until('and another', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.deviceName && mine(body).pendingEnrolments[0].id !== other, 15);
     await play.ask('denied', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(last.body)?.pendingEnrolments[0]?.id}/deny`);
     await play.ask('denied twice', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(last.body)?.pendingEnrolments[0]?.id}/deny`);
     await again.runtime.refresh();
@@ -317,7 +322,7 @@ const keys: Chain = {
     await play.told('after', play.a, /account-keys/);
     const wrong = await play.core.phone(play.service);
     await wrong.runtime.startEnrolment('acc_first');
-    const next = (await play.until('another request', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    const next = (await play.until('another request', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15)).body;
     const other = mine(next)?.pendingEnrolments[0]?.id;
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/match`);
     for (let n = 0; n < 20 && !wrong.state().enrolment?.match; n += 1) { await wrong.runtime.refresh(); await Bun.sleep(200); }
@@ -329,6 +334,7 @@ const keys: Chain = {
   },
   'an invitation': async (play) => {
     await play.ask('open', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
+    await play.drained(play.a);
     await play.ask('open again', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
     await play.ask('close', play.a, 'DELETE', `${ACCOUNT}/keys/invitation`);
     await play.ask('close again', play.a, 'DELETE', `${ACCOUNT}/keys/invitation`);
@@ -357,11 +363,11 @@ const keys: Chain = {
   'a device is taken away': async (play) => {
     const phone = await play.core.phone(play.service);
     const code = (await phone.runtime.startEnrolment('acc_first')).code;
-    const shown = (await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    const shown = (await play.until('', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15)).body;
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
     const before = play.service.keysOf('acc_first').generation;
     play.passed('before');
-    await play.told('before', play.a);
+    await play.drained(play.a);
     play.service.remove(phone.id);
     await play.wait(() => play.service.keysOf('acc_first').generation > before, 20);
     await settle();
@@ -419,11 +425,13 @@ const snippets = (at: Machine) => path.join(at.server.dir, 'home/.config/opencod
 const seed = (at: Machine, files: { [name: string]: string }) => { for (const [name, text] of Object.entries(files)) { const file = path.join(at.server.dir, 'home/.config/opencode', name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); } };
 const synced = (play: Play, at: Machine, seconds = 30) => play.until('', at, '/sync/status', (body) => body.configured && body.status.state === 'idle' && Object.values(body.status.namespaces).every((item: any) => item.lastSyncedAt !== null || ['disabled', 'retired', 'needs-choice', 'blocked-by-policy'].includes(item.state)), seconds);
 const board = (play: Play, step: string, at: Machine) => play.ask(step, at, 'GET', '/sync/status');
-const held = async (play: Play, step: string, phone: Phone) => {
+const held = async (play: Play, step: string, phone: Phone, named = true) => {
   const out: { [name: string]: any } = {};
   for (const name of [...play.service.keysOf('acc_first').spaces.keys()].sort()) out[name] = (await play.core.items(play.service, phone, name)).map((item: any) =>
     // The list that guards a change of keys names every object by a random looking id.
     (item?.body?.objects ? { ...item, body: { ...item.body, objects: Object.values(item.body.objects).map(([q]: any) => q).sort() } } : item));
+  // After a change of keys both computers write everything anew, and the faster one signs.
+  if (!named) for (const item of Object.values(out).flat()) if (item && typeof item === 'object') delete item.device;
   play.note(`${step}: what the account holds`, out);
 };
 let member: Phone | null = null;
@@ -449,7 +457,7 @@ const sync: Chain = {
     await board(play, 'status', play.a);
     member = await play.core.phone(play.service);
     const code = (await member.runtime.startEnrolment('acc_first')).code;
-    const shown = (await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    const shown = (await play.until('', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15)).body;
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
     await member.runtime.refresh();
     await held(play, 'after', member);
@@ -486,8 +494,8 @@ const sync: Chain = {
   },
   'changes travel by themselves': async (play) => {
     const arrives = (at: Machine, name: string, text: string, seconds = 30) => play.wait(() => { try { return readFileSync(path.join(snippets(at), name), 'utf8') === text; } catch { return false; } }, seconds);
-    await play.told('before', play.a);
-    await play.told('before', play.b);
+    await play.drained(play.a);
+    await play.drained(play.b);
     seed(play.a, { 'snippet/alone.md': 'Nobody pressed anything\n' });
     play.note('a new file arrives', await arrives(play.b, 'alone.md', 'Nobody pressed anything\n'));
     seed(play.b, { 'snippet/alone.md': 'And back\n' });
@@ -601,7 +609,7 @@ const sync: Chain = {
     const before = play.service.keysOf('acc_first').generation;
     const extra = await play.core.phone(play.service);
     const code = (await extra.runtime.startEnrolment('acc_first')).code;
-    const shown = (await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length > 0, 15)).body;
+    const shown = (await play.until('', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15)).body;
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
     play.service.remove(extra.id);
     await play.wait(() => play.service.keysOf('acc_first').generation > before, 25);
@@ -611,7 +619,7 @@ const sync: Chain = {
     await play.ask('now there', play.b, 'POST', '/sync/now');
     play.note('there', readFileSync(path.join(snippets(play.b), 'hello.md'), 'utf8'));
     await (member as Phone).runtime.refresh();
-    await held(play, 'after', member as Phone);
+    await held(play, 'after', member as Phone, false);
   },
   'started again': async (play) => {
     await play.again(play.a);
@@ -713,4 +721,197 @@ const moved: Chain = {
   },
 };
 
-export const chains: { [name: string]: Chain } = { signin, keys, sync, machines, moved };
+// The kinds that are not files of OpenCode. Everything is made on one computer through its own pages,
+// waited for on the other one, changed there and waited for back.
+const PROJECT = `path_${Buffer.from('/p/project').toString('base64url')}`;
+const CONTEXT = `/api/project-context/${PROJECT}`;
+const MEMORY = `/api/agent-memory?scope=global&projectId=${PROJECT}`;
+const TASKS = `/api/projects/${PROJECT}/scheduled-tasks`;
+const home = (at: Machine, name: string) => path.join(at.server.dir, 'home', name);
+const put = (file: string, text: string) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };
+const text = (file: string) => { try { return readFileSync(file, 'utf8'); } catch { return '<missing>'; } };
+const repository = (at: Machine) => { for (const line of [['init', '-q', '-b', 'main'], ['remote', 'add', 'origin', 'https://github.com/invented/app.git']]) execFileSync('git', line, { cwd: path.join(at.server.dir, 'project') }); };
+const task = (id: string, name: string, more: any = {}) => ({ task: { id, name, enabled: true, schedule: { kind: 'cron', cron: '0 9 * * *', timezone: 'UTC' }, execution: { prompt: `Do ${name} <now> & here`, providerID: 'stub', modelID: 'alpha' }, ...more } });
+const now = async (play: Play, name: string, ...order: Machine[]) => { for (const at of order) await play.send(at, 'POST', '/sync/now', { body: { namespace: name } }); };
+// What a page shows once the change is there. The step keeps the last answer, also when it never came.
+const comes = async (play: Play, step: string, at: Machine, target: string, part: string) => play.until(step, at, target, (_, reply) => reply.text.includes(part), 25);
+
+const kinds: Chain = {
+  'two computers with one project': async (play) => {
+    repository(play.a); repository(play.b);
+    // A project is recognized at the start of a server or when the list of projects changes.
+    for (const at of [play.a, play.b]) { await play.again(at); await play.send(at, 'PUT', '/api/config/settings', { body: { agentMemoryToolEnabled: true } }); }
+    await play.ask('recognized', play.a, 'GET', `/api/projects/${PROJECT}/identity`);
+    await play.signIn(play.a);
+    await play.setUp(play.a);
+    await play.signIn(play.b);
+    await play.join(play.b, play.a);
+    await synced(play, play.a);
+    await synced(play, play.b);
+    await board(play, 'status', play.b);
+  },
+  'notes, todos and plans': async (play) => {
+    const made = await play.ask('a note', play.a, 'POST', `${CONTEXT}/notes`, { body: { body: 'First <note> & more' } });
+    await play.ask('a todo', play.a, 'POST', `${CONTEXT}/todos`, { body: { id: 'one', text: 'A todo' } });
+    const plan = await play.ask('a plan', play.a, 'POST', `${CONTEXT}/plans`, { body: { title: 'A plan', body: 'Step one' } });
+    for (const name of ['notes', 'todos', 'plans']) await now(play, name, play.a, play.b);
+    await comes(play, 'there', play.b, CONTEXT, 'A plan');
+    await play.ask('the plan there', play.b, 'GET', `${CONTEXT}/plans/${plan.body.plan?.id}`);
+    await play.ask('the note changes there', play.b, 'PATCH', `${CONTEXT}/notes/${made.body.note?.id}`, { body: { body: 'Changed there' } });
+    await play.ask('the todo is done there', play.b, 'PATCH', `${CONTEXT}/todos/one`, { body: { completed: true } });
+    await play.ask('the plan changes there', play.b, 'PUT', `${CONTEXT}/plans/${plan.body.plan?.id}`, { body: { raw: '# Renamed there\n\nStep two' } });
+    for (const name of ['notes', 'todos', 'plans']) await now(play, name, play.b, play.a);
+    await comes(play, 'back here', play.a, CONTEXT, 'Renamed there');
+    await play.ask('the note goes', play.a, 'DELETE', `${CONTEXT}/notes/${made.body.note?.id}`);
+    await play.ask('the plan goes', play.a, 'DELETE', `${CONTEXT}/plans/${plan.body.plan?.id}`);
+    for (const name of ['notes', 'plans']) await now(play, name, play.a, play.b);
+    await play.ask('after the end', play.b, 'GET', CONTEXT);
+  },
+  'memory': async (play) => {
+    put(data(play.a, 'memory.json'), JSON.stringify({ version: 1, entries: [{ id: 'm1', title: 'A fact', body: 'It is so', type: 'fact', createdAt: 1, updatedAt: 1 }] }, null, 2));
+    await now(play, 'memory', play.a, play.b);
+    await comes(play, 'there', play.b, MEMORY, 'A fact');
+    await play.ask('changed there', play.b, 'PATCH', `/api/agent-memory/m1?scope=global&projectId=${PROJECT}`, { body: { title: 'A better fact' } });
+    // A person changed it, so it leaves at once.
+    await comes(play, 'back by itself', play.a, MEMORY, 'A better fact');
+    await play.ask('gone', play.a, 'DELETE', `/api/agent-memory/m1?scope=global&projectId=${PROJECT}`);
+    await now(play, 'memory', play.a, play.b);
+    await play.ask('after the end', play.b, 'GET', MEMORY);
+  },
+  'tasks': async (play) => {
+    await play.ask('a task', play.a, 'PUT', TASKS, { body: task('task_one', 'one') });
+    await play.ask('a paused task', play.a, 'PUT', TASKS, { body: task('task_two', 'two', { enabled: false }) });
+    await now(play, 'tasks', play.a, play.b);
+    await comes(play, 'there', play.b, TASKS, 'task_two');
+    play.file('there', play.b, `projects/${PROJECT}.json`);
+    await play.ask('renamed there', play.b, 'PUT', TASKS, { body: task('task_one', 'one renamed', { enabled: false }) });
+    await play.ask('turned on there', play.b, 'PUT', TASKS, { body: task('task_two', 'two') });
+    await now(play, 'tasks', play.b, play.a);
+    await comes(play, 'back here', play.a, TASKS, 'one renamed');
+    play.file('back here', play.a, `projects/${PROJECT}.json`);
+    await play.ask('deleted here', play.a, 'DELETE', `${TASKS}/task_one`);
+    play.file('deleted', play.a, 'projects/.account-sync/deleted-tasks.json');
+    await settle(2500);
+    await now(play, 'tasks', play.a, play.b);
+    await play.ask('after the end', play.b, 'GET', TASKS);
+    play.file('deleted after', play.a, 'projects/.account-sync/deleted-tasks.json');
+  },
+  'personal loops': async (play) => {
+    const loop = (name: string, more = '') => `---\nname: ${name}\nenabled: true\ncron: 0 8 * * *\ntimezone: UTC\nmodel: stub/alpha\n${more}---\nLook at ${name}\n`;
+    put(home(play.a, '.agents/loops/morning.md'), loop('morning'));
+    await now(play, 'tasks', play.a, play.b);
+    await play.wait(() => text(home(play.b, '.agents/loops/morning.md')) !== '<missing>', 20);
+    play.note('the file there', { text: text(home(play.b, '.agents/loops/morning.md')), mark: text(home(play.b, '.agents/loops/.account-sync/morning.md')) });
+    const list = await play.ask('it waits for a person', play.b, 'GET', TASKS);
+    const id = list.body.tasks?.find((item: any) => item.loopFile)?.id ?? 'none';
+    await play.ask('turned on by a person', play.b, 'PATCH', `${TASKS}/${encodeURIComponent(id)}/loop-file`, { body: { enabled: true } });
+    play.note('the mark', text(home(play.b, '.agents/loops/.account-sync/morning.md')));
+    put(home(play.b, '.agents/loops/morning.md'), loop('morning', 'check: echo ok\n'));
+    await now(play, 'tasks', play.b, play.a);
+    await play.wait(() => text(home(play.a, '.agents/loops/morning.md')).includes('check:'), 20);
+    play.note('back here', text(home(play.a, '.agents/loops/morning.md')));
+    await play.ask('tasks here', play.a, 'GET', TASKS);
+    rmSync(home(play.a, '.agents/loops/morning.md'), { force: true });
+    await now(play, 'tasks', play.a, play.b);
+    await play.wait(() => text(home(play.b, '.agents/loops/morning.md')) === '<missing>', 20);
+    play.note('gone there', text(home(play.b, '.agents/loops/morning.md')));
+    await play.ask('tasks there', play.b, 'GET', TASKS);
+  },
+  'folders of chats': async (play) => {
+    const folder = (id: string, name: string, at: number) => ({ id, name, sessionIds: ['ses_invented0001'], createdAt: at });
+    await play.ask('a folder', play.a, 'POST', '/api/session-folders', { body: { version: 1, foldersMap: { '/p/project': [folder('folder_one', 'Invented', 1700000000000)] }, collapsedFolderIds: ['folder_one'], updatedAt: 1700000000000 } });
+    await now(play, 'folders', play.a, play.b);
+    await comes(play, 'there', play.b, '/api/session-folders', 'Invented');
+    await play.ask('here', play.a, 'GET', '/api/session-folders');
+  },
+  'drafts': async (play) => {
+    await play.ask('a draft', play.a, 'PUT', '/api/session-drafts/draft_one', { body: { directory: '/p/project', projectId: PROJECT, text: 'An unsent message', attachments: [{ id: 'att_one', filename: 'a.txt', mimeType: 'text/plain', size: 5, dataUrl: 'data:text/plain;base64,aGVsbG8=' }] } });
+    await now(play, 'drafts', play.a, play.b);
+    await comes(play, 'there', play.b, '/api/session-drafts', 'An unsent message');
+    await play.ask('its file there', play.b, 'GET', '/api/session-drafts/draft_one/attachments/att_one');
+    await play.ask('changed there', play.b, 'PUT', '/api/session-drafts/draft_one', { body: { directory: '/p/project', projectId: PROJECT, text: 'Changed there', attachments: [{ id: 'att_one', filename: 'a.txt', mimeType: 'text/plain', size: 5 }] } });
+    await now(play, 'drafts', play.b, play.a);
+    await comes(play, 'back here', play.a, '/api/session-drafts', 'Changed there');
+    await play.ask('sent', play.a, 'DELETE', '/api/session-drafts/draft_one');
+    await now(play, 'drafts', play.a, play.b);
+    await play.until('after the end', play.b, '/api/session-drafts', (_, reply) => !reply.text.includes('Changed there'), 15);
+  },
+  'looks and prompts': async (play) => {
+    const theme = JSON.parse(readFileSync(path.join(play.options.old, 'packages/ui/src/lib/theme/themes/aura-dark.json'), 'utf8'));
+    theme.metadata = { ...theme.metadata, id: 'invented-dark', name: 'Invented' };
+    await play.ask('a theme', play.a, 'POST', '/api/config/themes', { body: { theme } });
+    await play.ask('a prompt', play.a, 'PUT', '/api/magic-prompts/git.commit.generate.instructions', { body: { text: 'Write it short' } });
+    await play.ask('a git identity', play.a, 'POST', '/api/git/identities', { body: { id: 'work', name: 'Work', userName: 'Invented', userEmail: 'work@example.invalid' } });
+    for (const name of ['themes', 'magic-prompts', 'profile', 'secrets']) await now(play, name, play.a, play.b);
+    await comes(play, 'the theme there', play.b, '/api/config/themes', '"Invented"');
+    await comes(play, 'the prompt there', play.b, '/api/magic-prompts', 'Write it short');
+    await comes(play, 'the identity there', play.b, '/api/git/identities', 'work@example.invalid');
+  },
+  'settings of OpenCode': async (play) => {
+    await play.ask('a server of tools', play.a, 'POST', '/api/config/mcp/invented', { body: { type: 'remote', url: 'https://tools.test/mcp', headers: { 'x-key': 'invented-header-secret' }, scope: 'user' } });
+    await play.ask('a plugin file', play.a, 'POST', '/api/config/plugins/file', { body: { name: 'invented.js', fileName: 'invented.js', content: 'export default async () => ({});\n', scope: 'user' } });
+    await play.ask('a catalog', play.a, 'PUT', '/api/config/skills-catalog-settings', { body: { skillCatalogs: [{ id: 'custom:invented', label: 'Invented', source: 'invented/skills' }] } });
+    for (const name of ['mcp', 'plugins', 'skill-catalogs', 'opencode-config']) await now(play, name, play.a, play.b);
+    await comes(play, 'the tools there', play.b, '/api/config/mcp', 'invented');
+    await settle(2000);
+    const all = (at: Machine) => Object.fromEntries((existsSync(home(at, '.config/opencode')) ? readdirSync(home(at, '.config/opencode'), { recursive: true }).map(String) : []).filter((name) => /\.(jsonc?|[jt]s)$/.test(name) && !name.includes('node_modules')).sort().map((name) => [name, text(home(at, `.config/opencode/${name}`)).slice(0, 1500)]));
+    play.note('files here', all(play.a));
+    play.note('files there', all(play.b));
+    await play.ask('the catalog there', play.b, 'GET', '/api/config/settings');
+  },
+  'ssh keys and sign-ins': async (play) => {
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'invented', '-f', path.join(play.a.server.dir, 'tmp/key')]);
+    mkdirSync(home(play.a, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(home(play.a, '.ssh/id_invented'), readFileSync(path.join(play.a.server.dir, 'tmp/key')), { mode: 0o600 });
+    writeFileSync(home(play.a, '.ssh/id_invented.pub'), readFileSync(path.join(play.a.server.dir, 'tmp/key.pub')));
+    const found = await play.ask('found here', play.a, 'POST', '/api/git/managed-ssh-credentials', { body: { operation: 'discover' } });
+    const key = (found.body.candidates ?? [])[0];
+    await play.ask('taken over', play.a, 'POST', '/api/git/managed-ssh-credentials', { body: { operation: 'import', candidateId: key?.id ?? key?.candidateId ?? 'none', expectedFingerprint: key?.fingerprint ?? 'none', confirmed: true } });
+    for (const at of [play.a, play.b]) await play.ask('turned on', at, 'PUT', '/sync/kinds', { body: { 'ssh-keys': true } });
+    await now(play, 'ssh-keys', play.a, play.b);
+    await board(play, 'status', play.b);
+    await play.ask('the key there', play.b, 'POST', '/api/git/managed-ssh-credentials', { body: { operation: 'inventory' } });
+    await play.ask('sign-ins', play.b, 'GET', '/sign-ins');
+  },
+  'extensions': async (play) => {
+    await play.ask('none yet', play.b, 'GET', '/api/guests');
+    await now(play, 'extensions', play.a, play.b);
+    await board(play, 'status', play.b);
+  },
+  'what both hold at the end': async (play) => {
+    for (const at of [play.a, play.b]) { await now(play, 'profile', at); await play.ask('status', at, 'GET', '/sync/status'); play.files('files', at, 'account-sync'); }
+    play.passed('after', (item) => !item.path.startsWith('/v1/sync'));
+  },
+};
+
+// Only with ACCOUNT_API=https://account.test and a Blood built for it: no name leads there, so every
+// request that arrives came through the saved proxy.
+const outside: Chain = {
+  'the service is behind the proxy': async (play) => {
+    await play.ask('without the proxy', play.a, 'POST', '/sign-in', { body: {} });
+    for (const at of [play.a, play.b]) await play.send(at, 'PUT', '/api/config/settings', { body: { outboundProxyUrl: play.outside.url } });
+    await play.ask('a sign-in begins', play.a, 'POST', '/sign-in', { body: {} });
+    await play.send(play.a, 'DELETE', '/sign-in');
+    Object.assign(play.service.accounts.acc_first, { avatarUrl: 'https://pictures.test/one.png' });
+    await play.signIn(play.a);
+    await play.setUp(play.a);
+    seed(play.a, { 'snippet/hello.md': 'Hello there\n', 'snippet/long.md': 'A long line of text that repeats.\n'.repeat(9000) });
+    play.a.code.add('invented-provider', { type: 'key', key: 'invented-provider-key-one' });
+    await synced(play, play.a);
+    await play.signIn(play.b);
+    await play.join(play.b, play.a);
+    await synced(play, play.b);
+    play.note('the file there', text(path.join(snippets(play.b), 'hello.md')));
+    play.note('the key there', play.b.code.list.map(({ integrationID, value }) => ({ integrationID, value })));
+    await play.ask('machines', play.b, 'GET', `${ACCOUNT}/machines`);
+    seed(play.a, { 'snippet/hello.md': 'Told over the channel\n' });
+    play.note('a change is told over the channel', await play.wait(() => text(path.join(snippets(play.b), 'hello.md')) === 'Told over the channel\n', 30));
+    play.passed('after', (item) => !item.path.startsWith('/v1/sync'));
+    play.note('hosts', [...new Set(play.outside.connected)].sort());
+    await play.ask('status', play.a, 'GET', '/status');
+    for (const at of [play.a, play.b]) await play.send(at, 'PUT', '/api/config/settings', { body: { outboundProxyUrl: '' } });
+    await play.ask('the proxy is gone', play.a, 'POST', '/refresh');
+  },
+};
+
+export const chains: { [name: string]: Chain } = { signin, keys, sync, machines, moved, kinds, outside };

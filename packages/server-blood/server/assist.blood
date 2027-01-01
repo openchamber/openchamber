@@ -103,7 +103,7 @@ priv fn assist_scope(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
     chat_home_scope(config, queue.with_mutex({ mut q => q.assist.homes.lookup(id) ?? "" }))
 }
 
-priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, payload: std.json.Value, home: str)
+priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, payload: std.json.Value, home: str, child: bool = false)
     needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let kind = field_text(payload, "type")
     if !kind.starts_with("session.") && kind != "message.updated" { return }
@@ -138,7 +138,8 @@ priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         }
         if status == "idle" {
             assist_settled(mut q, id)
-            if !assist_wanted(settings) {
+            // The user does not read the chats of agents.
+            if child || !assist_wanted(settings) {
                 assist_cancel(mut q, id)
                 return
             }

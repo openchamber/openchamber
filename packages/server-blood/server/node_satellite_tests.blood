@@ -99,7 +99,7 @@ test "keeping a project ready on a machine is saved, delivered, refused and with
         keep_book(path)?
         let grant = store_for(config)
         let invite = grant.issue(ocpairing.Options {})?
-        let _hub = grant.redeem(ocpairing.Redemption { pairingId:invite.id.clone(),secret:invite.secret.clone(),
+        let _ = grant.redeem(ocpairing.Redemption { pairingId:invite.id.clone(),secret:invite.secret.clone(),
             clientKind:"hub",hubServerId:"server-hub-c-identity" })?.clientToken.clone()
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()

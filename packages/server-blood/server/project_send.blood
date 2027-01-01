@@ -507,9 +507,9 @@ priv fn project_changed(work: ProjectSend) -> ProjectRefusal {
 }
 
 // The machine signs its file key with the identity it was paired under.
-priv fn project_proof(work: ProjectSend, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<std.json.Value, ProjectRefusal>
+priv fn project_proof(work: ProjectSend, pages: std.sync.Shared<std.sync.Mutex<Pages>>, chat: bool = false) -> Result<std.json.Value, ProjectRefusal>
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    if node_satellite_files_blocked(work.config) { return .Err(project_refusal("enterprise_mode", NODE_SATELLITE_NO_FILES, 403)) }
+    if !chat && node_satellite_files_blocked(work.config) { return .Err(project_refusal("enterprise_mode", NODE_SATELLITE_NO_FILES, 403)) }
     let answer = match project_ask(work, pages, "GET", NODE_SATELLITE_KEY, .Null, 15000) {
         .Ok(found) => found,
         .Err(fault) => return .Err(if fault.code == "server_mismatch" { project_changed(work) } else { project_lost(work, fault) }),
@@ -628,7 +628,7 @@ priv fn project_clone_there(work: ProjectSend, pages: std.sync.Shared<std.sync.M
     if home.is_empty() { return .Err(project_refusal("machine_refused", "The machine did not name its home folder")) }
     let name = project_repo_name(origin.identity)
     for attempt in 1..6 {
-        let leaf = if attempt == 1 { name } else { "$name-$attempt" }
+        let leaf = if attempt == 1 { "$name" } else { "$name-$attempt" }
         let destination = std.path.normalize("${home.replace("\\", "/")}/projects/$leaf")
         let request = project_clone_request(origin, profiles, field_text(settings, "defaultGitIdentityId"), destination)
         let planned = match project_ask(work, pages, "POST", "/api/git/network-operations", request) { .Ok(found) => found, .Err(fault) => return .Err(project_lost(work, fault)) }

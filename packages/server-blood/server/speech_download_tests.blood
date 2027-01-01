@@ -51,7 +51,7 @@ done
 
 priv fn voice_said(launch: VoiceLaunch, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
     needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    match voice_ask(launch.id, .Some(launch.clone()), line, pages, 8, 120000000000) {
+    match voice_ask(launch.id, .Some(launch.clone()), line, pages, 8, 120000000000, || true) {
         .Line(text) => std.text.from_utf8(std.enc.base64_decode_vec(text, .Standard) ?? []) ?? "",
         .Failed(text) => text,
         _ => "gone",
@@ -79,7 +79,7 @@ test "an engine speaks again without a restart and ends with its request" {
         assert together == [first.clone(), first.clone(), first.clone(), first.clone()]
 
         let began = std.sys.Clock.now()
-        let left = voice_ask(launch.id, .Some(launch.clone()), "slow", pages, 8, 300000000)
+        let left = voice_ask(launch.id, .Some(launch.clone()), "slow", pages, 8, 300000000, || true)
         assert left is .Failed(_) && std.sys.Clock.now() - began < 5000000000
         let pid = std.sys.Fs.read_text("${temp.path()}/pid")?.trim()
         assert !std.sys.Fs.exists("/proc/$pid")?

@@ -88,6 +88,8 @@ priv struct Access {
     shell_token: str = ""
     shell_generation: str = ""
     shell_env: Vec<occapabilities.Variable> = []
+    // Everything this server was started with. Keys may be in it: never show or pass it on.
+    launch_env: Vec<occapabilities.Variable> = []
     // What macOS and Windows programs such as `say` get, see helper_env.
     helper_env: Vec<str> = []
     // Where the desktop of this computer is, see file_reveal.blood.
@@ -109,7 +111,6 @@ priv struct Access {
     systemd_unit: str = "",
     skip_opencode_start: bool = false,
     update_api_url: str = "https://api.openchamber.dev/v1/update/check",
-    npm_registry: str = "https://registry.npmjs.org",
     pub root: str,
     pub upstream: u16,
     move_pid: u32 = 0,
@@ -151,6 +152,8 @@ priv struct Access {
     foreground_host: str = "",
     desktop_lan_blocked: str = "",
     open_ui: bool = false,
+    // Names this start of a container for its health check.
+    container: str = "",
     cli_ui: bool = false,
     chats_root: str = "",
     proxy_origin: str = "",
@@ -520,7 +523,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if req.route_id == 201 || agent_callback(req.route_id) { return .Proceed }
     if passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return passkey_admit(req, fields, config, session) }
-    if account_policy_reply(req,fields,session,path,config) is .Some(answer) { return .Reply(answer) }
     if static_route(req.route_id) {
         if config.dist.is_empty() && path != "/robots.txt" { return .Reply(problem(404, "Not found")) }
         return .Proceed
@@ -744,8 +746,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if image_login_admission(req,fields,config) is .Some(verdict) {
-        if !valid || device || session.keyed.is_some() { return .Reply(problem(401,"Authentication required")) }
-        return verdict
+        let entry = forward_admission(req,fields,config,session)
+        return if entry is .Proceed { verdict } else { move entry }
     }
     if (req.route_id >= 441 && req.route_id <= 443) || voice_download_route(req.route_id) {
         if !config.native_voice || config.supervised.is_some() || !config.move_session.is_empty() ||

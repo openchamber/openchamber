@@ -10,7 +10,7 @@ export type Sent = { method: string; path: string; body: Json };
 // What a scene can do to OpenCode between two requests.
 export type Control =
   | { do: 'chat'; chat: { id: string; [key: string]: Json }; messages?: Json[] }
-  | { do: 'end'; id: string; text?: string; outcome?: 'succeeded' | 'failed' | 'interrupted'; reason?: string }
+  | { do: 'end'; id: string; text?: string; outcome?: 'succeeded' | 'failed' | 'interrupted'; reason?: string; input?: number }
   | { do: 'start'; id: string }
   | { do: 'compact'; id: string; outcome?: 'succeeded' | 'failed' }
   | { do: 'emit'; type: string; data: Json; directory?: string; created?: number }
@@ -75,10 +75,10 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
     if (chat) chat.time.busy = at;
     emit('session.execution.started', { sessionID: id }, directoryOf(id), at);
   };
-  const reply = (id: string, words: string) => {
+  const reply = (id: string, words: string, input = 10) => {
     const chat = chats.get(id);
     const messageID = next('msg');
-    const tokens = { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } };
+    const tokens = { input, output: 5, reasoning: 0, cache: { read: 0, write: 0 } };
     const used = (chat?.model ?? { providerID: 'stub', id: 'alpha' }) as Json;
     emit('session.step.started', { sessionID: id, assistantMessageID: messageID, agent: chat?.agent ?? 'build', model: used }, directoryOf(id));
     const at = clock();
@@ -299,7 +299,7 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
     switch (act.do) {
       case 'chat': { const chat = make(act.chat as Doc); if (act.messages) messages.set(chat.id, act.messages as Message[]); return; }
       case 'start': begin(act.id); return;
-      case 'end': if (act.text !== undefined) reply(act.id, act.text); end(act.id, act.outcome ?? 'succeeded', act.reason); return;
+      case 'end': if (act.text !== undefined) reply(act.id, act.text, act.input); end(act.id, act.outcome ?? 'succeeded', act.reason); return;
       case 'compact': {
         emit('session.compaction.started', { sessionID: act.id, reason: 'manual' }, directoryOf(act.id));
         const outcome = act.outcome ?? 'succeeded';

@@ -571,7 +571,6 @@ priv fn tree_stage_again(config: Access, dir: str, head: str, parent: str)
         if !entry.deleted && branch.get_view(path).is_none() && index.get_view(path).is_some() { missing.insert(path.clone(), entry.clone()) }
     }
     let input = ""
-    let _disk: Option<std.OrderedMap<str, TreeEntry>> = .None
     let any = false
     missing.for_each { _, _ => any = true }
     if !any { return }

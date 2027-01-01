@@ -12,6 +12,7 @@ integration/profile-handoff/ochandoff/projects.h
 server/account_admission.blood
 server/account_browser.blood
 server/account_claim.blood
+server/account_host.blood
 server/account_consent.blood
 server/account_event.h
 server/account_http.blood

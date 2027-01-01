@@ -357,7 +357,7 @@ priv fn browser_call(call: occaller.Call, meta: http.RequestMeta, config: Access
     pages.with_mutex { mut p =>
         let .Some(active) = p.calls.lookup(meta.conn_id.slot) else { return problem(499,"Browser action was cancelled") }
         if p.admission.closed || active.id != meta.request_id { return problem(499,"Browser action was cancelled") }
-        if p.browser_commands.waiting.len() >= 16 { return problem(503,"Too many pending browser actions") }
+        if p.browser_commands.waiting.len() >= OPEN_VIEWS { return problem(503,"Too many pending browser actions") }
         let drivers = browser_drivers(mut p.browser_commands)
         view_drivers(p.tool_streams,mut drivers)
         let broker = std.mem.replace(mut p.browser_commands.broker,.None) ?? ocbrowser.Broker.new(epoch)

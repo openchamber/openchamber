@@ -37,12 +37,14 @@ bun --no-install --no-env-file "$server/distribution/shell-pins.mjs" "$work" "$u
 rm domains/{ocdirlock,ocprojects}/paths_posix.blood workspace.blood \
   domains/{ocprocess/adopt_posix,ocdirlock/package,ocschedule/ocprojectstore/reap_posix}.blood \
   server/{file_clone,tunnel_io,guest_release,preview_io,automation_vm}.c \
-  server/{publication_posix,path_rules,embedded_posix}.blood
+  server/{path_rules,embedded_posix}.blood
 cp "$server/domains/occapabilities/fixture_tests.blood" domains/occapabilities/
 while IFS= read -r name; do
   [[ ! -e $name ]] || { echo "Windows source collision: $name" >&2; exit 1; }
 done < <(cd "$here/overlay" && find . -type f)
 cp -R "$here/overlay/." .
+sed -i 's/"render.c"\]/"render.c", "kokoro_word.c"]/' "$work/server/package.blood"
+grep -Fq '"kokoro_word.c"' "$work/server/package.blood"
 bun --no-install --no-env-file "$server/distribution/route-ids.mjs" "$work/server"
 go run "$here/std.go" "$std" "$work"
 patch --batch --fuzz=0 -p0 < "$here/nt.patch"

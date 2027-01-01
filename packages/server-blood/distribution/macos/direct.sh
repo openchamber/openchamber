@@ -82,7 +82,12 @@ sign() {
   local file=$1
   shift
   if [[ ${OC_MAC_DRY_RUN:-0} == 1 ]]; then
-    codesign --force --sign - --timestamp=none --options runtime,hard,kill "$@" "$file"
+    local options=runtime,hard,kill
+    # Ad hoc loaders have no Team ID. Both CLI targets use the same signing mode.
+    case "$file" in
+      */libexec/server|*/libexec/npm-owner|*/bin/openchamber|libexec/opencode-server/node) options=hard,kill ;;
+    esac
+    codesign --force --sign - --timestamp=none --options "$options" "$@" "$file"
   else
     codesign --force --sign "$OC_MAC_IDENTITY" --timestamp --options runtime,hard,kill "$@" "$file"
   fi
@@ -109,14 +114,21 @@ sign "$root/libexec/server"
 cli=$server/integration/cli-native-package
 version=$(cat "$root/libexec/version")
 cdhash() {
-  local digest
-  digest=$(codesign -dv --verbose=4 "$1" 2>&1 | sed -n 's/^CDHash=//p')
+  local digest info
+  info=$(codesign -dv --verbose=4 "$1" 2>&1) || return 1
+  if [[ ${OC_MAC_DRY_RUN:-0} == 1 ]]; then
+    # The pinned CodeDirectory includes these flags. csops omits CS_ADHOC.
+    [[ $info == *" flags=0x302(adhoc,hard,kill) "* ]] || return 1
+  fi
+  digest=$(sed -n 's/^CDHash=//p' <<< "$info")
   [[ $digest =~ ^[0-9a-f]{40}$ ]] || return 1
   printf '%s' "$digest"
 }
 server_hash=$(cdhash "$root/libexec/server")
 owner_hash=$(cdhash "$root/libexec/npm-owner")
-clang -arch "$arch" -O2 -Wall -Wextra -Werror "-DOC_VERSION=\"$version\"" "$cli/cli.c" \
+cli_mode=-UOC_MAC_ADHOC_CLI
+if [[ ${OC_MAC_DRY_RUN:-0} == 1 ]]; then cli_mode=-DOC_MAC_ADHOC_CLI=1; fi
+clang -arch "$arch" -O2 -Wall -Wextra -Werror "$cli_mode" "-DOC_VERSION=\"$version\"" "$cli/cli.c" \
   "-DOC_SERVER_HASH=\"$server_hash\"" "-DOC_OWNER_HASH=\"$owner_hash\"" -I"$platform/../server" \
   -L"$work/lib" -lsodium '-Wl,-rpath,@executable_path/../lib' -o "$root/bin/openchamber"
 GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off go -C "$cli/../cli-native-session" build \

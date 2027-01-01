@@ -6,6 +6,8 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import tls from 'node:tls';
+import { PORT } from './service.ts';
 
 export async function startOutside() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'parity-account-'));
@@ -26,6 +28,13 @@ export async function startOutside() {
     response.end(found?.body ?? 'nothing');
   });
   await new Promise<void>((done) => secure.listen(0, '127.0.0.1', done));
+  // The account service behind https, for scenes that prove nothing reaches it past the proxy.
+  const account = tls.createServer({ key: readFileSync(file('leaf.key')), cert: readFileSync(file('leaf.pem')) }, (socket) => {
+    const onward = net.connect(PORT, '127.0.0.1', () => { socket.pipe(onward).pipe(socket); });
+    socket.on('error', () => onward.destroy());
+    onward.on('error', () => socket.destroy());
+  });
+  await new Promise<void>((done) => account.listen(0, '127.0.0.1', done));
   const sockets = new Set<net.Socket>();
   const proxy = net.createServer((socket) => {
     sockets.add(socket);
@@ -34,7 +43,7 @@ export async function startOutside() {
       const target = /^CONNECT ([^ ]+) /.exec(head.toString('latin1'))?.[1];
       if (!target) { socket.end('HTTP/1.1 400 Only CONNECT\r\n\r\n'); return; }
       connected.push(target);
-      const onward = net.connect((secure.address() as net.AddressInfo).port, '127.0.0.1', () => { socket.write('HTTP/1.1 200 Connected\r\n\r\n'); socket.pipe(onward).pipe(socket); });
+      const onward = net.connect(((target.startsWith('account.test:') ? account : secure).address() as net.AddressInfo).port, '127.0.0.1', () => { socket.write('HTTP/1.1 200 Connected\r\n\r\n'); socket.pipe(onward).pipe(socket); });
       onward.on('error', () => socket.destroy());
     });
   });
@@ -42,7 +51,7 @@ export async function startOutside() {
   return {
     url: `http://127.0.0.1:${(proxy.address() as net.AddressInfo).port}`, pictures, asked, connected,
     binds: ['--tmpfs', '/etc/ssl/certs', '--ro-bind', file('roots.pem'), '/etc/ssl/certs/ca-certificates.crt', '--ro-bind', file('ca.pem'), '/etc/ssl/certs/parity-ca.pem'],
-    stop() { for (const socket of sockets) socket.destroy(); proxy.close(); secure.close(); rmSync(root, { recursive: true, force: true }); },
+    stop() { for (const socket of sockets) socket.destroy(); proxy.close(); secure.close(); account.close(); rmSync(root, { recursive: true, force: true }); },
   };
 }
 export type Outside = Awaited<ReturnType<typeof startOutside>>;

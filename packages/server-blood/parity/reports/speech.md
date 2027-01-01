@@ -1,0 +1,61 @@
+# speech: old server at ee5b826bb2 against `blood`
+
+| Run | Compared | Left |
+|---|---|---|
+| `scenes/speech.ts` | 438 scenes, 6354 requests to both servers | what is named below |
+| `daily.sh speech` | 419 scenes, 2029 requests against the recorded old answers, every one the same; 7 deliberate faults, every one found | nothing accepted |
+| Real downloads (`PARITY_NET=1`) | Whisper tiny, Kokoro, one Piper voice and Holos, fetched by both servers from their real addresses | nothing: every file is the same byte for byte |
+| Real voices | 13 phrases in Kokoro (English, Spanish, French, Japanese, Chinese with English, Italian, Portuguese, Hindi, speed, pitch, other speakers, emoji), 2 in Piper, 5 in Holos, 3 in Supertonic | Holos is the same byte for byte. Kokoro, Piper and Supertonic sound different on every call of either server, so only their length is compared: Supertonic is the same, Kokoro is within 0.1 %. A Latin word of more than 400 letters inside Ukrainian is read in parts here, because this build of espeak-ng crashes on some longer ones. 78 words up to that length gave the same sounds |
+| Real recognition | One recording with Whisper tiny (right language, none, a wrong one, twenty times quieter, repeated with pauses) and with Parakeet v2 | nothing: the text is the same word for word |
+
+Callers: the owner, a paired phone, another machine, nobody, a wrong key. Providers, OpenCode and the addresses of models are a stand-in, apart from the real runs above. Old against old showed the same differences as noise: the order of texts when several pieces are recognized at once.
+
+| Address | Result | Note |
+|---|---|---|
+| `GET /api/dictation/status` | same | `?localModel=%`, a broken address, is 400 before any handler here |
+| `POST /api/dictation/models/{}/download` | same | |
+| `DELETE /api/dictation/models/{}` | same | an id with an encoded slash is 404 here and 400 there |
+| `POST /api/dictation/tts/speak` | same | |
+| `WS /api/dictation/ws` | same | |
+| `POST /api/tts/speak` | same | an empty sound has no ETag here |
+| `GET /api/tts/status` | same | |
+| `POST /api/tts/voices` | same | |
+| `POST /api/tts/voices/approval` | same | |
+| `GET /api/tts/say/status` | same | on Linux, where both say there is no system voice |
+| `POST /api/tts/say/speak` | same | on Linux: refusals only |
+| `GET /api/voice/key-providers` | same | 503 here and an empty list there when OpenCode's provider list is not a list |
+| `GET /api/voice/keys` | same | |
+| `PUT /api/voice/keys` | same | |
+| `GET /api/voice/opencode/models` | same | |
+| `POST /api/voice/opencode/speech` | same | |
+| `POST /api/voice/token` | same | gone in both |
+| `POST /api/text/summarize` | same | gone in both |
+| `POST /api/stt/transcribe` | same | gone in both |
+
+## Kept apart from the old server
+
+- Recognition, Kokoro and Piper run in a copy of the server itself instead of a Node process. A crash reads `Dictation worker exited (code null, signal …)` in both, with other words of the engine after it. A model the engine refuses reads `Failed to create offline recognizer` in both, and the old server added its whole configuration.
+- The correction of a dictation asks OpenCode for its models each time. The old server kept the list for 30 seconds.
+- At most four downloads run at once, and four dictations through servers. More wait their turn. The old server had no limit.
+- For a few seconds after a start, until OpenCode answers, the lists of providers and voice models are 503 here.
+- The name and version of the OpenAI library (`user-agent`, `x-stainless-*`) are not sent to speech servers.
+
+## Protections of this server that are gone
+
+The old server had none of them, and a phone that is let in could already do the same there:
+
+- A request could not send the saved key of a custom server to an address nobody confirmed.
+- An error lost the words that quote a key.
+- An untrusted project closed the voice addresses.
+- Duplicate keys in a body and bodies over 1 MiB were refused.
+
+Models in the GGUF format, the `speech-inbox` folder and two routes of an unreleased desktop build are gone too: the old server never had them.
+
+## Not compared
+
+- Removal of the previous Parakeet Ultra folder once the new one is there: it needs the whole archive of the real release.
+- A listener who leaves while others wait for the same engine.
+- macOS and Windows: `say` with a real voice, the MLX engines of Apple computers, unpacking with Windows' own `tar` (the old server brought 7-Zip).
+- Qwen TTS with its real engine. Its download, refusals and program are compared. The program is the old one byte for byte.
+- Qwen3 ASR, Whisper turbo and large, Parakeet v3, Ultra and Ukrainian with real models. They share the code of the two that were run.
+- Real providers and keys.

@@ -172,7 +172,7 @@ priv fn space_rec_header_valid(text: str) -> bool {
 }
 
 priv fn space_rec_url_valid(text: str) -> bool {
-    let parsed = std.url.parse(text) catch { _ => return false }
+    let parsed = std.url.parse(text) ?? return false
     if parsed.host.is_empty() { return false }
     parsed.scheme == "http" || parsed.scheme == "https"
 }
@@ -724,7 +724,7 @@ priv fn space_rec_list(data_dir: str) -> Vec<SpaceRecordListed>
     for entry in entries {
         if !space_rec_name_id(entry.name) { continue }
         let id = entry.name[0..12].clone()
-        let record = space_rec_read(data_dir, id.clone()) catch { _ => continue }
+        let record = space_rec_read(data_dir, id.clone()) ?? continue
         if record.status != "ok" { continue }
         out.push(SpaceRecordListed { id, record: record.record })
     }

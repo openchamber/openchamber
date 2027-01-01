@@ -836,7 +836,7 @@ priv fn space_catalog_read(source: Result<std.json.Value, SpaceFault>, provider_
     let providers = space_catalog_parsed_providers(document)
     let models = space_catalog_parsed_models(document)
     for provider in providers {
-        if provider.id == provider_id { return space_catalog_definition_of(provider, models.clone()) }
+        if provider.id == provider_id { return space_catalog_definition_of(provider, models) }
     }
     std.json.Value.Null
 }

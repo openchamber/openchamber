@@ -490,7 +490,7 @@ priv fn space_archive_guard(data_dir: str, method: str, path: str, query: str = 
     if method == "GET" || method == "HEAD" || method == "OPTIONS" { return SpaceArchiveDecision {} }
     let root = space_archive_root(data_dir)
     if method == "POST" && (std.text.eq_ignore_ascii_case(path, "/api/session") || std.text.eq_ignore_ascii_case(path, "/api/session/")) {
-        let params = std.url.QueryParams.parse(query) catch { _ => std.url.QueryParams.new() }
+        let params = std.url.QueryParams.parse(query) ?? std.url.QueryParams.new()
         let directories: Vec<str> = []
         for value in params.get_all("directory") { directories.push(value.clone()) }
         for value in params.get_all("location[directory]") { directories.push(value.clone()) }

@@ -209,7 +209,7 @@ priv fn ext_git_way(config: Access, source: str, identity: str) -> Option<(Vec<s
         ask.push("transportMode", .Str("managed"))
         ask.push("credentialAccount", account.clone())
         let chosen = clone_credentials(config, ask.finish(), source)?
-        let (prefix, env) = net_way(config, "managed", chosen.reference, source) catch { _ => return .None }
+        let (prefix, env) = net_way(config, "managed", chosen.reference, source) catch { NetStop { .. } => return .None }
         for arg in args { prefix.push(arg.clone()) }
         return .Some((prefix, env))
     }

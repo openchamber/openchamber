@@ -168,7 +168,7 @@ const formed = (item: { headers: Record<string, string>; body: string }) => {
   return { ...item, headers: { ...item.headers, 'content-type': item.headers['content-type']?.replace(mark, '<line>') ?? '' }, body: parts.join('\n') };
 };
 // The library of the old server names itself and the computer in every request.
-const bare = (item: { url: string; headers: Record<string, string> }) => (/\/(speech|transcriptions|speak|listen)$|^https:\/\/(speech\.example\.com|huggingface\.co|raw\.githubusercontent\.com|files\.pythonhosted\.org)|\/releases\/download\//.test(item.url)
+const bare = (item: { url: string; headers: Record<string, string> }) => (/\/(speech|transcriptions|speak|listen)$|^https:\/\/(speech\.example\.com|host\.docker\.internal|huggingface\.co|raw\.githubusercontent\.com|files\.pythonhosted\.org)|\/releases\/download\//.test(item.url)
   ? { ...item, headers: Object.fromEntries(Object.entries(item.headers).filter(([name]) => !/^(x-stainless-|user-agent$)/.test(name))) } : item) as never;
 const sound = (bytes: Buffer) => (bytes.length > 200_000 || bytes.includes(0) ? `${bytes.length} bytes ${createHash('sha256').update(bytes).digest('hex')}` : bytes.toString('utf8'));
 // Approvals are signed with a secret the server made up, unless the scene gave it one.
@@ -276,7 +276,8 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
   const skip = scene.skip ? new RegExp(scene.skip) : null;
   const hush = scene.hush ? new RegExp(scene.hush) : null;
-  const ours = (text: string) => !scene.mine || !text.includes('ses_') || text.includes(scene.mine);
+  // Clearing the notices of a seen chat may still go on when the next scene has begun.
+  const ours = (text: string) => !text.includes('ses_') || (scene.mine ? text.includes(scene.mine) : !/ses_\w+n\d+[a-z]?\b/.test(text));
   const files: Record<string, Json> = {};
   const after = walk(data);
   for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name)) {

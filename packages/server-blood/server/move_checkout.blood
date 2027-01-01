@@ -1,0 +1,568 @@
+namespace server
+
+// The checkout a moved session continues in, port of machine-work/intake.ts.
+// Nothing of the person's own work is overwritten, and every change is written
+// to the journal first so that an interrupted move can be undone.
+
+priv struct MoveFile { path: str, bytes: std.bytes.Bytes, mode: Option<u32> = .None }
+
+priv struct MoveCarry {
+    directory: str,
+    branch: str = "",
+    commit: str,
+    patch: Option<str> = .None,
+    files: Vec<MoveFile> = [],
+    worktree: bool = false,
+}
+
+// Where a prepared checkout is written down as it changes.
+priv struct MoveSeat {
+    config: Access,
+    meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    operation: str,
+    session: str,
+    owner: str,
+    digest: str,
+}
+
+priv fn move_unsaved() -> ProjectRefusal { project_refusal("import_failed", "The destination could not save the working changes durably", 503) }
+priv fn move_lost() -> ProjectRefusal { project_refusal(MOVE_LOST, "", 503) }
+
+priv fn move_conflict() -> ProjectRefusal { project_refusal("session_moving", "This session is already part of a move") }
+
+priv fn move_git(dir: str, args: Vec<str>, input: str = "") -> GitRan needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    tree_call(dir, args, ["GIT_TERMINAL_PROMPT=0"], input)
+}
+
+priv fn move_git_ok(dir: str, args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } { move_git(dir, args).code == 0 }
+
+// A fetch or push uses this machine's own Git sign-in.
+priv fn move_network(config: Access, dir: str, args: Vec<str>) -> ocsatellite.Ran needs { std.sys.Process, std.sys.Clock } {
+    let env = satellite_env(config)
+    let _ = env.remove("GIT_ALLOW_PROTOCOL")
+    satellite_run(dir, args, env, 600000000000) { true }
+}
+
+priv fn move_inside(root: str, name: str) -> str fails { ProjectRefusal } {
+    let plain = name.replace("\\", "/")
+    let drive = plain.len() > 1 && plain.byte(1) == ':'
+    let target = std.path.normalize("$root/$plain")
+    if plain.starts_with("/") || drive || plain.contains("\0") || !target.starts_with("$root/") || target.len() <= root.len() + 1 {
+        fail project_refusal("invalid_path", "$name is not a path inside the project", 400)
+    }
+    let inside = target[root.len() + 1..target.len()].clone()
+    if inside.starts_with("..") { fail project_refusal("invalid_path", "$name is not a path inside the project", 400) }
+    if inside.split("/").contains(".git") { fail project_refusal("invalid_path", "$name is inside .git", 400) }
+    target
+}
+
+priv fn move_nearest(path: str) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    while at != "/" {
+        if (try std.sys.Fs.resolve(at)) is .Ok(real) { return real }
+        at = std.path.parent(at) ?? "/"
+    }
+    at
+}
+
+priv fn move_real_inside(root: str, target: str, name: str) needs { std.sys.Fs } fails { ProjectRefusal } {
+    let real = std.sys.Fs.resolve(root) ?? fail move_unsaved()
+    let parent = move_nearest(std.path.parent(target) ?? "/")
+    if parent != real && !parent.starts_with("$real/") { fail project_refusal("invalid_path", "$name leads out of the project through a link there") }
+}
+
+priv fn move_kind(path: str) -> Option<std.sys.FileKind> needs { std.os.Libc } {
+    let st = std.os.lstat(path) ?? return .None
+    .Some(std.sys.stat_meta(st).kind)
+}
+
+priv fn move_is_dir(path: str) -> bool needs { std.os.Libc } { move_kind(path) == .Some(.Dir) }
+
+priv fn move_head(dir: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } { tree_probe(dir, ["rev-parse", "HEAD"]) }
+
+priv fn move_clean(dir: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let ran = move_git(dir, ["status", "--porcelain"])
+    ran.code == 0 && ran.out.trim().is_empty()
+}
+
+priv fn move_ancestor(dir: str, old: str, new: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    move_git_ok(dir, ["merge-base", "--is-ancestor", old.clone(), new.clone()])
+}
+
+priv fn move_root(dir: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let top = tree_probe(dir, ["rev-parse", "--show-toplevel"])
+    !top.is_empty() && std.path.normalize(top) == std.path.normalize(dir)
+}
+
+priv fn move_holder(project: str, branch: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    for row in tree_rows(project) ?? return "" { if row.branch == branch { return row.path.clone() } }
+    ""
+}
+
+// Whether a branch of this name would collide with one that exists.
+priv fn move_clash(project: str, branch: str, active: Vec<str>) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ProjectRefusal } {
+    if active.contains(branch) || !move_git_ok(project, ["check-ref-format", "--branch", branch.clone()]) { return true }
+    let refs: Vec<str> = []
+    let at = "refs/heads"
+    for part in branch.split("/") { if !part.is_empty() { at = "$at/$part"; refs.push(at.clone()) } }
+    if refs.is_empty() { return true }
+    let args: Vec<str> = ["for-each-ref", "--format=%(refname)"]
+    for ref in refs { args.push(ref.clone()) }
+    let listed = move_git(project, args)
+    if listed.code != 0 { fail project_refusal("worktree_failed", "Could not inspect destination branches") }
+    for line in listed.out.split("\n") {
+        let ref = line.trim()
+        if !ref.is_empty() && (refs.contains(ref) || ref.starts_with("$at/")) { return true }
+    }
+    false
+}
+
+priv fn move_view(holder: std.json.Value, diverged: bool, clash: bool) -> Vec<(str, std.json.Value)> {
+    [("holder", holder.clone()), ("branchDiverged", .Bool(diverged)), ("branchClash", .Bool(clash))]
+}
+
+// What the plan shows about one registered checkout.
+priv fn move_inspect(directory: str, branch: str, commit: str) -> Vec<(str, std.json.Value)>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ProjectRefusal } {
+    if branch.is_empty() { return move_view(.Null, false, false) }
+    let project = std.path.normalize(directory)
+    let known = move_git_ok(project, ["cat-file", "-e", "$commit^{commit}"])
+    let holder = move_holder(project, branch)
+    if !holder.is_empty() {
+        let head = move_head(holder)
+        let same = head == commit
+        return move_view(squad_fields([("directory", .Str(holder.replace("\\", "/"))), ("dirty", .Bool(!move_clean(holder))), ("headMatchesCommit", .Bool(same)),
+            ("diverged", .Bool(!same && known && (head.is_empty() || !move_ancestor(holder, head, commit))))]), false, false)
+    }
+    let local = move_git(project, ["rev-parse", "--verify", "--quiet", "refs/heads/$branch"])
+    if local.code == 0 { return move_view(.Null, known && !move_ancestor(project, local.out.trim(), commit), false) }
+    move_view(.Null, false, move_clash(project, branch, [])?)
+}
+
+priv fn move_strip(text: str) -> str {
+    let at = text.trim()
+    while at.starts_with("/") { at = at[1..at.len()].clone() }
+    while at.ends_with("/") { at = at[0..at.len() - 1].clone() }
+    at
+}
+
+// cleanBranchName until it settles, without the slashes at its ends.
+priv fn move_branch_base(branch: str, flat: bool) -> str {
+    let clean = move_strip(branch)
+    while !clean.is_empty() {
+        let next = clean.clone()
+        for prefix in ["refs/heads/", "heads/", "refs/"] {
+            if next.starts_with(prefix) { next = next[prefix.len()..next.len()].clone(); break }
+        }
+        next = move_strip(next)
+        if next == clean { break }
+        clean = next
+    }
+    if flat { while clean.contains("//") { clean = clean.replace("//", "/") }; clean = clean.replace("/", "-") }
+    let out = ocforge.first_units(clean, 200)
+    while !out.is_empty() && "/. -".contains(out[out.len() - 1..out.len()].clone()) { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+priv fn move_new_branch(project: str, branch: str, commit: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random } fails { ProjectRefusal } {
+    let short = commit[0..8].clone()
+    let active: Vec<str> = []
+    for row in tree_rows(project) catch { TreeFault { message, .. } => fail project_stopped(message) } { if !row.branch.is_empty() { active.push(row.branch.clone()) } }
+    let bases: Vec<str> = []
+    if !branch.is_empty() {
+        let direct = move_branch_base(branch, false)
+        let flat = move_branch_base(branch, true)
+        if !direct.is_empty() { bases.push("$direct-moved-$short") }
+        if !flat.is_empty() && flat != direct { bases.push("$flat-moved-$short") }
+    }
+    bases.push("moved-$short")
+    for base in bases {
+        for attempt in 1..65 {
+            let name = if attempt == 1 { base.clone() } else { "$base-$attempt" }
+            if !move_clash(project, name, active)? { return name }
+        }
+    }
+    let last = "moved-$short-${std.enc.hex_str(std.sys.Random.bytes(4) ?? fail move_unsaved())}"
+    if move_clash(project, last, active)? { fail project_refusal("worktree_failed", "Could not allocate a unique branch name for the new worktree") }
+    last
+}
+
+priv fn move_bring(seat: MoveSeat, mut ledger: std.json.Value, directory: str, commit: str, branch: str, before: (str) -> std.json.Value)
+    needs { MoveWriters, std.sys.Process, std.sys.Clock, std.sys.Env } fails { ProjectRefusal } {
+    let head = move_head(directory)
+    if head == commit { return }
+    if !move_clean(directory) {
+        fail project_refusal("checkout_dirty", "$branch is checked out at $directory with changes of its own; commit or stash them there first")
+    }
+    if head.is_empty() || !move_ancestor(directory, head, commit) {
+        fail project_refusal("branch_diverged", "$branch at $directory went another way than this commit; it is left as it is")
+    }
+    move_remember(seat, mut ledger, before(head))?
+    let merged = move_git(directory, ["merge", "--ff-only", "--no-overwrite-ignore", commit.clone()])
+    if merged.code != 0 {
+        let text = merged.err.trim()
+        fail project_refusal("branch_diverged", if text.is_empty() { "$branch could not move to the commit" } else { text })
+    }
+}
+
+priv fn move_fetch_text(project: str, err: str) -> str needs { ocsatellite.Native, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let identity = ocsatellite.repository_identity(tree_probe(project, ["remote", "get-url", "origin"]))
+    let host = if identity is .Some(name) { project_host(name) } else { "the remote" }
+    let reason = ""
+    for line in err.trim().split("\n") { if !line.is_empty() { reason = line.clone() } }
+    "The machine could not fetch from $host${if reason.is_empty() { "" } else { ": $reason" }}. Sign in to $host on that machine, or add its key there."
+}
+
+priv fn move_same_folder(state: MoveState, directory: str, operation: str) -> bool {
+    let target = std.path.normalize(directory)
+    for key in state.participants.keys_view() {
+        if key == operation { continue }
+        let entry = state.participants.get_cloned(key) ?? continue
+        let at = field_text(entry.get("checkoutRollback") ?? .Null, "directory")
+        if at.is_empty() { at = field_text(entry, "directory") }
+        if !at.is_empty() && std.path.normalize(at) == target { return true }
+    }
+    false
+}
+
+priv fn move_entry(session: str, owner: str, phase: str, digest: str = "", directory: str = "", rollback: std.json.Value = .Null) -> std.json.Value {
+    let out: Vec<(str, std.json.Value)> = [("sessionId", .Str(session.clone())), ("owner", .Str(owner.clone())), ("phase", .Str(phase.clone()))]
+    if !digest.is_empty() { out.push(("digest", .Str(digest.clone()))) }
+    if !directory.is_empty() { out.push(("directory", .Str(directory.clone()))) }
+    if !rollback.is_null() { out.push(("checkoutRollback", rollback.clone())) }
+    squad_fields(out)
+}
+
+// The way back is on the disk before the step it undoes.
+priv fn move_remember(seat: MoveSeat, mut ledger: std.json.Value, next: std.json.Value) needs { MoveWriters } fails { ProjectRefusal } {
+    if field_text(next, "kind") == "worktree" { ledger = next.clone() }
+    let state = MoveWriters.state() ?? fail move_lost()
+    if !next.is_null() && move_same_folder(state, field_text(next, "directory"), seat.operation) { fail move_conflict() }
+    if !MoveWriters.save(.Part(seat.operation.clone(), move_entry(seat.session, seat.owner, "preparing", seat.digest, "", next), .Null)) { fail move_lost() }
+    ledger = next.clone()
+}
+
+priv fn move_checkout(seat: MoveSeat, carry: MoveCarry) -> str
+    needs { occrypt.Crypto, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
+        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    let total = (carry.patch ?? "").len()
+    for file in carry.files {
+        if file.bytes.len() > 1048576 { fail project_refusal("file_too_large", "${file.path} is larger than 1 MB", 413) }
+        total += file.bytes.len()
+    }
+    if total > 8388608 { fail project_refusal("files_too_large", "The uncommitted changes add up to more than 8 MB", 413) }
+    if (std.os.target() is .Windows) && total + carry.files.len() > 0 {
+        fail project_refusal("import_failed", "Commit the working changes before moving this session to Windows")
+    }
+    let project = std.path.normalize(carry.directory)
+    if !move_root(project) { fail project_refusal("not_a_repository", "$project is not a repository root there", 400) }
+    let fetched = move_network(seat.config, project, ["fetch", "--quiet", "origin"])
+    let broken = if fetched.code != 0 { fetched.err.clone() } else { "" }
+    let failed = fetched.code != 0
+    if !failed && !carry.branch.is_empty() {
+        let own = move_network(seat.config, project, ["fetch", "--quiet", "origin", carry.branch.clone()])
+        if own.code != 0 && !std.text.ascii_lower_str(own.err).contains("couldn't find remote ref") { failed = true; broken = own.err.clone() }
+    }
+    if !move_git_ok(project, ["cat-file", "-e", "${carry.commit}^{commit}"]) {
+        if failed { fail project_refusal("fetch_failed", move_fetch_text(project, broken)) }
+        fail project_refusal("commit_missing", "That commit is not on the remote yet; push it first")
+    }
+    let ledger: std.json.Value = .Null
+    let done: Result<str, ProjectRefusal> = try move_place(seat, carry, project, mut ledger)
+    match done {
+        .Ok(directory) => directory,
+        .Err(reason) => {
+            if !ledger.is_null() {
+                move_restore(seat.config, seat.pages, ledger)?
+                move_remember(seat, mut ledger, .Null)?
+            }
+            fail reason
+        },
+    }
+}
+
+priv fn move_worktree(seat: MoveSeat, project: str, body: std.json.Value) -> (str, str)
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    let scope = git_group_scope(seat.config, project)
+    let bound = repo_bind(project) ?? fail project_stopped("The repository is unavailable")
+    scope.git_origin = .Some(bound.clone())
+    let meta = seat.meta
+    meta.route_id = 272
+    let tree = tree_scope(scope, bound, project, body, 272) ?? fail project_stopped("Worktree not authorized")
+    let _ = contributor_repository(bound.common_dir, scope.profile.path)
+    let queue = ocrepo.Writes.new(bound)
+    let pin = ""
+    let home = tree_home()
+    let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
+    let reply = provide { std.sys.Env.Fixed(move env) } { git_apply(mut queue, bound, .Commit, body, .Some(tree), scope, home, meta, seat.pages, mut pin) }
+    let doc = std.json.Value.parse(move_said(reply)) ?? .Null
+    let path = field_text(doc, "path")
+    if reply.status != 200 || path.is_empty() {
+        let text = field_text(doc, "error")
+        fail project_stopped(if text.is_empty() { "The worktree there could not be created" } else { text })
+    }
+    (path, field_text(doc, "branch").replace("refs/heads/", ""))
+}
+
+// Files, submodules and setup of a new worktree are done before work lands in it.
+priv fn move_settled(seat: MoveSeat, path: str) -> str needs { ocrepo.Native, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    tree_wait(seat.pages, path)
+    let doc = std.json.Value.parse(move_said(tree_saved_status(seat.config, path, seat.pages))) ?? .Null
+    if field_text(doc, "status") == "failed" {
+        let text = field_text(doc, "error")
+        fail project_refusal("worktree_failed", "The worktree there could not be prepared${if text.is_empty() { "" } else { ": $text" }}")
+    }
+    path.clone()
+}
+
+priv fn move_place(seat: MoveSeat, carry: MoveCarry, project: str, mut ledger: std.json.Value) -> str
+    needs { occrypt.Crypto, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
+    let commit = carry.commit.clone()
+    let branch = carry.branch.clone()
+    let directory = ""
+    if !branch.is_empty() && !carry.worktree {
+        directory = move_holder(project, branch)
+        if !directory.is_empty() {
+            let at = directory.clone()
+            move_bring(seat, mut ledger, at, commit, branch) { head => squad_fields([("kind", .Str("checkout")), ("directory", .Str(at.clone())), ("head", .Str(head.clone())),
+                ("appliedHead", .Str(commit.clone())), ("tracked", node_satellite_names([])), ("added", node_satellite_names([])), ("newDirectories", node_satellite_names([]))]) }?
+        } else {
+            let local = move_git(project, ["rev-parse", "--verify", "--quiet", "refs/heads/$branch"])
+            let exists = local.code == 0
+            if exists && !move_ancestor(project, local.out.trim(), commit) {
+                fail project_refusal("branch_diverged", "$branch there went another way than this commit; it is left as it is")
+            }
+            if !exists && move_clash(project, branch, [])? { fail project_refusal("branch_name_conflict", "$branch conflicts with another branch name there") }
+            let ask = if exists { squad_fields([("mode", .Str("existing")), ("existingBranch", .Str(branch.clone())), ("branchName", .Str(branch.clone())), ("worktreeName", .Str(branch.clone()))]) }
+                else { squad_fields([("mode", .Str("new")), ("branchName", .Str(branch.clone())), ("worktreeName", .Str(branch.clone())), ("startRef", .Str(commit.clone()))]) }
+            let (path, made) = move_worktree(seat, project, ask)?
+            let back: Vec<(str, std.json.Value)> = [("kind", .Str("worktree")), ("project", .Str(project.clone())), ("directory", .Str(path.clone()))]
+            if !exists { back.push(("createdBranch", .Str(if made.is_empty() { branch.clone() } else { made }))); back.push(("createdTip", .Str(commit.clone()))) }
+            move_remember(seat, mut ledger, squad_fields(back))?
+            directory = move_settled(seat, path)?
+            move_bring(seat, mut ledger, directory, commit, branch) { head => squad_fields([("kind", .Str("worktree")), ("project", .Str(project.clone())), ("directory", .Str(path.clone())),
+                ("rewind", squad_fields([("branch", .Str(branch.clone())), ("head", .Str(head.clone())), ("appliedHead", .Str(commit.clone()))]))]) }?
+        }
+    } else {
+        let name = move_new_branch(project, branch, commit)?
+        let (path, made) = move_worktree(seat, project, squad_fields([("mode", .Str("new")), ("branchName", .Str(name.clone())), ("worktreeName", .Str(name.clone())),
+            ("startRef", .Str(commit.clone())), ("setUpstream", .Bool(false))]))?
+        move_remember(seat, mut ledger, squad_fields([("kind", .Str("worktree")), ("project", .Str(project.clone())), ("directory", .Str(path.clone())),
+            ("createdBranch", .Str(if made.is_empty() { name } else { made })), ("createdTip", .Str(commit.clone()))]))?
+        directory = move_settled(seat, path)?
+    }
+    move_carry(seat, carry, directory, mut ledger)?
+    directory.replace("\\", "/")
+}
+
+// The paths a patch touches, under their old and their new names.
+priv fn move_patch_paths(directory: str, patch: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ProjectRefusal } {
+    let out: Vec<str> = []
+    for back in [false, true] {
+        let args: Vec<str> = ["apply", "--numstat", "-z"]
+        if back { args.push("-R") }
+        args.push("-")
+        let ran = move_git(directory, args, patch)
+        if ran.code != 0 { fail project_refusal("patch_failed", "The uncommitted changes could not be read") }
+        for line in ran.out.split("\0") {
+            if line.is_empty() { continue }
+            let first = line.find("\t") ?? fail move_unsaved()
+            let second = line.find_from("\t", first + 1) ?? fail move_unsaved()
+            let name = line[second + 1..line.len()].clone()
+            if name.is_empty() || name.contains("\\") { fail move_unsaved() }
+            out.push(name)
+        }
+    }
+    out
+}
+
+priv fn move_untracked(directory: str) -> Option<Vec<str>> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let ran = move_git(directory, ["ls-files", "--others", "--exclude-standard", "-z"])
+    if ran.code != 0 { return .None }
+    .Some(ran.out.split("\0").filter { name => !name.is_empty() })
+}
+
+// A retry finds its own work already there.
+priv fn move_carried(carry: MoveCarry, directory: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let diff = move_git(directory, ["diff", "--binary", "-M", "HEAD"])
+    let names = move_untracked(directory) ?? return false
+    if diff.code != 0 || diff.out != (carry.patch ?? "") || names.len() != carry.files.len() { return false }
+    for file in carry.files {
+        if !names.contains(file.path) { return false }
+        let target = (try move_inside(directory, file.path)).ok() ?? return false
+        if (try move_real_inside(directory, target, file.path)).is_err() { return false }
+        let st = std.os.lstat(target) ?? return false
+        if std.sys.stat_meta(st).kind != .File { return false }
+        if file.mode is .Some(mode) && std.sys.stat_mode(st) & 0o777 != mode { return false }
+        let held = std.sys.Fs.read_regular_bounded_nofollow(target, 1048576) ?? return false
+        if held.view_of() != file.bytes.view_of() { return false }
+    }
+    true
+}
+
+priv fn move_flush(seat: MoveSeat, directory: str, names: Vec<str>) needs { PushDisk, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    for name in names { move_real_inside(directory, move_inside(directory, name)?, name)? }
+    if names.is_empty() { return }
+    if move_native(seat.config, "move-files", squad_fields([("File", .Str(directory.clone())), ("Paths", node_satellite_names(names))]), "", 64).is_none() { fail move_unsaved() }
+}
+
+priv fn move_carry(seat: MoveSeat, carry: MoveCarry, directory: str, mut ledger: std.json.Value)
+    needs { MoveWriters, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } fails { ProjectRefusal } {
+    let work = carry.patch.is_some() || !carry.files.is_empty()
+    let names: Vec<str> = []
+    for file in carry.files { names.push(file.path.clone()) }
+    if carry.patch is .Some(patch) { for name in move_patch_paths(directory, patch)? { names.push(name.clone()) } }
+    if work && !move_clean(directory) {
+        if move_carried(carry, directory) { move_flush(seat, directory, names)?; return }
+        fail project_refusal("checkout_dirty", "The checkout at $directory has changes of its own; commit or stash them there first")
+    }
+    for file in carry.files {
+        let target = move_inside(directory, file.path)?
+        if move_kind(target).is_some() { fail project_refusal("file_exists", "${file.path} already exists there") }
+        move_real_inside(directory, target, file.path)?
+    }
+    if carry.patch is .Some(patch) {
+        let check = move_git(directory, ["apply", "--check", "--index", "--binary", "--whitespace=nowarn", "-"], patch)
+        if check.code != 0 { fail project_refusal("patch_failed", "The uncommitted changes do not apply there: ${check.err.trim()}") }
+    }
+    if !work { move_flush(seat, directory, names)?; return }
+    let index = move_git(directory, ["ls-files", "-z"])
+    if index.code != 0 { fail move_unsaved() }
+    let indexed: Set<str> = Set.new()
+    for name in index.out.split("\0") { let _ = indexed.insert(name.clone()) }
+    let tracked: Vec<str> = []
+    let added: Vec<str> = []
+    let folders: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for name in names {
+        if !seen.insert(name.clone()) { continue }
+        let target = move_inside(directory, name)?
+        move_real_inside(directory, target, name)?
+        if indexed.contains(name) { tracked.push(name.clone()) }
+        else {
+            if move_kind(target) is .Some(kind) && kind != .Dir { fail project_refusal("file_exists", "$name already exists there") }
+            added.push(name.clone())
+        }
+        let parent = std.path.parent(target) ?? directory.clone()
+        while parent != directory && parent.len() > directory.len() && !move_is_dir(parent) {
+            let rel = parent[directory.len() + 1..parent.len()].clone()
+            if !folders.contains(rel) { folders.push(rel) }
+            parent = std.path.parent(parent) ?? directory.clone()
+        }
+    }
+    folders.sort_by { a, b => b.len().cmp(a.len()) }
+    if field_text(ledger, "kind") != "worktree" {
+        let head = field_text(ledger, "head")
+        move_remember(seat, mut ledger, squad_fields([("kind", .Str("checkout")), ("directory", .Str(directory.clone())),
+            ("head", .Str(if head.is_empty() { carry.commit.clone() } else { head })), ("appliedHead", .Str(carry.commit.clone())),
+            ("tracked", node_satellite_names(tracked)), ("added", node_satellite_names(added)), ("newDirectories", node_satellite_names(folders))]))?
+    }
+    if carry.patch is .Some(patch) {
+        let applied = move_git(directory, ["apply", "--index", "--binary", "--whitespace=nowarn", "-"], patch)
+        if applied.code != 0 { fail project_refusal("patch_failed", "The uncommitted changes did not apply there: ${applied.err.trim()}") }
+        let args: Vec<str> = ["--literal-pathspecs", "reset", "HEAD", "--"]
+        let first = args.len()
+        for name in tracked {
+            if move_kind(move_inside(directory, name)?) is .Some(kind) && kind != .Dir { args.push(name.clone()) }
+        }
+        if args.len() > first && !move_git_ok(directory, args) { fail move_unsaved() }
+    }
+    for file in carry.files {
+        let target = move_inside(directory, file.path)?
+        move_real_inside(directory, target, file.path)?
+        let parent = std.path.parent(target) ?? "$directory"
+        std.sys.Fs.make_dir_all(parent) ?? fail move_unsaved()
+        move_real_inside(directory, target, file.path)?
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(target), .CreateNew, file.mode ?? 0o644) ?? fail move_unsaved()
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, file.bytes.view_of()) ?? fail move_unsaved()
+        if file.mode is .Some(mode) { std.os.fchmod(std.os.Fd.borrow(fd).raw_fd(), mode) ?? fail move_unsaved() }
+    }
+    move_flush(seat, directory, names)?
+}
+
+priv fn move_list(doc: std.json.Value, key: str) -> Vec<str> {
+    let rows = doc.get(key) ?? .Null
+    let out: Vec<str> = []
+    for i in 0..rows.len() { if (rows.at(i) ?? .Null).as_str() is .Some(text) { out.push(text) } }
+    out
+}
+
+priv fn move_said(reply: http.Response) -> str { if reply.body is .Text(value) { value.clone() } else { "" } }
+
+// Empty when there is no such branch.
+priv fn move_tip(project: str, ref: str) -> Option<str> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let found = move_git(project, ["for-each-ref", "--format=%(refname) %(objectname)", ref.clone()])
+    if found.code != 0 { return .None }
+    for line in found.out.split("\n") { if line.starts_with("$ref ") { return .Some(line[ref.len() + 1..line.len()].trim()) } }
+    .Some("")
+}
+
+// Takes back a branch this move created, unless someone moved or uses it.
+priv fn move_drop_branch(project: str, branch: str, tip: str) needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ProjectRefusal } {
+    let ref = "refs/heads/$branch"
+    let current = move_tip(project, ref) ?? fail move_unsaved()
+    if tip.is_empty() || (!current.is_empty() && current != tip) { return }
+    if !current.is_empty() {
+        if tree_branch_kept(project, branch) ?? fail move_unsaved() { return }
+        if !move_git_ok(project, ["update-ref", "--no-deref", "-d", ref.clone(), tip.clone()]) {
+            if move_tip(project, ref) == .Some(tip.clone()) { fail move_unsaved() }
+            return
+        }
+    }
+    if !move_holder(project, branch).is_empty() {
+        if !move_git_ok(project, ["update-ref", "--no-deref", ref.clone(), tip.clone(), "0".repeat(tip.len())]) && move_tip(project, ref) == .Some("") { fail move_unsaved() }
+        return
+    }
+    let _ = move_git(project, ["config", "--remove-section", "branch.$branch"])
+}
+
+priv fn move_restore(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, back: std.json.Value)
+    needs { FetchNative, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, http.Client, std.sys.Process } fails { ProjectRefusal } {
+    let directory = field_text(back, "directory")
+    let changed = project_refusal("checkout_dirty", "The destination branch changed during the move")
+    if field_text(back, "kind") == "worktree" {
+        let project = field_text(back, "project")
+        tree_wait(pages, directory)
+        tree_take_out(config, project, TreeRemoval { path: directory.clone() }, pages) catch { TreeFault { message, .. } => fail project_stopped(message) }
+        let made = field_text(back, "createdBranch")
+        if !made.is_empty() { move_drop_branch(project, made, field_text(back, "createdTip"))? }
+        let rewind = back.get("rewind") ?? .Null
+        if !rewind.is_null() {
+            let ref = "refs/heads/${field_text(rewind, "branch")}"
+            let head = field_text(rewind, "head")
+            if tree_probe(project, ["rev-parse", "--verify", ref.clone()]) != head &&
+                !move_git_ok(project, ["update-ref", ref, head, field_text(rewind, "appliedHead")]) { fail changed }
+        }
+        return
+    }
+    let head = move_head(directory)
+    let old = field_text(back, "head")
+    let applied = field_text(back, "appliedHead")
+    if head != applied && head != old { fail changed }
+    if head == old && old != applied { return }
+    let tracked = move_list(back, "tracked")
+    let added = move_list(back, "added")
+    for name in added {
+        let target = move_inside(directory, name)?
+        move_real_inside(directory, target, name)?
+        if move_kind(target) is .Some(kind) && kind != .Dir { std.sys.Fs.remove(target) ?? fail move_unsaved() }
+    }
+    for name in move_list(back, "newDirectories") {
+        let target = move_inside(directory, name)?
+        move_real_inside(directory, target, name)?
+        // A folder someone put a file into stays.
+        if move_is_dir(target) { let _ = try std.sys.Fs.remove(target) }
+    }
+    let args: Vec<str> = ["--literal-pathspecs", "reset", "HEAD", "--"]
+    for name in tracked { args.push(name.clone()) }
+    for name in added { args.push(name.clone()) }
+    if tracked.len() + added.len() > 0 && !move_git_ok(directory, args) { fail move_unsaved() }
+    let files: Vec<str> = ["--literal-pathspecs", "restore", "--worktree", "--"]
+    for name in tracked { files.push(name.clone()) }
+    if !tracked.is_empty() && !move_git_ok(directory, files) { fail move_unsaved() }
+    if head != old && !move_git_ok(directory, ["reset", "--keep", old]) { fail move_unsaved() }
+}

@@ -302,7 +302,7 @@ async function checkStartup() {
     }
     const version = await read('version');
     assert.deepEqual(await read('version'), version);
-    assert.equal(version.runtime, 'blood');
+    assert.match(version.runtime, /^(desktop|web)$/);
     assert.equal(version.openchamberVersion, '1.2.3');
     assert.ok(Number.isFinite(Date.parse(version.startedAt)));
     assert.equal(infos, 0);

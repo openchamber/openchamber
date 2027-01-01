@@ -173,11 +173,11 @@ priv fn space_disk_test_field(value: std.json.Value, key: str) -> std.json.Value
 }
 
 priv fn space_disk_test_log(dir: str, name: str = "docker") -> str needs { std.sys.Fs } {
-    std.sys.Fs.read_text("${dir}/${name}.log") catch { _ => "" }
+    std.sys.Fs.read_text("${dir}/${name}.log") ?? ""
 }
 
 priv fn space_disk_test_remove(dir: str, name: str) -> () needs { std.sys.Fs } {
-    std.sys.Fs.remove("${dir}/${name}") catch { _ => () }
+    let _ = try std.sys.Fs.remove("${dir}/${name}")
 }
 
 priv fn space_disk_test_labels_tools(key: str) -> str {

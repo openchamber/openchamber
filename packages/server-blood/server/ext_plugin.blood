@@ -60,6 +60,10 @@ priv fn ext_exported(value: std.json.Value, depth: u64 = 0) -> str {
     ""
 }
 
+priv fn ext_export_at(exports: std.json.Value, bare: bool, path: str) -> std.json.Value {
+    if bare { if path == "." { exports.clone() } else { .Null } } else if exports.is_object() { ocext.field(exports, path) } else { .Null }
+}
+
 priv fn ext_entry_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let manifest = std.json.Value.parse(std.sys.Fs.read_text("$folder/package.json") ?? "") ?? std.json.Value.Null
     let exports = ocext.field(manifest, "exports")
@@ -71,7 +75,7 @@ priv fn ext_entry_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
             for name in ocext.names(exports) { if name.starts_with(".") { bare = false } }
         }
         for path in ["./server", "."] {
-            let target: std.json.Value = if bare { if path == "." { exports } else { .Null } } else if exports.is_object() { ocext.field(exports, path) } else { .Null }
+            let target = ext_export_at(exports, bare, path)
             let file = ext_exported(target)
             if !file.is_empty() { out.push(file) }
         }
@@ -161,6 +165,15 @@ priv fn ext_share(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 // have looked while the package was still being written.
 priv fn ext_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, options: bool = false) -> bool
     needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    // One at a time from the list to the file: an older list must not bring back a plugin that was taken away.
+    ext_hold(pages, "config")
+    let done = ext_refresh_held(config, pages, options)
+    ext_release(pages, "config")
+    done
+}
+
+priv fn ext_refresh_held(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, options: bool) -> bool
+    needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let share = ext_share(config, pages)
     let told = pages.with_mutex { mut p => std.mem.replace(mut p.extensions.skills, share.skills.clone()) }
     let delivery = bridge_delivery(config, pages)
@@ -184,8 +197,10 @@ priv fn ext_reload(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     }
     if !due || bridge_delivery(config, pages) != "file" { return }
     let path = "${config.profile.path}/$SWITCH_CONFIG"
-    let text = std.sys.Fs.read_text(path) ?? return
-    let _ = switch_save(config, SWITCH_CONFIG, text)
+    ext_hold(pages, "config")
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    if text is .Some(text) { let _ = switch_save(config, SWITCH_CONFIG, text) }
+    ext_release(pages, "config")
 }
 
 // ---- Routes

@@ -91,7 +91,7 @@ function probe(port, signal, socketPath, token) {
       response.on('end', () => {
         try {
           const health = JSON.parse(text);
-          if (response.statusCode !== 200 || health.runtime !== 'blood' || health.status !== 'ok') {
+          if (response.statusCode !== 200 || !['desktop', 'web'].includes(health.runtime) || health.status !== 'ok') {
             throw new Error('Blood server unavailable');
           }
           resolve(health);
@@ -122,6 +122,42 @@ function desktopCallbacks(options, active) {
       restart: bind(options.desktopUpdater, 'restart'),
     },
   };
+}
+
+// Answers the calls a server makes to the program that owns it. Each line is
+// the call's number and its JSON, and the answer repeats the number. `installed`
+// runs after an installed update and may return a ticket for the server.
+export function answerHostCalls(stream, { updater, forward, restartError = () => null, installed }) {
+  const answer = async (method, argument) => {
+    if (method === 'forward' && forward) {
+      const port = await forward(argument);
+      return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+    }
+    if (method === 'check' && updater) {
+      const failed = argument === 'status' && restartError();
+      return failed ? { restartFailed: true, error: failed } : { info: await updater.check() };
+    }
+    if (method === 'install' && updater) {
+      const info = await updater.install();
+      const ticket = info?.available && info.installBlocked !== 'desktop-host' ? installed() : undefined;
+      return { info, ticket };
+    }
+    return null;
+  };
+  stream.on('error', () => stream.destroy());
+  const lines = createInterface({ input: stream });
+  lines.on('error', () => stream.destroy());
+  lines.on('line', async line => {
+    const at = line.indexOf(' ');
+    let response;
+    try {
+      response = JSON.stringify(await answer(...JSON.parse(line.slice(at + 1)))) ?? 'null';
+      if (Buffer.byteLength(response) > 262144) throw new Error('The desktop app sent more than the server reads');
+    } catch (error) {
+      response = JSON.stringify({ error: error instanceof Error ? error.message : 'The desktop app did not answer' });
+    }
+    if (stream.writable) stream.write(`${line.slice(0, at)} ${response}\n`);
+  });
 }
 
 function unsupported() {
@@ -161,7 +197,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
     const child = spawn(config.binary, args, {
       cwd: config.directory, env, windowsHide: true,
       stdio: embeddedControl ? ['pipe', 'pipe', 'pipe'] :
-        config.windowChannel ? ['ignore', 'ignore', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'],
+        config.windowChannel ? ['ignore', 'ignore', 'pipe', 'pipe', ...(config.hostCalls ? ['pipe'] : [])] : ['ignore', 'ignore', 'pipe'],
     });
     const deadline = new AbortController();
     const lines = createInterface({ input: child.stderr });
@@ -214,6 +250,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
     try {
       const trustDesktopClientToken = config.windowChannel?.(embeddedControl
         ? Duplex.from({ readable: child.stdout, writable: child.stdin }) : child.stdio[3]);
+      if (config.hostCalls) config.hostCalls(child.stdio[4]);
       const listening = new Promise((resolve, reject) => {
         child.on('error', reject);
         lines.on('line', line => {

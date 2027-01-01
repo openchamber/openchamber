@@ -170,3 +170,10 @@ After a stop, an interrupt or a restart neither server leaves an OpenCode behind
 - Switching between the bundled and an own program without a restart of OpenChamber, which does not move the private tools channel.
 - Backpressure of a slow window, and the five minutes environment values are kept: read in the code only.
 - The bridge address when the server listens on one concrete address.
+
+## Small differences left
+
+- Blood names itself `openchamber-server/dev` in its own requests when it is not a released build.
+- The text of a failed Git download differs: each side repeats its own Git. The comparison masks it, status and kind are the same.
+- Blood reads a skill repository itself first and falls back to the Git of the user, so a mirror set in the Git configuration is used only when the original address cannot be read.
+- With the start of OpenCode switched off, Blood reports the missing program at once; the old server waits up to 20 seconds first.
