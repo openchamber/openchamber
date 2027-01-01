@@ -19,7 +19,7 @@ priv fn login_wire(c: Access, op: str, input: str) -> str needs { std.sys.Fs, oc
     std.json.encode(LoginWire {
         path: c.profile.path.clone(), dev: c.profile.dev, inode: c.profile.inode,
         api: c.image.api.clone(), proxy: outbound_proxy_raw(c, c.image.api.clone()),
-        relay: c.image.relay.clone(), version: "2.11.2",
+        relay: c.image.relay.clone(), version: c.version.clone(),
         op: op.clone(), input: input.clone(), managed: c.supervised.is_some(),
         localConfig: if c.managed && !c.options.global_dirs.is_empty() { c.options.global_dirs[0].clone() } else { "" },
     })

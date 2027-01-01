@@ -187,6 +187,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         classifier_pin: occapabilities.ClassifierPin.capture(),
         relay_pin: occapabilities.relay_pin(),
         vapid_subject: vapid_subject_env(),
+        push_relay: match std.sys.Env.var("OPENCHAMBER_PUSH_RELAY_URL") { .Some(url) if !url.trim().is_empty() => url.trim().clone(), _ => "https://api.openchamber.dev" },
         version: std.sys.Env.var("OPENCHAMBER_VERSION") ?? "0.0.0-dev",
         runtime: std.sys.Env.var("OPENCHAMBER_RUNTIME") ?? (if desktop { "desktop" } else { "web" }),
         systemd_unit: systemd_unit_env(),

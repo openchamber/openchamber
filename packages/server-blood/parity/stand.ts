@@ -1,6 +1,6 @@
 // Starts every server of a comparison once and keeps them until Ctrl+C, or until nobody used them
 // for 15 minutes: three servers hold over 1 GB of memory.
-//   bun stand.ts <state.json> <old checkout> [name=server binary ...]
+//   bun stand.ts <state.json> <old checkout> [--world] [--env=NAME=value ...] [name=server binary ...]
 // `a` and `b` are the old server twice, what differs between them is noise.
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
 import { spawn, type Subprocess } from 'bun';
@@ -10,19 +10,24 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { startStub } from './stub.ts';
+import { openWorld } from './world.ts';
 import { PASSWORD, seedFiles, SERVER_ID, TUNNEL_HOST } from './fixtures.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
-if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [--open] [--tunnel] [name=server ...]');
+if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [--open] [--tunnel] [--world] [--alone] [--env=NAME=value] [name=server ...]');
 // Without a password the server uses its host guard; signin-open compares that frame.
 const open = rest.includes('--open');
 // A stand-in for cloudflared, so a public tunnel can be open without leaving this machine.
 const tunnel = rest.includes('--tunnel');
 const binaries = rest.filter((item) => !item.startsWith('--'));
+// The daily check compares with a recording and needs no old server.
+const alone = rest.includes('--alone');
+// With --world every public host leads to world.mjs on this machine.
+const outside = rest.includes('--world') ? await openWorld(2 + binaries.length) : null;
 const here = import.meta.dir;
 const old = realpathSync(checkout);
-const version = (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
+const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
 const fixedGit = process.env.PARITY_FIXED_GIT === '1';
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
@@ -38,7 +43,7 @@ const freePort = () => new Promise<number>((done) => {
     probe.close(() => done(typeof address === 'object' && address ? address.port : 0));
   });
 });
-export type Server = { name: string; url: string; cookie: string; open?: boolean; openCookie?: string; dir: string; hook: string; stub: string };
+export type Server = { name: string; url: string; cookie: string; open?: boolean; openCookie?: string; dir: string; hook: string; stub: string; world?: string };
 const children: Subprocess[] = [];
 const stubs: ReturnType<typeof startStub>[] = [];
 // One invented password for every server and every stand, so seeded state means the same thing to each.
@@ -70,7 +75,10 @@ exec sleep 3600
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
     // The Blood server takes a running OpenCode only in its Docker mode, so both run in it.
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
+    ...Object.fromEntries(rest.filter((item) => item.startsWith('--env=')).map((item) => { const [key = '', ...value] = item.slice(6).split('='); return [key, value.join('=')]; })),
   };
+  const number = names.indexOf(name);
+  if (outside) env.NODE_EXTRA_CA_CERTS = outside.ca;
   let command: string[];
   if (binary) {
     const libexec = path.dirname(realpathSync(binary));
@@ -105,7 +113,7 @@ exec sleep 3600
     ...Object.keys(offline).flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
-    '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
+    ...(outside ? outside.binds(number) : []), '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   children.push(child);
@@ -122,7 +130,7 @@ exec sleep 3600
       const cookie = pairs.join('; ');
       const openCookie = cookie || `oc_ui_session_${port}=invented-open-session`;
       return { name, url, cookie, open: open || undefined, openCookie: open ? openCookie : undefined,
-        dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}` };
+        dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}`, ...(outside ? { world: outside.control(number) } : {}) };
     }
     await Bun.sleep(100);
   }
@@ -134,17 +142,19 @@ const names: string[] = [];
 let used = Date.now();
 const control = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
   used = Date.now();
-  const stub = stubs[names.indexOf(new URL(request.url).pathname.slice(1))];
-  if (!stub) return new Response(null, { status: 404 });
-  // A scene can change what OpenCode answers: { "GET /api/skill": { status, body } }.
-  if (request.method === 'POST') { stub.scene(await request.json()); return new Response(null, { status: 204 }); }
-  return Response.json(stub.log.splice(0));
+  const [name, verb] = new URL(request.url).pathname.slice(1).split('/');
+  const stub = stubs[names.indexOf(name ?? '')];
+  // PUT sets the answers of a scene, POST .../events sends events to whoever listens.
+  if (stub && request.method === 'PUT') { stub.scene(await request.json()); return new Response(null, { status: 204 }); }
+  if (stub && request.method === 'POST' && verb === 'events') { stub.send(await request.json()); return new Response(null, { status: 204 }); }
+  return stub ? Response.json(stub.log.splice(0)) : new Response(null, { status: 404 });
 } });
 const stop = async () => {
   for (const child of children) child.kill('SIGTERM');
   await Promise.race([Promise.all(children.map((child) => child.exited)), Bun.sleep(8000)]);
   for (const child of children) child.kill('SIGKILL');
   for (const stub of stubs) stub.stop();
+  outside?.stop();
   rmSync(root, { recursive: true, force: true });
   rmSync(statePath, { force: true });
 };
@@ -153,7 +163,7 @@ setInterval(() => { if (Date.now() - used > 15 * 60_000) { console.log('nobody u
 try {
   const began = performance.now();
   const servers: Server[] = [];
-  for (const [name, binary] of [['a', ''], ['b', ''], ...binaries.map((item) => item.split('=', 2))] as [string, string][]) {
+  for (const [name, binary] of [...(alone ? [] : [['a', ''], ['b', '']]), ...binaries.map((item) => item.split('=', 2))] as [string, string][]) {
     names.push(name);
     servers.push(await start(name, binary));
   }

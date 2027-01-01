@@ -38,7 +38,8 @@ priv struct Speech {
     priv refused: str = "",
     priv forbidden: bool = true,
     priv http: str = "API error: ",
-    priv garbage: str = "Invalid response from provider",
+    // Empty for a provider that passes on JavaScript's own words.
+    priv garbage: str = "",
 }
 
 priv fn failed(message: str) -> Response { .Failed(message.clone()) }
@@ -317,7 +318,8 @@ priv fn requests_window(count: f64) -> Window {
 priv fn answered(read: Read, words: Speech) -> Result<str, Response> {
     match read {
         .Timeout => .Err(Response.Timeout),
-        .Failed | .Skipped => .Err(failed("Request failed")),
+        .Failed => .Err(failed("fetch failed")),
+        .Skipped => .Err(failed("Request failed")),
         .Answer { status, body } => {
             if !words.refused.is_empty() && (status == 401 || words.forbidden && status == 403) {
                 return .Err(failed(words.refused))
@@ -331,8 +333,26 @@ priv fn answered(read: Read, words: Speech) -> Result<str, Response> {
 priv fn opened(reads: Vec<Read>, i: u64, words: Speech) -> Result<std.json.Value, Response> {
     let .Some(read) = reads.get_view(i) else { return .Err(failed("Request failed")) }
     let body = answered(read, words)?
-    let doc = std.json.Value.parse(body) ?? return .Err(failed(words.garbage))
+    let doc = std.json.Value.parse(body) ?? return .Err(failed(if words.garbage.is_empty() { json_fault(body) } else { words.garbage.clone() }))
     .Ok(doc)
+}
+
+// JavaScript's own words for a body that is not JSON, usually a page or nothing at all.
+pub fn json_fault(body: str) -> str {
+    let at: u64 = 0
+    while at < body.len() && body.byte(at) <= 32 { at += 1 }
+    if at >= body.len() { return "Unexpected end of JSON input" }
+    let end = at + 1
+    while end < body.len() && !body.is_char_boundary(end) { end += 1 }
+    let sign = body[at..end].clone()
+    if body.len() <= 40 { return "Unexpected token '$sign', \"$body\" is not valid JSON" }
+    let from = if at > 10 { at - 10 } else { 0 }
+    let to = std.num.min(body.len(), at + 10)
+    while from > 0 && !body.is_char_boundary(from) { from -= 1 }
+    while to < body.len() && !body.is_char_boundary(to) { to += 1 }
+    let head = if from > 0 { "..." } else { "" }
+    let tail = if to < body.len() { "..." } else { "" }
+    "Unexpected token '$sign', $head\"${body[from..to]}\"$tail is not valid JSON"
 }
 
 // A secondary read adds detail. Its failure never hides the main usage.

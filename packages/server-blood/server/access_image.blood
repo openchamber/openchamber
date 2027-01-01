@@ -12,6 +12,8 @@ priv struct Access {
     socket_home: str = "",
     guest_lease: str = "",
     vapid_subject: str = "",
+    // Only to choose the proxy: push_relay.go reads the address itself.
+    push_relay: str = "https://api.openchamber.dev",
     guest_project: Profile = Profile {},
     guest_adapter_scope: bool = false,
     guest_state: Profile = Profile {},
@@ -284,6 +286,12 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     true
 }
 
+// Quota, usage, notices and session status answer a paired computer like any device.
+priv fn machine_open(id: u32) -> bool {
+    push_route(id) || (notice_route(id) && id != 1760) || (id >= 193 && id <= 195) || id == 1748 || (id >= 1294 && id <= 1299) || id == 1825 ||
+        id == 58 || id == 59 || id == 174
+}
+
 priv fn tunnel_required(fields: http.ClientHeaders) -> http.Response {
     json(401, r#"{"error":"Tunnel authentication required","locked":true,"tunnelLocked":true}"#)
         .with_header("Set-Cookie", sc_tunnel_clear_cookie(fields)).with_header("X-Oc-Frame", "1")
@@ -531,6 +539,14 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         (websocket && ws_allowed && ws_route(req.route_id))
     let valid = if in_tunnel { // The key of another machine opens the tunnel, and its own rules below decide the rest as on a direct address.
         scope_state.tunnel_session || session.machine || own_way || (websocket && ws_allowed && ws_route(req.route_id)) } else { local_valid }
+    if !valid && machine_open(req.route_id) && hub(req, config) is .Some(peer) {
+        peer.guard(path, [request_folder(req)]) ?? return .Reply(transit())
+        // Resets spend the account of this computer, which its policy protects from others.
+        if (req.route_id == 1297 || req.route_id == 1298) && quota_enterprise(config) {
+            return .Reply(json(403, r#"{"code":"enterprise_mode","error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode."}"#))
+        }
+        valid = true
+    }
     if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
     if SETTINGS_SAVE && req.route_id == 851 {
         if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||
@@ -607,9 +623,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !push_enabled(config) { return .Reply(problem(503,"Push unavailable")) }
         if !valid || (fields.get("cookie").is_some() && (!config.web_session || fields.get("authorization").is_some())) {
             return .Reply(problem(401,"Authentication required"))
-        }
-        if req.route_id < 1548 && req.method() != .Get && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415,"Expected application/json"))
         }
         if !valid_profile(config) { return .Reply(problem(403,"Profile unavailable")) }
         return .Proceed

@@ -68,6 +68,9 @@ pub struct Directory {
     request_epoch: u64 = 0
     // Other folders of this host whose chats are shown.
     others: Vec<str> = []
+    // Changes windows have not heard yet, and sessions that just ended a turn.
+    news: Vec<str> = []
+    cooling: Vec<str> = []
 }
 
 pub fn Directory.folders(mut d: Directory, directories: Vec<str>) { d.others = directories.clone() }
@@ -164,6 +167,8 @@ pub fn Directory.apply_at(mut owner: Directory, source: Stream, session_id: str,
     }
     let before = entry.status.clone()
     let start = entry.started
+    let phase = entry.phase
+    let label = reported(entry)
     match event {
         .Started(at) => {
             entry.status = .Busy
@@ -192,6 +197,8 @@ pub fn Directory.apply_at(mut owner: Directory, source: Stream, session_id: str,
         observe(mut entry, now_ms, false)
         if entry.status is .Idle { clear_permissions(mut owner, id) }
     }
+    announce_phase(mut owner, id, phase, entry)
+    if !(event is .Deleted) { announce_status(mut owner, id, label, entry) }
     let changed = before != entry.status || start != entry.started
     owner.entries.insert(move id, move entry)
     changed
@@ -246,7 +253,12 @@ pub fn Directory.finish_at(mut owner: Directory, read: Read, ids: Option<Vec<str
         entry.turn = owner.revision
         entry.status = change.status.clone()
         entry.started = .None
+        let phase = entry.phase
+        let label = reported(entry)
         observe(mut entry, now_ms, true)
+        if !(entry.status is .Idle) { announce_status(mut owner, change.id, label, entry) }
+        announce_phase(mut owner, change.id, phase, entry)
+        if entry.status is .Idle { announce_status(mut owner, change.id, label, entry) }
         if entry.status is .Idle { clear_permissions(mut owner, change.id) }
         owner.entries.insert(change.id.clone(), move entry)
     }

@@ -7,7 +7,31 @@ cd "$(dirname "$0")"
 accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
-[[ -s cases/$group.jsonl ]] || { echo "No recorded requests for $group" >&2; exit 2; }
+[[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
+if [[ $group == quota ]]; then
+  # This group is about what the server asks others, so it needs real connections: one Blood server, a
+  # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
+  #   PARITY_RECORD=<old checkout> daily.sh quota   writes the answers of the old server again
+  export RUN=daily PARITY_VERSION=2.12.1
+  scenes=roles,usage,logins,resets,saved,providers,notices
+  out=$(mktemp -d); stand=
+  trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
+  mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)
+  if [[ -n ${PARITY_RECORD:-} ]]; then mode=record; place=$PARITY_RECORD; servers=()
+  else
+    server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+    [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+    servers+=("blood=$server")
+  fi
+  bun stand.ts "$out/state.json" "$place" --world "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
+  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+  rc=0; bun scenes.ts "$scenes" "$mode" "cases/$group.jsonl" "$out/state.json" > "$out/play" || rc=$?
+  tail -1 "$out/play"
+  # One line per difference, the most frequent first.
+  grep '^DIFFERENT' "$out/play" | cut -f3 | cut -c1-240 | sort | uniq -c | sort -rn | head -40 || :
+  [[ -z $accept ]] || { grep '^DIFFERENT' "$out/play" | cut -f2-; } > "cases/$group.accepted.tsv" || :
+  exit "$rc"
+fi
 log=$(mktemp)
 gitroot=
 gitwrap=

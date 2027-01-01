@@ -120,7 +120,7 @@ priv fn classification_ask(target: occlassify.Target, question: str, limit_ms: u
     let req = http.ClientRequest.post(target.url).with_json_body(body)
     if !target.header.is_empty() { req = req.with_header(target.header, target.credential) ?? return .Network }
     if target.zen { req = req.with_header("x-opencode-client", "openchamber") ?? return .Network }
-    req = req.with_header("accept-encoding", "identity") ?? return .Network
+    req = (req.with_header("accept-encoding", "identity") ?? return .Network).with_header("user-agent", "node") ?? return .Network
     // A custom endpoint is often this computer or a plain address on its network.
     let reply = provide { tls.Unaudited, ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {

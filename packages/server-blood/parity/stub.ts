@@ -52,9 +52,13 @@ export type Sent = {
   headers: Record<string, string>; sha256: string; length: number; cancelled?: boolean;
 };
 
+export type Scene = Record<string, { status?: number; body?: unknown; json?: unknown; wait?: number; events?: unknown[]; headers?: Record<string, string> } | undefined>;
+
 export function startStub() {
   const log: Sent[] = [];
-  let scene: Record<string, { status?: number; body: unknown }> = {};
+  // Answers of the running scene, "GET /api/credential" to what it says.
+  let scene: Scene = {};
+  const listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     async fetch(request) {
@@ -70,7 +74,7 @@ export function startStub() {
       log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body, headers, sha256: digest, length: bytes.length });
 
       const special = scene[`${request.method} ${rawPath}`];
-      if (special) return json(special.body, special.status ?? 200);
+      if (special && 'body' in special) return json(special.body, special.status ?? 200);
 
       let completed = false;
       let cancelLogged = false;
@@ -84,6 +88,9 @@ export function startStub() {
         completed = true;
         return response;
       };
+
+      const set = scene[`${request.method} ${raw}`] ?? scene[`${request.method} ${rawPath}`];
+      if (set) { if (set.wait) await Bun.sleep(set.wait); if (set.events) return finish(new Response(set.events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })); return finish(json(set.json ?? null, set.status ?? 200)); }
 
       if (rawPath.startsWith('/api/echo-status/')) {
         const requested = Number(rawPath.slice('/api/echo-status/'.length));
@@ -159,9 +166,14 @@ export function startStub() {
       }
 
       if (request.headers.get('accept')?.includes('text/event-stream')) {
-        const connected = new ReadableStream({
-          start: (controller) => controller.enqueue(new TextEncoder().encode('data: {"type":"server.connected","data":{}}\n\n')),
-          cancel: () => { if (!completed) recordCancel(); },
+        let own: ReadableStreamDefaultController<Uint8Array>;
+        const connected = new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            own = controller;
+            if (rawPath === '/api/event') listeners.add(controller);
+            controller.enqueue(new TextEncoder().encode('data: {"type":"server.connected","data":{}}\n\n'));
+          },
+          cancel: () => { listeners.delete(own); if (!completed) recordCancel(); },
         });
         return new Response(connected, { headers: { 'content-type': 'text/event-stream' } });
       }
@@ -178,5 +190,6 @@ export function startStub() {
       return finish(json({ error: 'The stand-in takes no writes' }, 404));
     },
   });
-  return { port: server.port, log, scene: (next: typeof scene) => { scene = next; }, stop: () => server.stop(true) };
+  const send = (events: unknown[]) => { for (const c of listeners) for (const event of events) try { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); } catch { listeners.delete(c); } };
+  return { port: server.port, log, scene: (next: Scene) => { scene = next; }, send, stop: () => server.stop(true) };
 }

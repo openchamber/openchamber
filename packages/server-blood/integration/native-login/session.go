@@ -277,6 +277,15 @@ var loginProxy atomic.Pointer[string]
 
 func setLoginProxy(proxy string) { loginProxy.Store(&proxy) }
 
+var loginAgent atomic.Pointer[string]
+
+// The account service sees the version of this server in every request.
+func setLoginVersion(version string) {
+	if agent := "OpenChamber/" + version; version != "" {
+		loginAgent.Store(&agent)
+	}
+}
+
 func currentLoginProxy() string {
 	if value := loginProxy.Load(); value != nil {
 		return *value
@@ -338,6 +347,10 @@ func loginSend(ctx context.Context, origin, token, method, path string, body []b
 	}
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", kind)
+	}
+	req.Header.Set("Accept", "application/json")
+	if agent := loginAgent.Load(); agent != nil {
+		req.Header.Set("User-Agent", *agent)
 	}
 	client, ok := loginClientFor()
 	if !ok {

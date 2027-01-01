@@ -149,7 +149,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       mkdirSync(path.dirname(full), { recursive: true });
       if (text.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(text.slice(3), full); } else writeFileSync(full, text, name.startsWith('data/') ? { mode: 0o600 } : {});
     }
-    await fetch(server.stub, { method: 'POST', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, ...scene.opencode }) });
+    await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, ...scene.opencode }) });
     if (scene.wait) await Bun.sleep(scene.wait);
     await fetch(server.stub);
     return look(server.dir);

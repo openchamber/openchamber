@@ -166,7 +166,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let spaces = fork {
                 if config.place_enabled { space_loop(config,pages) }
             }
-            let pushes = fork { push_loop(config,queue,bells) }
+            let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
             let assistance = fork { assist_loop(config, queue, bells) }
             let goals = fork { goal_loop(config, pages, queue, bells) }
             let linear = linear_env()
@@ -912,6 +912,13 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
             defer {
                 account_stop.close()
                 std.tasks.Task.join_ok<()>(move account)
+            }
+            let usage_stop = std.sync.Channel.new<u8>(1)
+            defer usage_stop.release()
+            let spending = fork { usage_loop(config,reports,pages,usage_stop) }
+            defer {
+                usage_stop.close()
+                std.tasks.Task.join_ok<()>(move spending)
             }
             let satellite_stop = std.sync.Channel.new<u8>(1)
             defer satellite_stop.release()
