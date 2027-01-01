@@ -3,7 +3,7 @@
 import { spawn, type Subprocess } from 'bun';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -194,7 +194,9 @@ export function startGit() {
   return gitUrl;
 }
 
-export type Server = { name: string; kind: string; url: string; port: number; cookie: string; serverId: string; dir: string; stub: ReturnType<typeof startStub>; child: Subprocess; env: Record<string, string> };
+export type Server = { name: string; kind: string; url: string; port: number; cookie: string; serverId: string; dir: string; stub: ReturnType<typeof startStub>; child: Subprocess; env: Record<string, string>;
+  /** Ends the server and starts it on the same port with what it left behind. `down` runs in between. */
+  again: (signal: NodeJS.Signals, down?: () => Promise<void>) => Promise<void> };
 const children: Subprocess[] = [];
 const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
@@ -212,8 +214,11 @@ echo "${name}: not available in this stand" >&2
 exit 1
 `;
 
-export async function startServer(name: string, kind: 'old' | 'blood', { old, blood, identity, extra = {}, real = false, seed, password = PASSWORD, tools = {}, answers = {}, keep = false, binds = [] }:
-  { old: string; blood: string; identity: Identity; real?: boolean; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown>; keep?: boolean; binds?: string[] }): Promise<Server> {
+type Options = { old: string; blood: string; identity: Identity; real?: boolean; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown>; keep?: boolean; binds?: string[]; at?: number };
+// An OpenCode the server started outlives a killed server.
+const endOpenCode = (dir: string) => { try { process.kill((JSON.parse(readFileSync(path.join(dir, 'tmp/opencode-env.json'), 'utf8')) as { pid: number }).pid, 'SIGKILL'); } catch { /* none */ } };
+export async function startServer(name: string, kind: 'old' | 'blood', options: Options): Promise<Server> {
+  const { old, blood, identity, extra = {}, real = false, seed, password = PASSWORD, tools = {}, answers = {}, keep = false, binds = [], at } = options;
   const dir = path.join(root, name);
   for (const part of ['home', 'data', 'project', 'tmp', 'tools', 'calls', 'answers']) mkdirSync(path.join(dir, part), { recursive: true });
   writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
@@ -230,8 +235,9 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const version = (JSON.parse(readFileSync(path.join(checkout, 'package.json'), 'utf8')) as { version: string }).version;
   // An empty plugin list means that OpenCode is still starting, and a status would wait for it.
   const stub = startStub({ '/api/plugin': { location: { directory: '/p/project' }, data: [{ id: 'parity' }] }, ...answers });
-  stops.push(() => stub.stop());
-  const port = await freePort();
+  const pulse = setInterval(stub.beat, 8_000);
+  stops.push(() => { clearInterval(pulse); stub.stop(); });
+  const port = at ?? await freePort();
   const serverId = serverIdOf(identity);
   const env: Record<string, string> = {
     PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
@@ -242,6 +248,8 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   // A real OpenCode that this server starts itself. It has no provider, so nothing it gets is sent anywhere.
   const program = (process.env.PARITY_OPENCODE || path.join(homedir(), '.opencode/bin/opencode'));
   if (real) { delete env.OPENCODE_SKIP_START; delete env.OPENCODE_PORT; env.OPENCODE_BINARY = '/oc/opencode'; }
+  // A stand-in the server starts as its own OpenCode, so agents get their key.
+  if (extra.OPENCODE_BINARY) { delete env.OPENCODE_SKIP_START; delete env.OPENCODE_PORT; }
   const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
   let command: string[];
   if (kind === 'blood') {
@@ -256,7 +264,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
       OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'),
-      OPENCHAMBER_LOCAL_DIST: `${place}/dist`, ...(real ? { OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1' } : {}), OPENCHAMBER_LOCAL_UI_PASSWORD: password });
+      OPENCHAMBER_LOCAL_DIST: `${place}/dist`, ...(real ? { OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1' } : {}), OPENCHAMBER_LOCAL_UI_PASSWORD: password, ...(extra.OPENCODE_BINARY ? { OPENCHAMBER_LOCAL_OPENCODE_BINARY: extra.OPENCODE_BINARY } : {}) });
   } else {
     command = ['/usr/bin/node', path.join(checkout, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
     env.OPENCHAMBER_UI_PASSWORD = password;
@@ -272,7 +280,18 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const url = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 1200 && child.exitCode === null; i += 1) {
     const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }), headers: { origin: url, 'content-type': 'application/json' } }).catch(() => null);
-    if (login?.ok) return { name, kind, url, port, serverId, dir, stub, child, env, cookie: login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') };
+    if (login?.ok) {
+      const server: Server = { name, kind, url, port, serverId, dir, stub, child, env, cookie: login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; '),
+        again: async (signal, down) => {
+          server.child.kill(signal);
+          await server.child.exited;
+          endOpenCode(dir);
+          await down?.();
+          const { again: _, ...next } = await startServer(name, kind, { ...options, keep: true, at: port });
+          Object.assign(server, next);
+        } };
+      return server;
+    }
     await Bun.sleep(100);
   }
   throw new Error(`${name} did not start:\n${readFileSync(path.join(dir, 'log.txt'), 'utf8').slice(-3000)}\n${readFileSync(path.join(dir, 'err.txt'), 'utf8').slice(-3000)}`);
@@ -289,6 +308,7 @@ export async function stopAll() {
   if (process.env.PARITY_KEEP) cpSync(root, process.env.PARITY_KEEP, { recursive: true, filter: (from) => !lstatSync(from).isSocket() && !from.includes('/opencode/worktree') && !from.startsWith(`${root}/package`) });
   await Promise.race([Promise.all(children.map((child) => child.exited)), Bun.sleep(8000)]);
   for (const child of children) child.kill('SIGKILL');
+  for (const name of existsSync(root) ? readdirSync(root) : []) endOpenCode(path.join(root, name));
   for (const stop of stops) stop();
   rmSync(root, { recursive: true, force: true });
 }

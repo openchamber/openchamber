@@ -19,6 +19,16 @@ pub fn report(db: ocorchestrator.Db, watch: ocorchestrator.Db, ctx: ocwatch.Cont
     let origin = field(meta,"origin")
     if has(origin,"id") { record.push("machineId",field(origin,"id")) }
     if has(origin,"name") { record.push("machine",field(origin,"name")) }
+    if has(origin,"id") {
+        let worker = std.json.object()
+        worker.push("node",field(origin,"id"))
+        worker.push("id",.Str(post.child.clone()))
+        worker.push("parent",.Str(ctx.owner.clone()))
+        worker.push("name",field(origin,"name"))
+        worker.push("title",field(meta,"title"))
+        worker.push("settled",.Bool(text(meta,"status") != "waiting"))
+        save_worker(db,ctx.owner,worker.finish())?
+    }
     let body = text(message,"text")
     let end = "\n</openchamber-session>"
     if body.starts_with("<openchamber-session ") && body.ends_with(end) {

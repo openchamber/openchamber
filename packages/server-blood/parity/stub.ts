@@ -202,6 +202,8 @@ export function startStub(more: Record<string, unknown> = {}) {
       return finish(json({ error: 'The stand-in takes no writes' }, 404));
     },
   });
+  // A real OpenCode is never silent for long. After twenty quiet seconds a server takes the stream for a dead one.
+  const beat = () => { for (const c of listeners) try { c.enqueue(new TextEncoder().encode(': heartbeat\n\n')); } catch { listeners.delete(c); } };
   const send = (events: unknown[]) => { for (const c of listeners) for (const event of events) try { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); } catch { listeners.delete(c); } };
-  return { port: server.port, log, scene: (next: Scene) => { scene = next; }, send, stop: () => server.stop(true) };
+  return { port: server.port, log, scene: (next: Scene) => { scene = next; }, send, beat, stop: () => server.stop(true) };
 }

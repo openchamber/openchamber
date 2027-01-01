@@ -51,6 +51,11 @@ export class Play {
         .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
         .replace(/git_network_[\w-]+|git_[0-9a-f-]{20,}/g, (found) => this.name('operation', found))
         .replace(/(?<=\/worktree\/[^/]*\/)(feature-one)-[a-z]+-[a-z]+\d*/g, '$1-<two words>')
+        // How much of its window a model used is known only once its list was read, which takes a moment after a restart.
+        .replace(/Context: 15(\/100k \(0%\))? /g, 'Context: 15 ')
+        .replace(/\b[0-3] min(?=[, )])/g, '<minutes>')
+        // The stand-in counts through all scenes of a run.
+        .replace(/\bmsg_stub\d+/g, (found) => this.name('message', found)).replace(/\bses_stub\d+/g, (found) => this.name('chat', found))
         .replace(/\bmsg_(?!7d1e0)[0-9a-zA-Z]{20,}/g, (found) => this.name('message', found))
         .replace(/\bses_(?!7d1e1f2d66ffe)[0-9a-zA-Z]{20,}/g, (found) => this.name('chat', found))
         .replace(/%2F(spaces|nodes)%2F([0-9a-f]{12})/g, (_, kind, id) => `%2F${kind}%2F${this.name('node', id)}`)

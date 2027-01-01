@@ -52,6 +52,14 @@ func TestJSONStatusFirstAndNullPreserved(t *testing.T) {
 			t.Fatalf("missing %s in %s", want, text)
 		}
 	}
+	errRaw, err := statusFirstJSON(object{"status": "error", "error": object{"message": "no"}})
+	if err != nil || !strings.HasPrefix(string(errRaw), "{\n  \"status\": \"error\",") {
+		t.Fatalf("error status is not first: %s %v", errRaw, err)
+	}
+	versionRaw, err := json.Marshal(versionResponse("1.2.3"))
+	if err != nil || string(versionRaw) != `{"status":"ok","version":"1.2.3"}` {
+		t.Fatalf("wrong version response: %s %v", versionRaw, err)
+	}
 }
 
 func TestRetargetPreservesUnspecifiedScheduleOptions(t *testing.T) {

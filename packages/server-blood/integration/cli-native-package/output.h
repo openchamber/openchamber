@@ -9,7 +9,7 @@
 
 typedef struct {
     int port, pid, to_port;
-    bool password;
+    bool password, older;
     const char *host, *error;
     // Its process manager starts a foreground server again.
     bool foreground;
@@ -278,6 +278,7 @@ static inline void oc_status(const OcInstance *items, size_t count) {
                             items[i].runtime ? "null" : items[i].password ? "true" : "false");
             if (items[i].runtime) fputs("null", stdout);
             else oc_quote(items[i].host, strlen(items[i].host));
+            if (items[i].older) fputs(",\n      \"olderVersion\": true", stdout);
             fputs("\n    }", stdout);
         }
         else if (oc.quiet) printf("port %d mode:%s pass:%s\n", port, desktop ? "n/a" : oc_mode(&items[i]), password);
