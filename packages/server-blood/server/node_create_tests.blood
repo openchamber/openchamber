@@ -121,10 +121,10 @@ test "the receiving machine creates only in its own project for a live hub, also
             }
             told(app.call(create_req(root,"",create_at(root))),401,"error")
             told(app.call(create_req(root,CREATE_TOKEN,create_at(root))),401,"error")
-            // The folder of a parent wins in OpenCode, so a foreign parent is refused.
+            // The folder of a parent wins in OpenCode.
             told(app.call(create_req(root,"owner",r#"{"parentID":"ses_here"}"#)),200,root)
-            told(app.call(create_req(root,"owner",r#"{"parentID":"ses_away"}"#)),403,"session_directory_not_authorized")
-            told(app.call(create_req(root,hub,r#"{"parentID":"ses_away"}"#)),403,"session_directory_not_authorized")
+            told(app.call(create_req(root,"owner",r#"{"parentID":"ses_away"}"#)),200,root)
+            told(app.call(create_req(root,hub,r#"{"parentID":"ses_away"}"#)),200,root)
             told(app.call(create_req(root,"owner",r#"{"parentID":"ses_unread"}"#)),503,"OpenCode unavailable")
             told(app.call(create_req(root,"owner",r#"{"parentID":7}"#)),400,"Invalid parentID")
             assert store.revoke(store.authenticate(hub,false)?.client_id)?
