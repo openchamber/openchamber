@@ -104,7 +104,7 @@ test "parity opencode provider id taken answers 409" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
-        let _ = pages.with_mutex { mut p => p.provider_makes.insert("parity-dup".clone()) }
+        let _ = pages.with_mutex { mut p => p.provider_makes.insert("parity-dup") }
         let writes = std.sync.Mutex.new(0u64)
         defer { let _ = writes.into_inner() }
         let config = Access { port: 0, token: "", root: "/parity/provider", upstream: 0 }
@@ -254,6 +254,8 @@ test "parity opencode own question about an untrusted folder stays local" {
 
 // parity opencode agent_ask_dropped: opencode-life.json "plugins wait for minutes"
 // (a live page or secret wait is not cancelled while its chat is still running).
+priv fn parity_opencode_pause(ns: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns }) }
+
 test "parity opencode agent ask stays alive while its call is in the map" {
     if !(std.os.target() is .Linux) { return }
     let stub = http.ClientStubConfig { routes: [
@@ -288,9 +290,9 @@ test "parity opencode agent ask stays alive while its call is in the map" {
                 for _ in 0..200 {
                     let count = answers.with { mut owner => owner.secrets.calls.len() }
                     if count > 0 { started = true; break }
-                    std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                    parity_opencode_pause(10000000)
                 }
-                for _ in 0..30 { std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }) }
+                for _ in 0..30 { parity_opencode_pause(10000000) }
                 let kept = answers.with { mut owner => owner.secrets.calls.len() }
                 pages.with_mutex { mut p => p.opencode.stopped = true }
                 std.tasks.Task.join_ok<()>(move asked)

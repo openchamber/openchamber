@@ -95,7 +95,7 @@ test "parity quota push visibility without a session cookie is refused" {
 test "parity quota dead phone token is pruned only when the other service failed" {
     let records = std.json.Value.parse(r#"{"owner1":[{"deviceToken":"dead-token","platform":"ios"},{"deviceToken":"live-token","platform":"ios"}]}"#)?
     let dead: Set<str> = Set.new()
-    let _ = dead.insert("dead-token".clone())
+    let _ = dead.insert("dead-token")
     let left = push_prune(records, dead, "deviceToken")
     assert(!left.encode().contains("dead-token") && left.encode().contains("live-token"))
     provide { std.sys.Host } {

@@ -118,7 +118,7 @@ test "parity sessions lost wait is asked after thirty seconds" {
     let waits = ocdispatch.Journal.new()
     assert(waits.follow_remote(desk, "c", "", true))
     let ids: Set<str> = Set.new()
-    let _ = ids.insert("job_1".clone())
+    let _ = ids.insert("job_1")
     let live = ocdispatch.Live { child: "c", parent: p.clone(), owner: p.clone(), allowed: true, idle: true, previous: "", turn: "a", outcome: "succeeded",
         answer: "One", message: "msg_a", work_known: true, now: 50, running: ["shell: bun test"], running_ids: ids,
         report: std.json.Value.parse(r#"{"state":"waiting","at":40,"afterIdleId":"","waitingFor":"the build","waitingOn":[{"kind":"shell","id":"job_1","label":"bun test","file":"/x/log"}]}"#)? }
@@ -205,7 +205,7 @@ test "parity sessions worktree name follows a renamed chat" {
 test "parity sessions quiet compaction stays hidden from the hub" {
     if !(std.os.target() is .Linux) { return }
     provide { octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc, occapabilities.Idna, ocrepo.Native } {
-        parity_sessions_home() { config, root =>
+        parity_sessions_home() { config, _root =>
             let own = config.clone()
             own.assist_root = fork_root(own.root)
             own.automation_root = fork_root(own.root)
@@ -291,7 +291,7 @@ test "parity sessions hub rules are written before a remote child starts" {
 test "parity sessions archived chat stops its agent runs but an interrupted turn does not" {
     if !(std.os.target() is .Linux) { return }
     provide { Natives, std.sys.Host, pty.PtySys, octerminal.ProcessTable } {
-        parity_sessions_home() { config, root =>
+        parity_sessions_home() { _config, root =>
             let reg = octerminal.init(octerminal.host_env())
             defer octerminal.release(move reg)
             let body = std.json.Value.parse("{\"cwd\":${std.json.encode(root)},\"cols\":80,\"rows\":24,\"mode\":\"command\",\"command\":\"sleep 30\",\"purpose\":{\"type\":\"project-action\",\"actionId\":\"wait\",\"executionId\":\"run1\"}}")?
