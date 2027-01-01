@@ -116,7 +116,9 @@ export class Names {
     this.seen.set(value, `<${kind} ${count}>`);
     return `<${kind} ${count}>`;
   }
+  constructor(private given: ReadonlyMap<string, string> = new Map()) {}
   text(value: string): string {
+    for (const [id, name] of this.given) value = value.replaceAll(id, name);
     return value
       .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')
       .replace(new RegExp(`(?<![\\w-])${HOST}(?![\\w-])`, 'g'), '<this computer>')
@@ -173,7 +175,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names();
+  const names = new Names(stub.given);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -289,7 +291,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const agentToken = () => String(fieldOf(JSON.parse(readFileSync(path.join(root, 'tmp/opencode-env.json'), 'utf8')) as Json, 'env.OPENCHAMBER_AGENT_TOOL_TOKEN') ?? 'missing');
   const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken()
     // What proves a squad member, as OpenCode keeps it with the chat.
-    : name.startsWith('fence_') ? String(fieldOf(stub.chats.get(name.slice(6)) as Json | undefined, 'metadata.openchamber.poolFence') ?? 'missing') : kept.get(name) ?? `missing-${name}`);
+    : name.startsWith('fence_') ? String(fieldOf(stub.chats.get(fill(name.slice(6))) as Json | undefined, 'metadata.openchamber.poolFence') ?? 'missing') : kept.get(name) ?? `missing-${name}`).replace(/ses_stub\d{8}/g, (name) => [...stub.given].find(([, called]) => called === name)?.[0] ?? name);
   const marks = new Map<string, string>();
   const tablesNow = (): Record<string, Json> => {
     const file = path.join(root, 'data/openchamber.sqlite');
@@ -374,9 +376,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const reads: string[] = [];
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
-  // The new server names its prompts itself, so that a repeated request cannot arrive twice.
+  // The new server names its prompts and the chats of squad workers itself, so that a repeated request cannot arrive twice.
   const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
-  const sent = () => writes().map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
+  const sent = () => writes().map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)|^\/api\/session$/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.

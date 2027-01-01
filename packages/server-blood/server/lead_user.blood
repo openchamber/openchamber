@@ -1,0 +1,314 @@
+namespace server
+
+// What the user does with a lead from the app, as session-lead/actions.ts does it.
+
+priv const LEAD_USER: str = "lead.answer lead.avatar lead.readBrief lead.handover lead.boardView lead.readReview lead.overview lead.refreshOverview lead.poolDetails"
+priv const LEAD_ONLY: str = "This session is not a lead. Only the user makes an existing session a lead, from its menu."
+priv const LEAD_GONE: str = "The user turned this session back into an ordinary one just now. Nothing was saved."
+priv const LEAD_ANSWER_SHAPE: str = "sessionId is required; add and remove are lists of <id>@<at>"
+
+priv fn lead_user_action(action: str) -> bool { LEAD_USER.split(" ").contains(action) }
+
+priv fn lead_stop(status: u16, message: str) -> ServiceStop { ServiceStop { status, message:message.clone() } }
+
+priv fn lead_mark_of(row: std.json.Value) -> std.json.Value { queue_value(queue_value(queue_value(row,"metadata"),"openchamber"),"lead") }
+
+priv fn lead_marked(row: std.json.Value) -> bool { queue_value(lead_mark_of(row),"at").as_f64().is_some() }
+
+priv fn lead_session(config: Access, id: str) -> std.json.Value needs { http.Client } fails { ServiceStop } {
+    control_exists(config,id) catch { ServiceStop { status, message, .. } => fail ServiceStop { status, message } }
+}
+
+// The chat of a lead, or why there is none.
+priv fn lead_required(config: Access, id: str) -> std.json.Value needs { http.Client } fails { ServiceStop } {
+    if id.is_empty() { fail lead_stop(400,"Call this from the lead session itself") }
+    let row = lead_session(config,id)?
+    if !field_text(row,"parentID").is_empty() || !lead_marked(row) { fail lead_stop(409,LEAD_ONLY) }
+    row
+}
+
+// A list of cards, .None when it is something else.
+priv fn lead_keys(input: std.json.Value, key: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    if input.get_view(key).is_none() { return .Some(out) }
+    let given = queue_value(input,key)
+    if !given.is_array() { return .None }
+    for i in 0..given.len() { out.push((given.at(i) ?? .Null).as_str()?) }
+    .Some(out)
+}
+
+priv fn lead_changed(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str) {
+    queue.with_mutex { mut q =>
+        q.events.push("{\"type\":\"openchamber:lead-overview-changed\",\"properties\":{\"sessionId\":${std.json.encode(id)}}}")
+    }
+}
+
+priv fn lead_journal<T>(config: Access, run: ocorchestrator.Db -> Result<T,ocorchestrator.Error>) -> T needs { ocorchestrator.Native } fails { ServiceStop } {
+    let db = ocorchestrator.open(config.profile.path) ?? fail lead_stop(500,"Lead unavailable")
+    defer db.close()
+    match run(db) { .Ok(value) => value, .Err(_) => fail lead_stop(500,"Lead unavailable") }
+}
+
+priv fn lead_confirmed(config: Access, id: str, message: str) -> bool needs { ocorchestrator.Native } fails { ServiceStop } {
+    lead_journal(config) { db => try oclead.reply_confirmed(db,id,message) }?
+}
+
+priv fn lead_confirm(config: Access, id: str, message: str) -> bool needs { ocorchestrator.Native } fails { ServiceStop } {
+    lead_journal(config) { db => try oclead.confirm_reply(db,id,message) }?
+}
+
+// Whether the message with this reply reached the chat of the lead.
+priv fn lead_arrived(config: Access, id: str, message: str) -> bool needs { http.Client, ocorchestrator.Native } fails { ServiceStop } {
+    let carried = std.json.Value.Null
+    let waiting = service_data(service_call(config,"/api/session/${service_part(id)}/inbox")?)
+    let queued = false
+    for i in 0..waiting.len() {
+        let item = waiting.at(i) ?? continue
+        if field_text(item,"id") != message { continue }
+        queued = true
+        if field_text(item,"type") == "synthetic" { carried = queue_value(queue_value(queue_value(item,"payload"),"metadata"),"openchamberLeadAnswer") }
+    }
+    if !queued {
+        let found = service_data(service_call(config,"/api/session/${service_part(id)}/message/${service_part(message)}") catch { ServiceStop { status, message: reason, code, .. } => {
+            if code == "MessageNotFoundError" { return false }
+            fail ServiceStop { status, message: reason, code }
+        } })
+        if field_text(found,"id") != message || field_text(found,"type") != "synthetic" { return false }
+        carried = queue_value(queue_value(found,"metadata"),"openchamberLeadAnswer")
+    }
+    let reply = oclead.reply_input(carried) ?? return false
+    lead_journal(config) { db => try oclead.reply_matches(db,id,message,reply) }?
+}
+
+priv fn lead_user_write(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value,
+    change: std.json.Value -> Option<std.json.Value>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let wrote = false
+    let done = turn_change(config,pages,field_text(row,"id"),field_text(queue_value(row,"location"),"directory")) { fresh =>
+        let patch = change(lead_mark_of(fresh)) ?? return .Err(.Settled)
+        wrote = true
+        .Ok(patch)
+    }
+    if done is .Failed { fail lead_stop(500,"Transport") }
+    if done is .Gone { fail lead_stop(404,"Session not found: ${field_text(row,"id")}") }
+    wrote
+}
+
+priv fn lead_patch(key: str, value: std.json.Value) -> std.json.Value {
+    squad_fields([("openchamber",squad_fields([("lead",squad_fields([(key.clone(),value.clone())]))]))])
+}
+
+priv fn lead_answered(config: Access, input: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    -> std.json.Value needs { DispatchGate, http.Client, ocorchestrator.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let bad = lead_stop(400,LEAD_ANSWER_SHAPE)
+    let id = field_text(input,"sessionId")
+    let message = field_text(input,"messageId")
+    let add = lead_keys(input,"add") ?? fail bad.clone()
+    let removed = lead_keys(input,"remove") ?? fail bad.clone()
+    let confirm = input.get_view("confirm").is_some()
+    let replies = input.get_view("reply").is_some()
+    let taking = input.get_view("remove").is_some()
+    if id.is_empty() || (message.is_empty() && input.get_view("messageId").is_some()) || (confirm && queue_value(input,"confirm") != .Bool(true)) { fail bad }
+    let reply = oclead.reply_input(queue_value(input,"reply"))
+    if replies && reply.is_none() { fail bad }
+    let row = lead_required(config,id)?
+    let said: Vec<(str,std.json.Value)> = [("sessionId",std.json.Value.Str(id.clone()))]
+    if !message.is_empty() && (confirm || taking && (lead_confirmed(config,id,message)? || lead_arrived(config,id,message)?)) {
+        let sure = lead_confirm(config,id,message)?
+        lead_changed(queue,id)
+        said.push(("confirmed",.Bool(sure)))
+        return squad_fields(said)
+    }
+    if (replies || confirm) && message.is_empty() { fail lead_stop(400,"A reply needs its messageId") }
+    let ids: Vec<str> = []
+    for _ in 0..15 { ids.push(work_nonce()) }
+    let cards = if reply is .Some(r) { oclead.reply_cards(r) } else { add.clone() }
+    let answered: Option<Vec<str>> = .None
+    let refused: Option<ServiceStop> = .None
+    let changed = lead_user_write(config,pages,row) { lead =>
+        if queue_value(lead,"at").as_f64().is_none() { return .None }
+        let removing = removed.clone()
+        let gone = lead_stop(500,"Lead unavailable")
+        if !message.is_empty() && taking {
+            let known = lead_confirmed(config,id,message) ?? { refused = .Some(gone.clone()); return .None }
+            if known { return .None }
+            let kept = lead_journal(config) { db => try oclead.pending_cards(db,id,message) } ?? { refused = .Some(gone.clone()); return .None }
+            removing = []
+            for key in removed { if kept.contains(key) { removing.push(key.clone()) } }
+        }
+        if reply is .Some(r) && !message.is_empty() {
+            let staged = lead_journal(config) { db => try oclead.stage_reply(db,id,lead,message,r,machine_time(),ids) } ??
+                { refused = .Some(gone.clone()); return .None }
+            if staged.status != 200 { refused = .Some(lead_stop(staged.status,staged.body.as_str() ?? "")); return .None }
+        }
+        let next = oclead.answered_after(lead,cards,removing)
+        answered = .Some(next.clone())
+        let list = std.json.Value.parse(std.json.encode(next)) ?? .Null
+        let before = queue_value(lead,"answered")
+        if list == before || next.is_empty() && !(before.is_array() && before.len() > 0) { return .None }
+        .Some(lead_patch("answered",list))
+    } catch { ServiceStop { status, message: why, code, .. } => {
+        if replies { lead_journal(config) { db => try oclead.discard_reply(db,id,message) } ?? () }
+        fail ServiceStop { status, message: why, code }
+    } }
+    if refused is .Some(stop) { fail stop.clone() }
+    if changed { lead_changed(queue,id) }
+    if !message.is_empty() && taking {
+        if lead_confirmed(config,id,message)? {
+            said.push(("confirmed",.Bool(true)))
+            return squad_fields(said)
+        }
+        lead_journal(config) { db => try oclead.discard_reply(db,id,message) }?
+    }
+    let list = answered ?? fail lead_stop(409,LEAD_GONE)
+    said.push(("answered",std.json.Value.parse(std.json.encode(list)) ?? .Null))
+    squad_fields(said)
+}
+
+priv fn lead_icon(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reference: Vec<str>) -> Option<bool>
+    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let guest = provide { ExtHost(config,pages,std.sys.EnvMap.empty()) } { ext_find(config,pages,reference[0])? }
+    if guest.is_null() || !ocext.enabled(guest) || !ocext.approved(guest) { return .Some(false) }
+    let packs = queue_value(guest,"iconPacks")
+    for i in 0..packs.len() {
+        let pack = packs.at(i) ?? continue
+        if field_text(pack,"id") == reference[1] { return .Some(queue_value(pack,"icons").get_view(reference[2]).is_some()) }
+    }
+    .Some(false)
+}
+
+priv fn lead_face(config: Access, input: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { FetchNative, DispatchGate, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
+    let id = field_text(input,"sessionId")
+    let icon = field_text(input,"icon")
+    let at = queue_value(input,"at")
+    let color = oclead.face_color(queue_value(input,"color"))
+    if id.is_empty() || at.as_f64().is_none() || !queue_value(input,"icon").is_str() || color.is_none() || input.get_view("color").is_none() {
+        fail lead_stop(400,"sessionId, at, icon and color (one of keyword, string, number, function, type, a #rrggbb color or null) are required")
+    }
+    let parts = icon.split(":")
+    let packed = ocext.icon_ref(parts)
+    if !packed && !oclead.face_known(icon) { fail lead_stop(400,"Choose a built-in icon or an icon from an extension pack.") }
+    let row = lead_required(config,id)?
+    if packed {
+        let found = lead_icon(config,pages,parts) ?? fail lead_stop(503,"The extension icon catalog is unavailable. Nothing was saved.")
+        if !found { fail lead_stop(400,"This extension icon is unavailable for leads. Nothing was saved.") }
+    }
+    let shade = color ?? .Null
+    let wrote = lead_user_write(config,pages,row) { lead =>
+        if queue_value(lead,"at") != at { return .None }
+        .Some(lead_patch("avatar",squad_fields([("icon",.Str(icon.clone())),("color",if shade.is_null() { .Str("none") } else { shade.clone() })])))
+    }?
+    if !wrote { fail lead_stop(409,"This session stopped being that lead just now. Nothing was saved.") }
+    squad_fields([("sessionId",.Str(id)),("avatar",squad_fields([("icon",.Str(icon)),("color",shade)]))])
+}
+
+priv fn lead_handed(config: Access, input: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } fails { ServiceStop } {
+    let child = field_text(input,"sessionId")
+    let lead = field_text(input,"leadId")
+    if child.is_empty() || lead.is_empty() { fail lead_stop(400,"sessionId and leadId are required") }
+    if child == lead { fail lead_stop(400,"A lead cannot be handed to itself") }
+    let owner = lead_session(config,lead)?
+    if !lead_marked(owner) { fail lead_stop(409,"That session is not a lead") }
+    if queue_value(owner,"revert").is_null() { let _ = lead_session(config,child)? }
+    let scoped = config.clone()
+    scoped.watch_owner = lead.clone()
+    scoped.lead_private = true
+    let call = squad_fields([("action",.Str("lead.handover")),("sessionId",.Str(child)),("leadId",.Str(lead))])
+    let reply = provide { LocalLead(scoped,queue) } {
+        let db = orchestrator(scoped)
+        let timer = std.sync.Mutex.new(WatchTimer {})
+        defer {
+            orchestrator_stop(move db,timer)
+            let _ = timer.into_inner()
+        }
+        lead_run(scoped,db,"user","lead.handover",call,"")
+    }
+    queue.with_mutex { mut q => q.team_due = 0 }
+    if reply.status != 200 { fail lead_stop(reply.status,reply.body.as_str() ?? "Lead unavailable") }
+    reply.body
+}
+
+priv fn lead_read_brief(config: Access, input: std.json.Value) -> std.json.Value needs { http.Client, std.os.Libc } fails { ServiceStop } {
+    let id = field_text(input,"sessionId")
+    let _ = lead_required(config,id)?
+    let file = local_brief(config.profile.path,id)
+    if file.status != 200 { fail lead_stop(500,"Brief unavailable") }
+    let text = queue_value(file.body,"body")
+    squad_fields([("sessionId",.Str(id)),("brief",if text.as_str() is .Some(raw) { .Str(oclead.brief_direction(raw)) } else { .Null })])
+}
+
+// The checks the old server made before it read anything for the user.
+priv fn lead_panel_shape(action: str, input: std.json.Value) fails { ServiceStop } {
+    let locale = queue_value(input,"locale")
+    let worded = input.get_view("locale").is_none() || (locale.as_str() ?? "x".repeat(65)).len() <= 64
+    if action == "lead.refreshOverview" && (!queue_value(input,"sessionId").is_str() || !worded) { fail lead_stop(400,"sessionId is required and locale must be a string") }
+    if action == "lead.poolDetails" {
+        let named = true
+        for key in ["sessionId","poolId"] { if field_text(input,key).is_empty() { named = false } }
+        for key in ["key","selectedKey"] { if input.get_view(key).is_some() && field_text(input,key).is_empty() { named = false } }
+        let keyed = input.get_view("key").is_some()
+        let selected = input.get_view("selectedKey").is_some()
+        if input.get_view("artifactId").is_some() && (!keyed || selected || (std.Uuid.parse(field_text(input,"artifactId")) ?? std.Uuid.nil()).text() == std.Uuid.nil().text()) { named = false }
+        let messages = queue_value(input,"messages")
+        if input.get_view("messages").is_some() && messages.as_bool().is_none() || messages == .Bool(true) && (keyed || selected) { named = false }
+        if !named { fail lead_stop(400,"Expected a lead and a squad") }
+    }
+}
+
+priv fn lead_overview_shape(input: std.json.Value) fails { ServiceStop } {
+    if input.get_view("before").is_some() {
+        let before = queue_value(input,"before").as_u64() ?? 0
+        if before == 0 || before > 9007199254740991 { fail lead_stop(400,"before must be a positive sequence number") }
+    }
+    let locale = queue_value(input,"locale")
+    let fine = (input.get_view("compact").is_none() || queue_value(input,"compact").as_bool().is_some()) &&
+        (input.get_view("directionId").is_none() || !field_text(input,"directionId").is_empty()) &&
+        (input.get_view("locale").is_none() || (locale.as_str() ?? "x".repeat(65)).len() <= 64)
+    if !fine { fail lead_stop(400,"Invalid Overview selection") }
+}
+
+priv fn lead_user(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { FetchNative, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock, occapabilities.Idna } {
+    provide { AnswerGate(meta,pages) } {
+        let answer = lead_user_run(call,config,pages,queue) catch { ServiceStop { status, message, code, .. } =>
+            return service_error(ServiceStop { status, message:if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code },true)
+        }
+        service_json(200,answer)
+    }
+}
+
+priv fn lead_user_run(call: occaller.Call, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { FetchNative, DispatchGate, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
+    let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
+    match call.action {
+        "lead.answer" => return lead_answered(config,input,pages,queue)?,
+        "lead.avatar" => return lead_face(config,input,pages)?,
+        "lead.handover" => return lead_handed(config,input,queue)?,
+        "lead.readBrief" => return lead_read_brief(config,input)?,
+        _ => {},
+    }
+    lead_panel_shape(call.action,input)?
+    let id = field_text(input,"sessionId")
+    let row = lead_required(config,id)?
+    if call.action == "lead.overview" { lead_overview_shape(input)? }
+    let scoped = project_scoped(config,field_text(queue_value(row,"location"),"directory"))
+    scoped.watch_owner = id.clone()
+    scoped.lead_private = true
+    let reply = lead_panel_read(scoped,call.action,input)
+    if reply.status != 200 { fail lead_stop(reply.status,reply.body.as_str() ?? "Lead unavailable") }
+    reply.body
+}
+
+// Confirms the replies whose message arrived while nobody waited for it.
+priv fn lead_replies_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { http.Client, ocorchestrator.Native } {
+    let waiting: Vec<(str,str)> = lead_journal(config) { db => try oclead.pending_replies(db) } ?? return
+    for (owner,message) in waiting {
+        if !(lead_arrived(config,owner,message) ?? continue) { continue }
+        let sure = lead_confirm(config,owner,message) ?? continue
+        if sure { lead_changed(queue,owner) }
+    }
+}

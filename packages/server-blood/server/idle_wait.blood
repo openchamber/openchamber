@@ -168,6 +168,7 @@ priv fn feed_calm(e: Events, now: u64) -> bool {
 
 priv fn queue_calls(q: QueueOwner, now: u64) -> bool {
     for child in q.projects { if queue_calls(child, now) { return true } }
+    if q.hurry && !q.stopped { return true }
     if q.running || !q.ready || !q.online || q.stopped { return false }
     if q.dirty { return true }
     for id in q.due.keys_view() { if (q.due.lookup(id) ?? std.u64.MAX) <= now { return true } }

@@ -128,7 +128,7 @@ priv fn lead_work(call: occaller.Call, config: Access, meta: http.RequestMeta, p
     let answer = lead_worked(asked,config,meta,pages,writes,queue) catch { ServiceStop { status, message, code, partial, session, folder } =>
         return service_error(ServiceStop { status, message: if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code, partial, session, folder }, true)
     }
-    queue.with_mutex { mut q => q.team_due = 0 }
+    queue.with_mutex { mut q => q.team_due = 0; q.hurry = true }
     service_json(200,if here && !field_text(answer,"sessionId").is_empty() { push_change(answer,"target",squad_fields([("kind",.Str("local"))])) } else { answer })
 }
 

@@ -2,70 +2,101 @@ namespace oclead
 
 priv fn board_row(w: Work) -> std.json.Value {
     let out = std.json.object()
-    out.push("kind",.Str(w.kind.clone()))
     out.push("id",.Str(w.id.clone()))
-    out.push("title",.Str(if w.title == "" { w.id.clone() } else { w.title.clone() }))
+    out.push("kind",.Str(w.kind.clone()))
+    out.push("title",.Str(w.title.clone()))
     out.push("state",.Str(w.state.clone()))
     out.push("since",if w.since == 0 { .Null } else { number(w.since) })
-    out.push("cause",if w.cause == "" { .Null } else { put(.Null,"code",.Str(w.cause.clone())) })
-    out.push("nodeId",.Null)
+    out.push("cause",w.cause.clone())
     out.push("sessionId",if w.session == "" { .Null } else { .Str(w.session.clone()) })
+    out.push("nodeId",if w.node == "" { .Null } else { .Str(w.node.clone()) })
     out.push("task",if w.pool == "" { .Null } else { parsed("{\"poolId\":${quoted(w.pool)},\"key\":${quoted(w.key)}}") })
     out.finish()
 }
 
-priv fn board_view(s: Scope, list: Vec<Work>, lists: std.json.Value, unread: Vec<str>, complete: bool, spend: std.json.Value) -> Reply {
-    if !lists.is_null() && !lists.is_object() { return error(400,"Invalid lists") }
+priv fn row_counts_valid(lists: std.json.Value) -> bool {
+    if !lists.is_object() { return false }
+    for name in ["stuck","agents","finished","runs"] {
+        if !has(lists,name) { continue }
+        let n = field(lists,name).as_u64() ?? 0
+        if n < 1 || n > 5000 { return false }
+    }
+    if !has(lists,"waiting") { return true }
+    let waiting = field(lists,"waiting")
+    waiting.is_array() && strings(waiting).len() == waiting.len()
+}
+
+priv fn view_section(w: Work) -> str {
+    let cause = code(w)
+    if w.kind == "run" && w.state == "needs decision" { return "" }
+    if w.state == "stopped" || w.stuck || cause == "correctionLimit" || cause == "machineSilent" { return "stuck" }
+    if w.kind == "task" { "" } else if "working,ready,planned,needs decision".split(",").contains(w.state) { "agents" } else { "finished" }
+}
+
+// The user's panel: the same rows as the lead's board, in three short lists.
+priv fn board_view(db: ocorchestrator.Db, s: Scope, input: std.json.Value, roster: std.json.Value, from: Sources) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let lists = field(input,"lists")
+    if has(input,"lists") && !row_counts_valid(lists) { return error(400,"lists says how many rows each section shows") }
+    let held: Set<str> = Set.new()
+    for worker in rows(field(roster,"workers")) {
+        if !flag(worker,"held") { continue }
+        let machine = text(worker,"machine")
+        let _ = held.insert(if machine == "" { text(worker,"id") } else { "$machine:${text(worker,"id")}" })
+    }
+    let b = project(db,s,from,false)?
     let waiting = strings(field(lists,"waiting"))
     let asks: Vec<std.json.Value> = []
-    let asking: u64 = 0
     let tasks: Vec<std.json.Value> = []
+    let asking: u64 = 0
     let stuck = std.json.object().finish()
     let tokens = std.json.object().finish()
+    let found: Map<str,Vec<Work>> = Map.new()
+    for w in mut b.items {
+        if w.kind == "run" && w.state == "needs decision" { asking += 1 }
+        if w.kind == "task" {
+            if w.tokens is .Some(n) && n > 0.0 { tokens = put(tokens,w.pool,parsed(amount((field(tokens,w.pool).as_f64() ?? 0.0) + n))) }
+            for unit in from.units {
+                if text(unit.pool,"poolId") != w.pool || w.machine == "" { continue }
+                let t = pool_task(unit.pool,w.key)
+                w.node = if has(t,"attempt") { text(field(field(t,"attempt"),"placed"),"nodeId") } else { text(last_row(field(t,"history")),"machineId") }
+            }
+        } else if w.machine == "" { w.node = "" }
+        let asked = code(w) == "asksInSession" || w.kind == "task" && w.state == "working" && w.session != "" &&
+            held.contains(if w.node == "" { w.session.clone() } else { "${w.node}:${w.session}" })
+        if asked || w.session != "" && waiting.contains(w.session) && (w.kind != "task" || w.state == "needs decision" || w.state == "working") {
+            if w.session != "" && asked { asks.push(parsed("{\"sessionId\":${quoted(w.session)},\"title\":${quoted(w.title)},\"nodeId\":${if w.node == "" { "null" } else { quoted(w.node) }}}")) }
+            if w.kind == "task" && w.session != "" { tasks.push(parsed("{\"poolId\":${quoted(w.pool)},\"sessionId\":${quoted(w.session)},\"running\":${w.state == "working"}}")) }
+            continue
+        }
+        let name = view_section(w)
+        if name == "" { continue }
+        if name == "finished" && w.kind == "run" && has(lists,"runs") { name = "runs" }
+        let rows = found.lookup(name) ?? []
+        rows.push(w.clone())
+        found.insert(name,rows)
+        if w.kind == "task" { stuck = put(stuck,w.pool,number(count(stuck,w.pool)+1)) }
+    }
     let sections = std.json.object()
     for name in ["stuck","agents","finished","runs"] {
-        let limit: u64 = if name == "agents" { 12 } else if name == "stuck" { 6 } else { 10 }
-        if has(lists,name) { limit = count(lists,name) }
-        if limit == 0 || limit > 5000 { return error(400,"Expected 1 to 5000 rows") }
-        let found: Vec<std.json.Value> = []
-        for w in list {
-            if name == "stuck" && w.pool != "" && w.tokens > 0 {
-                tokens = put(tokens,w.pool,number(count(tokens,w.pool) + w.tokens))
-            }
-            if w.held || w.session != "" && waiting.contains(w.session) && (w.pool == "" || w.state == "working" || w.state == "needs decision") {
-                if name == "stuck" {
-                    if w.held { asks.push(parsed("{\"sessionId\":${quoted(w.session)},\"title\":${quoted(w.title)},\"nodeId\":null}")) }
-                    if w.pool != "" { tasks.push(parsed("{\"poolId\":${quoted(w.pool)},\"sessionId\":${quoted(w.session)},\"running\":${w.state == "working"}}")) }
-                }
-                continue
-            }
-            if w.kind == "run" && w.state == "needs decision" {
-                if name == "stuck" { asking += 1 }
-                continue
-            }
-            let section = if w.state == "stopped" || w.cause == "silent" || w.cause == "correctionLimit" { "stuck" }
-                else if w.kind == "task" { "" }
-                else if "working ready planned".split(" ").contains(w.state) || w.state == "needs decision" { "agents" }
-                else if w.kind == "run" && has(lists,"runs") { "runs" } else { "finished" }
-            if name != section { continue }
-            if w.pool != "" { stuck = put(stuck,w.pool,number(count(stuck,w.pool)+1)) }
-            found.push(board_row(w))
-        }
-        found.sort_by { a,b => count(b,"since").cmp(count(a,"since")) }
-        let total = found.len()
-        sections.push(name,parsed("{\"total\":$total,\"more\":${total > limit},\"items\":${std.json.encode(found.slice(0,std.num.min(total,limit)))}}"))
+        if name == "runs" && !has(lists,"runs") { continue }
+        let sorted = newest(found.lookup(name) ?? [])
+        let limit: u64 = if has(lists,name) { count(lists,name) } else if name == "agents" { 12 } else if name == "stuck" { 6 } else { 10 }
+        let shown: Vec<std.json.Value> = []
+        for i in 0..std.num.min(limit,sorted.len()) { shown.push(board_row(sorted[i])) }
+        sections.push(name,parsed("{\"total\":${sorted.len()},\"more\":${sorted.len() > limit},\"items\":${std.json.encode(shown)}}"))
     }
     let out = std.json.object()
     out.push("sessionId",.Str(s.session.clone()))
-    out.push("at",number(s.now))
-    out.push("complete",.Bool(complete))
-    out.push("unread",parsed(std.json.encode(unread)))
-    out.push("spend",spend.clone())
+    out.push("complete",.Bool(b.complete))
+    out.push("unread",parsed(std.json.encode(b.unread)))
+    out.push("spend",b.spend.clone())
     out.push("asking",number(asking))
+    out.push("at",number(b.at))
     out.push("asks",parsed(std.json.encode(asks)))
     out.push("stuckTasks",stuck)
-    out.push("squadTokens",tokens)
     out.push("waitingTasks",parsed(std.json.encode(tasks)))
+    out.push("squadTokens",tokens)
     out.push("sections",sections.finish())
     ok(out.finish())
 }

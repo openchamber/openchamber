@@ -1,0 +1,120 @@
+namespace oclead
+
+priv fn cut_note(raw: str, limit: u64, rest: str) -> str {
+    if units(raw) > limit { "${cut(raw,limit)}\n[Cut at $limit characters. $rest]" } else { raw.clone() }
+}
+priv fn latest_lines(lines: Vec<str>) -> str {
+    if lines.len() <= 20 { return std.text.join(lines,"\n") }
+    "${lines.len()-20} earlier left out\n${std.text.join(lines.slice(lines.len()-20,lines.len()),"\n")}"
+}
+priv fn detail_list(title: str, lines: Vec<str>, more: str, mut out: Vec<str>) {
+    if !lines.is_empty() { out.push(cut_note("$title:\n- ${std.text.join(lines,"\n- ")}",6000,more)) }
+}
+
+priv fn task_next(pool: std.json.Value, t: std.json.Value, w: Work) -> str {
+    let id = shown_pool(text(pool,"poolId"))
+    let squad = "squadId $id"
+    let key = quoted(text(t,"key"))
+    let attempts = count(t,"attempts")
+    let closing = "lose it as it is with squad.resolve, $squad and squad:{key:$key,decision:\"close\",reason}. If other work waits for it, the refusal names that work."
+    let escalated = flag(t,"escalated")
+    if w.state == "submitted" && text(t,"outcome") == "pass" {
+        let back = if escalated { "or squad.resolve with squad:{key:$key,attempt:$attempts,decision:\"retry\",reason} to return it." } else { "or squad.rework with the same fields to return it." }
+        return "Next: squad.accept with $squad and squad:{key:$key,reason}, $back"
+    }
+    if w.state == "submitted" { return "Next: squad.rework with $squad and squad:{key:$key,reason}, or lead.board with judged:[\"$id/${text(t,"key")}\"] when nothing more is owed." }
+    if escalated { return "Next: squad.resolve with $squad and squad:{key:$key,attempt:$attempts,decision:\"retry\" or \"cancel\",reason}. C$closing" }
+    if text(t,"state") == "blocked" {
+        let help = flag(t,"continueAfterQuestion") && has(last_row(field(t,"history")),"requestedHelp")
+        let fields = if help { "attempt:$attempts,decision:\"approve\" or \"decline\",reason" } else { "answer" }
+        return "Next: squad.answer with $squad and squad:{key:$key,$fields}. C$closing"
+    }
+    if w.state == "needs decision" { "Next: squad.rework with $squad and squad:{key:$key,reason}, or c$closing" } else { "" }
+}
+
+priv fn task_details(pool: std.json.Value, t: std.json.Value, w: Work) -> Details {
+    let d = Details { next:task_next(pool,t,w) }
+    let more = "Read the rest with squad.result, squadId ${shown_pool(text(pool,"poolId"))} and squad:{key:${quoted(text(t,"key"))}}."
+    let a = field(t,"attempt")
+    let report = if has(a,"report") { field(a,"report") } else { t.clone() }
+    let update = last_row(field(a,"updates"))
+    let history = rows(field(t,"history"))
+    if text(t,"state") == "blocked" && !has(last_row(field(t,"history")),"report") { d.reply = .Some(text(last_row(field(t,"history")),"lastReply")) }
+    if text(update,"state") == "waiting" && field(update,"waitingOn").len() > 0 { d.attempts.push("Waiting on: ${std.text.join(strings(field(update,"waitingOn")),", ")}") }
+    let lines: Vec<str> = []
+    for row in history {
+        let parts: Vec<str> = ["- attempt ${count(row,"attempt")}${if field(row,"phase").as_str() is .Some(p) { ", phase $p" } else { "" }}: ${field(row,"outcome").as_str() ?? "no verdict"}"]
+        if count(row,"startedAt") > 0 && count(row,"finishedAt") > 0 { parts.push(age(count(row,"startedAt"),count(row,"finishedAt"))) }
+        let worker = field(row,"worker").as_str() ?? text(row,"sessionId")
+        if worker != "" { parts.push(worker) }
+        if text(row,"machine") != "" { parts.push("on ${text(row,"machine")}") }
+        if text(row,"reason") != "" { parts.push("reason: ${one_line(text(row,"reason"),200)}") }
+        lines.push(std.text.join(parts,", "))
+    }
+    if !lines.is_empty() { d.attempts.push("Attempts so far:\n${latest_lines(lines)}") }
+    if text(report,"summary") != "" { d.reports.push("Last report:\n${cut_note(text(report,"summary"),8000,more)}") }
+    detail_list("Evidence",strings(field(report,"evidence")),more,mut d.reports)
+    let findings: Vec<str> = []
+    for f in rows(field(report,"findings")) { findings.push("${text(f,"id")}: ${text(f,"title")}. ${text(f,"detail")}") }
+    detail_list("Findings",findings,more,mut d.reports)
+    if field(report,"artifacts").len() > 0 { d.reports.push("Files attached: ${field(report,"artifacts").len()}. $more") }
+    if text(t,"question") != "" { d.reports.push("Asked of you:\n${text(t,"question")}") }
+    d
+}
+
+priv fn report_state(state: str) -> bool { "done waiting needs-decision failed".split(" ").contains(state) }
+
+priv fn session_details(db: ocorchestrator.Db, owner: str, m: std.json.Value, w: Work, now: u64) -> Details needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let d = Details {}
+    let facts = db.all("SELECT body FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session' AND json_extract(body,'$.sessionId')=? AND coalesce(json_extract(body,'$.machineId'),'')=? ORDER BY sequence DESC LIMIT 3",
+        [.Text(owner.clone()),.Text(w.id.clone()),.Text(if w.node == "" { w.machine.clone() } else { w.node.clone() })])?
+    let bodies: Vec<std.json.Value> = []
+    for row in facts { bodies.push(std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid) }
+    let known = field(m,"lastReport")
+    let commands: Vec<str> = []
+    for item in rows(field(field(m,"wait"),"on")) {
+        let output = count(item,"lastOutputAt")
+        commands.push("- ${text(item,"id")}: ${one_line(text(item,"label"),160)}${if flag(item,"ended") { " (ended)" } else { "" }}${if output == 0 { "" } else { ", last output ${iso(output)}" }}")
+    }
+    if !commands.is_empty() { d.attempts.push("Waiting on:\n${std.text.join(commands,"\n")}") }
+    let sent: Vec<str> = []
+    for row in db.all("SELECT sent FROM lead_assignments WHERE owner=? AND (member=? OR member LIKE ?) ORDER BY sent",[.Text(owner.clone()),.Text(w.id.clone()),.Text("%:${w.id}")])? {
+        let .Some(.Integer(at)) = row.get_view(0) else { fail .Invalid }
+        sent.push("- ${age(at.to_u64(),now)} ago")
+    }
+    if !sent.is_empty() { d.attempts.push("Messages with work from you:\n${latest_lines(sent)}") }
+    let assignment = text(m,"assignmentId")
+    let missing = w.state == "stopped" && !(!known.is_null() && count(known,"at") >= count(m,"assignedAt") && report_state(text(known,"state")))
+    if missing {
+        let reply = ""
+        if !bodies.is_empty() && assignment != "" && text(field(bodies[0],"assignment"),"id") == assignment { reply = text(bodies[0],"lastReply") }
+        d.reply = .Some(reply)
+    }
+    let shown: Vec<std.json.Value> = []
+    for body in bodies { if report_state(text(body,"state")) { shown.push(put(body,"text",.Str(report_text(body)))) } }
+    if bodies.is_empty() && report_state(text(known,"state")) { shown.push(put(known,"text",field(known,"summary"))) }
+    let more = "Read the rest with session.messages and sessionId ${w.id}."
+    for i in 0..shown.len() {
+        let earlier = i > 0 || missing
+        d.reports.push("${if earlier { "Earlier report" } else { "Last report" }}, ${text(shown[i],"state")}, ${age(count(shown[i],"at"),now)} ago:\n${cut_note(text(shown[i],"text"),if earlier { 1500 } else { 8000 },more)}")
+    }
+    d.next = if w.state == "submitted" { "Next: new work with session.send, or lead.board with judged:[\"${w.id}\"], or session.archive when you need it no more." }
+        else if w.state == "needs decision" { "Next: answer it with session.send and returnResult:true. What waits in the session itself is answered there." }
+        else if w.state == "stopped" { "Next: session.send with what is still owed, or lead.board with judged:[\"${w.id}\"] when nothing is." } else { "" }
+    d
+}
+
+priv fn run_details(run: std.json.Value) -> Details {
+    let d = Details { next:"The whole result: workflow.result with runId ${text(run,"id")}, and agent set to a key for one agent's answer." }
+    let lines: Vec<str> = []
+    for a in rows(field(run,"agents")) {
+        let label = text(a,"label")
+        let named = if label != "" && label != text(a,"key") { " \"${one_line(label,80)}\"" } else { "" }
+        let reason = if text(a,"error") == "" { "" } else { ", ${one_line(text(a,"error"),200)}" }
+        lines.push("- ${text(a,"key")}$named: ${text(a,"state")}$reason")
+    }
+    if !lines.is_empty() { d.attempts.push("Agents:\n${latest_lines(lines)}") }
+    if has(run,"resultPreview") { d.reports.push("Start of the result:\n${text(run,"resultPreview")}") }
+    for q in rows(field(run,"questions")) { if !has(q,"answeredAt") { d.reports.push("Asks the user:\n${text(q,"question")}") } }
+    d
+}

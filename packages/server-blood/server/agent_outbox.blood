@@ -43,7 +43,7 @@ priv fn remote_request(input: std.json.Value, peer: ocpairing.Hub, label: str) -
 priv fn remote_note(config: Access, work: RemoteWork, id: str) needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
     if !work.local.is_empty() {
         if !work.own || !dispatch_allowed(config) { return }
-        let own = squad_fields([("text",.Str(CHILD_NOTE.clone())),("description",.Str("Part of another session's work")),
+        let own = squad_fields([("text",.Str(oclead.child_note())),("description",.Str("Part of another session's work")),
             ("metadata",squad_fields([("source",.Str("openchamber-operator-child")),("parentSessionID",.Str(work.local.clone()))])),("resume",.Bool(false))])
         let _ = execute(config,"/api/session/$id/synthetic",.Some(own.encode()))
         return
@@ -54,7 +54,7 @@ priv fn remote_note(config: Access, work: RemoteWork, id: str) needs { DispatchG
     let meta = std.json.object()
     meta.push("source",.Str("openchamber-operator-child"))
     if work.own {
-        text = "$CHILD_NOTE\n\n$text"
+        text = "${oclead.child_note()}\n\n$text"
         meta.push("parentSessionID",.Str(work.owner.session.clone()))
     }
     let note = squad_fields([("metadata",meta.finish()),("text",.Str(text)),

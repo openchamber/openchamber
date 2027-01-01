@@ -49,7 +49,6 @@ pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json
     if !s.authorized || s.caller != "user" || s.session == "" || text(input,"sessionId") != s.session {
         return error(403,"Owner required")
     }
-    if has(input,"directionId") { return error(404,"Direction unavailable") }
     let before = if has(input,"before") { count(input,"before") } else { 9007199254740991 }
     let history = parsed(page(db,s.session,before,false,"")?)
     if has(input,"before") { return ok(history) }
@@ -58,22 +57,12 @@ pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json
     if language_name(text(input,"locale")) != "" { snap.language = text(input,"locale") }
     capture(mut snap,session)
     let pools: Vec<std.json.Value> = []
-    let list: Vec<Work> = []
-    let sources: Map<str,std.json.Value> = Map.new()
     for row in db.all("SELECT id,body FROM pools WHERE owner=? ORDER BY rowid DESC",[.Text(s.session.clone())])? {
         let id = string_cell(row,0)?
         let .Text(raw) = row[1] else { snap.stale = true; continue }
         let .Some(pool) = ocsquad.decode_pool(id,s.session,raw) else { snap.stale = true; continue }
-        if text(pool,"directory") != directory { continue }
         let projection = ocsquad.projection(pool,false)
-        if has(pool,"closedAt") {
-            snap.tasks += count(projection,"done")
-            if text(pool,"state") == "done" && text(projection,"outcome") != "fail" && text(projection,"outcome") != "partial" { snap.closed += 1 }
-        } else {
-            let w = squad_work(pool,Set.new(),Set.new(),false)
-            sources.insert(w.id.clone(),pool.clone())
-            list.push(move w)
-        }
+        if has(pool,"closedAt") && text(pool,"state") == "done" && text(projection,"outcome") != "fail" && text(projection,"outcome") != "partial" { snap.closed += 1 }
         pools.push(move projection)
     }
     for i in 0..pools.len() {
@@ -81,41 +70,17 @@ pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json
         db.transaction { conn => try record_pool(conn,s.session,pool,s.now) }?
     }
     if (try db.transaction { conn => try sync_quota(conn,s.session) }).is_err() { snap.stale = true }
-    let members = team(db,s) { _ => ok(roster) } ?? error(503,"Roster unavailable")
-    if !flag(members.body,"complete") || !runs.is_array() { snap.stale = true }
-    for m in rows(field(members.body,"members")) {
-        let w = board_member(db,s,m,"",.Null)?
-        let report = field(m,"lastReport")
-        let said = ""
-        if has(m,"providerStall") {
-            w.state = "stopped"
-            w.since = count(field(m,"providerStall"),"since")
-            w.cause = "silent"
-            w.why = "stalled-on-provider"
-        } else if w.held { w.why = "waits for an answer or an approval in its session" }
-        else if w.cause == "noResult" {
-            if report.is_null() || count(report,"at") < count(m,"assignedAt") { w.cause = "idle" }
-            else if text(report,"state") == "waiting" { said = text(report,"summary") }
-            else { w.why = "ended its turn without a result" }
-        } else if text(report,"state") == "error" { w.why = "failed without a report" }
-        else if w.state == "submitted" || w.state == "stopped" || w.state == "needs decision" { said = text(report,"summary") }
-        let at = std.num.max(count(report,"at"),count(m,"assignedAt"))
-        sources.insert(w.id.clone(),put(put(.Null,"said",.Str(said)),"at",number(at)))
-        list.push(move w)
-    }
-    for run in rows(runs) {
-        let w = run_work(run)
-        let source = put(.Null,"at",field(run,"endedAt"))
-        if text(run,"state") == "completed" { source = put(source,"summary",field(run,"resultPreview")) }
-        if w.state == "working" { source = put(source,"said",field(run,"currentPhase")) }
-        if w.state == "dropped" || w.state == "stopped" { source = put(source,"said",field(run,"error")) }
-        sources.insert(w.id.clone(),source)
-        list.push(move w)
-    }
-    let _ = judge(db,s,mut list,[],!snap.stale)?
-    for w in list {
-        let source = sources.lookup(w.id) ?? .Null
-        let result = if w.kind == "squad" { squad_result(source) } else { source.clone() }
+    let from = gather(db,s,roster,runs,false,"")?
+    let whole = project(db,s,from,true)?
+    if !whole.complete || !whole.unread.is_empty() { snap.stale = true }
+    snap.tasks = whole.closed
+    for w in whole.items {
+        let source: std.json.Value = .Null
+        let result: std.json.Value = .Null
+        for unit in from.units { if w.kind == "squad" && shown_pool(text(unit.pool,"poolId")) == w.id { source = unit.pool.clone(); result = squad_result(unit.pool) } }
+        if w.kind == "run" && w.state == "submitted" {
+            for run in from.runs { if text(run,"id") == w.id { result = put(.Null,"summary",field(run,"resultPreview")) } }
+        }
         snap.work.push(work_fact(w,s.now,source,result))
     }
     let facts: Vec<std.json.Value> = []

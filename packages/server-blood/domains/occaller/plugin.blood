@@ -145,7 +145,7 @@ priv fn arguments(given: std.json.Value, action: str, tool: str, report: bool, c
     let numeric_last = messages && (input.get("last") ?? .Null).is_number()
     let explicit_limit = messages && input.get_view("limit").is_some()
     let assistant_page = (numeric_last || explicit_limit) && (input.get("lastAssistant") ?? .Null) == .Bool(true)
-    let switches = "setUpstream goal returnResult answerNow ownWork lead lastAssistant all allProjects inWork busy children last withStatus accept gone submit completed ready showWhenFocused awaitAnswer answerLater disabled permissionAutoAccept checkOnChange runInWorktree cleanupWorktree reset mine peers leads waitOver".split(" ")
+    let switches = "setUpstream goal wakeOnDone returnResult answerNow ownWork lead lastAssistant all allProjects inWork busy children last withStatus accept gone submit completed ready showWhenFocused awaitAnswer answerLater disabled permissionAutoAccept checkOnChange runInWorktree cleanupWorktree reset mine peers leads waitOver".split(" ")
     let lead = action == "lead.digest" || action == "lead.brief" || action == "lead.decisions"
     if lead {
         let reason = lead_refusal(action,input)
@@ -238,11 +238,13 @@ priv fn plugin(inv: Invocation, body: std.json.Value, input: std.json.Value) -> 
 
 /// A call over HTTP. The agent token already proved who sends it, so the body
 /// itself names the session, and a call without one is still a call.
-pub fn callback(body: std.json.Value) -> Result<Call, Reply> {
+/// `squad` and `fence` are the claim the session of a squad worker holds now.
+pub fn callback(body: std.json.Value, squad: str = "", fence: str = "") -> Result<Call, Reply> {
     let input = body.get("input") ?? .Null
     if !input.is_object() { input = std.json.object().finish() }
     let inv = Invocation { session: trim(text(body, "sessionID")), message: trim(text(body, "messageID")),
-        call_id: trim(text(body, "callID")), directory: trim(text(body, "contextDirectory")), tool: trim(text(body, "tool")) }
+        call_id: trim(text(body, "callID")), directory: trim(text(body, "contextDirectory")), tool: trim(text(body, "tool")),
+        worker: !squad.is_empty(), squad: squad.clone(), fence: fence.clone() }
     let result = accept(inv, body, input)
     if result is .Ok(call) {
         if automatic(input.get("target") ?? .Null) { return usage(call.action, AUTO_ERROR) }

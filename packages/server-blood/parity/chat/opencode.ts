@@ -54,6 +54,8 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   };
   const counts = new Map<string, number>();
   const next = (prefix: string) => { const count = (counts.get(prefix) ?? 0) + 1; counts.set(prefix, count); return `${prefix}_stub${String(count).padStart(8, '0')}`; };
+  // Names a server gave its new chats itself, and what this stand-in would have called them.
+  const named = new Map<string, string>();
   const where = (directory: string) => ({ directory, project: { id: `project-${directory.split('/').at(-1)}`, directory } });
   const emit = (type: string, data: Json, directory?: string, created = clock()) => {
     const event = { id: next('evt'), created, type, ...(directory ? { location: { directory } } : {}), data };
@@ -104,6 +106,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   const make = (input: Doc): Chat => {
     const at = clock();
     const id = typeof input.id === 'string' ? input.id : next('ses');
+    if (typeof input.id === 'string' && !input.id.startsWith('ses_scene') && !named.has(id)) named.set(id, next('ses'));
     const place = (input.location as { directory?: string } | undefined)?.directory ?? (typeof input.directory === 'string' ? input.directory : known[0] ?? '/p/project');
     const { directory: _d, time, ...rest } = input;
     const chat = { cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, title: '', ...rest, id, projectID: where(place).project.id,
@@ -290,5 +293,5 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       case 'stream': streaming = act.open; if (!act.open) for (const reader of readers) { readers.delete(reader); try { reader.close(); } catch { /* gone */ } } return;
     }
   };
-  return { port: server.port as number, log, control, chats, messages, connected: () => readers.size > 0, ahead: (ms: number) => { ahead = ms; }, stop: () => server.stop(true) };
+  return { port: server.port as number, log, control, chats, given: named, messages, connected: () => readers.size > 0, ahead: (ms: number) => { ahead = ms; }, stop: () => server.stop(true) };
 }

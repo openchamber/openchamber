@@ -36,7 +36,7 @@ priv fn lead_merge(base: std.json.Value, patch: std.json.Value) -> std.json.Valu
 priv fn lead_id(id: str) -> bool { id.len() > 4 && id.len() <= 128 && id.starts_with("ses_") && safe_id(id) }
 
 priv fn lead_panel_action(action: str) -> bool {
-    "lead.boardView lead.readReview lead.overview lead.refreshOverview lead.poolDetails".split(" ").contains(action)
+    "lead.boardView lead.readReview lead.overview lead.refreshOverview lead.strategy lead.poolDetails".split(" ").contains(action)
 }
 
 // Overview and boardView arrive together. Neither may hold the profile
@@ -81,7 +81,7 @@ priv fn lead_panel_read(config: Access, action: str, input: std.json.Value) -> o
                 let inventory = local_team_roster(config,file.journal) ?? .Null
                 let roster = team_roster(host,inventory,[]) ?? .Null
                 let runs = ocflow.board_runs(config.profile.path,config.root,owner,"") ?? .Null
-                if action == "lead.boardView" { oclead.board(db,scope,config.root,input,roster,runs) ?? return failed }
+                if action == "lead.boardView" { oclead.board(db,scope,input,roster,runs,false,oclead.no_messages) ?? return failed }
                 else {
                     let start = queue_value(queue_value(squad_link(session.row),"lead"),"at")
                     oclead.overview(db,scope,config.root,input,session.row,roster,runs,action == "lead.refreshOverview") { req =>
@@ -267,21 +267,17 @@ priv fn lead_run(config: Access, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, c
                 let roster = team_roster(host,raw,[]) ?? .Null
                 if action == "lead.wake" {
                     if !lead || !dispatch_allowed(config) { return .Ok(lead_error(403)) }
-                    return try oclead.change_wake(conn,scope,config.root,input,roster)
+                    return try oclead.change_wake(conn,scope,input,roster)
                 }
                 let item = field_text(input,"item").trim()
                 let runs = ocflow.board_runs(config.profile.path,config.root,config.watch_owner,item) ?? .Null
-                let history = std.json.Value.Null
-                if lead_id(item) && !lock.file.quarantined.contains(item) {
-                    if dispatch_session(config,item) is .Some(child) && child.parent == config.watch_owner && !child.archived {
-                        let page = dispatch_get(config,"/api/session/$item/message?limit=100&order=desc") ?? .Null
-                        let after = dispatch_session(config,item) ?? return .Ok(lead_error(403))
-                        if after.parent != child.parent || after.archived { return .Ok(lead_error(403)) }
-                        history = queue_value(page,"data")
-                    }
-                }
                 if !dispatch_allowed(config) { return .Ok(lead_error(403)) }
-                return try oclead.board(conn,scope,config.root,input,roster,runs,history,lead)
+                return try oclead.board(conn,scope,input,roster,runs,lead) { req =>
+                    if req.op != "messages" || !lead_id(req.session) || lock.file.quarantined.contains(req.session) { return lead_error(403) }
+                    let .Some(child) = dispatch_session(config,req.session) else { return lead_error(403) }
+                    if child.parent != config.watch_owner || child.archived { return lead_error(403) }
+                    lead_ok(queue_value(dispatch_get(config,"/api/session/${req.session}/message?limit=100&order=desc") ?? .Null,"data"))
+                }
             }
             if action == "reconcile" {
                 let owners = try oclead.owners(conn)

@@ -1,0 +1,270 @@
+namespace ocsquad
+
+// What is wrong with the squad input an agent sent, in the words it can act on.
+
+priv const KEY_PATTERN: str = "Invalid string: must match pattern /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/"
+priv const MODEL_PATTERN: str = "Invalid string: must match pattern /^[^/#\\s]+\\/[^#\\s]+(?:#[^#\\s]+)?$/"
+priv const TASK_FIELDS: str = "key brief authority role dependsOn dependencyConditions title worker resources acceptance requireAcceptance phases verifies maxRework followUp"
+
+priv fn example_of(action: str) -> str {
+    match action {
+        "squad.create" => r#"squad:{title:"Settings audit",goal:"...",approvedModels:["provider/model"],roles:[{name:"check",model:"provider/model"}],tasks:[{key:"audit",title:"Settings accessibility audit",outcome:"...",authority:"...",role:"execute"}]}"#,
+        "squad.configure" => r#"squad:{roles:[{name:"check",model:"provider/model",limit:2}],tasks:[{key:"audit",dependsOn:["prepare"]}],limit:4}"#,
+        "squad.enqueue" => r#"squad:{tasks:[{key:"audit",title:"Settings accessibility audit",outcome:"...",authority:"...",role:"execute",dependsOn:["prepare"],acceptance:"..."}]}"#,
+        "squad.answer" => r#"squad:{key:"audit",answer:"..."}, or for a help request squad:{key:"audit",attempt:1,decision:"approve",reason:"...",helper:{key:"audit-review",title:"Verify audit findings",outcome:"...",authority:"...",role:"execute"}}"#,
+        "squad.accept" => r#"squad:{key:"audit",reason:"..."}"#,
+        "squad.rework" => r#"squad:{key:"audit",reason:"..."}"#,
+        "squad.resolve" => r#"squad:{key:"audit",attempt:1,decision:"retry",reason:"..."}"#,
+        "squad.message" => r#"squad:{to:{task:"audit"},text:"..."}. to takes one of task, tasks, agent, role or group"#,
+        "squad.knowledge" => r#"squad:{knowledge:["fact"]} to write, squad:{query:"words",after:0,limit:20} to read"#,
+        "squad.messages" => "squad:{after:0,limit:20}",
+        "squad.result" => r#"squad:{key:"audit"} or squad:{after:0,limit:10}"#,
+        _ => "",
+    }
+}
+
+priv fn kind_of(v: Option<std.json.Value>) -> str {
+    let value = v ?? return "undefined"
+    if value.is_null() { return "null" }
+    if value.is_str() { return "string" }
+    if value.is_number() { return "number" }
+    if value.is_array() { return "array" }
+    if value.is_object() { return "object" }
+    "boolean"
+}
+
+priv fn given(v: std.json.Value, k: str) -> Option<std.json.Value> {
+    if has(v,k) { .Some(get(v,k)) } else { .None }
+}
+
+priv fn expects(path: str, what: str, v: Option<std.json.Value>, mut out: Vec<str>) {
+    out.push("$path: expected $what, received ${kind_of(v)}")
+}
+
+priv fn want_text(v: std.json.Value, k: str, path: str, limit: u64, need: bool, mut out: Vec<str>) {
+    if !has(v,k) && !need { return }
+    let value = get(v,k).as_str() ?? { expects("$path.$k","string",given(v,k),mut out); return }
+    let size = units(trimmed(value))
+    if size == 0 { out.push("$path.$k: Too small: expected string to have >=1 characters") }
+    if size > limit { out.push("$path.$k: Too big: expected string to have <=$limit characters") }
+}
+
+priv fn want_key(v: std.json.Value, k: str, path: str, need: bool, mut out: Vec<str>) {
+    if !has(v,k) && !need { return }
+    let value = get(v,k).as_str() ?? { expects("$path.$k","string",given(v,k),mut out); return }
+    if !valid_key(value) { out.push("$path.$k: $KEY_PATTERN") }
+}
+
+priv fn want_int(v: std.json.Value, k: str, path: str, low: f64, high: f64, mut out: Vec<str>) {
+    if !has(v,k) { return }
+    let n = get(v,k).as_f64() ?? { expects("$path.$k","number",given(v,k),mut out); return }
+    if n != std.f64.floor(n) { out.push("$path.$k: expected int, received number"); return }
+    if n < low { out.push("$path.$k: Too small: expected number to be >=${std.json.encode(low).replace(".0","")}") }
+    if n > high { out.push("$path.$k: Too big: expected number to be <=${std.json.encode(high).replace(".0","")}") }
+}
+
+priv fn want_choice(v: std.json.Value, k: str, path: str, names: str, need: bool, mut out: Vec<str>) {
+    if !has(v,k) && !need { return }
+    if get(v,k).as_str() is .Some(value) && names.split(",").contains(value) { return }
+    out.push("$path.$k: Invalid option: expected one of \"${names.replace(",","\"|\"")}\"")
+}
+
+priv fn want_list(v: std.json.Value, k: str, path: str, low: u64, high: u64, need: bool, mut out: Vec<str>) -> bool {
+    if !has(v,k) {
+        if need { expects("$path.$k","array",.None,mut out) }
+        return false
+    }
+    let list = get(v,k)
+    if !list.is_array() { expects("$path.$k","array",given(v,k),mut out); return false }
+    if list.len() < low { out.push("$path.$k: Too small: expected array to have >=$low items") }
+    if list.len() > high { out.push("$path.$k: Too big: expected array to have <=$high items") }
+    true
+}
+
+priv fn want_keys(v: std.json.Value, k: str, path: str, high: u64, mut out: Vec<str>) {
+    if !want_list(v,k,path,0,high,false,mut out) { return }
+    let n: u64 = 0
+    for row in items(v,k) {
+        if row.as_str() is .Some(name) { if !valid_key(name) { out.push("$path.$k[$n]: $KEY_PATTERN") } }
+        else { expects("$path.$k[$n]","string",.Some(row.clone()),mut out) }
+        n += 1
+    }
+}
+
+priv fn strict(v: std.json.Value, names: str, path: str, mut out: Vec<str>) {
+    let known = names.split(" ")
+    for k in keys(v) { if !known.contains(k) { out.push("$path.$k is not a field") } }
+}
+
+priv fn model_name(s: str) -> bool {
+    if units(s) > 256 { return false }
+    for c in s.chars() { if c == 0xfeff || c != 0x85 && std.text.is_whitespace(c) { return false } }
+    let parts = s.split("#")
+    if parts.len() > 2 || parts.len() == 2 && parts[1].is_empty() { return false }
+    let slash = parts[0].find("/") ?? return false
+    slash > 0 && slash + 1 < parts[0].len()
+}
+
+priv fn check_roles(v: std.json.Value, path: str, mut out: Vec<str>) {
+    if !want_list(v,"roles",path,0,32,false,mut out) { return }
+    let n: u64 = 0
+    for role in items(v,"roles") {
+        let at = "$path.roles[$n]"
+        n += 1
+        if !role.is_object() { expects(at,"object",.Some(role.clone()),mut out); continue }
+        want_key(role,"name",at,true,mut out)
+        if get(role,"model").as_str() is .Some(name) { if !model_name(name) { out.push("$at.model: $MODEL_PATTERN") } }
+        else { expects("$at.model","string",given(role,"model"),mut out) }
+        want_key(role,"worker",at,false,mut out)
+        want_text(role,"instructions",at,8000,false,mut out)
+        want_int(role,"limit",at,1.0,32.0,mut out)
+        strict(role,"name model worker target instructions limit",at,mut out)
+    }
+}
+
+priv fn check_task(t: std.json.Value, at: str, patch: bool, names: str, mut out: Vec<str>) {
+    if !t.is_object() { expects(at,"object",.Some(t.clone()),mut out); return }
+    want_key(t,"key",at,true,mut out)
+    want_text(t,"brief",at,8000,!patch,mut out)
+    want_text(t,"authority",at,8000,false,mut out)
+    want_key(t,"role",at,false,mut out)
+    want_keys(t,"dependsOn",at,200,mut out)
+    if has(t,"dependencyConditions") {
+        let conditions = get(t,"dependencyConditions")
+        if !conditions.is_object() { expects("$at.dependencyConditions","record",given(t,"dependencyConditions"),mut out) }
+        for k in keys(conditions) { want_choice(conditions,k,"$at.dependencyConditions","result,pass,accepted",true,mut out) }
+    }
+    want_key(t,"worker",at,false,mut out)
+    want_keys(t,"resources",at,32,mut out)
+    want_text(t,"acceptance",at,8000,false,mut out)
+    if has(t,"requireAcceptance") && get(t,"requireAcceptance").as_bool().is_none() { expects("$at.requireAcceptance","boolean",given(t,"requireAcceptance"),mut out) }
+    if want_list(t,"phases",at,1,16,false,mut out) {
+        let n: u64 = 0
+        for phase in items(t,"phases") {
+            want_key(phase,"name","$at.phases[$n]",true,mut out)
+            want_text(phase,"brief","$at.phases[$n]",8000,true,mut out)
+            want_keys(phase,"resources","$at.phases[$n]",32,mut out)
+            strict(phase,"name brief resources","$at.phases[$n]",mut out)
+            n += 1
+        }
+    }
+    want_key(t,"verifies",at,false,mut out)
+    want_int(t,"maxRework",at,0.0,8.0,mut out)
+    if has(t,"followUp") {
+        let link = get(t,"followUp")
+        for k in ["squadId","key"] { want_key(link,k,"$at.followUp",true,mut out) }
+        want_int(link,"attempt","$at.followUp",1.0,9007199254740991.0,mut out)
+        want_key(link,"findingId","$at.followUp",true,mut out)
+        strict(link,"squadId key attempt findingId","$at.followUp",mut out)
+    }
+    strict(t,names,at,mut out)
+}
+
+priv fn check_tasks(v: std.json.Value, patch: bool, low: u64, need: bool, mut out: Vec<str>) {
+    if !want_list(v,"tasks","squad",low,200,need,mut out) { return }
+    let n: u64 = 0
+    for t in items(v,"tasks") { check_task(t,"squad.tasks[$n]",patch,TASK_FIELDS,mut out); n += 1 }
+}
+
+priv fn check_models(v: std.json.Value, need: bool, mut out: Vec<str>) {
+    if !want_list(v,"approvedModels","squad",1,32,need,mut out) { return }
+    let n: u64 = 0
+    for row in items(v,"approvedModels") {
+        if row.as_str() is .Some(name) { if !model_name(name) { out.push("squad.approvedModels[$n]: $MODEL_PATTERN") } }
+        else { expects("squad.approvedModels[$n]","string",.Some(row.clone()),mut out) }
+        n += 1
+    }
+}
+
+priv fn check_answer(v: std.json.Value) -> Vec<str> {
+    let best: Vec<str> = []
+    for form in ["answer","decline","approve"] {
+        let out: Vec<str> = []
+        want_key(v,"key","squad",true,mut out)
+        if form == "answer" { want_text(v,"answer","squad",8000,true,mut out); strict(v,"key answer","squad",mut out) }
+        else {
+            want_int(v,"attempt","squad",1.0,9007199254740991.0,mut out)
+            want_text(v,"reason","squad",7800,true,mut out)
+            if text(v,"decision") != form { out.push("squad.decision: expected \"$form\"") }
+            if form == "approve" && has(v,"helper") { check_task(get(v,"helper"),"squad.helper",false,"key title brief authority role resources acceptance",mut out) }
+            strict(v,if form == "approve" { "key attempt reason decision title helper" } else { "key attempt reason decision" },"squad",mut out)
+        }
+        if out.is_empty() { return [] }
+        if best.is_empty() || out.len() < best.len() { best = move out }
+    }
+    best
+}
+
+/// Empty when the input fits the action.
+priv fn input_error(action: str, raw: std.json.Value) -> str {
+    let v = if raw.is_null() { obj() } else { raw.clone() }
+    let out: Vec<str> = []
+    if !v.is_object() { expects("squad","object",.Some(v.clone()),mut out) }
+    else if action == "squad.create" || action == "squad.configure" {
+        let create = action == "squad.create"
+        check_models(v,create,mut out)
+        check_roles(v,"squad",mut out)
+        want_int(v,"limit","squad",1.0,32.0,mut out)
+        if create {
+            want_text(v,"goal","squad",8000,true,mut out)
+            want_text(v,"authority","squad",8000,false,mut out)
+            check_tasks(v,false,0,false,mut out)
+            strict(v,"approvedModels roles limit title goal authority tasks wakeOnDone","squad",mut out)
+        } else {
+            want_text(v,"outcome","squad",8000,false,mut out)
+            want_text(v,"authority","squad",8000,false,mut out)
+            want_int(v,"expectedRevision","squad",-9007199254740991.0,9007199254740991.0,mut out)
+            check_tasks(v,true,0,false,mut out)
+            want_keys(v,"removeRoles","squad",9007199254740991,mut out)
+            strict(v,"approvedModels roles limit title outcome authority expectedRevision tasks removeRoles","squad",mut out)
+        }
+    } else if action == "squad.enqueue" {
+        check_tasks(v,false,1,true,mut out)
+        strict(v,"tasks","squad",mut out)
+    } else if action == "squad.accept" || action == "squad.rework" || action == "squad.resolve" {
+        want_key(v,"key","squad",true,mut out)
+        want_text(v,"reason","squad",8000,true,mut out)
+        if action == "squad.resolve" {
+            want_choice(v,"decision","squad","retry,cancel,finish,close",true,mut out)
+            want_int(v,"attempt","squad",0.0,9007199254740991.0,mut out)
+            want_choice(v,"dependents","squad","start,cancel",false,mut out)
+            strict(v,"key reason decision attempt dependents","squad",mut out)
+        } else { strict(v,"key reason","squad",mut out) }
+    } else if action == "squad.answer" { out = check_answer(v) }
+    else if action == "squad.messages" {
+        want_int(v,"after","squad",0.0,9007199254740991.0,mut out)
+        want_int(v,"limit","squad",1.0,50.0,mut out)
+        strict(v,"after limit","squad",mut out)
+    } else if action == "squad.knowledge" {
+        want_key(v,"key","squad",false,mut out)
+        if want_list(v,"knowledge","squad",0,32,false,mut out) {
+            let n: u64 = 0
+            for row in items(v,"knowledge") {
+                if row.as_str() is .Some(line) { if trimmed(line) == "" { out.push("squad.knowledge[$n]: Too small: expected string to have >=1 characters") } }
+                else { expects("squad.knowledge[$n]","string",.Some(row.clone()),mut out) }
+                n += 1
+            }
+        }
+        want_int(v,"after","squad",0.0,9007199254740991.0,mut out)
+        want_int(v,"limit","squad",1.0,50.0,mut out)
+        strict(v,"team key knowledge query after limit","squad",mut out)
+    }
+    if out.is_empty() { return "" }
+    let shown: Vec<str> = []
+    for line in out { if shown.len() < 6 && !shown.contains(line) { shown.push(line.clone()) } }
+    let example = example_of(action)
+    "$action was not applied. ${std.text.join(shown,"; ")}.${if example == "" { "" } else { " Example: $example." }}"
+}
+
+// A title that cannot be used is left out, and the server names the work itself.
+priv fn usable_titles(raw: std.json.Value) -> std.json.Value {
+    let out = raw.clone()
+    if has(out,"title") && (get(out,"title").as_str().is_none() || units(trimmed(text(out,"title"))) > 160) { out = omit(out,"title") }
+    for k in ["tasks"] {
+        if !get(out,k).is_array() { continue }
+        let list = items(out,k)
+        for row in mut list { if row.is_object() && has(row,"title") && (get(row,"title").as_str().is_none() || units(trimmed(text(row,"title"))) > 160) { row = omit(row,"title") } }
+        put(mut out,k,list)
+    }
+    out
+}
