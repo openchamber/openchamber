@@ -456,7 +456,7 @@ priv layer EnvironmentLane(slow: http.WorkerPool): http.WorkerLane needs { http.
     }
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
         -> Result<(), (http.Overloaded, http.Request)> {
-        if environment_slow(meta.route_id) || action_callback(req) || opencode_upgrade_slow(meta.route_id) {
+        if environment_slow(meta.route_id) || (action_callback(req) && !action_waits(req)) || opencode_upgrade_slow(meta.route_id) {
             return provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
         }
         http.WorkerLane.try_submit(id, conn, meta, move req, move body)

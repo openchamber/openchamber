@@ -52,4 +52,9 @@ export const scenes: Scene[] = [
   { id: 'permissions-kept-in-the-settings', settings: { sessionWorkEnabled: false, permissionAutoAccept: { sessions: { [S]: 'auto', [T]: 'safety', ses_scene0003: 'auto' }, revision: 3 } }, chats: [chat(), chat(T), chat('ses_scene0003', mode('ask'))], steps: [
     look(), evaluate({ sessionID: S }), ...turn(), evaluate({ sessionID: S }), { opencode: { do: 'start', id: 'ses_scene0003' } }, { sleep: 800 }, look('ses_scene0003'), look(T),
   ] },
+  // Older still: one switch, whose meaning is the safety net. A damaged file of it counts as off. Changing something else of the chat must not change its mode.
+  ...[{ enabled: true, threshold: 0.6 }, { enabled: false, threshold: 0.6 }, { enabled: true }].map((safetyNet, at): Scene => ({ id: `permissions-kept-switch-${['guarded', 'plain', 'damaged'][at]}`, settings: { sessionWorkEnabled: false, permissionAutoAccept: { sessions: { [S]: true, [T]: false }, revision: 3 } },
+    files: { 'data/routing.json': { version: 1, safetyNet } }, chats: [chat(), chat(T)], steps: [
+      look(), look(T), { method: 'POST', path: `/api/openchamber/sessions/${S}/metadata`, body: { patch: { openchamber: { pinned: true } } } }, look(), ...turn(), look(), evaluate({ sessionID: S }), evaluate({ sessionID: T }),
+    ] })),
 ];
