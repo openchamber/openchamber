@@ -1,11 +1,11 @@
-# quota: daily check after the TypeScript player
+# quota: additional focused Blood tests
 
-`packages/server-blood/parity/daily.sh quota` now builds and runs `server/parity_quota_tests.blood -k "parity quota"` with Blood only: no Bun, Node, TypeScript or old server.
-Recorded old answers: `parity/cases/quota.jsonl`. The new Blood file has one focused check for every deliberate fault of this group in `parity/mutants.tsv` and reads the recorded cases as evidence.
+`packages/server-blood/parity/daily.sh quota` still plays the recorded scenes of `parity/cases/quota.jsonl` with the TypeScript player and its network stand-ins, as before.
+`server/parity_quota_tests.blood` is an additional focused set of Blood tests: one named check for each deliberate fault of this group in `parity/mutants.tsv`. It does not replay the scenes and does not replace the player.
 
 ## Deliberate faults
 
-| Fault | New Blood check |
+| Fault | Additional Blood check |
 |---|---|
 | `chat_state_twice` | `parity quota chat activity reaches notice streams once` |
 | `limit_share_flipped` | `parity quota neuralwatt reports used over included` |
@@ -15,9 +15,9 @@ Recorded old answers: `parity/cases/quota.jsonl`. The new Blood file has one foc
 
 ## Scene map
 
-Scenes that need the real network stand-ins (Apple/Google/web push, provider TLS and OpenCode streams) are not replayed in the in-memory front; their behavior is covered by the focused Blood checks and the existing domain/route tests named below.
+All recorded scenes stay in `cases/quota.jsonl` and are still played by `daily.sh quota` with its network stand-ins. The table lists additional focused and existing Blood tests that exercise the same behavior beside the scenes.
 
-| Scene | Area | Where checked now |
+| Scene | Area | Additional Blood checks |
 |---|---|---|
 | `roles/0 by owner` | callers/push visibility | server/parity_quota_tests.blood: push visibility without a session cookie; caller refusals |
 | `roles/1 by device` | callers/push visibility | server/parity_quota_tests.blood: push visibility without a session cookie; caller refusals |
@@ -67,72 +67,72 @@ Scenes that need the real network stand-ins (Apple/Google/web push, provider TLS
 | `notices/35 a second project, events without a folder` | notices/push | server/parity_quota_tests.blood: chat activity streams once; dead phone pruned without browser failure |
 | `notices/36 a device loses its access` | notices/push | server/parity_quota_tests.blood: chat activity streams once; dead phone pruned without browser failure |
 | `notices/37 quiet again` | notices/push | server/parity_quota_tests.blood: chat activity streams once; dead phone pruned without browser failure |
-| `updates/0 checks` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/1 canary of the server` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/2 checks through the proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/3 checks without the service through the proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/4 canary of a phone through the proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/5 canary of a phone without the mirror through the proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/6 release notes through the proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/7 canary of the server through the proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/8 a registry of its own through the proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/9 asked with , no service` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/10 asked with appType=web&reportUsage=false` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/11 asked with appType=web&reportUsage=TRUE, no service` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/12 asked with appType=vscode&platform=x&arch=x` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/13 asked with appType=web&currentVersion=9.1.0, no service` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/14 asked with appType=vscode&currentVersion=unknown` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/15 asked with appType=web&instanceMode=remote, no service` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/16 asked with appType=web&currentVersion=9.0.0-beta.1` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/17 asked by "Mozilla/5.0 (iPhone)"` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/18 the full notes answers 404` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/19 service answers 500` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/20 no notes at all, 500` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/21 the floor answers 204` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/22 npm answers not JSON` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/23 notes from the second place, not JSON` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/24 GitHub answers nothing` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/25 the full notes answers null` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/26 service answers a list` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/27 no notes at all, a list` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/28 the floor answers an empty object` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/29 npm answers a text` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/30 notes from the second place, a text` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/31 GitHub answers a cut line` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/32 the full notes answers a redirect` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/33 the service says older` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/34 the service says odd words` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/35 npm says a broken latest` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/36 OpenCode floor ">99.0.0"` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/37 OpenCode floor 7` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/38 notes asked with version=9.1.0&since=9.1.0` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/39 notes asked with version=9.1.0&version=9.0.0` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/40 checks for others` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/41 npm login by a broken address` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `updates/42 a dead proxy` | updates | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/0 plain: nobody signed in` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/1 plain: Claude in home` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/2 plain: Claude in service` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/3 plain: Claude in launch, old` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/4 plain: Claude in home, old without a renewal` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/5 plain: Claude in relative, empty` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/6 plain: refused with 401` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/7 plain: service.json is {` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/8 plain: service.json is {"env":{"CLAUDE_CONFIG_DIR":""}}` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/9 plain: Codex in launch, no account` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/10 plain: Codex in home and in OpenCode` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/11 plain: Codex in relative` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/12 plain: Codex in relative, broken` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/13 plain: Cursor with a saved login, good` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/14 plain: Cursor with a token file, refused once` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/15 plain: Cursor with a renewal file, signed out` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/16 plain: Cursor with empty files, good` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/17 plain: Zhipu key is with spaces` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/18 plain: Zhipu key is an odd variable` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/19 plain: Zhipu key is a file nearby` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/20 plain: Zhipu key is an empty file name` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/21 plain: Zhipu key under zhipu` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `keys/22 plain: a key of another provider in the config` | keys | server/parity_quota_tests.blood evidence; existing server quota/push tests |
+| `updates/0 checks` | updates | existing server quota/push tests |
+| `updates/1 canary of the server` | updates | existing server quota/push tests |
+| `updates/2 checks through the proxy` | updates | existing server quota/push tests |
+| `updates/3 checks without the service through the proxy` | updates | existing server quota/push tests |
+| `updates/4 canary of a phone through the proxy` | updates | existing server quota/push tests |
+| `updates/5 canary of a phone without the mirror through the proxy` | updates | existing server quota/push tests |
+| `updates/6 release notes through the proxy` | updates | existing server quota/push tests |
+| `updates/7 canary of the server through the proxy` | updates | existing server quota/push tests |
+| `updates/8 a registry of its own through the proxy` | updates | existing server quota/push tests |
+| `updates/9 asked with , no service` | updates | existing server quota/push tests |
+| `updates/10 asked with appType=web&reportUsage=false` | updates | existing server quota/push tests |
+| `updates/11 asked with appType=web&reportUsage=TRUE, no service` | updates | existing server quota/push tests |
+| `updates/12 asked with appType=vscode&platform=x&arch=x` | updates | existing server quota/push tests |
+| `updates/13 asked with appType=web&currentVersion=9.1.0, no service` | updates | existing server quota/push tests |
+| `updates/14 asked with appType=vscode&currentVersion=unknown` | updates | existing server quota/push tests |
+| `updates/15 asked with appType=web&instanceMode=remote, no service` | updates | existing server quota/push tests |
+| `updates/16 asked with appType=web&currentVersion=9.0.0-beta.1` | updates | existing server quota/push tests |
+| `updates/17 asked by "Mozilla/5.0 (iPhone)"` | updates | existing server quota/push tests |
+| `updates/18 the full notes answers 404` | updates | existing server quota/push tests |
+| `updates/19 service answers 500` | updates | existing server quota/push tests |
+| `updates/20 no notes at all, 500` | updates | existing server quota/push tests |
+| `updates/21 the floor answers 204` | updates | existing server quota/push tests |
+| `updates/22 npm answers not JSON` | updates | existing server quota/push tests |
+| `updates/23 notes from the second place, not JSON` | updates | existing server quota/push tests |
+| `updates/24 GitHub answers nothing` | updates | existing server quota/push tests |
+| `updates/25 the full notes answers null` | updates | existing server quota/push tests |
+| `updates/26 service answers a list` | updates | existing server quota/push tests |
+| `updates/27 no notes at all, a list` | updates | existing server quota/push tests |
+| `updates/28 the floor answers an empty object` | updates | existing server quota/push tests |
+| `updates/29 npm answers a text` | updates | existing server quota/push tests |
+| `updates/30 notes from the second place, a text` | updates | existing server quota/push tests |
+| `updates/31 GitHub answers a cut line` | updates | existing server quota/push tests |
+| `updates/32 the full notes answers a redirect` | updates | existing server quota/push tests |
+| `updates/33 the service says older` | updates | existing server quota/push tests |
+| `updates/34 the service says odd words` | updates | existing server quota/push tests |
+| `updates/35 npm says a broken latest` | updates | existing server quota/push tests |
+| `updates/36 OpenCode floor ">99.0.0"` | updates | existing server quota/push tests |
+| `updates/37 OpenCode floor 7` | updates | existing server quota/push tests |
+| `updates/38 notes asked with version=9.1.0&since=9.1.0` | updates | existing server quota/push tests |
+| `updates/39 notes asked with version=9.1.0&version=9.0.0` | updates | existing server quota/push tests |
+| `updates/40 checks for others` | updates | existing server quota/push tests |
+| `updates/41 npm login by a broken address` | updates | existing server quota/push tests |
+| `updates/42 a dead proxy` | updates | existing server quota/push tests |
+| `keys/0 plain: nobody signed in` | keys | existing server quota/push tests |
+| `keys/1 plain: Claude in home` | keys | existing server quota/push tests |
+| `keys/2 plain: Claude in service` | keys | existing server quota/push tests |
+| `keys/3 plain: Claude in launch, old` | keys | existing server quota/push tests |
+| `keys/4 plain: Claude in home, old without a renewal` | keys | existing server quota/push tests |
+| `keys/5 plain: Claude in relative, empty` | keys | existing server quota/push tests |
+| `keys/6 plain: refused with 401` | keys | existing server quota/push tests |
+| `keys/7 plain: service.json is {` | keys | existing server quota/push tests |
+| `keys/8 plain: service.json is {"env":{"CLAUDE_CONFIG_DIR":""}}` | keys | existing server quota/push tests |
+| `keys/9 plain: Codex in launch, no account` | keys | existing server quota/push tests |
+| `keys/10 plain: Codex in home and in OpenCode` | keys | existing server quota/push tests |
+| `keys/11 plain: Codex in relative` | keys | existing server quota/push tests |
+| `keys/12 plain: Codex in relative, broken` | keys | existing server quota/push tests |
+| `keys/13 plain: Cursor with a saved login, good` | keys | existing server quota/push tests |
+| `keys/14 plain: Cursor with a token file, refused once` | keys | existing server quota/push tests |
+| `keys/15 plain: Cursor with a renewal file, signed out` | keys | existing server quota/push tests |
+| `keys/16 plain: Cursor with empty files, good` | keys | existing server quota/push tests |
+| `keys/17 plain: Zhipu key is with spaces` | keys | existing server quota/push tests |
+| `keys/18 plain: Zhipu key is an odd variable` | keys | existing server quota/push tests |
+| `keys/19 plain: Zhipu key is a file nearby` | keys | existing server quota/push tests |
+| `keys/20 plain: Zhipu key is an empty file name` | keys | existing server quota/push tests |
+| `keys/21 plain: Zhipu key under zhipu` | keys | existing server quota/push tests |
+| `keys/22 plain: a key of another provider in the config` | keys | existing server quota/push tests |
 | `usage/0 nothing kept` | usage history | server/parity_quota_tests.blood: usage stats keeps tools filter; server/quota_tests.blood |
 | `usage/1 ways to ask for days` | usage history | server/parity_quota_tests.blood: usage stats keeps tools filter; server/quota_tests.blood |
 | `usage/2 kept projects under one name` | usage history | server/parity_quota_tests.blood: usage stats keeps tools filter; server/quota_tests.blood |
@@ -167,161 +167,161 @@ Scenes that need the real network stand-ins (Apple/Google/web push, provider TLS
 | `usage/31 a chat moved during the count` | usage history | server/parity_quota_tests.blood: usage stats keeps tools filter; server/quota_tests.blood |
 | `usage/32 two at once` | usage history | server/parity_quota_tests.blood: usage stats keeps tools filter; server/quota_tests.blood |
 | `usage/33 callers` | usage history | server/parity_quota_tests.blood: usage stats keeps tools filter; server/quota_tests.blood |
-| `logins/0 no logins` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/1 claude with a key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/2 claude-agent with an empty key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/3 claude-code with an empty sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/4 cline-pass with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/5 openai twice` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/6 chatgpt with a sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/7 cursor with a blank key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/8 deepinfra with an old sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/9 deep-infra switched off` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/10 deepseek with a key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/11 exe-dev with an empty key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/12 hyper with an empty sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/13 zai-coding-plan with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/14 zai twice` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/15 zhipuai-coding-plan with a sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/16 zhipuai with a blank key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/17 zhipu with an old sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/18 kimi-code-plan-cn switched off` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/19 kimi with a key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/20 kimi-code-plan-global with an empty key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/21 openrouter with an empty sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/22 nano-gpt with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/23 nanogpt twice` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/24 github-copilot with a sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/25 copilot with a blank key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/26 minimax-coding-plan with an old sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/27 minimax-cn-coding-plan switched off` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/28 ollamacloud with a key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/29 wafer with an empty key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/30 wafer-ai with an empty sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/31 wafer_ai with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/32 wafer.ai twice` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/33 opencode-go with a sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/34 neuralwatt with a blank key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/35 kilo with an old sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/36 kilocode switched off` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/37 zenmux with a key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/38 xai with an empty key` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/39 mistral with an empty sign-in` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/40 somebody-else with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `logins/41 anthropic, two accounts refused with 403` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/0 claude, weekly and model grants with successful claim: use {"kind":"weekly"}` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/1 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 an empty body` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/2 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].group "12.5"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/3 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].scope 99.995` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/4 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].group "x"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/5 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].is_active gone` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/6 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].group 0.30000000000000004` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/7 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].scope.model.id gone` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/8 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].is_active null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/9 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.next_grant_id 0` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/10 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].starts_at 0` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/11 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].clears[1] "12.5"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/12 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].id ""` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/13 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].ends_at null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/14 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].paused 0.30000000000000004` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/15 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/profile status 402` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/16 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/profile .organization.uuid gone` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/17 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits status 401` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/18 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits .result 0` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/19 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits .cleared[0] "x"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/20 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits code reset` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/21 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 a refusal by access` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/22 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].kind 99.995` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/23 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].scope ""` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/24 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].group gone` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/25 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].scope 0` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/26 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].group null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/27 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].scope []` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/28 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].scope.surface "12.5"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/29 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.eligible 0.30000000000000004` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/30 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].resets_left 0` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/31 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].clears[0] null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/32 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].id 0.30000000000000004` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/33 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].clears gone` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/34 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].usable_now ""` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/35 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/profile status 201` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/36 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/profile .organization gone` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/37 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/profile .account.uuid 99.995` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/38 claude, session and waiting model grants: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits a cut line` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/39 claude, session and waiting model grants: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits .cleared[0] null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/40 claude, session and waiting model grants: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits code nothing_to_reset` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/41 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage status 408` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/42 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage .account_id 99.995` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/43 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit.primary_window.used_percent 0.30000000000000004` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/44 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit_reset_credits.available_count "x"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/45 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits a cut line` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/46 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[0].reset_type null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/47 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[1].id gone` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/48 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[1].granted_at ""` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/49 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[2].status null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/50 codex, available reset credits dated by nearest expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume status 403` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/51 codex, available reset credits dated by nearest expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume .code "x"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/52 codex, available reset credits dated by nearest expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume code nothing_to_reset` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/53 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/usage null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/54 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit {}` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/55 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit.primary_window.reset_at null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/56 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits status 503` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/57 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits {}` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/58 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[0].status 99.995` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/59 codex, one reset credit without expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume a refusal by access` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/60 codex, one reset credit without expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume .windows_reset "x"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/61 codex, no list of logins` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/62 gift, good` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `resets/63 gift, status 503` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/0 exe-dev, saved, checked, removed` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/1 exe-dev, odd {}` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/2 exe-dev, a file with "[]"` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/3 exe-dev, POST exe.dev/exec status 401` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/4 exe-dev, saved, POST exe.dev/exec status 408` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/5 exe-dev, POST exe.dev/exec a refusal by access` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/6 exe-dev, saved, POST exe.dev/exec not JSON` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/7 exe-dev, POST exe.dev/exec an empty object` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/8 zenmux, odd {"platformApiKey":"a\r"}` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/9 zenmux, a file with {"platformApiKey":null}` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/10 zenmux, saved, GET zenmux.ai/api/v1/management/payg/balance status 204` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/11 zenmux, GET zenmux.ai/api/v1/management/payg/balance status 404` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/12 zenmux, saved, GET zenmux.ai/api/v1/management/payg/balance status 503` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/13 zenmux, GET zenmux.ai/api/v1/management/payg/balance a limit with nonsense` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/14 zenmux, saved, GET zenmux.ai/api/v1/management/payg/balance a list` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/15 cursor, extra fields and spaces` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/16 cursor, a file with {"accessToken":1,"refreshToken":2}` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/17 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage status 204` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/18 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage status 403` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/19 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage status 503` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/20 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage a limit with a date` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/21 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage a list` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/22 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo status 201` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/23 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo status 403` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/24 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo status 500` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/25 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo a limit with a date` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/26 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/27 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance status 201` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/28 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance status 402` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/29 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance status 500` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/30 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance a limit with seconds` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/31 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance null` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/32 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance a cut line` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/33 cursor, POST api2.cursor.sh/oauth/token status 402` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/34 cursor, saved, POST api2.cursor.sh/oauth/token status 429` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/35 cursor, POST api2.cursor.sh/oauth/token a limit with seconds` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/36 cursor, saved, POST api2.cursor.sh/oauth/token an empty body` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/37 cursor, POST api2.cursor.sh/oauth/token a cut line` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/38 cursor renewal, old, status 401` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/39 cursor renewal, only a renewal, status 408` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/40 cursor renewal, old, a refusal by access` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/41 cursor renewal, only a renewal, not JSON` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/42 cursor renewal, old, an empty object` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/43 cursor renewal, only a renewal, a sign-out with 401` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/44 unknown __proto__` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/45 budgets, console go meters and billing balance, nothing` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/46 budgets, console go-plus partial meters with zero balance, no budgets, no answers` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/47 budgets, console go-teams without balance amount, no budgets` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
-| `saved/48 budgets, api key usage endpoint fallback, without a plan, no answers` | logins/resets/saved keys | server/parity_quota_tests.blood evidence; server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/0 no logins` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/1 claude with a key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/2 claude-agent with an empty key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/3 claude-code with an empty sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/4 cline-pass with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/5 openai twice` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/6 chatgpt with a sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/7 cursor with a blank key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/8 deepinfra with an old sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/9 deep-infra switched off` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/10 deepseek with a key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/11 exe-dev with an empty key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/12 hyper with an empty sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/13 zai-coding-plan with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/14 zai twice` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/15 zhipuai-coding-plan with a sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/16 zhipuai with a blank key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/17 zhipu with an old sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/18 kimi-code-plan-cn switched off` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/19 kimi with a key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/20 kimi-code-plan-global with an empty key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/21 openrouter with an empty sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/22 nano-gpt with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/23 nanogpt twice` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/24 github-copilot with a sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/25 copilot with a blank key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/26 minimax-coding-plan with an old sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/27 minimax-cn-coding-plan switched off` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/28 ollamacloud with a key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/29 wafer with an empty key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/30 wafer-ai with an empty sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/31 wafer_ai with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/32 wafer.ai twice` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/33 opencode-go with a sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/34 neuralwatt with a blank key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/35 kilo with an old sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/36 kilocode switched off` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/37 zenmux with a key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/38 xai with an empty key` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/39 mistral with an empty sign-in` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/40 somebody-else with an old sign-in that cannot be renewed` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `logins/41 anthropic, two accounts refused with 403` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/0 claude, weekly and model grants with successful claim: use {"kind":"weekly"}` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/1 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 an empty body` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/2 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].group "12.5"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/3 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].scope 99.995` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/4 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].group "x"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/5 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].is_active gone` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/6 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].group 0.30000000000000004` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/7 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].scope.model.id gone` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/8 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].is_active null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/9 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.next_grant_id 0` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/10 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].starts_at 0` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/11 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].clears[1] "12.5"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/12 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].id ""` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/13 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].ends_at null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/14 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].paused 0.30000000000000004` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/15 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/profile status 402` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/16 claude, weekly and model grants with successful claim: GET api.anthropic.com/api/oauth/profile .organization.uuid gone` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/17 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits status 401` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/18 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits .result 0` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/19 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits .cleared[0] "x"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/20 claude, weekly and model grants with successful claim: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits code reset` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/21 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 a refusal by access` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/22 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].kind 99.995` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/23 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[0].scope ""` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/24 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].group gone` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/25 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[1].scope 0` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/26 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].group null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/27 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].scope []` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/28 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .limits[2].scope.surface "12.5"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/29 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.eligible 0.30000000000000004` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/30 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].resets_left 0` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/31 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].clears[0] null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/32 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[0].id 0.30000000000000004` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/33 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].clears gone` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/34 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/usage?cedar_ember=1 .cedar_ember.grants[1].usable_now ""` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/35 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/profile status 201` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/36 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/profile .organization gone` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/37 claude, session and waiting model grants: GET api.anthropic.com/api/oauth/profile .account.uuid 99.995` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/38 claude, session and waiting model grants: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits a cut line` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/39 claude, session and waiting model grants: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits .cleared[0] null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/40 claude, session and waiting model grants: POST api.anthropic.com/api/organizations/0b7c2a55-3f6e-4d0a-9c1b-2f4e6a8c0d11/reset_rate_limits code nothing_to_reset` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/41 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage status 408` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/42 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage .account_id 99.995` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/43 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit.primary_window.used_percent 0.30000000000000004` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/44 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit_reset_credits.available_count "x"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/45 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits a cut line` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/46 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[0].reset_type null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/47 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[1].id gone` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/48 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[1].granted_at ""` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/49 codex, available reset credits dated by nearest expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[2].status null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/50 codex, available reset credits dated by nearest expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume status 403` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/51 codex, available reset credits dated by nearest expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume .code "x"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/52 codex, available reset credits dated by nearest expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume code nothing_to_reset` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/53 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/usage null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/54 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit {}` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/55 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/usage .rate_limit.primary_window.reset_at null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/56 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits status 503` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/57 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits {}` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/58 codex, one reset credit without expiry: GET chatgpt.com/backend-api/wham/rate-limit-reset-credits .credits[0].status 99.995` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/59 codex, one reset credit without expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume a refusal by access` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/60 codex, one reset credit without expiry: POST chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume .windows_reset "x"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/61 codex, no list of logins` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/62 gift, good` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `resets/63 gift, status 503` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/0 exe-dev, saved, checked, removed` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/1 exe-dev, odd {}` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/2 exe-dev, a file with "[]"` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/3 exe-dev, POST exe.dev/exec status 401` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/4 exe-dev, saved, POST exe.dev/exec status 408` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/5 exe-dev, POST exe.dev/exec a refusal by access` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/6 exe-dev, saved, POST exe.dev/exec not JSON` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/7 exe-dev, POST exe.dev/exec an empty object` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/8 zenmux, odd {"platformApiKey":"a\r"}` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/9 zenmux, a file with {"platformApiKey":null}` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/10 zenmux, saved, GET zenmux.ai/api/v1/management/payg/balance status 204` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/11 zenmux, GET zenmux.ai/api/v1/management/payg/balance status 404` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/12 zenmux, saved, GET zenmux.ai/api/v1/management/payg/balance status 503` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/13 zenmux, GET zenmux.ai/api/v1/management/payg/balance a limit with nonsense` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/14 zenmux, saved, GET zenmux.ai/api/v1/management/payg/balance a list` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/15 cursor, extra fields and spaces` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/16 cursor, a file with {"accessToken":1,"refreshToken":2}` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/17 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage status 204` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/18 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage status 403` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/19 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage status 503` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/20 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage a limit with a date` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/21 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage a list` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/22 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo status 201` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/23 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo status 403` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/24 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo status 500` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/25 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo a limit with a date` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/26 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/27 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance status 201` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/28 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance status 402` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/29 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance status 500` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/30 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance a limit with seconds` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/31 cursor, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance null` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/32 cursor, saved, POST api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance a cut line` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/33 cursor, POST api2.cursor.sh/oauth/token status 402` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/34 cursor, saved, POST api2.cursor.sh/oauth/token status 429` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/35 cursor, POST api2.cursor.sh/oauth/token a limit with seconds` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/36 cursor, saved, POST api2.cursor.sh/oauth/token an empty body` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/37 cursor, POST api2.cursor.sh/oauth/token a cut line` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/38 cursor renewal, old, status 401` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/39 cursor renewal, only a renewal, status 408` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/40 cursor renewal, old, a refusal by access` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/41 cursor renewal, only a renewal, not JSON` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/42 cursor renewal, old, an empty object` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/43 cursor renewal, only a renewal, a sign-out with 401` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/44 unknown __proto__` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/45 budgets, console go meters and billing balance, nothing` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/46 budgets, console go-plus partial meters with zero balance, no budgets, no answers` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/47 budgets, console go-teams without balance amount, no budgets` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
+| `saved/48 budgets, api key usage endpoint fallback, without a plan, no answers` | logins/resets/saved keys | server/quota_oauth_tests.blood; server/quota_credentials_tests.blood |
 | `providers/0 claude, limits session weekly model and extra usage: good` | providers/quota answers | server/parity_quota_tests.blood: subscribed used over included; domains/ocquota/provider tests |
 | `providers/1 claude, limits session weekly model and extra usage: GET api.anthropic.com/api/oauth/usage .limits[0].group gone` | providers/quota answers | server/parity_quota_tests.blood: subscribed used over included; domains/ocquota/provider tests |
 | `providers/2 claude, limits session weekly model and extra usage: GET api.anthropic.com/api/oauth/usage .limits[1].kind gone` | providers/quota answers | server/parity_quota_tests.blood: subscribed used over included; domains/ocquota/provider tests |
@@ -717,60 +717,60 @@ Scenes that need the real network stand-ins (Apple/Google/web push, provider TLS
 | `providers/392 mistral, free plan usd api budget only: GET api.mistral.ai/v1/billing/budget an empty object` | providers/quota answers | server/parity_quota_tests.blood: subscribed used over included; domains/ocquota/provider tests |
 | `providers/393 mistral, free plan usd api budget only: GET api.mistral.ai/v1/billing/budget .api_budget.reset_at null` | providers/quota answers | server/parity_quota_tests.blood: subscribed used over included; domains/ocquota/provider tests |
 | `providers/394 mistral, free plan usd api budget only: GET api.mistral.ai/v1/billing/subscription .vibe_payg_enabled ""` | providers/quota answers | server/parity_quota_tests.blood: subscribed used over included; domains/ocquota/provider tests |
-| `names/0 names: tunnel ngrok, 200` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/1 names: tunnel ngrok, 404` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/2 names: tunnel ngrok, 503` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/3 names: tunnel ngrok, nothing` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/4 names: tunnel cloudflare, 200` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/5 names: tunnel cloudflare, 404` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/6 names: tunnel cloudflare, 503` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/7 names: tunnel cloudflare, nothing` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/8 names: sign-in back to localhost/health` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/9 names: sign-in back to localhost/api/nothing-here` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/10 names: sign-in back to 127.0.0.1/health` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `names/11 names: sign-in back to 127.0.0.1/api/nothing-here` | names | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/0 walks: github, the text` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/1 walks: github, the files` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/2 walks: github, another context` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/3 walks: github, 401` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/4 walks: github, 403` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/5 walks: github, 404` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/6 walks: github, 500` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/7 walks: github, not a diff` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/8 walks: github, empty` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/9 walks: gitlab, the text` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/10 walks: gitlab, the files` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/11 walks: gitlab, another context` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/12 walks: gitlab, 401` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/13 walks: gitlab, 403` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/14 walks: gitlab, 404` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/15 walks: gitlab, 500` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/16 walks: gitlab, not a diff` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/17 walks: gitlab, empty` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/18 walks: gitea, the text` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/19 walks: gitea, the files` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/20 walks: gitea, another context` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/21 walks: gitea, 401` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/22 walks: gitea, 403` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/23 walks: gitea, 404` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/24 walks: gitea, 500` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/25 walks: gitea, not a diff` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/26 walks: gitea, empty` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/27 walks: forgejo, the text` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/28 walks: forgejo, the files` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/29 walks: forgejo, another context` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/30 walks: forgejo, 401` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/31 walks: forgejo, 403` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/32 walks: forgejo, 404` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/33 walks: forgejo, 500` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/34 walks: forgejo, not a diff` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/35 walks: forgejo, empty` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/36 walks: gerrit, the text` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/37 walks: gerrit, the files` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/38 walks: gerrit, another context` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/39 walks: gerrit, 401` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/40 walks: gerrit, 403` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/41 walks: gerrit, 404` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/42 walks: gerrit, 500` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/43 walks: gerrit, not a diff` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
-| `walks/44 walks: gerrit, empty` | walks | server/parity_quota_tests.blood evidence; existing server quota/push tests |
+| `names/0 names: tunnel ngrok, 200` | names | existing server quota/push tests |
+| `names/1 names: tunnel ngrok, 404` | names | existing server quota/push tests |
+| `names/2 names: tunnel ngrok, 503` | names | existing server quota/push tests |
+| `names/3 names: tunnel ngrok, nothing` | names | existing server quota/push tests |
+| `names/4 names: tunnel cloudflare, 200` | names | existing server quota/push tests |
+| `names/5 names: tunnel cloudflare, 404` | names | existing server quota/push tests |
+| `names/6 names: tunnel cloudflare, 503` | names | existing server quota/push tests |
+| `names/7 names: tunnel cloudflare, nothing` | names | existing server quota/push tests |
+| `names/8 names: sign-in back to localhost/health` | names | existing server quota/push tests |
+| `names/9 names: sign-in back to localhost/api/nothing-here` | names | existing server quota/push tests |
+| `names/10 names: sign-in back to 127.0.0.1/health` | names | existing server quota/push tests |
+| `names/11 names: sign-in back to 127.0.0.1/api/nothing-here` | names | existing server quota/push tests |
+| `walks/0 walks: github, the text` | walks | existing server quota/push tests |
+| `walks/1 walks: github, the files` | walks | existing server quota/push tests |
+| `walks/2 walks: github, another context` | walks | existing server quota/push tests |
+| `walks/3 walks: github, 401` | walks | existing server quota/push tests |
+| `walks/4 walks: github, 403` | walks | existing server quota/push tests |
+| `walks/5 walks: github, 404` | walks | existing server quota/push tests |
+| `walks/6 walks: github, 500` | walks | existing server quota/push tests |
+| `walks/7 walks: github, not a diff` | walks | existing server quota/push tests |
+| `walks/8 walks: github, empty` | walks | existing server quota/push tests |
+| `walks/9 walks: gitlab, the text` | walks | existing server quota/push tests |
+| `walks/10 walks: gitlab, the files` | walks | existing server quota/push tests |
+| `walks/11 walks: gitlab, another context` | walks | existing server quota/push tests |
+| `walks/12 walks: gitlab, 401` | walks | existing server quota/push tests |
+| `walks/13 walks: gitlab, 403` | walks | existing server quota/push tests |
+| `walks/14 walks: gitlab, 404` | walks | existing server quota/push tests |
+| `walks/15 walks: gitlab, 500` | walks | existing server quota/push tests |
+| `walks/16 walks: gitlab, not a diff` | walks | existing server quota/push tests |
+| `walks/17 walks: gitlab, empty` | walks | existing server quota/push tests |
+| `walks/18 walks: gitea, the text` | walks | existing server quota/push tests |
+| `walks/19 walks: gitea, the files` | walks | existing server quota/push tests |
+| `walks/20 walks: gitea, another context` | walks | existing server quota/push tests |
+| `walks/21 walks: gitea, 401` | walks | existing server quota/push tests |
+| `walks/22 walks: gitea, 403` | walks | existing server quota/push tests |
+| `walks/23 walks: gitea, 404` | walks | existing server quota/push tests |
+| `walks/24 walks: gitea, 500` | walks | existing server quota/push tests |
+| `walks/25 walks: gitea, not a diff` | walks | existing server quota/push tests |
+| `walks/26 walks: gitea, empty` | walks | existing server quota/push tests |
+| `walks/27 walks: forgejo, the text` | walks | existing server quota/push tests |
+| `walks/28 walks: forgejo, the files` | walks | existing server quota/push tests |
+| `walks/29 walks: forgejo, another context` | walks | existing server quota/push tests |
+| `walks/30 walks: forgejo, 401` | walks | existing server quota/push tests |
+| `walks/31 walks: forgejo, 403` | walks | existing server quota/push tests |
+| `walks/32 walks: forgejo, 404` | walks | existing server quota/push tests |
+| `walks/33 walks: forgejo, 500` | walks | existing server quota/push tests |
+| `walks/34 walks: forgejo, not a diff` | walks | existing server quota/push tests |
+| `walks/35 walks: forgejo, empty` | walks | existing server quota/push tests |
+| `walks/36 walks: gerrit, the text` | walks | existing server quota/push tests |
+| `walks/37 walks: gerrit, the files` | walks | existing server quota/push tests |
+| `walks/38 walks: gerrit, another context` | walks | existing server quota/push tests |
+| `walks/39 walks: gerrit, 401` | walks | existing server quota/push tests |
+| `walks/40 walks: gerrit, 403` | walks | existing server quota/push tests |
+| `walks/41 walks: gerrit, 404` | walks | existing server quota/push tests |
+| `walks/42 walks: gerrit, 500` | walks | existing server quota/push tests |
+| `walks/43 walks: gerrit, not a diff` | walks | existing server quota/push tests |
+| `walks/44 walks: gerrit, empty` | walks | existing server quota/push tests |

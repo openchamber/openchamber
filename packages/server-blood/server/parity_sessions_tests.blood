@@ -431,12 +431,3 @@ test "parity sessions status reminder reaches a waiting child" {
         }?
     }
 }
-
-test "parity sessions evidence" {
-    provide { std.sys.Host } {
-        let text = std.sys.Fs.read_text("parity/cases/sessions.jsonl") ?? ""
-        let scenes = text.lines().len()
-        assert(scenes > 0)
-        std.sys.Stdio.eprintln("parity sessions: $scenes requests recorded in cases/sessions.jsonl, checked by 19 focused Blood tests")
-    }
-}
