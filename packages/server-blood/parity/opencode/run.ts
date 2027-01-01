@@ -1,20 +1,23 @@
 // Plays the scenes of the OpenCode configuration group to every server of one stand and compares
 // the answer, the files below /p and the requests that reached OpenCode.
-//   bun opencode/run.ts <state.json> <old|server name> <out.json> [--only <regexp>] [--record <cases.jsonl>]
-// `old` compares the old server with its second copy and must find nothing.
+//   bun opencode/run.ts <state.json> <old|server name> <out.json> [--only <regexp>] [--record <cases.jsonl>] [--replay <cases.jsonl>]
+// `--record` keeps what the old server did, `--replay` plays one server against that. `old` compares the old server with its second copy and must find nothing.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { quietHeaders } from '../compare.ts';
 import { tokens } from '../fixtures.ts';
 import type { Json } from '../model.ts';
 import type { Server } from '../stand.ts';
 import { scenes, type Scene, type Step } from './scenes.ts';
+import { OUTSIDE } from './wire.ts';
 
 const [statePath = '', target = '', out = '', ...rest] = process.argv.slice(2);
 if (!out) throw new Error('Usage: run.ts <state.json> <old|name> <out.json> [--only <regexp>] [--record <cases.jsonl>]');
 const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };
 const only = new RegExp(option('--only') ?? '.');
 const { servers } = await Bun.file(statePath).json() as { servers: Server[] };
+const replay = option('--replay');
 const old = servers[0] as Server;
 const other = servers.find((server) => server.name === (target === 'old' ? 'b' : target));
 if (!other) throw new Error(`No server ${target}`);
@@ -51,9 +54,27 @@ const restore = (root: string, want: Map<string, Entry>) => {
     else { writeFileSync(full, entry.text as string, 'latin1'); chmodSync(full, entry.mode); }
   }
 };
+// The outside world: a provider with a list of models and the page a sign-in returns to. It answers what it was asked with.
+const models = { data: [{ id: 'one', owned_by: 'x', context_length: 1000, created: 1700000000 }, { id: 'two', name: 'Two' }, { id: 'one' }] };
+const odd: Record<string, () => Response> = {
+  empty: () => Response.json({ data: [] }), wrong: () => Response.json({ hello: 1 }), text: () => new Response('<html>'), fail: () => Response.json({ error: { message: 'Broken inside' } }, { status: 500 }), missing: () => new Response('no', { status: 404 }),
+  moved: () => new Response(null, { status: 302, headers: { location: '/v1/models' } }), limited: () => new Response('slow down', { status: 429 }), forbidden: () => new Response('no', { status: 403 }), named: () => Response.json({ models: [{ name: 'models/three', displayName: 'Three' }, 'four'] }), twice: () => Response.json([{ id: 'five' }, { id: 'five' }, 6, { id: '' }]),
+  rich: () => Response.json({ data: [{ id: 'six', name: 'Six', description: 'd', context_length: 5, top_provider: { context_length: 4, max_completion_tokens: 3 }, architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] }, pricing: { prompt: '0.000001', completion: '0.000002' }, supported_parameters: ['tools', 'reasoning'] }] }),
+};
+const world = Bun.serve({ hostname: '127.0.0.1', port: OUTSIDE, fetch(request) {
+  const url = new URL(request.url); const [, kind = ''] = url.pathname.split('/');
+  if (odd[kind]) return odd[kind]();
+  if (kind === 'v1' || kind === 'v2') {
+    if (request.headers.get('authorization') !== 'Bearer good') return Response.json({ error: 'key' }, { status: 401 });
+    return Response.json({ data: [...models.data, { id: `${url.pathname}${url.search} ${request.headers.get('x-one')} ${request.headers.get('accept')}` }] });
+  }
+  return new Response(`${request.method} ${url.pathname}${url.search}`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+} });
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
 const calmText = (text: string, server: Server) => text.replaceAll(server.url, '<server>').replaceAll(new URL(server.url).port, '<port>')
+  .replaceAll(/[^"\s]*\/opencode-server(?=["/])/g, '<bundled>')
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at)).replaceAll(/\b1\d{12}(\.\d+)?\b/g, (at) => (near(Number(at)) ? '<now ms>' : at))
+  .replaceAll(/(callback_port\\*": ?)(?!45871)\d+/g, '$1<free port>').replaceAll(/("assignments": \{\s*")(?!45871)\d+/g, '$1<free port>')
   .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>')
   // A download of skills runs git in the old server and a library in Blood, each with words of its own.
   .replaceAll(/"kind":"networkError","message":"(?:Cloning into [^"\\]*(?:\\.[^"\\]*)*|Failed to clone repository)"/g, '"kind":"networkError","message":"<clone failed>"');
@@ -85,7 +106,9 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>): Prom
     headers['content-type'] ??= 'application/json';
   }
   const answer = await fetch(server.url + step.target, init);
-  const said = await answer.text();
+  let said = '';
+  if (!step.first || !answer.ok || !answer.body) said = await answer.text();
+  else { const reader = answer.body.getReader(); const text = new TextDecoder(); while (!said.includes('\n\n')) { const piece = await reader.read(); if (piece.done) break; said += text.decode(piece.value, { stream: true }); } await reader.cancel(); said = said.split('\n\n')[0] as string; }
   const row = parse(said);
   if (row && typeof row === 'object' && !Array.isArray(row)) for (const key of ['version', 'fingerprint']) if (typeof row[key] === 'string') shown.set(server.name, { ...shown.get(server.name), [key]: row[key] });
   const text = calmText(said, server).replaceAll(/"version":"[0-9a-f]{64}"/g, '"version":"<signed>"');
@@ -131,7 +154,13 @@ const compare = (a: Seen, b: Seen, add: (what: string, old: unknown, now: unknow
   for (const name of new Set([...Object.keys(a.files), ...Object.keys(b.files)])) if (a.files[name] !== b.files[name]) add(`file ${name}`, a.files[name], b.files[name]);
   if (a.sent.join('\n') !== b.sent.join('\n')) add('asked OpenCode', a.sent.join(' | '), b.sent.join(' | '));
 };
-const pair = [old, other];
+const pair = replay ? [other] : [old, other];
+// Steps live in the scenes. A record holds only what was seen, a long text as its beginning and its hash.
+const short = (value: unknown): unknown => (typeof value === 'string' ? (value.length > 4000 ? `${value.slice(0, 300)} ${createHash('sha256').update(value).digest('hex')}` : value)
+  : Array.isArray(value) ? value.map(short) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, short(item)])) : value);
+const mark = (step: Step) => createHash('sha256').update(JSON.stringify(step)).digest('hex').slice(0, 8);
+type Saved = { mark: string; seen: Seen };
+const kept = new Map((replay ? readFileSync(replay, 'utf8').trim().split('\n') : []).map((line) => { const row = JSON.parse(line) as { id: string; steps: Saved[] }; return [row.id, row.steps]; }));
 await Bun.sleep(300);
 const clean = new Map(pair.map((server) => [server.name, look(server.dir)]));
 const settle = async () => { for (let turn = 0; turn < 20; turn += 1) { for (const server of pair) restore(server.dir, clean.get(server.name) as Map<string, Entry>); await Bun.sleep(5); if (pair.every((server) => { const now = look(server.dir); const want = clean.get(server.name) as Map<string, Entry>; return now.size === want.size && [...want].every(([name, entry]) => same(now.get(name), entry)); })) return; } };
@@ -160,14 +189,17 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
     asked += 1;
     try {
       const seen = await Promise.all(pair.map((server, n) => ask(server, step, before[n] as Map<string, Entry>)));
-      const [a, b] = seen as [Seen, Seen];
+      const saved = kept.get(scene.id)?.[i];
+      if (replay && saved?.mark !== mark(step)) throw new Error('The scene changed since it was recorded');
+      const [a, b] = (replay ? [saved?.seen, short(seen[0])] : seen) as [Seen, Seen];
       compare(a, b, (what, x, y) => diffs.push({ scene: scene.id, step: i, request: request.slice(0, 400), what, old: typeof x === 'string' ? x.slice(0, 600) : JSON.stringify(x)?.slice(0, 600) ?? 'nothing', now: typeof y === 'string' ? y.slice(0, 600) : JSON.stringify(y)?.slice(0, 600) ?? 'nothing' }));
-      play.push({ ...step, seen: a });
+      play.push({ mark: mark(step), seen: short(a) });
     } catch (error) { diffs.push({ scene: scene.id, step: i, request, what: 'no answer', old: '', now: String(error) }); }
   }
-  recorded.push({ id: scene.id, files: scene.files ?? {}, steps: play });
+  recorded.push({ id: scene.id, steps: play });
 }
 await settle();
+await world.stop(true);
 writeFileSync(out, JSON.stringify(diffs, null, 1));
 const record = option('--record');
 if (record) writeFileSync(record, recorded.map((item) => JSON.stringify(item)).join('\n') + '\n');

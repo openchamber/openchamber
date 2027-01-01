@@ -7,8 +7,9 @@ import { plugins } from './plugins.ts';
 import { skills } from './skills.ts';
 import { providers } from './providers.ts';
 import { trust } from './trust.ts';
+import { wire } from './wire.ts';
 
-export type Step = { method: string; target: string; who?: 'owner' | 'none' | 'device' | 'hub'; body?: Json; raw?: string; headers?: Record<string, string>; settle?: number };
+export type Step = { method: string; target: string; who?: 'owner' | 'none' | 'device' | 'hub'; body?: Json; raw?: string; headers?: Record<string, string>; settle?: number; first?: boolean };
 // A file name ends with / for a folder, a text starts with "-> " for a link, null removes.
 export type Scene = { id: string; files?: Record<string, string | null>; opencode?: Record<string, { status?: number; body: Json }>; wait?: number; steps: Step[] };
 export const get = (target: string, more: Partial<Step> = {}): Step => ({ method: 'GET', target, ...more });
@@ -16,4 +17,4 @@ export const post = (target: string, body?: Json, more: Partial<Step> = {}): Ste
 export const put = (target: string, body?: Json, more: Partial<Step> = {}): Step => ({ method: 'PUT', target, body, ...more });
 export const patch = (target: string, body?: Json, more: Partial<Step> = {}): Step => ({ method: 'PATCH', target, body, ...more });
 export const del = (target: string, body?: Json, more: Partial<Step> = {}): Step => ({ method: 'DELETE', target, body, ...more });
-export const scenes: Scene[] = [...folders(), ...entities(), ...plugins(), ...skills(), ...providers(), ...trust()];
+export const scenes: Scene[] = [...folders(), ...entities(), ...plugins(), ...skills(), ...providers(), ...trust(), ...wire()];

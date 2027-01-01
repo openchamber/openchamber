@@ -32,6 +32,26 @@ if [[ $group == quota ]]; then
   [[ -z $accept ]] || { grep '^DIFFERENT' "$out/play" | cut -f2-; } > "cases/$group.accepted.tsv" || :
   exit "$rc"
 fi
+if [[ $group == opencode ]]; then
+  # Files, requests to OpenCode and the start of the program itself need running servers too. The steps are in
+  # opencode/, the answers of the old server in cases/. The list of accepted differences is empty and stays so.
+  #   PARITY_RECORD=<old checkout> daily.sh opencode   compares both servers and writes the answers again
+  export PARITY_VERSION=2.12.1
+  out=$(mktemp -d); stand=
+  trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
+  place=$(cd ../../.. && pwd -P); servers=(--alone); mode=--replay
+  server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  if [[ -n ${PARITY_RECORD:-} ]]; then mode=--record; place=$PARITY_RECORD; servers=(); fi
+  bun stand.ts "$out/state.json" "$place" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
+  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+  rc=0
+  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl || rc=$?
+  kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
+  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json || rc=$?
+  [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
+  exit "$rc"
+fi
 log=$(mktemp)
 gitroot=
 gitwrap=

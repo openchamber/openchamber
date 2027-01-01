@@ -91,13 +91,15 @@ exec sleep 3600
     mkdirSync(path.join(dir, 'data/logs'), { recursive: true });
     writeFileSync(path.join(dir, 'data/logs', `openchamber-${port}.log`), '');
     writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>');
+    mkdirSync(path.join(place, 'opencode-server'));
+    writeFileSync(path.join(place, 'opencode-server/serve.mjs'), '');
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
       LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
       OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project',
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
       // The OpenCode the old server carries beside itself.
-      OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: path.join(old, 'packages/web/build/opencode-server'),
+      OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: path.join(place, 'opencode-server'),
     });
     if (!open) env.OPENCHAMBER_LOCAL_UI_PASSWORD = password;
     // Docker mode refuses an empty UI password; without it the server starts open, with no upstream.

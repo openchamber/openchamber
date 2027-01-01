@@ -1,5 +1,6 @@
 // Starts, breaks and restarts the OpenCode program under both servers and compares what each of them did.
-//   bun opencode/life.ts <old checkout> <server binary> <out.json> [--only <regexp>]
+//   bun opencode/life.ts <old checkout> <server binary> <out.json> [--only <regexp>] [--record <cases.json>] [--replay <cases.json>]
+// `--record` keeps what the old server did, `--replay` plays only the new one against that.
 import { spawn } from 'bun';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -23,12 +24,15 @@ const configOf = (dir: string, row: Row | undefined) => {
   return { plugins: all('plugins').flatMap((entry) => { const name = typeof entry === 'string' ? path.basename(entry) : JSON.stringify(entry); return NAMED[name] ?? [name]; }).sort(), guides, commands: JSON.parse(placed(JSON.stringify(docs.map((doc) => doc.commands).find(Boolean) ?? null))) as unknown,
     agents: docs.map((doc) => doc.agents).find(Boolean) ?? null, permissions: all('permissions'), policies: all('policies').filter((rule) => !JSON.stringify(rule).includes('speech-models')) };
 };
-const only = new RegExp(rest[0] === '--only' ? rest[1] ?? '.' : '.');
+const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };
+const only = new RegExp(option('--only') ?? '.');
+const [record, replay] = [option('--record'), option('--replay')];
+const saved = (replay ? JSON.parse(readFileSync(replay, 'utf8')) : {}) as Record<string, Record<string, unknown>>;
 const old = realpathSync(checkout);
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-life-'));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
 for (const [name, text] of Object.entries({ 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
-const version = (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version: string }).version;
+const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version: string }).version;
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
@@ -262,7 +266,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
     // The machine may have an OpenCode of its own there.
     '--tmpfs', '/usr/local/bin', '--ro-bind', realpathSync('/usr/bin/node'), '/usr/local/bin/node',
     // Neither server has a bundled OpenCode here, so both search for the program.
-    '--tmpfs', path.join(old, 'packages/web/build/opencode-server'), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
+    ...(existsSync(path.join(old, 'packages/web/build/opencode-server')) ? ['--tmpfs', path.join(old, 'packages/web/build/opencode-server')] : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     '--ro-bind', path.join(root, 'package'), path.join(root, 'package'), '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
@@ -313,7 +317,8 @@ let notes = 0;
 try {
   const waiting = lives.filter((life) => only.test(life.name));
   const work = async () => { for (let life = waiting.shift(); life; life = waiting.shift()) {
-    const [before, now] = await Promise.all([play('old', life), play('blood', life)]);
+    const [before, now] = await Promise.all([replay ? saved[life.name] ?? {} : play('old', life), play('blood', life)]);
+    if (record) saved[life.name] = Object.fromEntries(Object.entries(before).filter(([, note]) => note !== undefined).map(([name, note]) => [name, JSON.parse(calm(note) ?? 'null') as unknown]));
     if (process.env.LIFE_SHOW) console.log(JSON.stringify(before, null, 1));
     for (const note of new Set([...Object.keys(before), ...Object.keys(now)])) {
       notes += 1;
@@ -323,6 +328,7 @@ try {
   await Promise.all([work(), work(), work(), work()]);
 } finally { rmSync(root, { recursive: true, force: true }); }
 writeFileSync(out, JSON.stringify(found, null, 1));
+if (record) writeFileSync(record, `{\n${lives.filter((life) => saved[life.name]).map((life) => `${JSON.stringify(life.name)}: ${JSON.stringify(saved[life.name])}`).join(',\n')}\n}\n`);
 console.log(`${notes} observations, ${found.length} differ`);
 const leaves = (value: unknown, at = ''): [string, string][] => (value && typeof value === 'object' ? Object.entries(value).flatMap(([key, item]) => leaves(item, `${at}.${key}`)) : [[at, calm(value) ?? '']]);
 for (const row of found) {
