@@ -328,7 +328,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
     let in_tunnel = scope_state.scope is .Tunnel || scope_state.scope is .UnknownPublic
-    let hub_present = carried_hub(req, fields, config).is_some()
+    let hub_present = (key_read(req.route_id, path) || relayed(req, config)) && carried_hub(req, fields, config).is_some()
     let peer_loopback = scope_state.peer is .Some(raw) && (raw >> 24) == 127
     let websocket = upgrade
     let ws_allowed = false

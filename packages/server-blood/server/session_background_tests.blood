@@ -10,7 +10,6 @@ test "a waiting steer reaches Core with the same message ID and delivery mode" {
 test "desktop can preflight background work through the common proxy" {
     let routes = http.RouterBuilder.new()
     routes.add(http.Method.Get, "/api/config/agents/{name}", 230, http.RoutePolicy { encoding: .Encoded })?
-    desktop_chat_routes(mut routes)?
     forward_routes(mut routes)?
     routes.add_with_plan(http.Method.Post, "/api/session/{id}/background", 2224, forward_copy_plan())?
     let router = routes.compile()?

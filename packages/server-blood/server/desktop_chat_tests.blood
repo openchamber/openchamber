@@ -3,7 +3,6 @@ namespace server
 test "the packaged chat preflights through the common proxy without a list of Core reads" {
     let routes = http.RouterBuilder.new()
     routes.add(http.Method.Get, "/api/config/agents/{name}", 230, http.RoutePolicy { encoding: .Encoded })?
-    desktop_chat_routes(mut routes)?
     forward_routes(mut routes)?
     let router = routes.compile()?
     assert router.route_pattern(FORWARD_OPTIONS) == .Some("/api/*path")

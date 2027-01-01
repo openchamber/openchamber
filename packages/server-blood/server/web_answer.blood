@@ -20,6 +20,7 @@ priv struct WebRules {
     ended: str = "",
     // The request's cookie name and Secure flag follow its host headers.
     clear_session: bool = false,
+    accounts: bool = false,
 }
 
 // Same browser write rule as the old common-request-middleware: app origins,
@@ -90,6 +91,7 @@ priv fn web_rules(config: Access) -> WebRules needs { std.sys.Env } {
         squeeze_api: !web_on("OPENCHAMBER_SKIP_API_COMPRESSION") && !off,
         ended: "",
         clear_session: config.web_session && !config.open_ui,
+        accounts: !config.image.api.is_empty(),
     }
 }
 
@@ -133,7 +135,7 @@ priv fn web_squeezable(kind: str) -> bool {
 priv fn web_squeezes(rules: WebRules, ask: WebAsk, kind: str, cache: str, ranged: bool) -> bool {
     let api = ask.path == "/api" || ask.path.starts_with("/api/")
     let stream = false
-    for event in ["/api/event", "/api/global/event", "/api/notifications/stream", "/api/openchamber/events", "/api/openchamber/realtime-proxy/sse"] {
+    for event in ["/api/event", "/api/global/event", "/api/notifications/stream", "/api/openchamber/events"] {
         if ask.path == event { stream = true }
     }
     rules.squeeze && (!api || rules.squeeze_api) && !stream && !ranged && !ask.accept.contains("text/event-stream") &&
@@ -323,7 +325,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     head.headers.remove("x-oc-signed-out")
     head.headers.remove("x-oc-account-removed")
     head.headers.remove("x-oc-no-etag")
-    if web_uncached(ask.route) && head.status != 201 { head.headers.remove("cache-control") }
+    if web_uncached(ask.route) && head.status >= (if ask.route == 167 { 400 } else { 200 }) && head.status != 201 { head.headers.remove("cache-control") }
     if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) && ask.path != "/robots.txt" { web_vary(mut head.headers, "Accept-Encoding") }
@@ -438,6 +440,8 @@ priv fn web_options(rules: WebRules, ask: WebAsk) -> Option<http.Response> {
     if web_origin(ask.origin, rules.dev) { return .Some(http.Response.no_content()) }
     let lower = std.text.ascii_lower_str(ask.path)
     if lower == "/api" || lower.starts_with("/api/") { return .None }
+    // Without accounts their addresses do not exist.
+    if !rules.accounts && lower.starts_with("/auth/account/") { return .None }
     let allowed = web_allowed(ask.path)
     .Some(http.Response { status: 200, content_type: "text/plain", headers: "Allow: $allowed\r\nX-Oc-No-Etag: 1\r\n", body: .Text(allowed.clone()) })
 }

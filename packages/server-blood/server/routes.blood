@@ -86,17 +86,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-file", 613, walk_get)?
         b.add_with_plan(http.Method.Post, "/api/walkthrough/generate", 614, walk_post)?
         b.add_with_plan(http.Method.Post, "/api/walkthrough/cancel", 615, walk_post)?
-        desktop_chat_routes(mut b)?
-        b.add(http.Method.Options, "/api/config/settings", 901)?
-        b.add(http.Method.Options, "/api/opencode/health", 902)?
-        b.add(http.Method.Options, "/api/opencode/version", 903)?
-        b.add(http.Method.Options, "/auth/session", 904)?
-        b.add(http.Method.Options, "/health", 905)?
-        b.add(http.Method.Options, "/api/extension-waits", 906)?
-        b.add(http.Method.Options, "/api/projects/{project}/scheduled-tasks", 907)?
-        b.add(http.Method.Options, "/api/projects/{project}/scheduled-tasks/{task}/run", 908)?
-        b.add(http.Method.Options, "/api/dictation/status", 909)?
-        b.add(http.Method.Options, "/api/dictation/tts/speak", 910)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
@@ -143,15 +132,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Get, "/api/terminal/ws", 9)?
         b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dev-tunnel", 832)?
-        b.add(http.Method.Options, "/api/dev-servers", 833)?
         b.add(http.Method.Post, "/api/dictation/models/parakeet-uk-v3-int8/download", 444)?
-        b.add(http.Method.Options, "/api/dictation/models/parakeet-uk-v3-int8/download", 911)?
         b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
-        b.add(http.Method.Options, "/api/dictation/models/parakeet-uk-v3-int8", 913)?
         b.add_with_plan(http.Method.Post, "/api/dictation/models/{id}/download", 2600, .Worker { max_bytes: .Some(1024) })?
-        b.add(http.Method.Options, "/api/dictation/models/{id}/download", 2602)?
         b.add_with_plan(http.Method.Delete, "/api/dictation/models/{id}", 2601, .Worker { max_bytes: .Some(0) })?
-        b.add(http.Method.Options, "/api/dictation/models/{id}", 2603)?
         b.add(http.Method.Get, "/api/dictation/status", 441)?
         b.add(http.Method.Get, "/api/dictation/ws", 442)?
         voice_read_routes(mut b)?
@@ -362,8 +346,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/openchamber/node/slots", 1910, .Worker { max_bytes: .Some(4096) })?
         b.add_with_plan(http.Method.Put, MACHINE_ICON, 1908, .Worker { max_bytes: .Some(4096) })?
         b.add_with_plan(http.Method.Get, "/api/openchamber/relay/status", 1740, read)?
-        b.add(http.Method.Options, "/api/openchamber/relay/status", 1994)?
-        b.add(http.Method.Options, "/api/openchamber/relay/reset-identity", 1995)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/link", 1900, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/client-auth/clients/hub-exchange", 1901, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes", 1902, .Worker { max_bytes: .Some(65536) })?
@@ -915,19 +897,20 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         let started = std.sys.Clock.now()
         let verdict = session.with { mut current =>
-            if req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") &&
-                (key_read(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "") || relayed(req, config)) {
-                let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
-                if scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
-                    if config.desktop_channel { restore_device(fields, scope, mut current) }
-                    else { restore_device(fields, config, mut current) }
-                }
-            }
             if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
                     !restore_browser(fields, config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
                     return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
+                }
+            }
+            if req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") &&
+                (key_read(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "") || relayed(req, config)) {
+                let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
+                // A live cookie wins, and then nobody looked at the key.
+                if losing_credential(fields, scope, current, _meta.route_id, false) != "authorization" && scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
+                    if config.desktop_channel { restore_device(fields, scope, mut current) }
+                    else { restore_device(fields, config, mut current) }
                 }
             }
             key = if scope_state.scope is .Local { url_pass(req, config, mut current) } else { .None }
@@ -1262,7 +1245,9 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 desktopNotifyEnabled: config.desktop_notify,
                 apiOnly: config.api_only,
             }
+            let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             let body = std.json.encode(health)
+            if !health_local(fields, scope_state(pages, fields, meta.conn_id)) { body = health_public(body) }
             return .Reply(http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) })
         }
         let path = std.text.from_utf8_slice(req.path()) ?? ""

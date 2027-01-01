@@ -1,0 +1,8 @@
+namespace server
+
+test "an outsider never learns paths from the health answer" {
+    let full = "{\"status\":\"ok\",\"opencodeBinaryResolved\":\"/home/name/opencode\",\"openCodeRunning\":false,\"lastOpenCodeError\":\"spawn /home/name/opencode ENOENT\"}"
+    assert(health_public(full) == "{\"status\":\"ok\",\"openCodeRunning\":false,\"lastOpenCodeError\":\"OpenCode binary not found (ENOENT)\"}")
+    assert(health_error("OpenCode process exited before serving with code 7: /home/name") == "OpenCode process exited before serving with code 7")
+    assert(health_error("could not read /home/name") == "OpenCode failed to start; details are available on the server machine")
+}

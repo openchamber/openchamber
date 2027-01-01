@@ -20,11 +20,6 @@ priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Post, "/api/debug/heap-dump", 2623, .Buffer { max_bytes: .Some(1024) })?
     b.add_with_plan(http.Method.Post, "/api/openchamber/directory", 2624, .Worker { max_bytes: .Some(1048576) })?
     b.add_with_plan(http.Method.Post, "/api/system/shutdown", 2690, .Buffer { max_bytes: .Some(1048576) })?
-    b.add(http.Method.Options, "/api/system/info", 2625)?
-    b.add(http.Method.Options, "/api/system/free-port", 2626)?
-    b.add(http.Method.Options, "/api/system/probe-url", 2627)?
-    b.add(http.Method.Options, "/api/debug/heap-dump", 2628)?
-    b.add(http.Method.Options, "/api/openchamber/directory", 2629)?
 }
 
 // Everyone who can sign in may ask, a paired computer included, as in web.

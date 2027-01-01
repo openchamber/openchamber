@@ -28,59 +28,6 @@ priv fn desktop_chat_options(route: u32) -> bool {
     route == 1997 || route == 2225 || (route >= 2483 && route <= 2485) || (route >= 2400 && route <= 2460) || (route >= 2132 && route <= 2139) || route == 2142
 }
 
-priv fn desktop_chat_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    // A literal OPTIONS leaf would shadow GET /api/*path. Check the same
-    // exact paths as the corresponding GET before answering the preflight.
-    // Core reads with their own GET leaf hide the wildcard OPTIONS as well.
-    b.add(http.Method.Options, "/api/version", 1980)?
-    b.add(http.Method.Options, "/api/fs/home", 2400)?
-    b.add(http.Method.Options, "/api/session-folders", 2401)?
-    b.add(http.Method.Options, "/api/session-drafts", 2402)?
-    b.add(http.Method.Options, "/api/sessions/status", 2403)?
-    b.add(http.Method.Options, "/api/message-queue", 2404)?
-    b.add(http.Method.Options, "/api/openchamber/enterprise-policy", 2405)?
-    b.add(http.Method.Options, "/api/config/skills", 2406)?
-    b.add(http.Method.Options, "/api/config/themes", 2407)?
-    b.add(http.Method.Options, "/api/session-warming", 2408)?
-    b.add(http.Method.Options, "/api/config/agents/{name}", 2409, http.RoutePolicy { encoding: .Encoded })?
-    b.add(http.Method.Options, "/api/openchamber/events", 2410)?
-    b.add(http.Method.Options, "/api/opencode/compatibility", 2411)?
-    b.add(http.Method.Options, "/api/small-model", 2412)?
-    b.add(http.Method.Options, "/api/projects/{project}/config", 2413)?
-    b.add(http.Method.Options, "/api/routing", 2414)?
-    b.add(http.Method.Options, "/api/auto-review", 2441)?
-    b.add(http.Method.Options, "/api/auto-review/runs", 2442)?
-    b.add(http.Method.Options, "/api/auto-review/runs/{id}", 2443)?
-    b.add(http.Method.Options, "/api/openchamber/models-metadata", 2416)?
-    b.add(http.Method.Options, "/api/session-todos/{id}", 2417)?
-    b.add(http.Method.Options, "/api/session-knowledge/summary", 2418)?
-    b.add(http.Method.Options, "/api/terminal/sessions", 2419)?
-    b.add(http.Method.Options, "/api/terminal/shells", 2432)?
-    b.add(http.Method.Options, "/api/terminal/{id}", 2433)?
-    b.add(http.Method.Options, "/api/terminal/create", 2434)?
-    b.add(http.Method.Options, "/api/terminal/{id}/resize", 2435)?
-    b.add(http.Method.Options, "/api/terminal/{id}/restart", 2436)?
-    b.add(http.Method.Options, "/api/terminal/{id}/appearance", 2437)?
-    b.add(http.Method.Options, "/api/terminal/touch", 2438)?
-    b.add(http.Method.Options, "/api/terminal/force-kill", 2439)?
-    b.add(http.Method.Options, "/api/sessions/{id}/view", 2421)?
-    b.add(http.Method.Options, "/api/git/projects", 2422)?
-    b.add(http.Method.Options, "/api/fs/directory-stats", 2423)?
-    b.add(http.Method.Options, "/api/fs/mkdir", 2427)?
-    b.add(http.Method.Options, "/api/fs/reveal", 2483)?
-    b.add(http.Method.Options, "/api/fs/preview", 2484)?
-    b.add(http.Method.Options, "/api/fs/preview/{grant}/*path", 2485)?
-    b.add(http.Method.Options, "/api/git/status", 2428)?
-    b.add(http.Method.Options, "/api/config/plugins", 2429)?
-    b.add(http.Method.Options, "/api/fs/git-dirs", 2430)?
-    b.add(http.Method.Options, "/api/openchamber/session-index/children", 2431)?
-    b.add(http.Method.Options, "/auth/url-token", 1997)?
-    b.add(http.Method.Options, "/api/session", 1984)?
-    b.add(http.Method.Options, "/api/session/{id}/message", 1986)?
-    b.add(http.Method.Options, "/api/session/{id}/prompt", 1987)?
-    b.add(http.Method.Options, "/api/session/{id}/model", 1992)?
-}
-
 priv fn desktop_chat_preflight(route: u32, fields: http.ClientHeaders, path: str) -> http.ExchangeHeadVerdict {
     if route == 1981 && !desktop_chat(2, path) { return .Reply(problem(404, "Not found")) }
     let denied = http.ExchangeHeadVerdict.Reply(problem(403, "Invalid desktop chat preflight"))

@@ -75,7 +75,7 @@ priv fn static_response(req: http.Request, config: Access) -> http.Response need
             body: .Text("User-agent: *\nDisallow: /\n") }
     }
     if directory(config.dist).is_empty() || !valid_profile(config) { return problem(404, "Not found") }
-    if path.is_empty() || path.starts_with("//") || path.starts_with("/auth/") { return problem(404, "Not found") }
+    if path.is_empty() || path.starts_with("//") { return problem(404, "Not found") }
     if config.api_only { return headless_response(path, req.header("accept") ?? "") }
     let since: Option<i64> = .None
     if http.parse_date(req.header("if-modified-since") ?? "") is .Some(stamp) { since = .Some(stamp.ns / 1000000000) }
