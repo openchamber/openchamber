@@ -16,14 +16,14 @@ priv fn machine_exchange(req: http.Request, config: Access, mut ended: Vec<str>)
     if window {
         let grant = store.create(ocpairing.NewClient { label: field_text(body, "label"), kind: "hub", key, method: "desktop" }) catch {
             ocpairing.Error.Unauthorized => return hub_revoked(),
-            _ => return problem(500, "Could not save the device"),
+            ocpairing.Error.Invalid | ocpairing.Error.Policy | ocpairing.Error.Transit | ocpairing.Error.Io | ocpairing.Error.Corrupt | std.os.Errno { .. } => return problem(500, "Could not save the device"),
         }
         return exchange_answer(grant, mut ended)
     }
     let made = store.exchange(auth[7..auth.len()].clone(), server, field_text(body, "label")) catch {
         ocpairing.Error.Unauthorized => return problem(401, "A paired device token is required"),
         ocpairing.Error.Policy => return problem(400, "This client kind or dedupe key is not allowed here"),
-        _ => return problem(500, "Could not save the device"),
+        ocpairing.Error.Invalid | ocpairing.Error.Transit | ocpairing.Error.Io | ocpairing.Error.Corrupt | std.os.Errno { .. } => return problem(500, "Could not save the device"),
     }
     match made {
         .Ok(grant) => exchange_answer(grant, mut ended),

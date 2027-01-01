@@ -187,8 +187,8 @@ priv fn push_messages(config: Access, dir: i32, doc: std.json.Value, about: std.
                 for key in ["endpoint","p256dh","auth"] { target.push(key,push_get(row,key)) }
                 let frame = std.json.object()
                 frame.push("target",target.finish())
-                frame.push("config",vapid.clone())
-                frame.push("body",body.clone())
+                frame.push("config",vapid)
+                frame.push("body",body)
                 out.push(PushMessage { frame: frame.finish(), address: id })
             }
         }
@@ -227,7 +227,7 @@ priv fn push_messages(config: Access, dir: i32, doc: std.json.Value, about: std.
             let frame = std.json.object()
             frame.push("phone",.Bool(true))
             frame.push("target",row)
-            frame.push("config",keys.clone())
+            frame.push("config",keys)
             frame.push("background",.Bool(clearing))
             frame.push("body",if clearing { push_clear_body(clear.slice(offset,end),push_get(payload,"badge")) }
                 else { push_content(payload,plan,true,!push_text(row,"pushKey").is_empty()) })
