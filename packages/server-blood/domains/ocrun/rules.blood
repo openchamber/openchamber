@@ -20,6 +20,18 @@ pub struct Options {
     pub target: std.json.Value = .Null
 }
 
+/// Why this is no place for an agent.
+pub fn target_refused(target: std.json.Value) -> Option<str> {
+    if target.is_null() { return .None }
+    let kind = octasks.get(target, "kind")
+    match kind.as_str() ?? "" {
+        "auto" => .Some("Automatic machine choice is not available to agents. Name the machine or leave target out to run here."),
+        "local" => .None,
+        "node" => if octasks.trim(octasks.get(target, "node").as_str() ?? "").is_empty() { .Some("target { kind: \"node\" } names the machine: { kind: \"node\", node: \"<machine id or name>\" }; machines.list lists them") } else { .None },
+        name => if kind.is_str() { .Some("target.kind ${std.json.encode(name)} is unknown: use local or node") } else { .Some("target is an object: { kind: \"local\" } or { kind: \"node\", node: \"<machine id or name>\" }") },
+    }
+}
+
 /// The options of agent(). Names of calls were checked by the script machine.
 pub fn options(raw: std.json.Value) -> Options {
     let schema = octasks.get(raw, "schema")

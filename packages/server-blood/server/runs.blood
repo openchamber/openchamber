@@ -24,7 +24,7 @@ priv struct RunCall {
     key: str = ""
 }
 
-priv enum RunStage { Probe, Start, Watch, Reply }
+priv enum RunStage { Probe, Start, Watch, Reply, Remote }
 
 // An agent or a reply on its way.
 priv struct RunWork {
@@ -43,6 +43,8 @@ priv struct RunWork {
     attempt: u64 = 1
     // When to look at the chat again, on the clock that never jumps.
     next: u64 = 0
+    // What a chat on another machine is asked next.
+    next_text: str = ""
 }
 
 priv struct RunEnd {

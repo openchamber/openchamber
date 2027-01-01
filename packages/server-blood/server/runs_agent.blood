@@ -211,7 +211,7 @@ priv fn runs_prompt(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 
 /// The agent is done: its result, its cost, and the answer to the script.
 priv fn runs_finish(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str, state: str, result: Option<std.json.Value>, error: str, quiet: bool = false)
-    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occapabilities.Idna, DesktopChannel, PushDisk, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let now = machine_time()
     let found: Option<(ocrun.Agent, str)> = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return .None
@@ -226,8 +226,11 @@ priv fn runs_finish(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     }
     let .Some((agent, folder)) = found else { return }
     if !agent.session.is_empty() {
-        if (try service_session(service_scope(config, folder), agent.session)) is .Ok(row) {
-            let (model, usage) = ocrun.usage_of(row)
+        let cost: (str, Option<std.json.Value>) = ("", .None)
+        if agent.node.is_some() { if runs_remote_usage(config, folder, agent) is .Some((_, model, usage)) { cost = (model.clone(), usage.clone()) } }
+        else if (try service_session(service_scope(config, folder), agent.session)) is .Ok(row) { cost = ocrun.usage_of(row) }
+        if cost.1.is_some() {
+            let (model, usage) = cost
             if usage.is_some() { let _ = runs_agent(queue, id, key, { a => let next = a.clone(); if !model.is_empty() { next.used = model.clone() }; next.usage = usage.clone(); next }) }
         }
     }
@@ -243,7 +246,7 @@ priv fn runs_finish(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 }
 
 priv fn runs_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork)
-    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occapabilities.Idna, DesktopChannel, PushDisk, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let now = machine_time()
     let clock = task_clock()
     let (run, charged, refused): (Option<ocrun.Run>, bool, str) = queue.with_mutex { mut q =>
@@ -254,9 +257,16 @@ priv fn runs_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
             q.flows.open[i].run.log(now, "agent() refused: a run starts at most $budget agents across its attempts. Split the work into several runs.")
             return (.Some(q.flows.open[i].run.clone()), false, "A run starts at most $budget agents across its attempts")
         }
-        if !w.counted { q.flows.open[i].run.counted = .Some(used + 1) }
         let .Some(a) = q.flows.open[i].run.find(w.key) else { return (.None, false, "") }
+        let far = run_target(w) || a.node.is_some() || run_source(q.flows.open[i].run, w.fork).is_some()
+        if far && !w.fork.is_empty() && !w.options.target.is_null() { return (.Some(q.flows.open[i].run.clone()), false, "forkFrom runs on the machine of the agent it forks; drop target") }
+        // It counts when its machine has taken it.
+        if !w.counted && !far { q.flows.open[i].run.counted = .Some(used + 1) }
         if a.phase.as_str() is .Some(title) { if !title.is_empty() { q.flows.open[i].run.enter_phase(title) } }
+        if far {
+            if q.flows.open[i].job(w.key) is .Some(n) { q.flows.open[i].work[n].stage = .Remote; q.flows.open[i].work[n].slot = false; q.flows.open[i].work[n].next = 0 }
+            return (.Some(q.flows.open[i].run.clone()), false, "")
+        }
         if !w.reattach { a.state = "running"; a.started = .Some(now) }
         q.flows.open[i].run.keep(a)
         if w.reattach { if q.flows.open[i].job(w.key) is .Some(n) { q.flows.open[i].work[n].stage = .Watch; q.flows.open[i].work[n].next = clock } }
@@ -267,6 +277,7 @@ priv fn runs_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
     try {
         runs_save(config, queue, id, false)?
         if w.reattach || !runs_going(queue, id) { return }
+        if queue.with_mutex({ mut q => if q.flows.at(id) is .Some(i) { if q.flows.open[i].job(w.key) is .Some(n) { q.flows.open[i].work[n].stage is .Remote } else { true } } else { true } }) { return }
         let title = if r.find(w.key) is .Some(a) { a.label.clone() } else { "" }
         let session = runs_make(config, queue, r, w, title)?
         if session.is_empty() || !runs_going(queue, id) { return }
@@ -285,13 +296,14 @@ priv fn runs_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 }
 
 // An earlier answer whose chat was deleted is asked for again.
-priv fn runs_probe(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork) needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn runs_probe(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork) needs { occapabilities.Idna, DesktopChannel, PushDisk, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let (folder, session) = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return ("", "")
         if q.flows.open[i].run.carried is .Some(c) { for a in c.agents { if a.key == w.key { return (q.flows.open[i].run.directory.clone(), a.session.clone()) } } }
         (q.flows.open[i].run.directory.clone(), "")
     }
-    let gone = session.is_empty() || (try service_session(service_scope(config, folder), session)) is .Err(stop) && stop.code == "SessionNotFoundError"
+    let away: Option<ocrun.Agent> = queue.with_mutex { mut q => let i = q.flows.at(id) ?? return .None; if q.flows.open[i].run.carried is .Some(c) { for a in c.agents { if a.key == w.key && a.node.is_some() { return .Some(a.clone()) } } }; .None }
+    let gone = if away is .Some(a) { if runs_remote_usage(config, folder, a) is .Some((true, _, _)) { true } else { session.is_empty() } } else { session.is_empty() || (try service_session(service_scope(config, folder), session)) is .Err(stop) && stop.code == "SessionNotFoundError" }
     if !runs_going(queue, id) { return }
     let now = machine_time()
     let clock = task_clock()
@@ -348,7 +360,7 @@ priv fn runs_children(config: Access, active: std.json.Value, session: str) -> O
 
 /// One look at an agent that works.
 priv fn runs_look(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork)
-    needs { ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occapabilities.Idna, DesktopChannel, PushDisk, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let (agent, folder): (Option<ocrun.Agent>, str) = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return (.None, "")
         (q.flows.open[i].run.find(w.key), q.flows.open[i].run.directory.clone())
@@ -362,36 +374,44 @@ priv fn runs_look(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     let records = runs_records(scope, a.session, .Some(after.clone())) catch { ServiceStop { .. } => return }
     let .Some(end) = ocrun.outcome(records, after) else { return }
     if !runs_going(queue, id) { return }
-    let .Some(schema) = w.options.schema else {
-        if end.state == "completed" { runs_finish(config, queue, id, w.key, "completed", .Some(.Str(end.text.clone())), ""); return }
-        runs_failed(config, queue, id, w.key, end)
-        return
-    }
-    // What its tool handed over counts, whatever the turn says.
-    let handed: Option<std.json.Value> = queue.with_mutex { mut q => let i = q.flows.at(id) ?? return .None; if q.flows.open[i].run.find(w.key) is .Some(now) { now.submitted.clone() } else { .None } }
-    if handed.is_some() { runs_finish(config, queue, id, w.key, "completed", handed, ""); return }
-    if end.state != "completed" { runs_failed(config, queue, id, w.key, end); return }
-    let parsed = ocrun.json_answer(end.text)
-    let wrong: Option<str> = if parsed is .Some(value) { ocrun.mismatch(schema, value) } else { .Some("the answer is not JSON") }
-    let .Some(why) = wrong else { runs_finish(config, queue, id, w.key, "completed", parsed, ""); return }
-    if w.attempt >= 3 { runs_finish(config, queue, id, w.key, "failed", .None, "The answer did not match the schema after 3 attempts: $why"); return }
-    let now = machine_time()
-    let clock = task_clock()
-    let run: Option<ocrun.Run> = queue.with_mutex { mut q =>
-        let i = q.flows.at(id) ?? return .None
-        let n = q.flows.open[i].job(w.key) ?? return .None
-        q.flows.open[i].work[n].attempt = w.attempt + 1
-        q.flows.open[i].run.log(now, "${a.label}: no answer matching the schema ($why); asking again, try ${w.attempt + 1} of 3")
-        runs_soon(mut q.flows.open[i], clock)
-        .Some(q.flows.open[i].run.clone())
-    }
+    let .Some(text) = runs_judge(config, queue, id, w, a, end, .None) else { return }
+    let run: Option<ocrun.Run> = queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { .Some(q.flows.open[i].run.clone()) } else { .None } }
     let .Some(r) = run else { return }
-    if (try runs_prompt(config, queue, r, w.key, a.session, "No accepted answer yet: $why. Hand it over with the $RUN_ANSWER tool, or end your turn with only the JSON value.")) is .Err(stop) {
+    if (try runs_prompt(config, queue, r, w.key, a.session, text)) is .Err(stop) {
         if runs_going(queue, id) { runs_finish(config, queue, id, w.key, "failed", .None, stop.message) }
     }
 }
 
-priv fn runs_failed(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str, end: ocrun.Outcome) needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+/// What the end of a turn means. The text is a correction to send: the answer does not fit its schema.
+priv fn runs_judge(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, w: RunWork, a: ocrun.Agent, end: ocrun.Outcome, given: Option<std.json.Value>) -> Option<str>
+    needs { occapabilities.Idna, DesktopChannel, PushDisk, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(schema) = w.options.schema else {
+        if end.state == "completed" { runs_finish(config, queue, id, w.key, "completed", .Some(.Str(end.text.clone())), ""); return .None }
+        runs_failed(config, queue, id, w.key, end)
+        return .None
+    }
+    // What its tool handed over counts, whatever the turn says.
+    let handed: Option<std.json.Value> = queue.with_mutex { mut q => let i = q.flows.at(id) ?? return .None; if q.flows.open[i].run.find(w.key) is .Some(now) { now.submitted.clone() } else { .None } }
+    if given.is_some() { handed = given.clone() }
+    if handed.is_some() { runs_finish(config, queue, id, w.key, "completed", handed, ""); return .None }
+    if end.state != "completed" { runs_failed(config, queue, id, w.key, end); return .None }
+    let parsed = ocrun.json_answer(end.text)
+    let wrong: Option<str> = if parsed is .Some(value) { ocrun.mismatch(schema, value) } else { .Some("the answer is not JSON") }
+    let .Some(why) = wrong else { runs_finish(config, queue, id, w.key, "completed", parsed, ""); return .None }
+    if w.attempt >= 3 { runs_finish(config, queue, id, w.key, "failed", .None, "The answer did not match the schema after 3 attempts: $why"); return .None }
+    let now = machine_time()
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return
+        let n = q.flows.open[i].job(w.key) ?? return
+        q.flows.open[i].work[n].attempt = w.attempt + 1
+        q.flows.open[i].run.log(now, "${a.label}: no answer matching the schema ($why); asking again, try ${w.attempt + 1} of 3")
+        runs_soon(mut q.flows.open[i], clock)
+    }
+    .Some("No accepted answer yet: $why. Hand it over with the $RUN_ANSWER tool, or end your turn with only the JSON value.")
+}
+
+priv fn runs_failed(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str, end: ocrun.Outcome) needs { occapabilities.Idna, DesktopChannel, PushDisk, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let stopped = end.state == "cancelled"
     let why = if !end.error.is_empty() { end.error.clone() } else if stopped { "The agent was stopped" } else { "The agent failed" }
     runs_finish(config, queue, id, key, if stopped { "stopped" } else { "failed" }, .None, why)

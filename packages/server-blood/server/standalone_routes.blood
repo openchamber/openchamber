@@ -12,13 +12,10 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     native_account_routes(mut b)?
     forge_routes(mut b)?
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
     let _action = http.BodyPlan.Worker { max_bytes: .Some(262144) }
     b.add(http.Method.Get, "/api/projects/{project}/identity", 453, named_read(read))?
     b.take_any_tail(453)
     image_sync_routes(mut b)?
-    let small_flow = http.BodyPlan.Worker { max_bytes: .Some(4096) }
-    let program = http.BodyPlan.Worker { max_bytes: .Some(65536) }
     if MAGIC_PROMPTS {
         let magic_body = http.BodyPlan.Worker { max_bytes: .Some(2097152) }
         b.add_with_plan(http.Method.Get, "/api/magic-prompts", 821, read)?
