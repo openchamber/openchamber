@@ -333,3 +333,19 @@ test "a remote request names its owner, and a create body carries only what this
         assert remote_request(std.json.Value.parse(raw)?,peer,"").is_err()
     }
 }
+
+test "a hub that listens hears of a result that waits for it, and nothing else of the sockets" {
+    provide { std.sys.Host } {
+        let p = pages_new()
+        for (key, control) in [(1u64, true), (2u64, false)] {
+            p.node_events.exports.insert(key,NodeListener { id:"hub",binding:"key",root:"/p",control })
+        }
+        p.socket_events = [r#"{"type":"openchamber:dispatch.outbox","properties":{"hub":"one"}}"#,r#"{"type":"openchamber:settings-changed","properties":{}}"#]
+        assert outbox_told(mut p).len() == 2 && p.socket_events.is_empty()
+        for (key, heard) in [(1u64, true), (2u64, false)] {
+            let .Some(stream) = p.node_events.exports.remove(key) else { assert false; return }
+            let said = std.text.from_utf8_slice(stream.pending.view_range(0,stream.pending.len())) ?? "?"
+            assert said.contains("dispatch.outbox") == heard && !said.contains("settings-changed")
+        }
+    }
+}

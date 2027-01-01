@@ -154,8 +154,8 @@ const wrong: string[] = [];
 type Row = { asked: number; scenes: Set<string>; roles: Set<string>; wrong: number; accepted: number };
 const requests = new Map<string, Row>();
 const routes = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((cells) => cells[0]?.startsWith(number))
-  .map(([, method = '', where = '']) => ({ name: `${method} ${where}`, method: method === 'WS' ? 'GET' : method, fixed: !where.includes('{'), test: new RegExp(`^${where.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]*\}/g, '[^/]+')}/?$`) }))
-  .sort((a, b) => Number(b.fixed) - Number(a.fixed));
+  .map(([, method = '', where = '']) => ({ name: `${method} ${where}`, method: method === 'WS' ? 'GET' : method, open: where.split('{').length, test: new RegExp(`^${where.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]*\}/g, '[^/]+')}/?$`) }))
+  .sort((a, b) => a.open - b.open);
 const asks = (step: Scene['steps'][number] | undefined): Ask[] => (!step ? [] : 'together' in step ? step.together : 'path' in step ? [step as Ask] : []);
 const row = (ask: Ask): Row => {
   const [method = 'GET', where = ''] = 'socket' in ask ? ['GET', ask.path] : show({ ...ask, as: 'owner' }).split(' ');
