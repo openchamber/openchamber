@@ -1,0 +1,68 @@
+namespace ocext
+
+// The files of a folder install whose change means another extension: the old package-watch.ts.
+
+// Folders a person added by path. Copies change only through this server.
+pub fn folder_installs(store: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let sources = section(store, "sources")
+    for path in strings(field(store, "paths")) { if !has(sources, path) || text(sources, path) == "path" { out.push(path.clone()) } }
+    out
+}
+
+priv fn script_module(name: str) -> bool { name.ends_with(".js") || name.ends_with(".cjs") || name.ends_with(".mjs") }
+
+priv fn service_modules(root: str, folder: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let rows = std.sys.Fs.list(if folder.is_empty() { root.clone() } else { "$root/$folder" }) ?? return
+    for entry in rows {
+        let name = entry.name.clone()
+        if name.starts_with(".") || name == "node_modules" { continue }
+        let child = if folder.is_empty() { name.clone() } else { "$folder/$name" }
+        if script_module(name) { out.push(child) } else if entry.kind == .Dir { service_modules(root, child, mut out) }
+    }
+}
+
+priv fn loaded_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = ["package.json"]
+    let raw = read_text("$root/package.json") ?? return out
+    let .Ok { parsed } = ocmanifest.parse(raw, "") else { return out }
+    let c = field(parsed.manifest, "contributes")
+    let panel = field(c, "panel")
+    if std.text.ascii_lower_str(text(panel, "icon")).ends_with(".svg") { out.push(text(panel, "icon")) }
+    for name in names(field(c, "providerLogos")) { out.push(text(field(c, "providerLogos"), name)) }
+    for path in strings(field(c, "iconPacks")) {
+        out.push(path.clone())
+        let pack = read_icon_pack(root, path) ?? continue
+        for key in ["icons", "details"] { for name in names(field(pack, key)) { out.push(text(field(pack, key), name)) } }
+    }
+    let entry = text(panel, "entry")
+    let attach = field(c, "attach")
+    let pages: Vec<str> = [entry.clone(), object_field(field(c, "background"), "entry"),
+        if attach.is_object() && attach_mode(attach) == "dialog" { text(attach, "entry") } else { "" }]
+    for key in ["page", "statusSection"] { pages.push(if field(c, key).as_bool() == .Some(true) { entry.clone() } else { object_field(field(c, key), "entry") }) }
+    for key in ["fileEditors", "blocks"] { for row in items(field(c, key)) { pages.push(text(row, "entry")) } }
+    for page in pages {
+        if page.is_empty() { continue }
+        out.push(page.clone())
+        for href in asset_hrefs(read_text("$root/$page") ?? "") { if page_file(page, href) is .Some(file) { out.push(file) } }
+    }
+    let service = text(field(c, "service"), "entry")
+    if !service.is_empty() {
+        out.push(service.clone())
+        let cut = service.rfind("/") ?? 0
+        service_modules(root, service[0..cut].clone(), mut out)
+    }
+    out
+}
+
+pub fn fingerprint(root: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let seen: Set<str> = Set.new()
+    for file in loaded_files(root) {
+        if !seen.insert(file.clone()) { continue }
+        out.push("$file=")
+        out.push(if stat_of("$root/$file") is .Some(st) { "${st.modified.ns}:${st.len}" } else { "missing" })
+        out.push("\n")
+    }
+    out
+}

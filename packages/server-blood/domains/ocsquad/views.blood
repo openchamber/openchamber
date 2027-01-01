@@ -255,7 +255,7 @@ priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool
         let result = unit_result(p)
         if !result.is_null() { put(mut out,"result",result) }
     }
-    if owner && (!full || raw.len() == 0) {
+    if owner && (!full || raw.len() == 0 || flag(raw,"all")) {
         let roles = items(p,"roles")
         if !full { for role in mut roles { role = pick(role,"name worker model limit") } }
         put(mut out,"roles",roles)

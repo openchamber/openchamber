@@ -9,7 +9,20 @@ priv const TOOLS_FILE: str = "openchamber-tools-bridge.json"
 
 priv fn own_plugins() -> Vec<(str, str)> { [(TITLE_PLUGIN, title_source()), (DESCRIBE_PLUGIN, describe_source())] }
 
-priv fn managed_document(config: Access, disabled: Vec<str>) -> Option<str> needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+// What the extensions of the user add. Without news the file keeps what it says already.
+priv fn managed_share(config: Access, root: str) -> ExtShare needs { std.sys.Fs } {
+    let out = ExtShare {}
+    let doc = std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/$SWITCH_CONFIG") ?? "") ?? std.json.Value.Null
+    for row in ocext.items(ocext.field(doc, "plugins")) {
+        let spec = row.as_str() ?? ""
+        if spec.starts_with("-opencode.") || spec == "${config.profile.path}/$TOOLS_PLUGIN" { continue }
+        out.plugins.push(row.clone())
+    }
+    for path in ocext.strings(ocext.field(doc, "skills")) { if path != root { out.skills.push(path.clone()) } }
+    out
+}
+
+priv fn managed_document(config: Access, disabled: Vec<str>, share: Option<ExtShare> = .None) -> Option<str> needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let rules = std.json.Value.parse(ocplugins.denial_config(disabled, "${config.profile.path}/speech-models") ?? return .None) ?? return .None
     let settings = limit_settings(config)
     let tools = bridge_tools(config, settings)
@@ -18,8 +31,10 @@ priv fn managed_document(config: Access, disabled: Vec<str>) -> Option<str> need
     if (tools.get("schedule") ?? .Null) == .Bool(true) || (tools.get("control") ?? .Null) == .Bool(true) { plugins.push(.Str("-opencode.tool.automation")) }
     if !config.limit_token.is_empty() && tools_folder(config) { plugins.push(.Str("${config.profile.path}/$TOOLS_PLUGIN")) }
     let out = std.json.object()
-    out.push("plugins", queue_list(plugins))
     let root = authoring_root(config)
+    let given = if share is .Some(fresh) { fresh.clone() } else { managed_share(config, root) }
+    for row in given.plugins { plugins.push(row.clone()) }
+    out.push("plugins", queue_list(plugins))
     if !root.is_empty() {
         let commands = std.json.object()
         for (name, description, template) in authoring_commands(root) {
@@ -28,7 +43,9 @@ priv fn managed_document(config: Access, disabled: Vec<str>) -> Option<str> need
             row.push("template", .Str(template.clone()))
             commands.push(name, row.finish())
         }
-        out.push("skills", queue_list([.Str(root)]))
+        let skills: Vec<std.json.Value> = [.Str(root)]
+        for path in given.skills { skills.push(.Str(path.clone())) }
+        out.push("skills", queue_list(skills))
         out.push("commands", commands.finish())
     }
     let title = model_title(settings)

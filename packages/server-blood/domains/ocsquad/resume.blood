@@ -146,7 +146,7 @@ priv fn resume_stopped(mut p: std.json.Value, s: Scope) -> str {
             let advice = if flag(t,"continueAfterQuestion") && flag(latest_entry(t,"history"),"requestedHelp") {
                 "Use squad.answer with squadId and squad:{key:\"$key\",attempt:${num(t,"attempts")},decision:\"approve\" or \"decline\",reason}. Approval starts the requested helper. The worker resumes with its result."
             } else { "Use squad.answer with squadId and squad:{key,answer}." }
-            note(mut p,s,key,"question","Squad ${shown(text(p,"poolId"))}, task $key: ${text(t,"question")}\n$advice")
+            question_note(mut p,s,t,text(t,"question"),advice)
         }
     }
     let plan = get(latest_entry(manager,"history"),"report")

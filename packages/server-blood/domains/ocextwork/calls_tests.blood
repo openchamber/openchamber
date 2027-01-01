@@ -8,7 +8,7 @@ priv fn read_table(name: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-test "service host calls and widget request schemas match recorded old answers" { provide { std.sys.Host } {
+test "service host calls and widget request schemas replay the old table" { provide { std.sys.Host } {
     let raw = read_table("calls.jsonl")
     assert !raw.is_empty()
     let failures: Vec<str> = []
@@ -71,6 +71,6 @@ test "service host calls and widget request schemas match recorded old answers" 
             }
         }
     }
-    assert count > 200
+    assert count > 250
     if failures.len() > 0 { std.test.fail_msg("${failures.len()} table differences:\n${std.text.join(failures, "\n")}") }
 } }

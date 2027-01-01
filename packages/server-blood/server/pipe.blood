@@ -140,6 +140,7 @@ priv struct Pages {
     priv indexing: SearchInbox = SearchInbox {},
     priv warming: Warming = Warming {},
     priv lead_time: oclead.Team = oclead.new_team(),
+    priv lead_reviews: LeadReviews = LeadReviews {},
     priv lead_sleep: LeadSleep = LeadSleep {},
     priv calls: Map<u32, CallTicket> = Map.new(),
     // Archive requests by connection. Unlike `calls` these outlive the

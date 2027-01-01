@@ -207,6 +207,7 @@ priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
             let rows = queue_read(config,"/api/shell") ?? return failed
             return lead_ok(rows)
         }
+        if req.op == "context" { return lead_ok(.Str(context_line(config,id) ?? "")) }
         if req.op == "spend" {
             let tokens = team_tokens(queue_value(row,"tokens"))
             let cost = queue_value(row,"cost")
@@ -238,10 +239,10 @@ priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
                 let child = keys.get(i)
                 if child == id || !lead_id(child) || !(shell_descends(config,child,id,mut parents) ?? false) { continue }
                 if !dispatch_allowed(config) { return denied }
-                let _ = execute(config,"/api/session/$child/interrupt",.Some("{}"))
+                let _ = execute_bare(config,"/api/session/$child/interrupt")
             }
             if !dispatch_allowed(config) { return denied }
-            let _ = execute(config,"$path/interrupt",.Some("{}")) ?? return failed
+            let _ = execute_bare(config,"$path/interrupt") ?? return failed
             return lead_ok(.Null)
         }
     } else if req.op != "synthetic" { return denied }

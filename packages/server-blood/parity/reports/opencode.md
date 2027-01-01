@@ -1,6 +1,6 @@
 # OpenCode configuration and lifecycle
 
-137 addresses, 11882 requests in 979 scenes. Written by `opencode/report.ts`.
+137 addresses, 11891 requests in 980 scenes. Written by `opencode/report.ts`.
 
 | Method | Address | Requests | Asked by | Old answers | Differences |
 |---|---|---|---|---|---|
@@ -126,12 +126,12 @@
 | GET | `/api/provider/{}` | 23 | owner, device, hub, none | 200 ×10, 401 ×1, 403 ×12 | none |
 | DELETE | `/api/provider/{}/auth` | 57 | owner, device, hub, none | 200 ×22, 400 ×6, 401 ×1, 404 ×1, 409 ×26, 500 ×1 | none |
 | PUT | `/api/provider/{}/disabled` | 45 | owner, device, hub, none | 200 ×10, 400 ×33, 401 ×1, 404 ×1 | none |
-| GET | `/api/provider/{}/labels/machine` | 101 | owner, device, hub, none | 200 ×42, 401 ×4, 404 ×55 | none |
+| GET | `/api/provider/{}/labels/machine` | 103 | owner, device, hub, none | 200 ×43, 401 ×4, 404 ×56 | none |
 | GET | `/api/provider/{}/removal-check` | 80 | owner, device, hub, none | 200 ×63, 401 ×4, 404 ×11, 409 ×2 | none |
 | GET | `/api/provider/{}/source` | 202 | owner, device, hub, none | 200 ×135, 400 ×56, 401 ×5, 404 ×6 | none |
 | GET | `/api/provider/{}/source/machine` | 92 | owner, device, hub, none | 200 ×76, 400 ×9, 401 ×4, 404 ×3 | none |
 | POST | `/api/provider/accounts/{}/renew` | 19 | owner, device, hub, none | 200 ×16, 400 ×1, 401 ×1, 404 ×1 | none |
-| POST | `/api/provider/create/machine` | 112 | owner, device, hub, none | 400 ×97, 401 ×1, 404 ×1, 409 ×5, 410 ×8 | none |
+| POST | `/api/provider/create/machine` | 119 | owner, device, hub, none | 200 ×3, 400 ×97, 401 ×2, 404 ×1, 409 ×8, 410 ×8 | none |
 | GET | `/api/provider/disabled` | 67 | owner, device, hub, none | 200 ×57, 401 ×7, 404 ×3 | none |
 | POST | `/api/provider/discover-models` | 78 | owner, device, hub, none | 200 ×14, 400 ×38, 401 ×7, 502 ×19 | none |
 | POST | `/api/provider/discover-models/machine` | 62 | owner, device, hub, none | 200 ×11, 400 ×28, 401 ×2, 404 ×1, 422 ×5, 502 ×15 | none |
@@ -162,7 +162,7 @@ After a stop, an interrupt or a restart neither server leaves an OpenCode behind
 
 ## Not compared
 
-- A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, a skill download over SSH, GitHub stars.
+- A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, a successful scan, listing or installation of skills from a repository, GitHub stars.
 - Windows and macOS.
 - Signing in to a provider with a client certificate. Blood answers `client_certificate`.
 - Names with an unfinished escape such as `broken%`. The HTTP library refuses them first.

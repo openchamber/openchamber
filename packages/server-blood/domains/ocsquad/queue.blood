@@ -408,3 +408,41 @@ priv fn validate(p: std.json.Value) -> str {
     }
     ""
 }
+
+/// What a squad could start right now, for the private look at a lead's method.
+pub fn demand(p: std.json.Value, pools: Vec<std.json.Value>) -> std.json.Value {
+    let limit = num(p,"limit")
+    let count: Map<str,u64> = Map.new()
+    let ready: u64 = 0
+    let running: u64 = 0
+    let candidates: Vec<std.json.Value> = []
+    for t in items(p,"tasks") {
+        if has(t,"replyTo") || (has(p,"requests") && text(t,"key") == "coordinator") { continue }
+        if has(t,"attempt") { running += 1 }
+        let state = text(t,"state")
+        count.insert(state.clone(),(count.lookup(state) ?? 0) + 1)
+        let role = find(items(p,"roles"),"name",text(t,"role"))
+        if state != "queued" || role.is_null() || !blockers(p,t,pools,true).is_empty() { continue }
+        ready += 1
+        if candidates.len() == 6 { continue }
+        let row = obj()
+        put(mut row,"key",text(t,"key"))
+        put(mut row,"role",text(role,"name"))
+        put(mut row,"roleLimit",if has(role,"limit") { num(role,"limit") } else { limit })
+        put(mut row,"outcome",clip(text(t,"brief"),240))
+        if has(t,"authority") { put(mut row,"authority",clip(text(t,"authority"),200)) }
+        if has(t,"verifies") { put(mut row,"verifies",text(t,"verifies")) }
+        if has(t,"acceptance") { put(mut row,"acceptance",clip(text(t,"acceptance"),200)) }
+        let needed = resources(t)
+        put(mut row,"resources",needed.slice(0,std.num.min(6,needed.len())))
+        candidates.push(row)
+    }
+    let out = obj()
+    put(mut out,"approvedConcurrency",limit)
+    put(mut out,"running",running)
+    put(mut out,"ready",ready)
+    put(mut out,"blocked",count.lookup("blocked") ?? 0)
+    put(mut out,"queued",count.lookup("queued") ?? 0)
+    put(mut out,"candidates",json(std.json.encode(candidates)))
+    out
+}

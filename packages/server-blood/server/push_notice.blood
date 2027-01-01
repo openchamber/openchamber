@@ -75,7 +75,9 @@ priv fn push_plugin(config: Access, job: PushJob, clients: std.json.Value, queue
     // OpenCode must know the session. An id from the caller alone never
     // reaches a push.
     let session = if work_id(given.session) { queue_target(config,given.session) } else { Option<std.json.Value>.None }
-    let .Some(tag) = notice_tag(given.tag) else { return }
+    // An extension's notice comes with its tag and its page.
+    let ready = given.url.starts_with("/?extension=")
+    let .Some(tag) = if ready { Option<str>.Some(given.tag.clone()) } else { notice_tag(given.tag) } else { return }
     let notice = given.clone()
     notice.tag = tag
     notice.phone = if notice.body.trim().is_empty() { notice.title.clone() } else { "${notice.title}: ${notice_cut(notice.body.trim())}" }
@@ -84,7 +86,7 @@ priv fn push_plugin(config: Access, job: PushJob, clients: std.json.Value, queue
         notice.url = "/?session=${notice.session}"
     } else {
         notice.session = ""
-        notice.url = "/"
+        if !ready { notice.url = "/" }
     }
     let invalid = push_invalid(config)
     push_deliver(config,PushJob { event: "", session: notice.session.clone(), kind: "plugin", notice: .Some(notice) },clients,queue) { id,_phone => !invalid.contains(id) }

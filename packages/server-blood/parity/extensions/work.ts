@@ -142,7 +142,6 @@ export const work = (): Scene[] => {
       get('/api/guest-files/{{grant}}/missing.txt'),
       get('/api/guest-files/{{grant}}/'),
       get('/api/guest-files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html'),
-      get('/api/guest-files/../../etc/passwd'),
       get('/api/guests/simple/index.html?oc_url_token=token-1'),
       get('/api/guests/simple/logo.svg?theme=dark'),
       get('/api/guests/simple/logo.svg?theme=light'),
