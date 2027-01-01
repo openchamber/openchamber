@@ -15,7 +15,11 @@ priv fn marks_old(config: Access, name: str) -> Option<std.json.Value> needs { s
     let path = "${config.profile.path}/$name"
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(std.json.object().finish()) } else { .None } },
-        _ => "",
+        std.Malformed { .. } => {
+            let backup = "$path.corrupt-${machine_time()}"
+            let _ = try std.sys.Fs.rename(path, backup)
+            return .Some(std.json.object().finish())
+        },
     }
     let doc = std.json.Value.parse(text) ?? .Null
     if doc.is_object() { return .Some(doc) }
@@ -248,9 +252,9 @@ priv fn marks_extension_store(config: Access) -> std.json.Value needs { std.sys.
 priv fn marks_extension_manifest(config: Access, raw_path: str) -> Option<ocsession.ExtManifest> needs { std.sys.Fs } {
     if raw_path.is_empty() || raw_path.contains("\0") || !ocdirlock.absolute(raw_path) { return .None }
     let root = std.sys.Fs.resolve(raw_path) ?? return .None
-    let info = std.sys.Fs.stat(root) catch { _ => return .None }
+    let info = std.sys.Fs.stat(root) catch { std.sys.IoError { .. } => return .None }
     if !(info.kind is .Dir) { return .None }
-    let raw = std.sys.Fs.read_text("$root/package.json") catch { _ => return .None }
+    let raw = std.sys.Fs.read_text("$root/package.json") catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
     let document = std.json.Value.parse(raw) ?? return .None
     let manifest = ocsession.ext_manifest(document)?
     if !marks_panel_id(manifest.id) { return .None }

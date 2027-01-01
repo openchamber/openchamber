@@ -71,6 +71,7 @@ test "pools share a budget of threads, each keeps its own seat, and the rest of 
         scope {
             let first = fork { busy.run_within(budget, 1) }
             assert seats_begun(3) == 3
+            assert !busy.has_seat(budget, 1) && calm.has_seat(budget, 1)
             // The budget is gone, and the other pool still answers.
             seat_ask(calm, 2)
             let second = fork { calm.run_within(budget, 1) }

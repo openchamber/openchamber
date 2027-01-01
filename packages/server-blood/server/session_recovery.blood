@@ -48,7 +48,7 @@ priv fn relocation_move_body(id: str, directory: str) -> str {
 }
 
 priv fn relocate_sessions_from_drive_targets(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, platform: str)
-    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio, occapabilities.Idna } {
     if platform != "win32" { return }
     let rows = limit_settings(config).get("projects") ?? .Null
     let projects: Vec<str> = []
@@ -59,8 +59,8 @@ priv fn relocate_sessions_from_drive_targets(config: Access, pages: std.sync.Sha
     }
     let drives: Vec<(str, str)> = []
     for project in projects {
-        let spelling = std.sys.Fs.resolve(project.clone()) catch { _ => continue }
-        let target = std.sys.Fs.resolve(project.clone()) catch { _ => continue }
+        let spelling = std.sys.Fs.resolve(project.clone()) catch { std.sys.IoError { .. } => continue }
+        let target = std.sys.Fs.resolve(project.clone()) catch { std.sys.IoError { .. } => continue }
         if !spelling.is_empty() && !target.is_empty() && spelling != target { drives.push((spelling, target)) }
     }
     drives.sort_by { a, b => b.1.len().cmp(a.1.len()) }
@@ -75,7 +75,10 @@ priv fn relocate_sessions_from_drive_targets(config: Access, pages: std.sync.Sha
         pages_read += 1
         if pages_read > 1000 { return }
         let path = if cursor.is_empty() { "/api/session?order=asc&limit=200" } else { "/api/session?cursor=${service_part(cursor)}&limit=200" }
-        let doc = service_call(here, path) catch { _ => return }
+        let doc = service_call(here, path) catch { ServiceStop { .. } => {
+            std.sys.Stdio.eprintln("[openchamber-sessions] mapped drive session repair failed")
+            return
+        } }
         let list = doc.get("data") ?? .Null
         if !list.is_array() { return }
         for i in 0..list.len() {
@@ -102,12 +105,15 @@ priv fn relocate_sessions_from_drive_targets(config: Access, pages: std.sync.Sha
         cursor = next
     }
     if stranded.is_empty() { return }
-    let active_doc = service_call(here, "/api/session/active") catch { _ => return }
+    let active_doc = service_call(here, "/api/session/active") catch { ServiceStop { .. } => {
+        std.sys.Stdio.eprintln("[openchamber-sessions] mapped drive session repair failed")
+        return
+    } }
     let active = active_doc.get("data") ?? .Null
     for (id, directory) in stranded {
         if active.get_view(id.clone()).is_some() { continue }
         let path = "/api/session/${service_part(id.clone())}/move"
         let .Some(req) = signed_request(here, path, .Some(relocation_move_body(id.clone(), directory.clone()))) else { continue }
-        let _ = opencode_execute(req.with_max_response_bytes(1048576)) catch { _ => continue }
+        let _ = opencode_execute(req.with_max_response_bytes(1048576)) catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => { std.sys.Stdio.eprintln("[sessions] could not move session $id back to its project folder"); continue } }
     }
 }

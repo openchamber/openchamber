@@ -62,12 +62,12 @@ priv fn oauth(req: http.Request, config: Access, mut registry: ocoauth.Registry,
         let pending = registry.claim(owner, attempt, kept ?? "", oauth_ms()) catch {
             ocoauth.Error.Gone => return .Some(oauth_gone()),
             ocoauth.Error.Mismatch => return .Some(.Reply(problem(400, "The address does not match this sign-in."))),
-            _err => return .Some(.Reply(lost)),
+            ocoauth.Error.BadRequest | ocoauth.Error.Unreachable | ocoauth.Error.InvalidCallback | ocoauth.Error.Changing => return .Some(.Reply(lost)),
         }
         let .Some(status) = execute(place, "$path/$attempt$search", .None) else { return .Some(.Reply(lost)) }
         let destination = pending.confirm(status.status, std.text.from_utf8_slice(status.body) ?? "") catch {
             ocoauth.Error.Gone => return .Some(oauth_gone()),
-            _err => return .Some(.Reply(lost)),
+            ocoauth.Error.Mismatch | ocoauth.Error.BadRequest | ocoauth.Error.Unreachable | ocoauth.Error.InvalidCallback | ocoauth.Error.Changing => return .Some(.Reply(lost)),
         }
         let callback = http.ClientRequest.get(destination).with_timeout(http.ClientTimeout { total_ms: 5000 })
         let done = http.Client.execute(callback) ?? return .Some(.Reply(lost))

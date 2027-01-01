@@ -211,7 +211,7 @@ priv fn net_instance(account: std.json.Value) -> str {
 // Remembers the sign-in the person chose for the new checkout.
 priv fn net_clone_bind(op: NetOp, grants: std.json.Value) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } {
-    let repo = net_repository(op.config, op.root) catch { _ => return false }
+    let repo = net_repository(op.config, op.root) catch { NetFault { .. } => return false }
     let origin = sb_remote(repo.view, "origin")
     let point = net_point(op.part.endpoint)
     for remote in repo.remotes { if remote.name == "origin" && (remote.fetch != op.part.endpoint || remote.push != op.part.endpoint) { return false } }

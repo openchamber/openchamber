@@ -141,26 +141,15 @@ priv struct TunnelNetwork {
 
 // The same GET and five second deadline as the web providers. A response of
 // any status means the API is reachable; only a failed connection is "fetch failed".
-priv fn tunnel_network(provider: str) -> TunnelNetwork needs { http.Client } {
+priv fn tunnel_network(config: Access, provider: str) -> TunnelNetwork needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
     let url = if provider == "ngrok" { "https://api.ngrok.com/" } else { "https://api.trycloudflare.com/" }
-    let ask = http.ClientRequest.get(url).with_timeout(http.ClientTimeout {
-        connect_ms: 5000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 })
-    let opened: Result<http.OpenedResponse, http.ClientError> = try http.Client.open(ask)
-    match move opened {
-        .Ok(reply) => {
-            let (status, _, handle) = http.OpenedResponse.into_parts(move reply)
-            let _ = try http.Client.close_body(move handle)
-            TunnelNetwork { reachable: true, status }
-        },
-        .Err(error) => {
-            let detail = if error is .Request { kind: .Timeout { .. }, .. } { "The operation was aborted." } else { "fetch failed" }
-            TunnelNetwork { reachable: false, error: detail }
-        },
-    }
+    let answer = outside_fetch(config, OutsideAsk { url, ms: 5000, saved: false })
+    if answer.status != 0 { return TunnelNetwork { reachable: true, status: answer.status } }
+    TunnelNetwork { reachable: false, error: if answer.code == "TimeoutError" { "The operation was aborted." } else { "fetch failed" } }
 }
 
-priv fn tunnel_doctor(dep: TunnelDependency, input: TunnelInput, fallback: bool) -> http.Response
-    needs { TunnelIO, std.sys.Clock, http.Client } {
+priv fn tunnel_doctor(config: Access, dep: TunnelDependency, input: TunnelInput, fallback: bool) -> http.Response
+    needs { TunnelIO, std.sys.Clock, http.Client, FetchNative, std.sys.Fs, occapabilities.Idna } {
     let provider = dep.provider.clone()
     let dependency = tunnel_check("dependency","${dep.dependency} installed",dep.available,
         if dep.available { dep.version ?? dep.dependency.clone() } else { dep.message.clone() })
@@ -180,7 +169,7 @@ priv fn tunnel_doctor(dep: TunnelDependency, input: TunnelInput, fallback: bool)
             auth = login.status == "pass"
             checks.push(login)
         }
-        network = tunnel_network(provider)
+        network = tunnel_network(config, provider)
         let label = if provider == "ngrok" { "ngrok" } else { "Cloudflare" }
         let detail = if network.reachable {
             if network.status != 0 { "HTTP ${network.status}" } else { "Reachable" }
