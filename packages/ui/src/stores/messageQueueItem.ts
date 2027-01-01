@@ -31,6 +31,7 @@ export interface QueuedMessage extends QueuedMentions {
     action?: 'compact';
     actionId?: string;
     actionSelection?: 'captured';
+    unanswered?: boolean;
 }
 
 export interface QueuedMessageInput extends QueuedMentions {
@@ -54,6 +55,7 @@ export const toQueuedMessage = (item: ServerQueueItem): QueuedMessage => {
     const selection = serverSendConfigSchema.safeParse(item.sendConfig);
     if (selection.success) message.sendConfig = selection.data;
     if (item.goal) message.goal = item.goal;
+    if (item.unanswered) message.unanswered = true;
     if ('scheduledTask' in item) message.scheduledTask = item.scheduledTask;
     if ('action' in item) message.action = item.action;
     if ('actionSelection' in item) message.actionSelection = item.actionSelection;

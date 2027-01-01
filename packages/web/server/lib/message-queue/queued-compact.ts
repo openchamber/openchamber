@@ -40,12 +40,12 @@ export const restoredQueuedCompactState = (actionId: string): Pick<QueuedCompact
   /^msg_[A-Za-z0-9]{8,64}$/.test(actionId) ? { actionId } : {}
 );
 
-const isAdmitted = async (sessionPath: string, actionId: string, request: OpenCodeRequest): Promise<boolean> => {
-  const matches = (entry: z.infer<typeof admittedEntrySchema>) => entry.type === 'compaction' && entry.id === actionId;
+export const isAdmitted = async (sessionPath: string, type: 'compaction' | 'user', id: string, request: OpenCodeRequest): Promise<boolean> => {
+  const matches = (entry: z.infer<typeof admittedEntrySchema>) => entry.type === type && entry.id === id;
   const inbox = z.array(admittedEntrySchema).parse(await request(`${sessionPath}/inbox`));
   if (inbox.some(matches)) return true;
   try {
-    return matches(admittedEntrySchema.parse(await request(`${sessionPath}/message/${actionId}`)));
+    return matches(admittedEntrySchema.parse(await request(`${sessionPath}/message/${id}`)));
   } catch (error) {
     if (error instanceof Error && 'status' in error && error.status === 404) return false;
     throw error;
@@ -62,7 +62,7 @@ export async function dispatchQueuedCompact(options: {
   const { item, sessionId, now, persist, request } = options;
   const sessionPath = `/api/session/${encodeURIComponent(sessionId)}`;
   if (item.actionId) {
-    const admitted = await isAdmitted(sessionPath, item.actionId, request).catch((error) => {
+    const admitted = await isAdmitted(sessionPath, 'compaction', item.actionId, request).catch((error) => {
       throw new UnconfirmedCompactError(`Could not check an earlier compaction: ${failureMessage(error)}`);
     });
     if (admitted) return { admittedEarlier: true };

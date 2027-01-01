@@ -25,6 +25,7 @@ import { useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/icon/Icon';
 import { ActivityItem } from './composer/ui/SessionActivity';
 import { useSessionActivity } from './composer/ui/activityDisclosure';
+import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -97,6 +98,17 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                     <span className="ms-1 text-muted-foreground">{t('chat.queuedMessage.attachments', { count: attachmentCount })}</span>
                 )}
             </span>
+            {message.unanswered ? (
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <span className="shrink-0 typography-meta text-[var(--status-warning)] max-sm:order-last max-sm:basis-full max-sm:ps-5.5">
+                            {t('chat.queuedMessage.unconfirmed')}
+                            <span className="sr-only">. {t('chat.queuedMessage.unconfirmedHelp')}</span>
+                        </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" sideOffset={6}>{t('chat.queuedMessage.unconfirmedHelp')}</TooltipContent>
+                </Tooltip>
+            ) : null}
             {capturedAgentName && capturedAgentName !== composerAgentName ? (
                 <QueuedMessageAgentBadge agentName={capturedAgentName} />
             ) : null}
@@ -143,7 +155,10 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={() => removeFromQueue(target, message.id)}
+                        onClick={() => {
+                            if (message.unanswered) toast.warning(t('chat.queuedMessage.toast.mayStillArrive'));
+                            removeFromQueue(target, message.id);
+                        }}
                         onMouseDown={(event) => event.preventDefault()}
                         aria-label={t('chat.queuedMessage.removeAria')}
                         className={ROW_ACTION_CLASS}
@@ -158,6 +173,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
 };
 
 const ROW_CLASS = 'flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5';
+const HELD_ROW_CLASS = 'max-sm:h-auto! max-sm:flex-wrap';
 
 const SortableQueuedMessageRow = memo((props: Omit<QueuedMessageRowProps, 'lead'>) => {
     const { t } = useI18n();
@@ -167,7 +183,7 @@ const SortableQueuedMessageRow = memo((props: Omit<QueuedMessageRowProps, 'lead'
         <div
             ref={setNodeRef}
             style={{ transform: CSS.Translate.toString(transform), transition }}
-            className={cn(ROW_CLASS, isDragging && 'relative z-10 opacity-60')}
+            className={cn(ROW_CLASS, props.message.unanswered && HELD_ROW_CLASS, isDragging && 'relative z-10 opacity-60')}
         >
             <QueuedMessageRow
                 {...props}
@@ -260,13 +276,15 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
 
     if (!target || queuedMessages.length === 0) return null;
 
+    const held = queuedMessages.some((message) => message.unanswered);
     const wrap = (children: React.ReactNode) => (
-        <ActivityItem kind="queue" icon="list-indefinite" label={t('chat.activity.queue', { count: queuedMessages.length })}
+        <ActivityItem kind="queue" icon="list-indefinite" color={held ? 'var(--status-warning)' : undefined}
+            label={held ? t('chat.queuedMessage.unconfirmed') : t('chat.activity.queue', { count: queuedMessages.length })}
             title={t('chat.queuedMessage.title')} count={queuedMessages.length}>{children}</ActivityItem>
     );
     if (queuedMessages.length === 1) {
         return wrap(
-            <div role="group" className={cn(ROW_CLASS, 'border-b border-edge')} aria-label={t('chat.queuedMessage.title')}>
+            <div role="group" className={cn(ROW_CLASS, queuedMessages[0].unanswered && HELD_ROW_CLASS, 'border-b border-edge')} aria-label={t('chat.queuedMessage.title')}>
                 <QueuedMessageRow
                     message={queuedMessages[0]}
                     target={target}
@@ -295,8 +313,8 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                             className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case has-[>svg]:px-0"
                         >
                             <Icon name="time" className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span className="min-w-0 flex-1 truncate text-start">
-                                {t('chat.queuedMessage.title')} {queuedMessages.length}
+                            <span className={cn('min-w-0 flex-1 truncate text-start', held && !expanded && 'text-[var(--status-warning)]')}>
+                                {held && !expanded ? t('chat.queuedMessage.unconfirmed') : <>{t('chat.queuedMessage.title')} {queuedMessages.length}</>}
                             </span>
                             <Icon name={expanded ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" aria-hidden="true" />
                         </Button>

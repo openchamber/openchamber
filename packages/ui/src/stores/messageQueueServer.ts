@@ -42,6 +42,7 @@ const serverItemBaseSchema = z.object({
     contextPreview: z.string().optional(),
     sendConfig: serverSendConfigSchema,
     goal: serverGoalSchema.optional(),
+    unanswered: z.boolean().optional(),
 });
 const serverCompactCurrentItemSchema = serverItemBaseSchema.extend({
     action: z.literal('compact'),
@@ -102,7 +103,13 @@ export const requestJson = async <T,>(schema: z.ZodType<T>, path: string, init?:
     return parsed.data;
 };
 
+export const enqueueErrorKey = (error: unknown) =>
+    error instanceof Error && 'status' in error && error.status === 409 ? 'chat.queuedMessage.toast.queueFull' : 'chat.queuedMessage.toast.queueFailed';
+
 export const sessionPath = (sessionId: string) => `/api/message-queue/sessions/${encodeURIComponent(sessionId)}`;
+
+export const sendUnanswered = (target: { sessionId: string; directory: string }, itemId: string) =>
+    requestJson(serverSessionResponseSchema, `${sessionPath(target.sessionId)}/items/${encodeURIComponent(itemId)}/send`, { method: 'POST', directory: target.directory });
 
 export const broadcastOwner = (spaceId: string | undefined, nodeId: string | undefined): UpstreamKey => {
     if (spaceId) return `space:${spaceId}`;

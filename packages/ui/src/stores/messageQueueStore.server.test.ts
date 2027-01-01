@@ -3,6 +3,7 @@ import { directoryEnvironment } from './test-support/directoryEnvironment'
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch'
 import type { AttachedFile } from "./types/sessionTypes"
 import { withOriginalAttachment } from "./messageQueueAttachments"
+import { sendUnanswered } from "./messageQueueServer"
 import type { MessageQueueUpdatedEvent } from "./messageQueueStore"
 
 const environment = directoryEnvironment({ home: '/home/test' })
@@ -460,6 +461,12 @@ describe("server-owned message queue", () => {
     expect(useMessageQueueStore.getState().queuedMessages[key]).toBe(undefined)
   })
 
+  test("sendUnanswered asks the server to send its own copy of the row", async () => {
+    await sendUnanswered(target, "q1")
+
+    expect(calls[0]).toMatchObject({ method: "POST", path: "/api/message-queue/sessions/session-1/items/q1/send" })
+  })
+
   test("a path note keeps the picked file across the server for Edit", async () => {
     const original = { mimeType: "application/pdf", dataUrl: "data:application/pdf;base64,JVBERg==" }
     respond = () => json({ revision: 2, session: session([]), itemId: "q1" })
@@ -688,6 +695,7 @@ describe("server-owned message queue", () => {
       "PUT /order", "POST /items/send/take", "POST /items/edit/take", "DELETE /items/remove",
     ])
     expect(beforeReceipt[0]?.body).toEqual({ itemIds: ["send", "edit", "remove", "second", "first"] })
+    expect(beforeReceipt[2]?.body).toEqual({ edit: true })
     expect((await sending).map(({ content }) => content)).toEqual(["Send me"])
     expect((await editing)?.content).toBe("Edit me")
   })

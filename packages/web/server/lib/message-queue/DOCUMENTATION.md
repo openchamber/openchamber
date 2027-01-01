@@ -21,11 +21,19 @@ UI-side queue and foreground auto-send hook.
 - The queue file holds conversation content, so it is readable by its owner
   only (`0o600`).
 - A cancel matches the item by session and `clientKey`, never by content, so
-  an identical message queued beside it stays. A cancel that overtakes its
-  enqueue is remembered until that enqueue arrives, and the key of each
-  delivered item is remembered so a late cancel gets `409` rather than a
-  success that changed nothing. Both memories are bounded and in memory only:
-  a server restart between a cancel and its enqueue forgets the cancel.
+  an identical message queued beside it stays.
+- The `clientKey` of every item that left the queue, and of a cancel that
+  overtook its enqueue, is kept as `delivered` or `removed` in the queue file
+  (the newest 500). A repeated post answers with that outcome and makes no row,
+  and a late cancel of a delivered item gets `409`. Reading a key keeps it, so
+  a second repeat gets the same answer.
+- A request that changes the queue answers after the file is written. Changes
+  run one after the other, across chats too, because they share one file. A
+  failed write fails the request and changes nothing, and no unsaved row is
+  shown or sent. What has already happened (a send, a deleted or moved
+  session) is applied also when the write fails.
+- A full queue refuses the new message (`409`, `message queue is full`) and
+  never drops one already queued.
 
 ## TypeScript boundaries
 
@@ -101,10 +109,15 @@ reads enforce these invariants without casts or non-null assertions.
 - `runtime.ts` — `createMessageQueueRuntime(...)` (state, persistence,
   dispatch loop, event handling).
 - `queued-compact.ts` — typed compact parsing, stable inbox-id persistence,
-  captured-model application and compact dispatch.
+  captured-model application and compact dispatch, and `isAdmitted`, the
+  inbox-then-history look-up that prompts use too.
+- `queue-file.ts` — reading the queue file, the one chain its changes run in,
+  and the atomic write.
+- `send-once.ts` — the look-up before a repeat, the `unanswered` mark, the
+  user's Send of a marked row, and which item of a queue goes next.
 - `routes.ts` — `registerMessageQueueRoutes(app, runtime)`, the HTTP boundary.
-- `enqueue-cancels.ts` — cancels by client key: the cancels that overtook their
-  enqueue and the keys already delivered.
+- `enqueue-cancels.ts` — client keys: their form, and the bounded record of
+  what became of the ones that left the queue.
 - `scheduled-sends.ts` — the guard around one attempt to send a scheduled item:
   its task and agent check, the cancel mark, and which refusals are final.
 - `skills.ts` — queued `$skill` mentions: parses them off an item, resolves
@@ -159,6 +172,8 @@ send never re-resolves mutable UI state:
   goal?: { objective?, tokenBudget },  // queued with "run as goal" armed
   action?: 'compact', // typed action; carries no message payload
   actionSelection?: 'captured', // sendConfig came from an explicit unsent pick
+  promptId?       // the message id the prompt goes out under, made before its first post; queue file only
+  unanswered?     // set before a prompt request leaves, cleared by a definite refusal of the first one
   syntheticIds?   // minted by the first delivery attempt, one per record admitted ahead of the message
   skillInstructions? // [{ id, names }], one per set of skill names admitted together; queue file only
 }
@@ -259,8 +274,8 @@ or 409 responses, use the queue's backoff with a limit: each failed attempt
 reports `queued` with the reason, and the tenth removes the item and reports
 `failed` with it, so the next item proceeds. The count is in memory and starts
 again after a restart. Ordinary items keep retrying without a limit.
-Successful send reports `sent` without waiting for an assistant reply. Removing,
-clearing or evicting a waiting scheduled item reports `cancelled`. Scheduled
+Successful send reports `sent` without waiting for an assistant reply. Removing
+or clearing a waiting scheduled item reports `cancelled`. Scheduled
 items can be reordered and removed, but cannot be taken for editing or manual
 send. Bulk take returns only ordinary items and leaves scheduled items queued.
 Disable, delete and retarget use `cancelScheduledTask`. It removes a waiting item
@@ -283,8 +298,11 @@ task runs again at its next time.
 
 `<data-dir>/message-queue.json` (`OPENCHAMBER_DATA_DIR` or
 `~/.config/openchamber`): `{ version, revision, sessions: { [sessionId]:
-{ directory, items } } }`, written atomically (temp file + rename) through a
-serialized write chain. A missing file is an empty queue. A malformed file is
+{ directory, items } }, settled: { "sessionId:clientKey": "delivered" |
+"removed" } }`, written atomically (temp file + rename) through a serialized
+write chain. A file without `settled`, `promptId` or `unanswered` loads as
+before. An older OpenChamber can read the new file, but it knows nothing of the
+mark: while a row is held, going back to it would send that row again. A missing file is an empty queue. A malformed file is
 a failure, not an empty queue: it is moved aside as
 `message-queue.json.corrupt-<timestamp>` before the runtime starts empty, so
 the next write cannot overwrite the user's data. A failed read leaves writes
@@ -292,7 +310,7 @@ disabled until a later load succeeds. `revision` is a global monotonic counter
 bumped on every mutation; clients use it to reject stale snapshots.
 
 In-memory only, deliberately: the in-flight item (`sendingId`), retry
-backoff, and abort timestamps. A restart has no in-flight sends; a
+backoff, abort timestamps, and which items were set aside. A restart has no in-flight sends; a
 persisted "sending" flag would strand a message forever.
 
 ## Delivery loop
@@ -309,7 +327,9 @@ persisted "sending" flag would strand a message forever.
    `aborted: true`, translated from v2's `session.execution.interrupted`)
    records an abort.
 3. `tick(sessionId)` bails when the queue is empty, an item is in flight, or
-   the session is held. It re-arms after a 2 s post-abort hold (the UI's
+   the session is held. An idle or completion event that arrives while an item
+   is in flight is remembered and arms a tick once the item is sent: it may come
+   while the removal still waits for another chat's write. It re-arms after a 2 s post-abort hold (the UI's
    old behavior: a stop is not immediately followed by the next prompt) or
    while the head item is in retry backoff.
 4. Idleness is re-verified against OpenCode before sending, because
@@ -327,7 +347,11 @@ persisted "sending" flag would strand a message forever.
    Background work does not hold the head: a parent idle while its
    background subagents or commands run gets the next queued message, the
    same as a message the user sends from the composer then.
-5. The head is marked in flight (broadcast), then sent. The captured model and
+5. The head is marked in flight (broadcast), then sent. A message that has a
+   `promptId` was tried before, so OpenCode is first asked for it (inbox, then
+   history): a prompt found there settles the row with nothing applied or posted
+   again (see "Why a prompt is looked up" below).
+   The captured model and
    agent are switched onto the session first (`POST /session/:id/model`,
    `/agent`), because v2 holds both on the session rather than in the body; a
    captured `openchamber/auto` is resolved into a real pair by the routing
@@ -363,8 +387,8 @@ persisted "sending" flag would strand a message forever.
      OpenCode expands only on that route. The command lookup runs before
      anything is admitted, so a failed lookup fails the send with nothing in
      the session;
-   - otherwise `POST /session/:id/prompt` with the user's text, files and
-     agent mention.
+   - otherwise `POST /session/:id/prompt` with the item's `promptId`, the
+     user's text, files and agent mention.
    Success removes the item, persists, broadcasts, and calls `onPromptSent`.
    Failure keeps the item, backs off
    2 s → 60 s (doubling per consecutive failure of that item), and re-arms.
@@ -379,6 +403,54 @@ persisted "sending" flag would strand a message forever.
 6. The next item goes out after the next busy → idle cycle.
 
 A 2xx HTML app-shell response is a failed dispatch, not acceptance. The queued item stays persisted and uses the existing retry backoff.
+
+### Why a prompt is looked up
+
+A request to OpenCode gives up after 15 s, and a slow start of OpenCode can
+take longer while it still accepts the prompt. Without an id, the retry was a
+second message. The id is made right before the first post, so that it sorts
+after the hidden context admitted ahead of it and after turns that ran while the
+message waited. It reaches the file with the mark below.
+
+Before a prompt request leaves, the item is marked `unanswered` ("may have
+been received") and the file is written; when that write fails, nothing is
+sent. Only a definite refusal clears the mark: an HTTP error from OpenCode, or
+a connection that was never made. A timeout, a broken connection, or a gateway
+answering for OpenCode (502, 503, 504) leaves it, and so does a server that
+stops before the answer. A marked item is never posted again by the queue:
+OpenCode may have admitted it, and a cancel from another client or a committed
+revert removes its record, so a second post would run that prompt again (the
+rule of `sendMessage`, `packages/ui/src/lib/opencode/DOCUMENTATION.md`). A
+server that stops between the write and the request holds a prompt it never
+sent.
+
+A marked item that the look-up does not find stays in its place in the queue.
+The messages behind it go out, once a look-up has missed it or failed, so one
+lost answer does not stop the chat. Snapshots carry `unanswered` for it, and the
+row says why it waits. The user sends, edits or removes it; bulk take leaves it. When
+only such items are left, each check asks for all of them, so a prompt that
+OpenCode admitted late still leaves the queue. A message that OpenCode admits
+later than the one behind it runs after that one. A scheduled item keeps its
+attempt limit.
+
+Send on a marked row posts the saved item under the saved ids, through the same
+delivery as the first time, so nothing is rebuilt and a late first request
+cannot add a second copy while OpenCode holds that id. It waits for none of the
+queue's own reasons to wait: like any Send from a row it steers a running turn.
+A failure leaves the row marked, a refusal too, because the first request may
+still arrive.
+
+Edit goes through `take` and makes a new message with ids of its own, so the
+composer warns that the first may still arrive. Both ask OpenCode first: a
+prompt it holds settles as delivered and answers `410`, and when OpenCode cannot
+be asked, the row stays. OpenCode's own status is never passed on there (`502`),
+so only a found message answers `410`.
+
+A Stop, or a server shutdown, while the mark is being written holds the prompt
+back.
+
+The command route takes no id: a command whose answer is lost is retried and
+can run twice.
 
 ### Why background work does not hold the queue
 
@@ -408,11 +480,12 @@ allowlists.
 | Route | Purpose |
 |---|---|
 | `GET /api/message-queue` | Full snapshot `{ revision, sessions[] }` |
-| `POST .../sessions/:id/items` | Append `{ directory, item, clientKey? }`; returns `{ revision, session, itemId }` and arms a dispatch (the session may already be idle). With a `clientKey` already cancelled it stores nothing and returns `itemId: null`; a repeat of an admitted key returns that item |
+| `POST .../sessions/:id/items` | Append `{ directory, item, clientKey? }`; returns `{ revision, session, itemId }` and arms a dispatch (the session may already be idle). A repeat of a queued `clientKey` returns that item; a key that left the queue or was cancelled stores nothing and returns `itemId: null` and `settled`; `409` when the queue is full |
 | `DELETE .../sessions/:id/items/:itemId` | Remove; `409` while that item is in flight |
 | `DELETE .../sessions/:id/enqueues/:clientKey` | Cancel the enqueue sent with that key, before or after admission; `409` while its item is in flight or once it was sent |
-| `POST .../sessions/:id/items/:itemId/take` | Remove and return the full item (payloads included); `404`/`409` |
-| `POST .../sessions/:id/take` | Remove and return every item not in flight, in order |
+| `POST .../sessions/:id/items/:itemId/take` | Remove and return the full item (payloads included); `404`/`409`. An `unanswered` item is looked up first: `410` when OpenCode holds it, else `409` without `{ edit: true }` |
+| `POST .../sessions/:id/items/:itemId/send` | Send that item now; returns `{ revision, session }`. `410` when OpenCode already had it (the row is settled); `404`, also when it was removed before the send took it; `409` for an action, a scheduled item, or while one is in flight; `502` when it did not go out, and the row stays |
+| `POST .../sessions/:id/take` | Remove and return every item not in flight and not `unanswered`, in order |
 | `PUT .../sessions/:id/order` | `{ itemIds }` must be a complete permutation |
 | `DELETE .../sessions/:id` | Clear; the in-flight item stays, because its send resolves later and must still find its entry |
 
@@ -425,10 +498,10 @@ snapshot whenever either stream reconnects. The session in that payload always n
 its `directory`, including the broadcast that removes the last item: the UI
 keys its projection by directory, and a broadcast without one left the
 delivered message on screen (a session's directory is remembered until the
-session is deleted or evicted).
+session is deleted).
 
-Limits: 20 items per session, 50 sessions (oldest evicted, never one with an
-item in flight), 200k characters of content; attachment payloads are bounded
+Limits: 20 items per session, 50 sessions (a message over either is refused),
+200k characters of content; attachment payloads are bounded
 by the route family's 50 MB JSON limit.
 
 ## A session that moves

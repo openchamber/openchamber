@@ -1,13 +1,15 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import { toast } from '@/components/ui';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { I18nProvider } from '@/lib/i18n';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { getMessageQueueKey, useMessageQueueStore, type MessageQueueTarget, type QueuedMessage } from '@/stores/messageQueueStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { Registry } from './composer/ui/activityDisclosure';
 import { QueuedMessagesStrip } from './QueuedMessagesStrip';
 
 const target: MessageQueueTarget = { runtimeKey: 'local', directory: '/repo', sessionId: 'ses_root' };
@@ -117,6 +119,34 @@ describe('QueuedMessagesStrip', () => {
     expect(rowText('First')).toContain('Build');
     expect(rowText('Second')).not.toContain('Plan');
     expect(rowText('Third')).toBe('Thirdeditsend');
+  });
+
+  test('the folded activity line says that a held row is in the queue, and shows it in the warning color', async () => {
+    const lines: { label: string; color?: string }[] = [];
+    await act(async () => root.render(
+      <I18nProvider><Registry.Provider value={(entry) => { lines.push(entry); return () => {}; }}>
+        <QueuedMessagesStrip target={target} composerAgentName="build" />
+      </Registry.Provider></I18nProvider>,
+    ));
+    await setQueue(queued('q1', 'First'));
+    expect([lines.at(-1)?.label, lines.at(-1)?.color]).toEqual(['1 queued', undefined]);
+    await setQueue(queued('q1', 'First'), { ...queued('q2', 'Second'), unanswered: true });
+    expect([lines.at(-1)?.label, lines.at(-1)?.color]).toEqual(['Not confirmed by OpenCode', 'var(--status-warning)']);
+  });
+
+  test('removing a held row warns that the first copy may still arrive, removing another row does not', async () => {
+    const warned = spyOn(toast, 'warning');
+    try {
+      await setQueue(queued('q1', 'First'));
+      await act(async () => button('Remove from queue')?.click());
+      expect(warned).not.toHaveBeenCalled();
+      await setQueue({ ...queued('q2', 'Second'), unanswered: true });
+      await act(async () => button('Remove from queue')?.click());
+      expect(warned.mock.calls.map(([message]) => message)).toEqual(['OpenCode may still receive the first copy of this message.']);
+      expect(host.innerHTML).toBe('');
+    } finally {
+      warned.mockRestore();
+    }
   });
 
   test('queued audio with the note to its saved copy counts as one attachment and keeps the note for delivery', async () => {

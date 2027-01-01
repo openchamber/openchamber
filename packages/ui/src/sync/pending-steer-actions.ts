@@ -7,6 +7,7 @@ import { isOpencodeNotFound, normalizeOpencodeError, opencodeClient } from "@/li
 import type { FilePart, Message, Part, TextPart } from "@/lib/opencode/model"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { createMessageQueueTarget, isServerOwnedMessageQueue, useMessageQueueStore, type QueuedMessageSendConfig } from "@/stores/messageQueueStore"
+import { enqueueErrorKey } from "@/stores/messageQueueServer"
 import { holdForDraft } from "@/stores/useHeldQueuedSendStore"
 import { restoredAttachedFile, useInputStore } from "./input-store"
 import { isPendingInboxMessage } from "./optimistic"
@@ -187,7 +188,8 @@ export async function runPendingSteerAction(
     if (!isCurrent()) return result.outcome
     console.warn("[pending-steer] queueing the withdrawn message failed", error)
     restoreToComposer(sessionId, steer, composerTarget)
-    toast.error(t("chat.pendingSteer.toast.queueFailed"))
+    const key = enqueueErrorKey(error)
+    toast.error(t(key === "chat.queuedMessage.toast.queueFull" ? key : "chat.pendingSteer.toast.queueFailed"))
   }
   return result.outcome
 }

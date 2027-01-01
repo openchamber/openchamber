@@ -95,7 +95,7 @@ type ServerQueueItemInput = QueuedMentions & {
 
 type ServerQueueRequestBody =
     | { directory: string; item: ServerQueueItemInput; clientKey?: string }
-    | { itemIds: string[] };
+    | { itemIds: string[] } | { edit: true };
 
 const QUEUE_REQUEST_BUDGET_BYTES = 40 * 1024 * 1024;
 
@@ -170,7 +170,7 @@ interface MessageQueueActions {
     removeFromQueue: (target: MessageQueueTarget, messageId: string) => void;
     reorderQueue: (target: MessageQueueTarget, fromId: string, toId: string, drag?: PendingQueueDrag) => void;
     popToInput: (target: MessageQueueTarget, messageId: string, signal?: AbortSignal) => Promise<QueuedMessage | null>;
-    takeForSend: (target: MessageQueueTarget, messageId?: string, pending?: PendingQueueItem) => Promise<QueuedMessage[]>;
+    takeForSend: (target: MessageQueueTarget, messageId?: string, pending?: PendingQueueItem, forEdit?: boolean) => Promise<QueuedMessage[]>;
     clearQueue: (target: MessageQueueTarget) => void;
     forgetQueue: (target: MessageQueueTarget) => void;
     clearAllQueues: () => void;
@@ -578,11 +578,11 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     },
 
                     popToInput: async (target, messageId, signal) => {
-                        const [message] = await get().takeForSend(target, messageId, capturePendingQueueItem(target, messageId, signal));
+                        const [message] = await get().takeForSend(target, messageId, capturePendingQueueItem(target, messageId, signal), true);
                         return message ?? null;
                     },
 
-                    takeForSend: async (target, messageId, capturedItem) => {
+                    takeForSend: async (target, messageId, capturedItem, forEdit) => {
                         const key = getMessageQueueKey(target);
                         if (isServerOwnedMessageQueue()) {
                             try {
@@ -594,7 +594,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                                     const result = await requestJson(
                                         serverTakeResponseSchema,
                                         `${sessionPath(target.sessionId)}/items/${encodeURIComponent(itemId)}/take`,
-                                        toOwner(target, jsonInit('POST')),
+                                        toOwner(target, jsonInit('POST', forEdit ? { edit: true } : undefined)),
                                     );
                                     applyServerSession(result.session, result.revision, target.runtimeKey, owner);
                                     return [toQueuedMessage(result.item)];

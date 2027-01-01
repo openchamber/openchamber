@@ -20,6 +20,7 @@ import React from 'react';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMessageQueueStore, type QueuedContextPart, type QueuedMessage, type QueuedMessageGoal } from '@/stores/messageQueueStore';
 import { withOriginalAttachment } from '@/stores/messageQueueAttachments';
+import { enqueueErrorKey, sendUnanswered } from '@/stores/messageQueueServer';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { holdForDraft, takeOwnPendingParts } from '@/stores/useHeldQueuedSendStore';
 import { useSelectionStore } from '@/sync/selection-store';
@@ -55,6 +56,9 @@ import { isShownDraft } from './keepPresetText';
 import { saveCommentEditsForSend } from '@/components/comments/openCommentEdits';
 import { pendingVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { isAutoModel } from '@/lib/routing/autoModel';
+
+const queueErrorKey = <Fallback extends string>(error: unknown, fallback: Fallback) =>
+    error instanceof Error && 'status' in error && error.status === 410 ? 'chat.queuedMessage.toast.alreadyReceived' : fallback;
 
 type QueuedContextOwner = {
     runtimeKey: string;
@@ -177,7 +181,7 @@ export function useComposerQueueActions({
                 settleModelPick?.();
             } catch (error) {
                 console.warn('[queue] failed to queue compaction:', error);
-                toast.error(t('chat.queuedMessage.toast.queueFailed'));
+                toast.error(t(enqueueErrorKey(error)));
                 restoreDraft(chatDraftIdentity, inputSnapshot.message, new Set());
             }
             return;
@@ -313,7 +317,7 @@ export function useComposerQueueActions({
             });
         } catch (error) {
             console.warn('[queue] failed to queue message:', error);
-            toast.error(t('chat.queuedMessage.toast.queueFailed'));
+            toast.error(t(enqueueErrorKey(error)));
             if (goalArm.armed) useSessionGoalArmStore.getState().setArmed(true, goalArm.objectiveOverride);
             restoreDraft(chatDraftIdentity, messageToQueue, new Set());
             if (composerAttachments.length > 0) {
@@ -487,6 +491,7 @@ export function useComposerQueueActions({
         const editRuntimeKey = getRuntimeKey();
         void popQueuedToInput(messageQueueTarget, messageId, queueActionScope.current ?? undefined).then((queued) => {
             if (!queued) return;
+            if (queued.unanswered) toast.warning(t('chat.queuedMessage.toast.mayStillArrive'));
             const shownDraft = currentChatDraftIdentityRef.current;
             if (chatDraftIdentity && (!shownDraft || getChatDraftIdentityKey(shownDraft) !== getChatDraftIdentityKey(chatDraftIdentity))) {
                 restoreQueuedToDraft([queued], editRuntimeKey);
@@ -506,19 +511,27 @@ export function useComposerQueueActions({
             }, 0);
         }).catch((error) => {
             console.warn('[queue] failed to take queued message for editing:', error);
-            toast.error(t('chat.queuedMessage.toast.takeFailed'));
+            toast.error(t(queueErrorKey(error, 'chat.queuedMessage.toast.takeFailed')));
         });
     }, [messageQueueTarget, queueActionScope, popQueuedToInput, currentChatDraftIdentityRef, chatDraftIdentity, restoreQueuedToDraft, restoreQueuedContext, t, getCurrentInputSnapshot, setMessage, composerRef]);
 
     const handleQueuedMessageSend = React.useCallback((messageId: string) => {
         if (!messageQueueTarget || isChatActionUnavailable()) return;
         const queue = useMessageQueueStore.getState();
+        const row = queue.getQueueForTarget(messageQueueTarget).find(({ id }) => id === messageId);
+        if (row?.unanswered) {
+            void sendUnanswered(messageQueueTarget, messageId).catch((error) => {
+                console.warn('[queue] failed to send an unanswered message:', error);
+                toast.error(t(queueErrorKey(error, 'chat.queuedMessage.toast.sendFailed')));
+            });
+            return;
+        }
         const pending = queue.capturePendingQueueItem(messageQueueTarget, messageId, queueActionScope.current ?? undefined);
         void handleSubmitRef.current({
             queuedOnly: true, queuedMessageId: messageId, delivery: 'steer',
-            ...(pending && { pendingQueueItem: { ...pending, sendConfig: queue.getQueueForTarget(messageQueueTarget).find(({ id }) => id === messageId)?.sendConfig } }),
+            ...(pending && { pendingQueueItem: { ...pending, sendConfig: row?.sendConfig } }),
         });
-    }, [handleSubmitRef, messageQueueTarget, queueActionScope]);
+    }, [handleSubmitRef, messageQueueTarget, queueActionScope, t]);
 
     return {
         handleQueueMessage, handleQueuedMessageEdit, handleQueuedMessageSend, restoreQueuedToDraft,
