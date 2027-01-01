@@ -104,14 +104,21 @@ priv fn classification_save(config: Access, meta: http.RequestMeta, pages: std.s
 // http.DnsLookup that gives up at `deadline`, so a stuck name server costs no more
 // than a stuck classifier.
 priv layer ClassifierLookup(deadline: u64): http.HostLookup needs { occlassify.Resolver, std.sys.Clock } {
-    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
-        let bare = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
-        if http.parse_ip(bare).is_some() { return [bare] }
-        match occlassify.resolve(host, deadline) {
-            .Found(addresses) => addresses,
-            .Unknown => fail http.FetchError.NoAddress { host: host.clone() },
-            .Late => fail http.FetchError.Timeout {},
-        }
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { lookup_until(host, deadline)? }
+}
+
+// The same for requests that start later than the layer: every lookup has `ms` of its own.
+priv layer TimedLookup(ms: u64): http.HostLookup needs { occlassify.Resolver, std.sys.Clock } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { lookup_until(host, std.sys.Clock.now() + ms * 1000000)? }
+}
+
+priv fn lookup_until(host: str, deadline: u64) -> Vec<str> needs { occlassify.Resolver, std.sys.Clock } fails { http.FetchError } {
+    let bare = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+    if http.parse_ip(bare).is_some() { return [bare] }
+    match occlassify.resolve(host, deadline) {
+        .Found(addresses) => addresses,
+        .Unknown => fail http.FetchError.NoAddress { host: host.clone() },
+        .Late => fail http.FetchError.Timeout {},
     }
 }
 
