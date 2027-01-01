@@ -186,7 +186,7 @@ export function startGit() {
   return gitUrl;
 }
 
-export type Server = { name: string; kind: string; url: string; port: number; cookie: string; serverId: string; dir: string; stub: ReturnType<typeof startStub>; child: Subprocess; env: Record<string, string> };
+export type Server = { name: string; old: string; kind: string; url: string; port: number; cookie: string; serverId: string; dir: string; stub: ReturnType<typeof startStub>; child: Subprocess; env: Record<string, string> };
 const children: Subprocess[] = [];
 const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
@@ -259,7 +259,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const url = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 400 && child.exitCode === null; i += 1) {
     const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }), headers: { origin: url, 'content-type': 'application/json' } }).catch(() => null);
-    if (login?.ok) return { name, kind, url, port, serverId, dir, stub, child, env, cookie: login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') };
+    if (login?.ok) return { name, old: checkout, kind, url, port, serverId, dir, stub, child, env, cookie: login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') };
     await Bun.sleep(100);
   }
   throw new Error(`${name} did not start:\n${readFileSync(path.join(dir, 'log.txt'), 'utf8').slice(-3000)}\n${readFileSync(path.join(dir, 'err.txt'), 'utf8').slice(-3000)}`);

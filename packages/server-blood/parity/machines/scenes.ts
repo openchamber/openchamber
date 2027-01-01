@@ -4,6 +4,7 @@ import { password } from './play.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { spaceScenes } from './spaces.ts';
 import { startGit, type Server } from './world.ts';
 
 const NODES = '/api/openchamber/nodes';
@@ -41,6 +42,11 @@ const open = (play: Play, server: Server, folder: string) => {
 const onDisk = (server: Server, name: string) => { const file = path.join(server.dir, name); return existsSync(file) ? readFileSync(file, 'utf8') : '<missing>'; };
 
 export const scenes: { [name: string]: Scene } = {
+  ...spaceScenes((play) => ({
+    app: async (folder, files) => { repository(play.hub, folder, files); await open(play, play.hub, folder); },
+    onDisk: (name) => onDisk(play.hub, name),
+    git: (folder, ...args) => git(play.hub, folder, ...args),
+  })),
   'status of this computer': async (play) => {
     await play.until('owner', play.hub, '/api/openchamber/node/status', (body) => Boolean(body?.icon));
     await play.ask('no machines', play.hub, 'GET', NODES);

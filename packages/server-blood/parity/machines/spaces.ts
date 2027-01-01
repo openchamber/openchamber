@@ -1,0 +1,178 @@
+// What people do with isolated spaces. Docker is a stand-in, the commands inside a space and Git are real.
+import { createHash } from 'node:crypto';
+import type { Json } from '../model.ts';
+import { startDocker, dockerTool, type Docker } from './docker.ts';
+import type { Play } from './play.ts';
+import type { Scene } from './scenes.ts';
+import { allow } from './world.ts';
+
+const SPACES = '/api/openchamber/spaces';
+const reads = new Set(['inspect', 'ps', 'info', 'system', 'version', 'context']);
+const quiet = (args: string[]) => reads.has(args[0] ?? '') || ['inspect', 'ls'].includes(args[1] ?? '');
+const short = (text: string) => text.length > 1500 ? `<${text.length} characters, ${createHash('sha256').update(text).digest('hex').slice(0, 10)}>` : text;
+
+type Tools = { app(folder: string, files?: { [name: string]: string }): Promise<unknown>; onDisk(name: string): string; git(folder: string, ...args: string[]): string };
+type Made = { docker: Docker; id: string; folder: string };
+// Writes down what Docker was told to change and what the server asked inside.
+// Questions the server repeats by its own clock say nothing about the step and are left out.
+const clockwork = (args: string[], stdin: string) => args.includes('/usr/local/bin/node') || (args.includes('/usr/bin/curl') && /^request = "GET"$/m.test(stdin));
+const timed = new Set(['/api/event', '/api/openchamber/events', '/api/sessions/status', '/api/openchamber/space-task-title', '/auth/session']);
+const told = (play: Play, docker: Docker, step: string) => {
+  const list = docker.calls.splice(0).filter((call) => !quiet(call.args) && !clockwork(call.args, call.stdin));
+  play.note(`${step}: docker`, [...new Set(list.map((call) => short(String(play.calm([...call.args, ...(call.stdin ? ['<', call.stdin] : [])].join(' '))))))]);
+  const asked = docker.inside.splice(0).filter((item) => !timed.has(item.path) && !(item.method === 'GET' && /^\/api\/session(\?|$)/.test(item.path)));
+  play.note(`${step}: inside`, asked.map(({ headers, ...item }) => ({ ...item, headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !['accept-encoding', 'connection'].includes(name))) })) as Json);
+};
+const daemon = async (play: Play) => {
+  const docker = await startDocker(play.hub.old);
+  docker.bind(play.hub.dir);
+  allow(play.hub, 'docker', dockerTool(docker.port));
+  return docker;
+};
+const settled = (id: string) => (body: any) => { const row = body?.spaces?.find((one: any) => one.id === id); return Boolean(row) && !['creating', 'starting', 'stopping', 'removing'].includes(row.state) && !row.step; };
+const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {}): Promise<Made> => {
+  const docker = await daemon(play);
+  await tools.app('app', { 'src/b.txt': 'new\n' });
+  await play.ask('switch on', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: true } });
+  const made = await play.ask('create', play.hub, 'POST', SPACES, { body: { projectDirectory: '/p/app', name: 'Invented work', ...body } });
+  const id = made.body?.id ?? made.body?.space?.id ?? 'aaaaaaaaaaaa';
+  const list = await play.until('created', play.hub, SPACES, settled(id), 60);
+  const row = list.body?.spaces?.find((one: any) => one.id === id);
+  return { docker, id, folder: row?.directory ?? row?.sourceDirectory ?? `/spaces/${id}/app` };
+};
+const end = async (play: Play, made: Made) => {
+  await play.ask('delete', play.hub, 'DELETE', `${SPACES}/${made.id}?unsavedChats=delete`);
+  await play.until('after delete', play.hub, SPACES, (body) => body?.spaces?.length === 0, 20);
+  told(play, made.docker, 'delete');
+  await play.ask('switch off', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: false } });
+  made.docker.stop();
+};
+
+export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: Scene } => ({
+  'spaces switched off and refused': async (play) => {
+    const docker = await daemon(play);
+    const id = 'aaaaaaaaaaaa';
+    const all: [string, string, Json?][] = [['GET', ''], ['POST', '', {}], ['GET', '/switch'], ['GET', '/archives'], ['GET', '/idle-stop'], ['PUT', '/idle-stop', { enabled: true, hours: 5 }], ['GET', '/logins'],
+      ['GET', '/catalog-providers'], ['GET', '/custom-providers'], ['GET', '/places'], ['GET', '/places/local/setup'], ['POST', '/places/local/setup', {}], ['POST', '/places/local/setup', { action: 'invented' }],
+      ['GET', '/places/docker/disk'], ['GET', '/places/other/disk'], ['POST', '/places/other/clean-up'], ['POST', '/places/other/image'], ['PUT', '/machine', { machine: 5 }], ['PUT', '/machine', { machine: '' }], ['PUT', '/machine', { machine: '-bad host' }],
+      ...[id, 'NOT-AN-ID'].flatMap((one): [string, string, Json?][] => [['DELETE', `/${one}`], ['GET', `/${one}/apply`], ['GET', `/${one}/journal`], ['GET', `/${one}/setup`], ['POST', `/${one}/apply`, { as: 'changes' }], ['POST', `/${one}/apply`, { as: 'other' }],
+        ['POST', `/${one}/grants`, {}], ['POST', `/${one}/grants`, { kind: 'domain', upstream: 'https://example.com' }], ['POST', `/${one}/network/domains`, { domain: 'example.com' }], ['POST', `/${one}/network/domains`, { domain: 'no domain' }],
+        ['POST', `/${one}/restart`], ['POST', `/${one}/restart-opencode`], ['POST', `/${one}/setup`, { commands: ['true'] }], ['POST', `/${one}/setup`, { commands: 5 }], ['POST', `/${one}/start`], ['POST', `/${one}/stop`], ['PUT', `/${one}/task-title`, { title: 'x' }], ['PUT', `/${one}/task-title`, {}]]),
+      ['POST', '', { projectDirectory: '/p/none', name: 'x' }], ['POST', '', { projectDirectory: '/p/project', name: '' }], ['POST', '', { projectDirectory: '/p/project', name: 'x', network: { mode: 'odd' } }], ['POST', '', { projectDirectory: '/p/project', name: 'x', placeId: 'other' }],
+      ['PUT', '/idle-stop', { enabled: true, hours: 0 }], ['PUT', '/idle-stop', { enabled: false, hours: 24 }], ['PUT', '/switch', { enabled: 'yes' }], ['PUT', '/switch', {}]];
+    const round = async (name: string, who = 'owner') => { for (const [method, target, body] of all) await play.ask(`${name}: ${method} ${target} ${body === undefined ? '' : JSON.stringify(body)}`, play.hub, method, SPACES + target, { body, who }); };
+    await round('off');
+    play.file('off', play.hub, 'settings.json', 'isolatedSpaces');
+    await play.ask('on', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: true } });
+    await round('on');
+    for (const [kind, more] of [['browser', {}], ['hub', { hubServerId: play.peer.serverId }]] as const) {
+      const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Other', clientKind: kind, ...more } });
+      await round(kind, made.body.token);
+      await play.send(play.hub, 'DELETE', `/api/client-auth/clients/${made.body.client?.id}`);
+    }
+    await round('nobody', 'none');
+    told(play, docker, 'all');
+    docker.down.all = true;
+    for (const target of ['', '/places', '/places/docker/disk']) await play.ask(`docker away: ${target}`, play.hub, 'GET', SPACES + target);
+    await play.ask('docker away: create', play.hub, 'POST', SPACES, { body: { projectDirectory: '/p/project', name: 'x' } });
+    await play.ask('broken body', play.hub, 'POST', SPACES, { raw: '{"a":' });
+    await play.ask('off again', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: false } });
+    docker.stop();
+  },
+  'the life of a space': async (play) => {
+    const made = await make(play, toolsOf(play), { setupCommands: ['echo set up'], network: { mode: 'allowlist', domains: ['example.com'] } });
+    const { docker, id } = made;
+    const at = `${SPACES}/${id}`;
+    told(play, docker, 'create');
+    for (const target of [`${at}/journal`, `${at}/setup`, `${at}/apply`, `${SPACES}/places`, `${SPACES}/places/docker/disk`, `${SPACES}/archives`, `${SPACES}/logins`, `${SPACES}/idle-stop`]) await play.ask(`read ${target.replace(id, 'ID')}`, play.hub, 'GET', target);
+    told(play, docker, 'reads');
+    const change = async (name: string, method: string, target: string, body?: Json) => {
+      await play.ask(name, play.hub, method, target, { body });
+      await play.until(`${name}: after`, play.hub, SPACES, settled(id), 30);
+      told(play, docker, name);
+    };
+    await change('title', 'PUT', `${at}/task-title`, { title: 'A better name' });
+    await change('domain', 'POST', `${at}/network/domains`, { domain: 'Docs.Example.com' });
+    await change('same domain', 'POST', `${at}/network/domains`, { domain: 'docs.example.com' });
+    await change('model', 'POST', `${at}/grants`, { kind: 'model', provider: 'anthropic', secret: { kind: 'typed', value: 'invented-key' } });
+    await change('grant domain', 'POST', `${at}/grants`, { kind: 'domain', upstream: 'https://api.example.com' });
+    await change('unknown login', 'POST', `${at}/grants`, { kind: 'login', provider: 'openai' });
+    await change('setup', 'POST', `${at}/setup`, { commands: ['echo again', 'exit 3'] });
+    await play.ask('setup result', play.hub, 'GET', `${at}/setup`);
+    await change('idle', 'PUT', `${SPACES}/idle-stop`, { enabled: true, hours: 9 });
+    await change('restart opencode', 'POST', `${at}/restart-opencode`);
+    await change('stop', 'POST', `${at}/stop`);
+    await change('stop again', 'POST', `${at}/stop`);
+    await play.ask('inside while stopped', play.hub, 'GET', '/api/echo/one', { headers: { 'x-opencode-directory': made.folder } });
+    await change('start', 'POST', `${at}/start`);
+    await change('restart', 'POST', `${at}/restart`);
+    await change('clean up', 'POST', `${SPACES}/places/docker/clean-up`);
+    await change('image', 'POST', `${SPACES}/places/docker/image`);
+    await play.ask('delete with chats', play.hub, 'DELETE', at);
+    await end(play, made);
+    await play.ask('archives after', play.hub, 'GET', `${SPACES}/archives`);
+  },
+  'the work of a space comes back': async (play) => {
+    const tools = toolsOf(play);
+    for (const as of ['changes', 'branch']) {
+      const made = await make(play, tools);
+      const { docker, id } = made;
+      const at = `${SPACES}/${id}`;
+      told(play, docker, `${as}: create`);
+      const edit = await play.ask(`${as}: edit inside`, play.hub, 'POST', `${at}/setup`, { body: { commands: ['echo two > src/a.txt', 'echo made > made.txt', 'rm src/b.txt'] } });
+      void edit;
+      await play.until(`${as}: edited`, play.hub, `${at}/setup`, (body) => !JSON.stringify(body).includes('running'), 30);
+      await play.ask(`${as}: preview`, play.hub, 'GET', `${at}/apply`);
+      await play.ask(`${as}: apply`, play.hub, 'POST', `${at}/apply`, { body: as === 'branch' ? { as, branch: 'from-space' } : { as } });
+      play.note(`${as}: on disk`, Object.fromEntries(['app/src/a.txt', 'app/made.txt', 'app/src/b.txt'].map((name) => [name, tools.onDisk(name)])));
+      play.note(`${as}: git`, tools.git('app', 'status', '--short', '--branch'));
+      play.note(`${as}: branches`, tools.git('app', 'log', '--all', '--format=%s %D %an', '--stat'));
+      await play.ask(`${as}: apply again`, play.hub, 'POST', `${at}/apply`, { body: as === 'branch' ? { as, branch: 'from-space' } : { as } });
+      await play.ask(`${as}: bad branch`, play.hub, 'POST', `${at}/apply`, { body: { as: 'branch', branch: '..bad' } });
+      told(play, docker, `${as}: apply`);
+      await end(play, made);
+    }
+  },
+  'requests, chats and events of a space': async (play) => {
+    const made = await make(play, toolsOf(play));
+    const { docker, id, folder } = made;
+    docker.calls.splice(0); docker.inside.splice(0);
+    const windows = await play.listen(play.hub, '/api/openchamber/events');
+    const events = await play.listen(play.hub, '/api/event');
+    await Bun.sleep(4000);
+    const into = { 'x-opencode-directory': folder };
+    const asks: [string, string, { [name: string]: string }, Json?][] = [
+      ['GET', '/api/echo/one?a=1', into], ['GET', `/api/echo/query?directory=${encodeURIComponent(folder)}`, {}], ['GET', `/api/echo/location?location%5Bdirectory%5D=${encodeURIComponent(folder)}`, {}], ['POST', '/api/echo/body', into, { a: [1, 'ї'] }],
+      ['DELETE', '/api/echo/delete', into], ['GET', '/api/echo/missing', into], ['GET', '/api/echo/large', into], ['GET', '/api/echo/escape', { 'x-opencode-directory': `/spaces/${id}/../x` }], ['GET', '/api/echo/other', { 'x-opencode-directory': '/spaces/bbbbbbbbbbbb/app' }],
+      ['GET', '/api/echo/odd', { 'x-opencode-directory': '/spaces/odd' }], ['GET', '/api/echo/both?directory=%2Fp%2Fproject', into], ['GET', '/api/config/settings', into], ['GET', '/api/environment', into], ['POST', '/api/session/ses_inside_1/move', into, {}], ['GET', '/api/git/worktrees', into],
+      ['GET', '/api/session/ses_inside_1/message', {}], ['POST', '/api/session/ses_inside_1/prompt', {}, { text: 'hi' }], ['GET', '/api/fs/list?path=%2Fspaces', into], ['GET', '/api/git/status', into], ['GET', '/api/openchamber/spaces', into]];
+    for (const who of ['owner', 'none']) for (const [method, target, headers, body] of asks) await play.ask(`${who}: ${method} ${target.replace(encodeURIComponent(folder), 'FOLDER')} ${Object.values(headers).join().replace(id, 'ID')}`, play.hub, method, target, { headers, body, who });
+    told(play, docker, 'requests');
+    await play.until('chats', play.hub, '/api/session?limit=50', (body) => JSON.stringify(body).includes('ses_inside'), 15);
+    await play.ask('status', play.hub, 'GET', '/api/sessions/status');
+    const chat = { sessionID: 'ses_inside_1' };
+    docker.say(id, '/api/event', { id: 'e1', type: 'session.updated', data: { ...chat, info: { id: 'ses_inside_1', title: 'Renamed' } }, location: { directory: folder } });
+    docker.say(id, '/api/event', { id: 'e2', type: 'session.updated', data: { sessionID: 'ses_foreign' }, location: { directory: '/p/project' } });
+    docker.say(id, '/api/event', { id: 'e3', type: 'session.created', data: { sessionID: 'ses_inside_new', info: { id: 'ses_inside_new', title: 'New' } }, location: { directory: folder } });
+    docker.say(id, '/api/openchamber/events', { type: 'openchamber:session-status', properties: { sessionId: 'ses_inside_1', status: 'busy', timestamp: 1700000000000, metadata: {}, needsAttention: false } });
+    docker.say(id, '/api/openchamber/events', { type: 'openchamber:message-queue.updated', properties: { revision: 3, session: { sessionId: 'ses_inside_1', directory: folder, items: [], sendingId: null } } });
+    docker.say(id, '/api/openchamber/events', { type: 'openchamber:invented', properties: { a: 1 } });
+    await Bun.sleep(3000);
+    const mine = (list: Json[]) => list.filter((item) => /inside|foreign|space|invented/.test(JSON.stringify(item))) as Json;
+    play.note('window events', mine(windows.events));
+    play.note('chat events', mine(events.events));
+    const socket = new WebSocket(`${play.hub.url.replace('http', 'ws')}/api/echo/socket?directory=${encodeURIComponent(folder)}`, { headers: { cookie: play.hub.cookie, origin: play.hub.url } } as never);
+    const heard: Json[] = [];
+    await new Promise<void>((done) => { socket.onopen = () => { socket.send('one'); socket.send('bye'); }; socket.onmessage = (event) => { heard.push(String(event.data)); }; socket.onclose = (event) => { heard.push({ code: event.code, reason: event.reason }); done(); }; socket.onerror = () => { heard.push('error'); }; setTimeout(done, 8000); });
+    play.note('socket', heard);
+    docker.down.server = true;
+    await play.ask('server away', play.hub, 'GET', '/api/echo/one', { headers: into });
+    docker.down.server = false; docker.down.all = true;
+    await Bun.sleep(2500);
+    await play.ask('docker away', play.hub, 'GET', '/api/echo/one', { headers: into });
+    docker.down.all = false;
+    await Bun.sleep(2500);
+    docker.inside.splice(0); docker.calls.splice(0);
+    await end(play, made);
+  },
+});
