@@ -359,7 +359,6 @@ priv fn hook_grant(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
             let _ = hook_update(config, queue, key, { old => if old.is_null() { row.clone() } else { .Null } })?
         }
     }
-    hooks_soon(queue)
 }
 
 priv fn hook_of(config: Access, folder: str, name: str) -> std.json.Value needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
@@ -473,6 +472,7 @@ priv fn hooks_route(req: http.Request, config: Access, queue: std.sync.Shared<st
             if mark is .Some(v) { if (v.as_str() ?? "").is_empty() { fail wrong } }
             let out = trigger_allow(config, queue, folder, name, enabled, if mark is .Some(v) { v.as_str() ?? "" } else { "" })?
             hook_grant(config, queue, folder, name)?
+            hooks_poll(config, queue)
             out
         },
         333 => hook_register(config, queue, folder, name)?,

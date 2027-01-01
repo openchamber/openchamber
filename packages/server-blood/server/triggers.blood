@@ -552,10 +552,10 @@ priv fn trigger_describe(config: Access, queue: std.sync.Shared<std.sync.Mutex<Q
         for rule in runs_rules(parsed) {
             let row = rule.clone()
             let next: Option<u64> = if approval == "on" && octasks.get(rule, "cron").is_str() { trigger_next(config, rule, now) } else { .None }
-            octasks.set(mut row, "nextFireAt", octasks.time(next))
+            octasks.set_null(mut row, "nextFireAt", octasks.time(next))
             let owner = trigger_owner(key, index, approved)
             let why = if approval != "on" { "" } else { queue.with_mutex { mut q => for armed in q.triggers.armed { for event in armed.events { if event.owner == owner { return event.error.clone() } } }; "" } }
-            octasks.set(mut row, "error", if why.is_empty() { std.json.Value.Null } else { std.json.Value.Str(why) })
+            octasks.set_null(mut row, "error", if why.is_empty() { std.json.Value.Null } else { std.json.Value.Str(why) })
             rules.push(row)
             index += 1
         }

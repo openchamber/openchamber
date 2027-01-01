@@ -168,6 +168,7 @@ export class Names {
       .replace(/\blinux:[0-9a-f-]{36}:\d+/g, '<process>')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
       .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
+      .replace(/(?<=workflow-webhook-events\/)[\w-]{16}(?=\.json)/g, (all) => this.name('letter', all))
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
       .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
@@ -183,6 +184,8 @@ export class Names {
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), (key === 'durationMs' || key === 'lastDurationMs') && typeof item === 'number' ? '<ms>'
       // Random names a workflow webhook is known by.
       : this.timeline && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
+      : this.timeline && key === 'id' && typeof item === 'string' && /^[\w-]{22}$/.test(item) && 'secret' in value ? this.name('hook', item)
+      : this.timeline && key === 'id' && typeof item === 'string' && /^[\w-]{16}$/.test(item) && 'payload' in value ? this.name('letter', item)
       : this.timeline && key === 'id' && typeof item === 'string' && this.seen.has(item) ? this.name('id', item)
       : this.timeline && (key === 'directoryIdentity' || ((key === 'pid' || key === 'ownerPID') && typeof item === 'number')) ? `<${key}>`
       // How much SQLite keeps in its log depends on when it last folded it in.
