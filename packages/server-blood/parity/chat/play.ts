@@ -42,6 +42,8 @@ export type Step = Ask
   | { restart: 'stop' | 'kill'; before?: { file: string; text: string | null }[] }
   | { file: string; text?: string; json?: Json }
   | { look: string }
+  // Hours of work a scene cannot wait for are written into openchamber.sqlite.
+  | { sql: string }
   | { world: World };
 export type Scene = { id: string; steps: Step[];
   // Files of the profile (`data/`), home or project before the start.
@@ -454,6 +456,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         await settle();
         took.push({ at: `restart (${step.restart})`, files: filesNow() });
       } else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
+      else if ('sql' in step) { const db = new Database(path.join(root, 'data/openchamber.sqlite')); try { db.exec('PRAGMA busy_timeout=5000'); db.exec(step.sql); } finally { db.close(); } }
       else if ('look' in step) { const file = path.join(root, step.look); took.push({ at: `file ${step.look}`, body: names.value(existsSync(file) ? parse(readFileSync(file, 'utf8')) : '<missing>') }); }
     }
     // Two seconds after a turn its chat is told to be idle.

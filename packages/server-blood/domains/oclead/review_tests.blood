@@ -1,6 +1,6 @@
 namespace oclead
 
-priv fn review_story() needs { std.sys.Fs, std.os.Libc, std.sys.Random, ocorchestrator.Native } fails { std.sys.IoError, std.os.Errno, ocorchestrator.Error } {
+priv fn review_story() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
     let temp = std.r#test.TempDir.with_prefix("lead")?
     defer temp.close_quiet()
     let db = ocorchestrator.open(temp.join("private")?)?
@@ -37,7 +37,7 @@ test "a review asks, saves its advice and is not repeated" {
     }
 }
 
-priv fn direction_story() needs { std.sys.Fs, std.os.Libc, std.sys.Random, ocorchestrator.Native } fails { std.sys.IoError, std.os.Errno, ocorchestrator.Error } {
+priv fn direction_story() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
     let temp = std.r#test.TempDir.with_prefix("lead")?
     defer temp.close_quiet()
     let db = ocorchestrator.open(temp.join("private")?)?

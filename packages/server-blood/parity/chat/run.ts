@@ -55,9 +55,16 @@ const lines = (at: string, a: string[], b: string[], found: string[]) => {
     else { found.push(`${at} ${j + 1} added: ${(b[j] as string).slice(0, 400)}`); j += 1; }
   }
 };
+// A server that keeps one more internal name shifts the number of every later one. Within a line, or within one answer, the numbers start anew.
+const fresh = (text: string) => { const known = new Map<string, number>(); return text.replace(/<(uuid|msg|ses|squad|secret|nonce) \d+>/g, (name, kind: string) => { if (!known.has(name)) known.set(name, known.size + 1); return `<${kind} ${known.get(name)}>`; }); };
+const renumbered = (t: Transcript): Transcript => ({
+  ...t, took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step))) as typeof step),
+  events: t.events.map(fresh), queue: t.queue.map(fresh), aside: t.aside.map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
+});
 export function compare(a: Transcript, b: Transcript): string[] {
   const found: string[] = [];
   const files = new Set<string>();
+  if (group === 'leads') [a, b] = [renumbered(a), renumbered(b)];
   for (const [i, first] of a.took.entries()) {
     const second = b.took[i];
     const at = `${i + 1} ${first.at}`;
