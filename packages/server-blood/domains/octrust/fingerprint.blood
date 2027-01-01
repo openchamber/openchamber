@@ -16,6 +16,11 @@ priv fn row(f: Finding, origin: str, legacy: bool) -> str {
     array([quote(f.item.kind), origin.clone(), quote(f.item.name), quote(f.item.detail), std.json.encode(hash)])
 }
 
+priv fn source_origin(file: str, directory: str) -> str needs { std.sys.Fs } {
+    let found = real(file) catch { Invalid { .. } => return array([quote(file), "null", quote(directory)]) }
+    array([quote(file), quote(found)])
+}
+
 priv struct Ranked {
     pub key: str
     pub text: str
@@ -51,13 +56,13 @@ priv fn fingerprint(scan: Scan, location: ocprojects.Location, repo: Repository,
         let file = absolute(directory, f.item.source)
         let origin = quote(f.item.source)
         if scan.alias {
-            origin = array([quote(file), quote(real(file)?)])
+            origin = source_origin(file, directory)
         } else if !within(repo.root, file) {
             if primary_source(repo, directory, file) is .Some(primary) {
-                if (f.item.kind != "plugin" || f.hash.is_some()) && own.contains(row(f, quote(primary), legacy)) { continue }
+                if ((f.item.kind != "plugin" && f.item.kind != "config") || f.hash.is_some()) && own.contains(row(f, quote(primary), legacy)) { continue }
                 if shared { origin = quote(primary) }
             } else if shared {
-                origin = array([quote(file), quote(real(file)?)])
+                origin = source_origin(file, directory)
             }
         }
         let text = row(f, origin, legacy)

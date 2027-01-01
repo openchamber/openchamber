@@ -1,0 +1,89 @@
+namespace occonfig
+
+// The list of skills. OpenCode may be slow, so what it added to the files on
+// disk is remembered, and a late answer is replaced by the last one.
+priv struct Known {
+    skills: Vec<Skill>
+    model_ids: Vec<str>
+    answered: u64
+}
+
+pub struct SkillReader {
+    priv known: Map<str, Known>
+    priv shared: Option<Vec<Skill>> = .None
+}
+
+pub enum SkillAnswer {
+    Answer(Vec<Skill>)
+    Failed
+    Late
+}
+
+pub struct SkillList {
+    pub skills: Vec<Skill>
+    // .None when OpenCode has not answered for this folder yet.
+    pub model_ids: Option<Vec<str>>
+    pub complete: bool
+}
+
+pub fn SkillReader.new() -> SkillReader { SkillReader { known: Map.new() } }
+
+// Whether an answer exists to fall back on.
+pub fn SkillReader.warm(r: SkillReader, scope: str) -> bool { r.shared.is_some() || r.known.contains(scope) }
+
+pub fn model_skills(skills: Vec<Skill>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for skill in skills { if !skill.model.is_empty() { ids.push(skill.model.clone()) } }
+    ids
+}
+
+pub fn SkillReader.list(mut r: SkillReader, scope: str, disk: Vec<Skill>, answer: SkillAnswer, now_ms: u64) -> SkillList needs { std.sys.Fs } {
+    if answer is .Answer(skills) {
+        let names: Set<str> = Set.new()
+        for skill in disk { let _ = names.insert(skill.name.clone()) }
+        let beyond: Vec<Skill> = []
+        let shared: Vec<Skill> = []
+        for skill in skills {
+            if names.contains(skill.name) { continue }
+            let row = skill.clone()
+            row.content = ""
+            if row.scope == "user" && !(row.path == BUILT_IN && row.name.contains(":")) { shared.push(row.clone()) }
+            beyond.push(row)
+        }
+        r.shared = .Some(shared)
+        let _ = r.known.shift_remove(scope)
+        r.known.insert(scope.clone(), Known { skills: beyond, model_ids: model_skills(skills), answered: now_ms })
+        if r.known.len() > 256 {
+            let first = r.known.keys_view()[0].clone()
+            let _ = r.known.shift_remove(first)
+        }
+        return SkillList { skills: merge_skills(skills, disk), model_ids: .Some(model_skills(skills)), complete: true }
+    }
+    let model_ids: Option<Vec<str>> = .None
+    let complete = false
+    let remembered = if r.known.lookup(scope) is .Some(own) {
+        model_ids = .Some(own.model_ids.clone())
+        complete = answer is .Late && now_ms >= own.answered && now_ms - own.answered < 60000
+        own.skills.clone()
+    } else { r.shared.clone() ?? [] }
+    let present: Vec<Skill> = []
+    for skill in remembered { if skill.path == BUILT_IN || exists(skill.path) { present.push(skill.clone()) } }
+    SkillList { skills: merge_skills(disk, present), model_ids, complete }
+}
+
+// `claude_disabled` is known only for an OpenCode this server started.
+pub fn skill_list_reply(list: SkillList, roots: Vec<str>, claude_disabled: Option<bool>) -> Reply {
+    let rows: Vec<str> = []
+    for skill in list.skills {
+        let id = if skill.id.is_empty() { "" } else { "\"id\":${std.json.encode(skill.id)}," }
+        let said = std.json.encode(skill.description)
+        rows.push("{$id\"name\":${std.json.encode(skill.name)},\"path\":${std.json.encode(skill.path)},\"scope\":\"${skill.scope}\",\"source\":\"${skill.source}\",\"description\":$said,\"sources\":{\"md\":{\"description\":$said}},\"renamable\":${managed_skill(skill.path, roots)}}")
+    }
+    let json = "{\"skills\":[${std.text.join(rows, ",")}]"
+    if std.os.target() is .Windows { json.push(",\"skillRulesIgnoreCase\":true") }
+    if claude_disabled is .Some(disabled) { json.push(",\"externalSkills\":{\"claudeDisabled\":$disabled}") }
+    if !list.complete { json.push(",\"openCodeSkillsUnavailable\":true") }
+    if list.model_ids is .Some(ids) { json.push(",\"modelSkillIds\":${std.json.encode(ids)}") }
+    json.push("}")
+    Reply { json }
+}

@@ -6,8 +6,12 @@ priv fn yaml_json(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut budget: u64) -
     if depth > 64 || budget == 0 { fail Invalid {} }
     budget -= 1
     let .Some(node) = doc.resolve(id) else { fail Invalid {} }
-    if doc.tag(node).is_some() { fail Invalid {} }
     if doc.kind(node) is .Scalar {
+        // A tag nobody knows leaves the text as it stands.
+        if doc.tag(node) is .Some(tag) {
+            let name = std.text.from_utf8_slice(tag) ?? ""
+            if name != "!!null" && name != "!!bool" && name != "!!int" && name != "!!float" { return quote(doc.as_str(node) ?? "") }
+        }
         if doc.is_null(node) { return "null" }
         if doc.as_bool(node) is .Some(b) { return std.json.encode(b) }
         let .Some(s) = doc.as_str(node) else { fail Invalid {} }
@@ -50,44 +54,66 @@ priv fn merge_map(mut merged: Vec<str>, map: std.json.Value) fails { Invalid } {
     for k in keys_of(map) { merged.push("${quote(k)}:${field(map, k).encode()}") }
 }
 
+// A line OpenCode would not read as YAML is taken as text, as its loader does.
+priv fn plain_yaml(raw: str) -> str {
+    let lines: Vec<str> = []
+    for line in raw.lines() {
+        let colon = (line.find(":") ?? 0)
+        let name = line[0..colon].trim()
+        if line.trim().is_empty() || space(line.byte(0)) || line.trim().starts_with("#") || !yaml_name(name) { lines.push(line.clone()); continue }
+        let value = line[colon + 1..line.len()].trim()
+        if value.is_empty() || value == ">" || value == "|" || value.starts_with("\"") || value.starts_with("'") ||
+            (!value.contains(":") && !trailing_text(value)) { lines.push(line.clone()); continue }
+        lines.push("$name: |-\n  $value")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn yaml_name(name: str) -> bool {
+    if name.is_empty() || (name.byte(0) >= '0' && name.byte(0) <= '9') { return false }
+    for i in 0..name.len() { if !word(name.byte(i)) { return false } }
+    true
+}
+
+// A list or map in brackets with something after it.
+priv fn trailing_text(value: str) -> bool {
+    if !value.starts_with("[") && !value.starts_with("{") { return false }
+    for i in 1..value.len() {
+        if (value.byte(i) == ']' || value.byte(i) == '}') && !value[i + 1..value.len()].trim().is_empty() { return true }
+    }
+    false
+}
+
 priv fn frontmatter(raw: str) -> std.json.Value fails { Invalid } {
     let options = yaml.Options { allow_duplicate_keys: false, validate_aliases: true }
     let doc = yaml.Doc.parse(raw, options) catch {
-        yaml.Error { .. } => {
-            let lines: Vec<str> = []
-            for line in raw.lines() {
-                if !line.is_empty() && !space(line.byte(0)) && !line.starts_with("#") {
-                    if (try line.find(":")) is .Ok(i) {
-                        let value = line[i + 1..line.len()].trim()
-                        if value.contains(":") && !value.starts_with("\"") && !value.starts_with("'") {
-                            lines.push("${line[0..i]}: |-\n  $value")
-                            continue
-                        }
-                    }
-                }
-                lines.push(line.clone())
-            }
-            yaml.Doc.parse(std.text.join(lines, "\n"), options) catch { yaml.Error { .. } => fail Invalid {} }
-        },
+        yaml.Error { .. } => yaml.Doc.parse(plain_yaml(raw), options) catch { yaml.Error { .. } => fail Invalid {} },
     }
-    let .Some(root) = doc.doc_root(0) else { fail Invalid {} }
+    let .Some(root) = doc.doc_root(0) else { return .Null }
     let budget: u64 = 16384
     let json = yaml_json(doc, root, 0, mut budget)?
     std.json.Value.parse(json) catch { std.json.Bad { .. } => fail Invalid {} }
 }
 
+// What stands between the two --- lines at the top of a file, or "".
+priv fn head(text: str) -> str {
+    let start: u64 = if text.starts_with("---\n") { 4 } else if text.starts_with("---\r\n") { 5 } else { return "" }
+    let end = text.find_from("\n---", start) ?? return ""
+    if end > start && text.byte(end - 1) == '\r' { end -= 1 }
+    text[start..end].clone()
+}
+
 priv fn walk_agents(mut scan: Scan, cwd: str, root: str, dir: str, nested: bool, global: bool, mut walking: Vec<str>) needs { std.sys.Fs } fails { Invalid } {
-    if kind(dir, true, true)?.is_none() { return }
-    let resolved = real(dir)?
+    let resolved = real(dir) ?? return
     if walking.contains(resolved) { return }
     if walking.len() >= 128 { fail Invalid {} }
     walking.push(move resolved)
-    let entries = names(dir)?
+    let entries = names(dir)
     if entries.len() > scan.left { fail Invalid {} }
     scan.left -= entries.len()
     for name in entries {
         let path = std.path.join(dir, name)
-        let found = kind(path, true, true)?
+        let found = kind(path)
         // A link to nothing or to itself holds no rules. The next scan sees a file that appears.
         if found.is_none() { continue }
         if found is .Some(.Dir) {
@@ -96,15 +122,21 @@ priv fn walk_agents(mut scan: Scan, cwd: str, root: str, dir: str, nested: bool,
             }
             continue
         }
-        if !name.ends_with(".md") { continue }
-        let text = read(path)?.replace("\r\n", "\n")
-        if !text.starts_with("---\n") { continue }
-        let end = text.find_from("\n---", 4) ?? 0
-        if end <= 4 { continue }
-        let raw = text[4..end]
+        if !(found is .Some(.File)) || !name.ends_with(".md") { continue }
+        let text = read(path) ?? continue
+        let raw = head(text)
+        if raw.is_empty() { continue }
+        let source = relative(cwd, path)
         let rel = relative(root, path)
-        let doc = frontmatter(raw)?
-        apply_rules(mut scan, doc, relative(cwd, path), rel[0..rel.len() - 3].clone(), global)
+        let parsed = try frontmatter(raw)
+        match parsed {
+            .Ok(doc) => apply_rules(mut scan, doc, source, rel[0..rel.len() - 3].clone(), global),
+            .Err(_) => if !global && (raw.contains("permission") || raw.contains("tools")) {
+                let item = finding(Item { kind: "config", source })
+                item.hash = .Some(digest(text))
+                scan.findings.push(move item)
+            },
+        }
     }
     let _ = walking.pop() ?? ""
 }

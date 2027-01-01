@@ -382,7 +382,7 @@ priv fn local_pull_admit(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
         result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(saved) && timer_project(config) == .Some(project.clone()) &&
         local_pull_permit(config,item) == .Some(stamp.clone()) && duplex_settings(config).is_some() &&
         pages.with_mutex({ mut p => p.local_wait_busy && !p.admission.closed && !p.opencode.stopped &&
-            p.opencode.port == config.upstream && p.opencode.auth == config.upstream_auth &&
+            p.opencode.port != 0 &&
             local_pull_consume(mut p.pull_channel,epoch,project,item.token,field_text(queue_value(frame,"body"),"id"),stamp) })
 }
 

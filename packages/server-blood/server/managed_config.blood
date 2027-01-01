@@ -1,0 +1,61 @@
+namespace server
+
+// web: managed-config-file.ts. The configuration an OpenCode this server starts reads besides the user's own.
+priv const TITLE_PLUGIN: str = "openchamber-session-title"
+priv const DESCRIBE_PLUGIN: str = "openchamber-shell-description"
+// An OpenCode of the user has no tool channel of its own, so it gets the plugin and the bridge of an external one.
+priv const TOOLS_PLUGIN: str = "openchamber-tools"
+priv const TOOLS_FILE: str = "openchamber-tools-bridge.json"
+
+priv fn own_plugins() -> Vec<(str, str)> { [(TITLE_PLUGIN, title_source()), (DESCRIBE_PLUGIN, describe_source())] }
+
+priv fn managed_document(config: Access, disabled: Vec<str>) -> Option<str> needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let rules = std.json.Value.parse(ocplugins.denial_config(disabled, "${config.profile.path}/speech-models") ?? return .None) ?? return .None
+    let settings = limit_settings(config)
+    let tools = bridge_tools(config, settings)
+    let plugins: Vec<std.json.Value> = [.Str("-opencode.browser"), .Str("-opencode.tool.codemode-agents")]
+    if (tools.get("image") ?? .Null) == .Bool(true) { plugins.push(.Str("-opencode.tool.image-generate")) }
+    if (tools.get("schedule") ?? .Null) == .Bool(true) || (tools.get("control") ?? .Null) == .Bool(true) { plugins.push(.Str("-opencode.tool.automation")) }
+    if !managed_tool_host(config) && !config.limit_token.is_empty() {
+        let dir = "${config.profile.path}/$TOOLS_PLUGIN"
+        if bridge_folder(dir, "${config.profile.path}/$TOOLS_FILE") { plugins.push(.Str(dir)) }
+    }
+    let out = std.json.object()
+    out.push("plugins", queue_list(plugins))
+    let root = authoring_root(config)
+    if !root.is_empty() {
+        let commands = std.json.object()
+        for (name, description, template) in authoring_commands(root) {
+            let row = std.json.object()
+            row.push("description", .Str(description.clone()))
+            row.push("template", .Str(template.clone()))
+            commands.push(name, row.finish())
+        }
+        out.push("skills", queue_list([.Str(root)]))
+        out.push("commands", commands.finish())
+    }
+    let title = model_title(settings)
+    if !title.provider.is_empty() {
+        let model = std.json.object()
+        model.push("model", .Str("${title.provider}/${title.id}${if title.variant.is_empty() { "" } else { "#${title.variant}" }}"))
+        let agents = std.json.object()
+        agents.push("title", model.finish())
+        out.push("agents", agents.finish())
+    }
+    out.push("policies", rules.get("policies") ?? .Null)
+    let denied: Vec<std.json.Value> = []
+    for action in ["openchamber_report", "openchamber_workflow_answer"] {
+        if action == "openchamber_report" && (tools.get("control") ?? .Null) != .Bool(true) { continue }
+        if action == "openchamber_workflow_answer" && (tools.get("workflow") ?? .Null) != .Bool(true) { continue }
+        denied.push(std.json.Value.parse("{\"action\":\"$action\",\"resource\":\"*\",\"effect\":\"deny\"}") ?? continue)
+    }
+    if !denied.is_empty() { out.push("permissions", queue_list(denied)) }
+    .Some("${std.json.format_pretty(out.finish().encode()) ?? return .None}\n")
+}
+
+// After the settings were saved: what OpenCode reads from them changes without a restart.
+priv fn settings_applied(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
+    bridge_sync(config, pages)
+    if config.managed { let _ = switch_refresh(config) }
+}

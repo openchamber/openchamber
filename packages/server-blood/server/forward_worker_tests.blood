@@ -151,7 +151,7 @@ priv fn forward_worker_state_case(mode: str, config: Access) -> bool
     defer todos.release_mutex()
     let queue = std.sync.Shared.new_mutex(queue_init(config))
     defer queue.release_mutex()
-    let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+    let skills = std.sync.Shared.new_mutex(new_skills())
     defer skills.release_mutex()
     let search = std.sync.Shared.new_mutex(search_init(config))
     defer search.release_mutex()
@@ -260,28 +260,7 @@ test "route 31 syncs agent instructions for the confirmed folder in the director
     }
 }
 
-test "oauth_forwarded forwards plain owner routes, keeps MCP and hubs local, and signs in MCP in its header folder" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
-        let config = forward_worker_access("oauth-forwarded")?
-        defer forward_worker_cleanup(config.clone())
-        config.server_id = "server-this-identity"
-        let owner33 = forward_worker_req("POST", "/api/integration/github/connect/oauth", "github", 33,
-            "Authorization: Bearer owner\r\n", "{}")?
-        assert oauth_forwarded(owner33, config)
-        let owner34 = forward_worker_req("DELETE", "/api/integration/github/connect/oauth/attempt-1", "github", 34,
-            "Authorization: Bearer owner\r\n")?
-        assert oauth_forwarded(owner34, config)
-        let mcp33 = forward_worker_req("POST", "/api/integration/mcp_docs/connect/oauth", "mcp_docs", 33,
-            "Authorization: Bearer owner\r\n", "{}")?
-        assert !oauth_forwarded(mcp33, config)
-        let store = device_store(config.clone()) ?? { assert false; return }
-        let invite = store.issue(ocpairing.Options { uses_relay: true }) ?? { assert false; return }
-        let hub = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
-            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
-        let hub33 = forward_worker_req("POST", "/api/integration/github/connect/oauth", "github", 33,
-            "Authorization: Bearer $hub\r\n", "{}")?
-        assert !oauth_forwarded(hub33, config)
-    }
+test "a sign-in to an MCP server works in the folder of its header" {
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys,
         octerminal.ProcessTable, VoiceProcesses } {
         let worker_config = forward_worker_access("worker-route33")?

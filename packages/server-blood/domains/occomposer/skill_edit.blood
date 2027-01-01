@@ -50,6 +50,6 @@ pub fn skill_edit(raw: Option<str>, name: str, change: std.json.Value) -> Option
     }
     text.push("---\n\n$body")
     let after = skill_markdown(text)
-    if after.invalid || after.body != trim(body) || !same_config(after.fields, wanted.finish()) { return .None }
+    if after.invalid || after.body != trim(body) || !occonfig.same(after.fields, wanted.finish()) { return .None }
     .Some(text)
 }

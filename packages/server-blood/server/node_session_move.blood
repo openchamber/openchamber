@@ -182,7 +182,7 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
             fields.push("localSession", .Bool(present))
         }
         if meta.route_id == 1941 {
-            let core = move_core(config) ?? return insecure
+            let core = move_core(opencode_here(config, pages)) ?? return insecure
             fields.push("core", core)
         }
     }

@@ -1,0 +1,214 @@
+namespace occonfig
+
+// Port of the web server's config writer (config-files.ts): compare the file
+// with the wanted document and edit only the members that differ.
+priv struct Step {
+    key: str = ""
+    index: Option<u64> = .None
+}
+
+@derive(Copy)
+priv enum Action { Set, Append, Remove }
+
+priv struct Edit {
+    action: Action
+    path: Vec<Step>
+    value: std.json.Value = .Null
+}
+
+// Token positions: `first` is the key of a member or the value of an array
+// element, `end` the token after the value.
+@derive(Copy)
+priv struct Node {
+    first: u64
+    value: u64
+    end: u64
+}
+
+priv fn at(path: Vec<Step>, step: Step) -> Vec<Step> {
+    let out = path.clone()
+    out.push(step.clone())
+    out
+}
+
+// Growing keeps every element, shrinking keeps a subsequence. Any other
+// change of length replaces the whole array.
+priv fn resized(old: std.json.Value, next: std.json.Value, path: Vec<Step>, mut edits: Vec<Edit>) -> bool {
+    let kept: u64 = 0
+    let gone: Vec<u64> = []
+    for i in 0..old.len() {
+        if kept < next.len() && same(old.at(i) ?? .Null, next.at(kept) ?? .Null) { kept += 1 }
+        else { gone.push(i) }
+    }
+    if next.len() > old.len() {
+        if !gone.is_empty() { return false }
+        for i in old.len()..next.len() {
+            edits.push(Edit { action: .Append, path: at(path, Step { index: .Some(i) }), value: next.at(i) ?? .Null })
+        }
+        return true
+    }
+    if kept != next.len() { return false }
+    for i in 0..gone.len() {
+        edits.push(Edit { action: .Remove, path: at(path, Step { index: .Some(gone[gone.len() - 1 - i]) }) })
+    }
+    true
+}
+
+priv fn reordered(old: std.json.Value, next: std.json.Value, changed: Vec<u64>) -> bool {
+    for i in changed {
+        for j in changed {
+            if i != j && same(old.at(i) ?? .Null, next.at(j) ?? .Null) { return true }
+        }
+    }
+    false
+}
+
+priv fn compare(old: std.json.Value, next: std.json.Value, path: Vec<Step>, mut edits: Vec<Edit>) {
+    if old.is_array() && next.is_array() {
+        if old.len() != next.len() {
+            if resized(old, next, path, mut edits) { return }
+        } else {
+            let changed: Vec<u64> = []
+            for i in 0..old.len() {
+                if !same(old.at(i) ?? .Null, next.at(i) ?? .Null) { changed.push(i) }
+            }
+            if !reordered(old, next, changed) {
+                for i in changed {
+                    compare(old.at(i) ?? .Null, next.at(i) ?? .Null, at(path, Step { index: .Some(i) }), mut edits)
+                }
+                return
+            }
+        }
+    }
+    if !old.is_object() || !next.is_object() {
+        if !same(old, next) { edits.push(Edit { action: .Set, path: path.clone(), value: next.clone() }) }
+        return
+    }
+    for key in names(old) {
+        if !has(next, key) { edits.push(Edit { action: .Remove, path: at(path, Step { key: key.clone() }) }) }
+    }
+    for key in names(next) {
+        let place = at(path, Step { key: key.clone() })
+        if has(old, key) { compare(field(old, key), field(next, key), place, mut edits) }
+        else { edits.push(Edit { action: .Set, path: place, value: field(next, key) }) }
+    }
+}
+
+priv fn child(doc: Document, open: u64, step: Step) -> Option<Node> fails { Fault } {
+    let object = step.index.is_none()
+    if doc.tokens[open].first != (if object { '{' } else { '[' }) { return .None }
+    let i = open + 1
+    let count: u64 = 0
+    while doc.tokens[i].first != '}' && doc.tokens[i].first != ']' {
+        let value = if object { i + 2 } else { i }
+        let end = skip(doc.tokens, value)
+        let found = if object {
+            (std.json.decode<str>(doc.raw[doc.tokens[i].start..doc.tokens[i].end]) ?? fail Fault { code: "", at: 0 }) == step.key
+        } else { step.index == .Some(count) }
+        if found { return .Some(Node { first: i, value, end }) }
+        count += 1
+        i = if doc.tokens[end].first == ',' { end + 1 } else { end }
+    }
+    .None
+}
+
+priv fn find(doc: Document, path: Vec<Step>, depth: u64) -> Option<Node> fails { Fault } {
+    let node = Node { first: 0, value: 0, end: doc.tokens.len() }
+    for i in 0..depth {
+        let .Some(next) = child(doc, node.value, path[i])? else { return .None }
+        node = next
+    }
+    .Some(node)
+}
+
+priv fn last_line(raw: str, before: u64) -> u64 {
+    let i = before
+    while i > 0 && raw.byte(i - 1) != '\n' { i -= 1 }
+    i
+}
+
+priv fn blank(raw: str, start: u64, end: u64) -> bool { js_trim(raw[start..end].clone()).is_empty() }
+
+// A member that has its lines to itself takes them along. Otherwise only the
+// member and one separator go, and neighbouring comments stay.
+priv fn removed(doc: Document, node: Node) -> str {
+    let raw = doc.raw
+    let start = doc.tokens[node.first].start
+    let end = doc.tokens[node.end - 1].end
+    let after = doc.tokens[node.end]
+    let before = doc.tokens[node.first - 1]
+    let head = last_line(raw, start)
+    let trailing = after.first == ','
+    let stop = if trailing { after.end } else { end }
+    let tail = raw.find_from("\n", stop) ?? raw.len()
+    let gap = if trailing { after.start } else { end }
+    let whole = tail < raw.len() && blank(raw, head, start) && blank(raw, end, gap) && blank(raw, stop, tail)
+    let next = if whole { splice(raw, head, tail + 1, "") }
+        else if trailing { splice(splice(raw, after.start, after.end, ""), start, end, "") }
+        else { splice(raw, start, end, "") }
+    if !trailing && before.first == ',' { return splice(next, before.start, before.end, "") }
+    next
+}
+
+priv fn inserted(doc: Document, open: u64, end: u64, edit: Edit, feed: str) -> str {
+    let raw = doc.raw
+    let close = doc.tokens[end - 1].start
+    let last = end - 2
+    let comma = doc.tokens[last].first == ',' && last > open
+    if comma { last -= 1 }
+    let text = edit.value.encode()
+    if edit.action is .Set {
+        let key = std.json.encode(edit.path[edit.path.len() - 1].key)
+        text = "$key: $text"
+    }
+    let pos = doc.tokens[last].end
+    if last == open { return formatted(raw, pos, pos, text, feed) }
+    if edit.action is .Append {
+        let line = last_line(raw, close)
+        let from = doc.tokens[last].start
+        let head = last_line(raw, from)
+        if line > pos && blank(raw, head, from) && blank(raw, line, close) {
+            let lines: Vec<str> = []
+            for part in layout(text, 0, text.len(), feed).replace("\r\n", "\n").split("\n") { lines.push("${raw[head..from]}$part") }
+            let next = splice(raw, line, line, "${std.text.join(lines, feed)}$feed")
+            return if comma { next } else { splice(next, pos, pos, ",") }
+        }
+    }
+    formatted(raw, pos, pos, ",$text", feed)
+}
+
+priv fn applied(doc: Document, edit: Edit, feed: str) -> Document fails { Fault } {
+    let depth = edit.path.len()
+    if find(doc, edit.path, depth)? is .Some(node) {
+        if edit.action is .Remove { return document(removed(doc, node))? }
+        return document(formatted(doc.raw, doc.tokens[node.value].start, doc.tokens[node.end - 1].end, edit.value.encode(), feed))?
+    }
+    let parent = find(doc, edit.path, depth - 1)? ?? fail Fault { code: "", at: 0 }
+    if edit.action is .Remove || parent.end < parent.value + 2 { fail Fault { code: "", at: 0 } }
+    document(inserted(doc, parent.value, parent.end, edit, feed))?
+}
+
+priv fn edited(doc: Document, edits: Vec<Edit>) -> Document fails { Fault } {
+    let feed = if doc.raw.contains("\r\n") { "\r\n" } else { "\n" }
+    let next = doc.clone()
+    for edit in edits { next = applied(next, edit, feed)? }
+    next
+}
+
+// The file with `wanted` in it: comments and layout stay where they can. An edit
+// in place that does not read back as `wanted`, such as one in a file with
+// repeated keys, gives way to the whole document written again.
+pub fn rewritten(raw: str, wanted: std.json.Value) -> str {
+    let pretty = std.json.format_pretty(wanted.encode()) ?? wanted.encode()
+    if js_trim(raw).is_empty() { return pretty }
+    let doc = document(raw) ?? return pretty
+    if doc.vacant {
+        let (_, end) = bounds(raw)
+        return "${raw[0..end]}\n$pretty"
+    }
+    let edits: Vec<Edit> = []
+    compare(plain(doc.root), wanted, [], mut edits)
+    if edits.is_empty() { return raw.clone() }
+    let next = edited(doc, edits) ?? return pretty
+    if same(plain(next.root), wanted) { next.raw.clone() } else { pretty }
+}

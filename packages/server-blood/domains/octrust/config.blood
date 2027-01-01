@@ -47,20 +47,16 @@ priv fn configured_plugins(mut scan: Scan, source: str, dir: str, doc: std.json.
     for key in ["plugin", "plugins"] {
         let specs = field(doc, key)
         if specs.is_null() { continue }
-        if !specs.is_array() { fail Invalid {} }
         for i in 0..specs.len() {
             let v = specs.at(i) ?? .Null
             let spec = if v.is_array() { (v.at(0) ?? .Null).as_str() ?? "" }
                 else if v.is_str() { v.as_str() ?? "" } else { string(v, "package") }
-            if spec.is_empty() { fail Invalid {} }
-            if spec.starts_with("-") { continue }
+            if spec.is_empty() || spec.starts_with("-") { continue }
             if local(spec) {
-                let path = local_path(dir, spec)?
                 let item = finding(Item { kind: "plugin", source: source.clone(), name: spec.clone() })
-                // A missing literal is a finding with null hash on web. Creating
-                // the target later must change the fingerprint, even if empty.
-                if kind(path)?.is_some() { item.hash = .Some(plugin_hash(path)?) }
-                else if kind(path, false)?.is_some() { fail Invalid {} }
+                // A missing plugin is a finding too. Creating it later must
+                // change the fingerprint, even if it is empty.
+                if (try local_path(dir, spec)) is .Ok(path) { item.hash = plugin_hash(path)? }
                 scan.findings.push(move item)
             } else {
                 scan.findings.push(finding(Item { kind: "package", source: source.clone(), name: spec.clone() }))
@@ -69,9 +65,9 @@ priv fn configured_plugins(mut scan: Scan, source: str, dir: str, doc: std.json.
     }
 }
 
-priv fn server(mut scan: Scan, source: str, name: str, v: std.json.Value, legacy: bool, mut remote: Vec<str>) fails { Invalid } {
-    if !field(v, "command").is_null() {
-        let f = finding(Item { kind: "mcp", source: source.clone(), name: name.clone(), detail: command(v)? })
+priv fn server(mut scan: Scan, source: str, name: str, v: std.json.Value, legacy: bool, mut remote: Vec<str>) {
+    if command(v) is .Some(line) {
+        let f = finding(Item { kind: "mcp", source: source.clone(), name: name.clone(), detail: line.clone() })
         let switch_key = if legacy { "enabled" } else { "disabled" }
         f.disabled = field(v, switch_key).as_bool() == .Some(!legacy)
         f.hash = .Some(launch_hash(v, switch_key))
@@ -79,10 +75,10 @@ priv fn server(mut scan: Scan, source: str, name: str, v: std.json.Value, legacy
         scan.findings.push(move f)
     } else if string(v, "type") == "remote" {
         remote.push(array([quote(name), v.encode()]))
-    } else if string(v, "type") == "local" { fail Invalid {} }
+    }
 }
 
-priv fn mcp(mut scan: Scan, source: str, section: std.json.Value) -> Vec<str> fails { Invalid } {
+priv fn mcp(mut scan: Scan, source: str, section: std.json.Value) -> Vec<str> {
     let remote: Vec<str> = []
     let native = field(section, "servers")
     let names = keys_of(native)
@@ -93,7 +89,7 @@ priv fn mcp(mut scan: Scan, source: str, section: std.json.Value) -> Vec<str> fa
         let reserved = name == "servers" || name == "timeout"
         if typed && !reserved { ordered.push(name.clone()) }
         if (!reserved || typed) && (reserved || !typed || names.contains(name)) {
-            server(mut scan, source, name, v, true, mut remote)?
+            server(mut scan, source, name, v, true, mut remote)
         }
     }
     for name in names {
@@ -102,7 +98,7 @@ priv fn mcp(mut scan: Scan, source: str, section: std.json.Value) -> Vec<str> fa
     for name in ordered {
         let legacy = !names.contains(name)
         let v = if legacy { field(section, name) } else { field(native, name) }
-        server(mut scan, source, name, v, legacy, mut remote)?
+        server(mut scan, source, name, v, legacy, mut remote)
     }
     remote
 }
@@ -138,33 +134,32 @@ priv fn substitutions(mut scan: Scan, source: str, text: str, remote: Vec<str>) 
     }
 }
 
-// A link to nothing, if the missing file would be inside `root`.
-priv fn dangling(root: str, file: str) -> bool needs { std.sys.Fs } fails { Invalid } {
-    if root.is_empty() { return false }
-    let target = std.path.resolve(file) catch { std.sys.IoError { .. } => fail Invalid {} }
-    "$target/".starts_with("${real(root)?}/") && !"$target/".contains("/.git/")
-}
-
-// root is the folder a link may lead to a missing file in, or empty for none.
-priv fn document(mut scan: Scan, cwd: str, file: str, global: bool, root: str) needs { std.sys.Fs } fails { Invalid } {
-    if kind(file)?.is_none() {
-        if kind(file, false)?.is_some() && !dangling(root, file)? { fail Invalid {} }
-        return
-    }
-    let text = read(file)?
-    let doc = jsonc(text)?
+priv fn document(mut scan: Scan, cwd: str, file: str, global: bool) needs { std.sys.Fs } fails { Invalid } {
     let source = relative(cwd, file)
-    if !global && (doc.is_null() || text.starts_with("\u{feff}")) {
-        // Web cannot parse these, so it asks about the file as a whole.
-        scan.independent = false
-        let item = finding(Item { kind: "config", source })
-        item.hash = .Some(digest(text))
-        scan.findings.push(move item)
+    let text = match try std.sys.Fs.read_regular_bounded(file, 67108864) {
+        .Ok(raw) => std.text.from_utf8_lossy(raw.view_of()),
+        .Err(std.sys.IoError { kind, .. }) => {
+            if !global && !(kind is .NotFound || kind is .NotDir) {
+                scan.independent = false
+                scan.findings.push(finding(Item { kind: "config", source }))
+            }
+            return
+        },
+    }
+    let parsed = try jsonc(text)
+    let doc: std.json.Value = if parsed is .Ok(value) { value.clone() } else { .Null }
+    if doc.is_null() {
+        // Nobody can tell what OpenCode makes of it, so the question is about the whole file.
+        if !global {
+            scan.independent = false
+            let item = finding(Item { kind: "config", source })
+            item.hash = .Some(digest(text))
+            scan.findings.push(move item)
+        }
         return
     }
     if !global {
-        let fixed = independent(doc, scan.alias)
-        if !fixed {
+        if !independent(doc, scan.alias) {
             scan.independent = false
             if scan.alias {
                 let item = finding(Item { kind: "config", source: source.clone() })
@@ -173,13 +168,13 @@ priv fn document(mut scan: Scan, cwd: str, file: str, global: bool, root: str) n
             }
         }
         configured_plugins(mut scan, source, parent(file), doc)?
-        let remote = mcp(mut scan, source, field(doc, "mcp"))?
+        let remote = mcp(mut scan, source, field(doc, "mcp"))
         for key in ["lsp", "formatter"] {
             let commands = field(doc, key)
             for name in keys_of(commands) {
                 let v = field(commands, name)
-                if field(v, "command").is_null() { continue }
-                let item = finding(Item { kind: key.clone(), source: source.clone(), name: name.clone(), detail: command(v)? })
+                let .Some(line) = command(v) else { continue }
+                let item = finding(Item { kind: key.clone(), source: source.clone(), name: name.clone(), detail: line.clone() })
                 item.hash = .Some(command_hash(v))
                 scan.findings.push(move item)
             }
@@ -191,8 +186,6 @@ priv fn document(mut scan: Scan, cwd: str, file: str, global: bool, root: str) n
     document_rules(mut scan, doc, source, global)
 }
 
-priv fn documents(mut scan: Scan, cwd: str, level: str, global: bool, root: str) needs { std.sys.Fs } fails { Invalid } {
-    for name in ["opencode.json", "opencode.jsonc"] {
-        document(mut scan, cwd, std.path.join(level, name), global, root)?
-    }
+priv fn documents(mut scan: Scan, cwd: str, level: str, global: bool) needs { std.sys.Fs } fails { Invalid } {
+    for name in ["opencode.json", "opencode.jsonc"] { document(mut scan, cwd, std.path.join(level, name), global)? }
 }

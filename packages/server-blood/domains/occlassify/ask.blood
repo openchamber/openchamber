@@ -173,7 +173,7 @@ pub fn Target.verdict(t: Target, outcome: Outcome, ms: u64, machine: bool) -> st
             out.push("ok", .Bool(false))
             out.push("reason", .Str("network"))
             if !machine {
-                out.push("message", .Str(if t.format is .Gemini { "Could not reach Google Gemini" } else { "Could not reach the endpoint" }))
+                out.push("message", .Str(if t.format is .Gemini { "Could not reach Google Gemini" } else { "fetch failed" }))
             }
         },
     }

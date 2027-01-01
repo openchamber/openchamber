@@ -1,80 +1,12 @@
 namespace occomposer
 
-priv fn trim(s: str) -> str {
-    let start = s.len()
-    let end: u64 = 0
-    let pos: u64 = 0
-    for c in s.chars() {
-        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
-        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
-            if start == s.len() { start = pos }
-            end = next
-        }
-        pos = next
-    }
-    if start >= end { return "" }
-    s[start..end].clone()
-}
-
-priv fn whole_number(s: str) -> bool {
-    let digits = if s.starts_with("-") || s.starts_with("+") { s[1..s.len()] } else { s }
-    if digits.is_empty() { return false }
-    for c in digits.chars() { if c < 48 || c > 57 { return false } }
-    true
-}
-
-priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut budget: u64) -> std.json.Value fails { Error } {
-    if depth > 64 || budget == 0 { fail Error {} }
-    budget -= 1
-    let node = doc.resolve(id) ?? fail Error {}
-    if doc.kind(node) is .Scalar {
-        if doc.is_null(node) { return .Null }
-        if doc.as_bool(node) is .Some(b) { return .Bool { value: b } }
-        if doc.as_i64(node) is .Some(n) { return parse_doc(std.json.encode(n))? }
-        if doc.as_f64(node) is .Some(n) { return parse_doc(std.json.encode(n))? }
-        let s = doc.as_str(node) ?? fail Error {}
-        // An integer beyond 64 bits is still a number, rounded as JavaScript rounds it.
-        if doc.scalar_style(node) is .Plain && doc.tag(node).is_none() && whole_number(s) {
-            return parse_doc(std.json.encode(std.num.parse_f64_bytes(std.bytes.of_str(s)) ?? fail Error {}))?
-        }
-        if s.len() > budget { fail Error {} }
-        budget -= s.len()
-        return .Str(s)
-    }
-    let child = doc.first_child(node)
-    if doc.kind(node) is .Seq {
-        let items: Vec<std.json.Value> = []
-        while child is .Some(current) {
-            items.push(yaml_value(doc, current, depth + 1, mut budget)?)
-            child = doc.next_child(node, current)
-        }
-        return .List { items: items.items }
-    }
-    if !(doc.kind(node) is .Map) { fail Error {} }
-    let fields = std.json.object()
-    while child is .Some(key) {
-        let name = doc.as_str(key) ?? fail Error {}
-        if name.len() > budget { fail Error {} }
-        budget -= name.len()
-        let value = doc.next_child(node, key) ?? fail Error {}
-        fields.push(name, yaml_value(doc, value, depth + 1, mut budget)?)
-        child = doc.next_child(node, value)
-    }
-    fields.finish()
-}
+priv fn trim(s: str) -> str { occonfig.js_trim(s) }
 
 pub fn parse_yaml(raw: str) -> Option<std.json.Value> {
     .Some(frontmatter(raw) ?? return .None)
 }
 
-priv fn frontmatter(raw: str) -> std.json.Value fails { Error } {
-    let options = yaml.Options { allow_duplicate_keys: false, validate_aliases: true }
-    let doc = yaml.Doc.parse(raw, options) catch { yaml.Error { .. } => fail Error {} }
-    if doc.doc_count() > 1 { fail Error {} }
-    let .Some(root) = doc.doc_root(0) else { return .Null }
-    let budget: u64 = 16777216
-    yaml_value(doc, root, 0, mut budget)?
-}
+priv fn frontmatter(raw: str) -> std.json.Value fails { Error } { occonfig.read_yaml(raw) ?? fail Error {} }
 
 priv fn repair(raw: str) -> std.json.Value fails { Error } {
     let lines: Vec<str> = []
@@ -108,11 +40,11 @@ pub fn skill_header(raw: str) -> Option<std.json.Value> {
 }
 
 pub fn skill_markdown(raw: str) -> Markdown {
-    markdown(raw, false) ?? Markdown { body: trim(raw), invalid: true }
+    markdown(raw) ?? Markdown { body: trim(raw), invalid: true }
 }
 
-priv fn markdown(raw: str, snippet: bool) -> Markdown fails { Error } {
-    let bom: u64 = if !snippet && raw.starts_with("\u{feff}") { 3 } else { 0 }
+priv fn markdown(raw: str) -> Markdown fails { Error } {
+    let bom: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
     let content = raw[bom..raw.len()]
     if !content.starts_with("---\n") && !content.starts_with("---\r\n") { return Markdown { body: trim(content) } }
     let start: u64 = if content.byte(3) == '\n' { 4 } else { 5 }
@@ -121,24 +53,15 @@ priv fn markdown(raw: str, snippet: bool) -> Markdown fails { Error } {
         offset = end + 4
         if offset < content.len() && content.byte(offset) == '\r' { offset += 1 }
         if offset < content.len() && content.byte(offset) == '\n' { offset += 1 }
-        else if !snippet && offset != content.len() { continue }
+        else if offset != content.len() { continue }
         let stop = if end > start && content.byte(end - 1) == '\r' { end - 1 } else { end }
         let header = content[start..stop].clone().replace("\r\n", "\n")
         // The web YAML parser supplies a final line break to block scalars
         // at EOF. Keep existing breaks unchanged for the keep (+) indicator.
         if !header.ends_with("\n") { header.push("\n") }
         let body = trim(content[offset..content.len()])
-        if snippet { return Markdown { body, fields: frontmatter(header)? } }
         let fields = frontmatter(header) ?? repair(header) ?? return Markdown { body, invalid: true }
         return Markdown { body, fields }
     }
     Markdown { body: trim(content) }
-}
-
-// A JSON object is a YAML flow mapping. Quoting also preserves strings
-// such as "true", numeric aliases and descriptions containing colons.
-priv fn render(fields: std.json.Value, body: str, snippet: bool) -> str {
-    if snippet && fields.len() == 0 { return body.clone() }
-    let gap = if snippet && body.is_empty() { "" } else { "\n" }
-    "---\n${fields.encode()}\n---\n$gap$body"
 }

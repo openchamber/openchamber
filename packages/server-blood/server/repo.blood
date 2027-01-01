@@ -85,9 +85,8 @@ priv fn repo_worktree(checkout: ocrepo.Checkout, home: str, config: Access) -> O
     if config.options.global_dirs.is_empty() || directory(primary).is_empty() { return .None }
     let .Some(id) = ocrepo.project_id(checkout) else { return .None }
     // The pinned repository grants its primary checkout, not arbitrary ancestors.
-    let paths = mcp_paths(config, false)
-    paths.folders.push(primary.clone())
-    let .Some(raw) = ocmcp.worktree_directory_setting(paths) else { return .None }
+    let paths = occonfig.Paths { config: entity_config_dir(config), custom: config.options.config_path.clone(), directory: primary.clone() }
+    let .Some(raw) = occonfig.worktree_directory(paths) else { return .None }
     let value = ocknowledge.clean(raw)
     if value.contains("\0") { return .None }
     if value.is_empty() {

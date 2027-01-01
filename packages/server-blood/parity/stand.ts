@@ -32,6 +32,9 @@ const fixedGit = process.env.PARITY_FIXED_GIT === '1';
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+// No name resolves inside a stand: both servers look up public services on their own.
+const offline = { 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' };
+for (const [name, text] of Object.entries(offline)) writeFileSync(path.join(root, name), text, { mode: 0o644 });
 const gitWrap = fixedGit ? path.join(root, 'git-wrap') : '';
 if (gitWrap) { mkdirSync(gitWrap); writeFileSync(path.join(gitWrap, 'git'), '#!/bin/sh\n[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z\n[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z\nexec /usr/lib/git-core/git "$@"\n', { mode: 0o755 }); }
 const freePort = () => new Promise<number>((done) => {
@@ -88,11 +91,15 @@ exec sleep 3600
     mkdirSync(path.join(dir, 'data/logs'), { recursive: true });
     writeFileSync(path.join(dir, 'data/logs', `openchamber-${port}.log`), '');
     writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>');
+    mkdirSync(path.join(place, 'opencode-server'));
+    writeFileSync(path.join(place, 'opencode-server/serve.mjs'), '');
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
       LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
       OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project',
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
+      // The OpenCode the old server carries beside itself.
+      OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: path.join(place, 'opencode-server'),
     });
     if (!open) env.OPENCHAMBER_LOCAL_UI_PASSWORD = password;
     // Docker mode refuses an empty UI password; without it the server starts open, with no upstream.
@@ -105,6 +112,7 @@ exec sleep 3600
     if (!open) env.OPENCHAMBER_UI_PASSWORD = password;
   }
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', ...(gitWrap ? ['--ro-bind', path.join(gitWrap, 'git'), '/usr/bin/git'] : []), '--ro-bind', '/etc', '/etc',
+    ...Object.keys(offline).flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     ...(outside ? outside.binds(number) : []), '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',

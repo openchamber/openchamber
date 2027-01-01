@@ -60,7 +60,7 @@ priv fn key_admission(req: http.Request, scope: Access, mut current: BrowserSess
     // Whatever rule turned it away, the old server named the real reason. And it
     // never let a machine name a third one, whatever the address does with the folder.
     let passes = if first is .Reply(answer) { (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() } else { true }
-    if passes && machine_transit(req) && hub(req, scope).is_some() { return .Reply(transit()) }
+    if passes && machine_transit(req) && hub(req, scope).is_some() { return .Reply(settings_plain(transit(), trust_route(req.route_id))) }
     move first
 }
 

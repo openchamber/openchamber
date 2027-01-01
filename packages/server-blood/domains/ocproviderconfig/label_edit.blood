@@ -176,23 +176,31 @@ priv fn patch_model(stored: std.json.Value, fields: std.json.Value, pkg: str) ->
     .Some(put(row, "variants", list(next)))
 }
 
-/// Applies a body `label_edit` accepted. `.None` means the revision is old,
-/// the file is not this checkout's or the edit does not fit what is stored.
-/// Plan.changes is empty when there is nothing to write.
-pub fn edit_labels(s: Labels, body: std.json.Value, seal: str -> str) -> Option<Plan> {
-    let view = std.json.Value.parse(labels(s, seal)?.body) ?? return .None
-    if get(view, "writable").as_bool() != .Some(true) || get(view, "version") != get(body, "version") { return .None }
-    let below: Vec<std.json.Value> = []
-    let source = Layer {}
-    for layer in s.layers {
-        if layer.invalid || !entry(layer.doc, s.id).is_object() { continue }
-        if !source.path.is_empty() { below.push(entry(source.doc, s.id)) }
-        source = layer.clone()
+/// Applies a body `label_edit` accepted. False means the revision is old, the
+/// file is not this checkout's or the edit does not fit what is stored.
+pub fn edit_labels(paths: occonfig.Paths, id: str, body: std.json.Value, seal: str -> str) -> bool
+    needs { std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    let layers = label_layers(paths, id)?
+    let .Some(next) = edited_labels(paths, id, layers, body, seal) else { return false }
+    let source = layers[layers.len() - 1]
+    let asked = has(body, "name") || has(body, "header")
+    for k in ["models", "add", "remove", "limits", "metadata"] { if get(body, k).len() > 0 { asked = true } }
+    if asked {
+        let found = occonfig.read_entry(source.config, "providers", id) ?? return false
+        occonfig.write_config(source.path, put(source.config, found.key, put(get(source.config, found.key), id, next)))?
     }
-    if source.read_only { return .None }
-    let key = section(source.doc, s.id)
-    let legacy = key == "provider"
-    let provider = entry(source.doc, s.id)
+    true
+}
+
+priv fn edited_labels(paths: occonfig.Paths, provider_id: str, layers: Vec<occonfig.Layer>, body: std.json.Value, seal: str -> str) -> Option<std.json.Value> {
+    let seen = shown_labels(paths, provider_id, layers, seal)?
+    if !seen.writable || get(body, "version").as_str() != .Some(seen.version) { return .None }
+    let view = seen.json
+    let below: Vec<std.json.Value> = []
+    for i in 0..layers.len() - 1 { below.push(entry(layers[i].config, provider_id)) }
+    let source = layers[layers.len() - 1]
+    let legacy = old_section(source.config, provider_id)
+    let provider = entry(source.config, provider_id)
     let known: Vec<str> = []
     let removable: Vec<str> = []
     let off: u64 = 0
@@ -281,9 +289,5 @@ pub fn edit_labels(s: Labels, body: std.json.Value, seal: str -> str) -> Option<
         for k in keys(old) { if !k.eq_ignore_ascii_case(name) { headers = put(headers, k, get(old, k)) } }
         next = put(next, "headers", put(headers, name, get(header, "value")))
     }
-    let changes: Vec<Change> = []
-    if next != provider {
-        changes.push(Change { path: source.path.clone(), doc: put(source.doc, key, put(get(source.doc, key), s.id, next)) })
-    }
-    .Some(Plan { status: 204, body: "", changes: move changes })
+    .Some(next)
 }

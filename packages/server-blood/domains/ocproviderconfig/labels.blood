@@ -1,12 +1,25 @@
 namespace ocproviderconfig
 
-/// Every configuration file OpenCode merges for the request, lowest first.
-pub struct Labels {
-    pub id: str
-    pub layers: Vec<Layer> = []
-    /// Files an edit may change. Empty when no checkout is selected.
-    pub owned: Vec<str> = []
-    pub checkout: bool = false
+/// What the editor of names, limits and prices shows.
+pub struct LabelView {
+    pub json: std.json.Value
+    pub version: str
+    pub writable: bool
+    pub path: str
+}
+
+// The files that define the provider as an object, lowest first.
+priv fn label_layers(paths: occonfig.Paths, id: str) -> Vec<occonfig.Layer> needs { std.sys.Fs } fails { occonfig.Failure } {
+    let result: Vec<occonfig.Layer> = []
+    for path in source_files(paths) {
+        let layer = occonfig.read_layer(path)?
+        if layer.broken.is_empty() && entry(layer.config, id).is_object() { result.push(layer) }
+    }
+    result
+}
+
+priv fn old_section(doc: std.json.Value, id: str) -> bool {
+    if occonfig.read_entry(doc, "providers", id) is .Some(found) { found.legacy } else { false }
 }
 
 priv struct Label {
@@ -18,12 +31,6 @@ priv struct Label {
 priv fn count(v: std.json.Value) -> std.json.Value { if positive(v) { v.clone() } else { .Null } }
 
 priv fn amount(v: std.json.Value) -> bool { v.is_null() || price(v) }
-
-// JavaScript truthiness: any other value of `tier` or `baseURL` counts as set.
-priv fn truthy(v: std.json.Value) -> bool {
-    if v.is_null() || v.as_bool() == .Some(false) || v.as_str() == .Some("") { return false }
-    v.as_f64() != .Some(0.0)
-}
 
 priv fn modes(v: std.json.Value) -> bool {
     if !strings(v) { return false }
@@ -78,28 +85,32 @@ priv fn model_fields(row: std.json.Value) -> std.json.Value {
     out.finish()
 }
 
-/// `.None` when no readable layer defines the provider. `seal` turns the exact
-/// layers into an opaque revision, so it must not reveal what they contain.
-pub fn labels(s: Labels, seal: str -> str) -> Option<Plan> {
-    let name = s.id.clone()
+/// `.None` when no readable file defines the provider. `seal` turns the exact
+/// files into an opaque revision, so it must not reveal what they contain.
+pub fn labels(paths: occonfig.Paths, id: str, seal: str -> str) -> Option<LabelView> needs { std.sys.Fs } fails { occonfig.Failure } {
+    shown_labels(paths, id, label_layers(paths, id)?, seal)
+}
+
+priv fn shown_labels(paths: occonfig.Paths, provider_id: str, layers: Vec<occonfig.Layer>, seal: str -> str) -> Option<LabelView> {
+    let name = provider_id.clone()
     let rows: Vec<Label> = []
     let limits = empty()
     let inherited: Vec<str> = []
     let below: Vec<str> = []
-    let source = Layer {}
+    let path = ""
+    let legacy = false
     let last: std.json.Value = .Null
     let seen: Vec<std.json.Value> = []
-    for layer in s.layers {
-        let provider = entry(layer.doc, s.id)
-        if layer.invalid || !provider.is_object() { continue }
-        let legacy = section(layer.doc, s.id) == "provider"
+    for layer in layers {
+        let provider = entry(layer.config, provider_id)
+        legacy = old_section(layer.config, provider_id)
         inherited = below.clone()
-        source = layer.clone()
+        path = layer.path.clone()
         last = provider.clone()
         seen.push(list([.Str(layer.path.clone()), provider.clone()]))
         if has(provider, "name") {
             name = get(provider, "name").as_str() ?? ""
-            if name.is_empty() { name = s.id.clone() }
+            if name.is_empty() { name = provider_id.clone() }
         }
         let models = get(provider, "models")
         for id in keys(models) {
@@ -125,9 +136,12 @@ pub fn labels(s: Labels, seal: str -> str) -> Option<Plan> {
             } else if get(row, "disabled").as_bool() is .Some(off) { rows[at].enabled = !off }
         }
     }
-    if source.path.is_empty() { return .None }
-    let legacy = section(source.doc, s.id) == "provider"
-    let writable = !s.checkout || s.owned.contains(source.path)
+    if path.is_empty() { return .None }
+    let folder = paths.directory
+    let writable = folder.is_empty()
+    for name in [".opencode/opencode.json", ".opencode/opencode.jsonc", "opencode.json", "opencode.jsonc"] {
+        if path == std.path.join(folder, name) { writable = true }
+    }
     let items: Vec<std.json.Value> = []
     for row in rows {
         let item = std.json.object()
@@ -140,7 +154,8 @@ pub fn labels(s: Labels, seal: str -> str) -> Option<Plan> {
     let body = std.json.object()
     body.push("name", .Str(name))
     body.push("models", list(items))
-    body.push("version", .Str(seal(list([.Str(s.id.clone()), list(seen)]).encode())))
+    let version = seal(list([.Str(provider_id.clone()), list(seen)]).encode())
+    body.push("version", .Str(version.clone()))
     if !legacy {
         let models = get(last, "models")
         let fields = std.json.object()
@@ -148,9 +163,9 @@ pub fn labels(s: Labels, seal: str -> str) -> Option<Plan> {
         body.push("metadata", fields.finish())
     }
     body.push("limits", limits)
-    body.push("path", .Str(source.path.clone()))
+    body.push("path", .Str(path.clone()))
     body.push("writable", .Bool(writable))
     body.push("supportsEndpoint", .Bool(writable && truthy(get(get(provider_entity(last), "settings"), "baseURL"))))
     body.push("supportsHeader", .Bool(writable && !legacy))
-    .Some(Plan { body: body.finish().encode() })
+    .Some(LabelView { json: body.finish(), version, writable, path })
 }

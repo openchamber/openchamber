@@ -52,7 +52,7 @@ export type Sent = {
   headers: Record<string, string>; sha256: string; length: number; cancelled?: boolean;
 };
 
-export type Scene = Record<string, { status?: number; json?: unknown; wait?: number; events?: unknown[]; headers?: Record<string, string> } | undefined>;
+export type Scene = Record<string, { status?: number; body?: unknown; json?: unknown; wait?: number; events?: unknown[]; headers?: Record<string, string> } | undefined>;
 
 // `more` answers reads of this stand beside the common ones.
 export function startStub(more: Record<string, unknown> = {}) {
@@ -73,6 +73,9 @@ export function startStub(more: Record<string, unknown> = {}) {
       const headers = Object.fromEntries(request.headers.entries());
       const digest = sha256Of(bytes);
       log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body, headers, sha256: digest, length: bytes.length });
+
+      const special = scene[`${request.method} ${rawPath}`];
+      if (special && 'body' in special) return json(special.body, special.status ?? 200);
 
       let completed = false;
       let cancelLogged = false;

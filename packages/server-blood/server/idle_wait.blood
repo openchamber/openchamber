@@ -266,6 +266,6 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
     }
     if links.with_mutex({ mut owner => !owner.index.idle(clock / 1000000) }) { bells_ring(bells,.Children); rung = true }
     if config.native_voice && voice.with_mutex({ mut h => voice_calls(h) }) { bells_ring(bells,.Voice); rung = true }
-    let _ = skills.try_with_mutex { mut s => if s.pending.is_some() { bells_ring(bells,.Skills); rung = true } }
+    let _ = skills.try_with_mutex { mut s => if skills_asked(s) { bells_ring(bells,.Skills); rung = true } }
     rung
 }

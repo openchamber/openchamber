@@ -1,1 +1,4 @@
-Package { name: "ocproviderconfig" }
+Package {
+    name: "ocproviderconfig"
+    deps: [Dep { name: "occonfig", caps: [.Fs] }]
+}

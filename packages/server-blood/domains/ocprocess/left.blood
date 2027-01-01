@@ -3,7 +3,7 @@ namespace ocprocess
 priv const OWNER: str = "openchamber-owner.json"
 
 @derive(std.Json)
-priv struct Owner { secret: str, launch: str, port: u64 = 0 }
+priv struct Owner { secret: str, launch: str, port: u64 = 0, pid: u64 = 0 }
 
 priv struct Left {
     priv pid: u64 = 0,
@@ -22,13 +22,13 @@ priv fn proc_value(env: Vec<(str, str)>, name: str) -> str {
     ""
 }
 
-priv fn owner_save(lock: Option<ocdirlock.Held>, home: str, secret: str, launch: str, port: u16)
+priv fn owner_save(lock: Option<ocdirlock.Held>, home: str, secret: str, launch: str, port: u16, pid: u64 = 0)
     needs { std.os.Libc } fails { Error } {
     let dir = std.os.DirFd.open_dir(home) ?? fail .Profile
     defer dir.close_quiet()
     let info = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? fail .Profile
     if lock is .Some(fd) && !matches(fd.dir, info) { fail .Profile }
-    let owner = Owner { secret: std.enc.hex_32(std.crypto.sha256(secret)), launch: launch.clone(), port: port.to_u64() }
+    let owner = Owner { secret: std.enc.hex_32(std.crypto.sha256(secret)), launch: launch.clone(), port: port.to_u64(), pid }
     let temp = ".$OWNER.tmp"
     // Only the holder of the lock writes here, so an old one is from a killed server.
     dir.unlink_at(temp, 0) catch { std.os.Errno { code } => { if code != std.os.ENOENT { fail .Profile } } }
@@ -48,6 +48,9 @@ pub fn launch_mark(binary: str, profile: str, plugin: RetryPlugin, config_file: 
     let time = std.sys.stat_mtime(st)
     let items: Vec<str> = [extra.clone(), binary.clone(), "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}"]
     if plugin.hostname != "127.0.0.1" { items.push("hostname=${plugin.hostname}") }
+    if plugin.port != 0 { items.push("port=${plugin.port}") }
+    if !plugin.folder.is_empty() { items.push("folder=${plugin.folder}") }
+    if !plugin.node.is_empty() { items.push("node=${plugin.node} ${std.text.join(plugin.node_args, " ")}") }
     let (env, saved) = variables(profile, plugin, config_file, user, "")
     for i in 0..env.len() {
         let at = env[i].find("=") ?? continue

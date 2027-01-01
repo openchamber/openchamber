@@ -1618,7 +1618,7 @@ operation and readback, even if the request disconnects. The launcher
 requires trusted, stable Git administration paths. Canonicalization uses
 `ocrepo.project_id` on the bound checkout. It reads the shared ID or
 derives it from history without writing `.git/opencode`. The strict
-`ocmcp.worktree_directory_setting` reader checks both user files, custom
+`occonfig.worktree_directory_setting` reader checks both user files, custom
 configuration and the primary checkout's direct and `.opencode` layers.
 No ancestors above the primary checkout are authorized. An invalid layer
 or unavailable ID fails the request. A blank setting selects the managed
@@ -1878,7 +1878,7 @@ configuration lock. Only the owner can inspect or change an agent. The
 host checks checkout trust before discovery and again before publication.
 Project Markdown takes precedence over user Markdown, including declared
 names in nested files. Removing a project override exposes the user entry.
-JSONC edits use the complete document from `ocagentconfig.plan`; merging
+JSONC edits write the complete document through `occonfig`; merging
 the old document back would restore fields the user removed. Recompute
 the revision from disk after a guarded JSON edit.
 

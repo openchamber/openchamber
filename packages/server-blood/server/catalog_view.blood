@@ -27,18 +27,11 @@ priv struct ModelsCache {
     failure: u16 = 0
 }
 
-priv fn catalog_view_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
-        return .Reply(problem(404, "Not found"))
-    }
-    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-        return .Reply(problem(400, "Ambiguous credentials"))
-    }
-    if valid { return .Proceed }
-    let .Some(identity) = hub(req, config) else { return .Reply(problem(401, "Authentication required")) }
-    identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Reply(transit())
-    .Proceed
+// OpenCode gets the folder of the header and the query as they came.
+priv fn view_place(req: http.Request, config: Access) -> Access {
+    let place = config.clone()
+    place.root = sent_folder(req)
+    place
 }
 
 // Express answers a bare status with its name.
@@ -68,29 +61,12 @@ priv fn catalog_view_target(req: http.Request) -> Option<str> {
 
 priv fn catalog_view_read(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    let dirs = config.options.global_dirs
-    if !valid_profile(config) || dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let access = call_access(req, config)
     if access.authority is .Denied { return problem(401, "Unauthorized") }
-    // Machine settings read OpenCode's own folder and leave the project out,
-    // so an untrusted project does not hide them.
-    let machine = req.header("x-openchamber-settings-global").is_some()
-    let named = false
-    // A model list names several types, so a repeated key is valid here.
-    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
-    let params = http.parse_query_pairs(query) ?? return problem(400, "Invalid query")
-    for (key, value) in params {
-        if key == "machineOnly" && value == "1" { machine = true }
-        if key != "directory" && key != "location[directory]" { continue }
-        if value != config.root { return problem(403, "Directory not authorized") }
-        named = true
-    }
-    if named { machine = false }
-    if !machine && refusal(config, config.root, false) is .Some(answer) { return catalog_view_status(answer.status) }
     let .Some(target) = catalog_view_target(req) else { return problem(400, "Invalid provider") }
     if config.upstream == 0 { return catalog_view_status(502) }
-    let place = config.clone()
-    if machine { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
+    let place = view_place(req, config)
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let .Some(ask) = signed_request(place, target, .None) else { return catalog_view_status(502) }
     let reply = http.Client.execute(ask.with_max_response_bytes(MODELS_LIMIT).with_timeout(http.ClientTimeout {

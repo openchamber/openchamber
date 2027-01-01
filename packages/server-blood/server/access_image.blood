@@ -111,16 +111,30 @@ priv struct Access {
     pub root: str,
     pub upstream: u16,
     move_pid: u32 = 0,
+    // The launcher named an OpenCode by host or port.
+    external_named: bool = false,
     pub upstream_auth: str = "",
-    // The OpenCode program this server was told to start.
+    // The OpenCode program this server starts.
     opencode_binary: str = "",
+    // What the launcher named, and whether the server may look for one itself.
+    opencode_hint: str = "",
+    opencode_discover: bool = false,
+    opencode_names: Vec<occapabilities.Variable> = [],
     windows_tool_host: bool = false,
     opencode_hostname: str = "127.0.0.1",
     pub profile: Profile = Profile {},
     pub managed: bool = false,
     pub external_core: bool = false,
+    // A named OpenCode this server cannot work with.
+    external_fault: str = "",
+    // The external OpenCode is on another machine.
+    external_remote: bool = false,
     pub external_password: bool = false,
     opencode_public_port: u16 = 0,
+    // The port the environment asks a managed OpenCode to listen on.
+    opencode_port: u16 = 0,
+    // Nothing may be started and no OpenCode was named.
+    opencode_nowhere: bool = false,
     managed_fork: bool = false,
     pub dist: str = "",
     pub classifier: u16 = 0,
@@ -165,7 +179,7 @@ priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: A
     // SDK clients send encodeURIComponent without a marker. A raw absolute
     // path always starts with '/', even when the name contains literal '%2F'.
     let project = agent_route(req.route_id) || mcp_route(req.route_id) || composer_route(req.route_id) || skill_route(req.route_id)
-    if plugin_config_route(req.route_id) || (ACCOUNT_IMAGE && req.route_id >= 660 && req.route_id <= 664 && config.supervised.is_none()) { project = true }
+    if plugin_config_route(req.route_id) { project = true }
     let legacy = marker.is_none() && !ocdirlock.rooted(header)
     if marker.is_none() && !legacy {
         if ocdirlock.wire(header) != config.root { return .Some(problem(403, "Directory not authorized")) }
@@ -242,7 +256,7 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
             name == "x-openchamber-embedded-file" && fields.get_all(name).len() == 1 { continue }
         let settings_read = ((workspace_route(route) || route == 1665) && (path == "/api/project" || machine_catalog(path))) ||
             route == 2211 || route == 2212 || route == 2214 || route == 2202 || oauth_route(route)
-        if (settings_read || agent_route(route) || composer_route(route) || skill_route(route) || (ACCOUNT_IMAGE && route >= 660 && route <= 664 && config.supervised.is_none()) || mcp_route(route)) && name == "x-openchamber-settings-global" &&
+        if (settings_read || agent_route(route) || composer_route(route) || skill_route(route) || mcp_route(route)) && name == "x-openchamber-settings-global" &&
             fields.get_all(name).len() == 1 && (fields.get(name) ?? "") == "1" && fields.get("x-opencode-directory").is_none() { continue }
         // Settings without a project send this header to both.
         if (plugin_config_route(route) || settings_view_route(route) || route == 2213) && name == "x-openchamber-settings-global" && fields.get_all(name).len() == 1 &&
@@ -443,7 +457,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
     }
     let node_signin = node_event_request(req) && request_folder(req).starts_with("/nodes/")
-    let loose_folder = (req.route_id >= 33 && req.route_id <= 35) || req.route_id == 828 || req.route_id == 1708 || req.route_id == 1872 || req.route_id == 2213
+    let loose_folder = (req.route_id >= 33 && req.route_id <= 35) || req.route_id == 828 || req.route_id == 1708 || req.route_id == 1872 || req.route_id == 2213 || trust_route(req.route_id)
     if node_signin {
         if !node_event_scope(req) { return .Reply(problem(403, "Directory not authorized")) }
     } else if node_preview_away(req) {
@@ -599,7 +613,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(403,r#"{"error":"A paired device is a local way in; add it after signing in with the password","code":"account_session"}"#))
     }
     if device_route(req.route_id) && config.supervised.is_none() { return device_admit(req, fields, config, valid) }
-    if behavior_route(req.route_id) { return behavior_admit(req, fields, config, valid, ACCOUNT_IMAGE && owned) }
     if (req.route_id >= 601 && req.route_id <= 608) || req.route_id == 1740 || (req.route_id >= 1795 && req.route_id <= 1797) {
         // A paired device reads and answers pages sent to this owner. Publishing and the relay stay with the owner.
         if (device && !(req.route_id >= 601 && req.route_id <= 604)) || session.keyed.is_some() { return .Reply(problem(403,"Owner access required")) }
@@ -876,7 +889,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(problem(400, "Ambiguous credentials"))
         }
         // Each machine keeps its own routing. A hub edits only its classifier.
-        if !valid && carried_hub(req, fields, config).is_some() { return .Reply(http.Response.text(403, "Forbidden")) }
+        if !valid && carried_hub(req, fields, config).is_some() { return .Reply(web_send_status(403)) }
         if !valid { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
@@ -895,16 +908,17 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
-    if settings_view_route(req.route_id) { return settings_view_admit(req, fields, config, valid) }
-    if plugin_config_route(req.route_id) {
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
+    // The old server gave every signed-in caller these settings, and another
+    // machine too. MCP answers leave the secrets out for a machine.
+    if entity_route(req.route_id) || skill_route(req.route_id) || config_switch_route(req.route_id) || plugin_config_route(req.route_id) ||
+        provider_config_route(req.route_id) || provider_choice_route(req.route_id) || trust_route(req.route_id) || settings_view_route(req.route_id) ||
+        catalog_view_route(req.route_id) || behavior_route(req.route_id) || req.route_id == 1872 || req.route_id == 2213 ||
+        req.route_id == 14 || req.route_id == 48 || req.route_id == 149 || opencode_upgrade_route(req.route_id) {
+        if !valid && carried_hub(req, fields, config).is_none() {
+            return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
         }
-        if !valid && carried_hub(req, fields, config).is_none() { return .Reply(problem(401, "Authentication required")) }
-        if !valid && !plugin_config_read(req.route_id) { return .Reply(problem(403, "Owner access required")) }
         return .Proceed
     }
-    if catalog_view_route(req.route_id) { return catalog_view_admit(req, fields, config, valid) }
     if project_context_route(req.route_id) {
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400,"Ambiguous credentials"))
@@ -983,6 +997,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if pairing && req.route_id == 43 { return .Proceed }
     if !valid && carried_hub(req, fields, config) is .Some(identity) {
         identity.guard(path, [config.root.clone()]) ?? return .Reply(transit())
+        // Without the marker a hub reads the same stream as any other client. It gets no events of further machines.
+        if req.route_id == 2 && node_event_request(req) && !node_event_own(req) { return .Proceed }
         if node_event_request(req) {
             if !node_event_host(config) || fields.get("cookie").is_some() || fields.get("origin").is_some() { return .Reply(transit()) }
             return .Proceed
@@ -998,7 +1014,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
                 identity.guard(path, [value.clone()]) ?? return .Reply(transit())
             }
         }
-        if forward_hub_config_read(path) || occatalog.route("GET", path, .PairedHub) == .Forbidden { return .Reply(http.Response.text(403, "Forbidden")) }
+        if forward_hub_config_read(path) || occatalog.route("GET", path, .PairedHub) == .Forbidden { return .Reply(web_send_status(403)) }
         let integration = req.param(0) ?? ""
         let signin = (req.route_id >= 2211 && req.route_id <= 2214) || ((oauth_route(req.route_id) || req.route_id == 2202) &&
             oauth_integration(integration) && (req.route_id == 33 || req.route_id == 2202 || safe_id(req.param(1) ?? "")))
