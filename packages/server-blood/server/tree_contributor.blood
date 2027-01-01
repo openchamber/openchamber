@@ -177,6 +177,7 @@ priv fn pull_fetch_steps(turn: NetTurn, config: Access, home: str, op: NetOp, as
     let way = net_login(turn, op, op.part)?
     net_step(turn, "authenticated")?
     pull_same(turn, config, home, asked, source)?
+    pull_same(turn, config, home, asked, source)?
     let _ = net_command(turn, net_with(way, ["fetch", "--no-tags", "--", op.part.endpoint.clone(), net_fetch_spec(op.part.source, op.part.dest)]), way.env)?
     net_step(turn, "transferred")?
     if net_tip(turn, op.part.dest)? != std.text.ascii_lower_str(field_text(source, "headSha")) { fail net_stop("STALE_CONFIG", "Fetched change request head did not match") }
@@ -190,7 +191,7 @@ priv fn pull_stopped(turn: NetTurn, stop: NetStop) -> NetDone {
     }
     match stop.code {
         "STALE_CONFIG" => NetDone { state: "conflicted", code: "STALE_CONFIG", text: stop.text.clone() },
-        "RUNTIME_UNSUPPORTED" | "TRANSPORT_FAILED" => NetDone { state: "failed", code: stop.code.clone(), text: net_reason(stop, turn.root) },
+        "RUNTIME_UNSUPPORTED" | "TRANSPORT_FAILED" => NetDone { state: "failed", code: stop.code.clone(), text: net_redacted(stop.text, turn.root) },
         "UNKNOWN" => NetDone { state: "failed", code: "UNKNOWN", text: "Change request source resolution failed" },
         _ => NetDone { state: "failed", code: "AUTHENTICATION_REQUIRED", text: "The selected account does not authorize the change request head repository" },
     }

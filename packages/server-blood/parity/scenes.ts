@@ -236,12 +236,12 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const names: string[] = [];
   const named = (text: string) => text.replace(/("(?:keyId|openaiCompatibleKeyId)":")([\w-]{43})"/g, (_, head: string, id: string) => { if (!names.includes(id)) names.push(id); return `${head}<key ${names.indexOf(id)}>"`; });
   const taken = new Map<string, string>();
-  const filled = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name) => taken.get(name as string) ?? `<no ${name as string}>`);
+  const filled = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name) => taken.get(name as string) ?? (name === 'agentToken' ? readFileSync(path.join(server.dir, 'agent-token'), 'utf8') : undefined) ?? `<no ${name as string}>`);
   const ask = async (step: Step): Promise<Json> => {
     if (step.core || step.world) await set(step.core, step.world);
     if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
     if (!step.target) { await Bun.sleep(step.settle ?? 0); return null; }
-    const headers: Record<string, string> = { origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'identity', ...step.headers };
+    const headers: Record<string, string> = { origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'identity', ...Object.fromEntries(Object.entries(step.headers ?? {}).map(([name, value]) => [name, filled(value)])) };
     if (step.auth === 'device' || step.auth === 'hub') headers.authorization = `Bearer ${await client(server, step.auth)}`;
     if (step.both || !step.auth || step.auth === 'owner') headers.cookie = server.cookie;
     if (step.talk) return converse(server, step, headers);

@@ -68,6 +68,8 @@ const server = createServer((request, response) => {
 if (plan.helper && !args.includes('--stdio')) spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '/p/helper'], { stdio: 'ignore' });
 if (plan.deaf) for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => {});
 const at = args.indexOf('--port');
+// A scene may speak as an agent with its tools.
+if (process.env.OPENCHAMBER_AGENT_TOOL_TOKEN) writeFileSync('/p/agent-token', process.env.OPENCHAMBER_AGENT_TOOL_TOKEN);
 // Loads the listed plugins as Core does and answers the calls written to `/p/call.json`.
 if (plan.load) {
   const { existsSync } = await import('node:fs');

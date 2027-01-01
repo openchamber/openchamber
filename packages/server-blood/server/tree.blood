@@ -81,7 +81,9 @@ priv fn tree_hashed_uuid(seed: str) -> str {
 
 priv fn tree_runtime_id(config: Access) -> str {
     let seed = if !config.server_id.is_empty() { config.server_id.clone() } else { config.profile.path.clone() }
-    "server_${tree_hashed_uuid("runtime\0$seed")}"
+    let id = tree_hashed_uuid("runtime\0$seed")
+    // Marked as any other made id.
+    "server_${id[0..14]}4${id[15..19]}a${id[20..id.len()]}"
 }
 
 priv fn tree_owner_instance(config: Access) -> str {

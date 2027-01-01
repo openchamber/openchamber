@@ -539,7 +539,7 @@ priv fn create_steps(ctx: Context, op: Operation, b: std.json.Value, book: Book,
     let (errors, choice) = validate(ctx,b,existing,preferred.clone(),start.clone(),book,run)?
     if op is .Validate {
         let mode = if existing { "existing" } else { "new" }
-        let resolved = if existing { if choice.error.is_empty() { choice.branch.clone() } else { "" } } else { preferred.clone() }
+        let resolved = if existing || !choice.error.is_empty() { if choice.error.is_empty() { choice.branch.clone() } else { "" } } else { preferred.clone() }
         let local = if resolved.is_empty() { "null" } else { q(resolved) }
         let joined = std.text.join(errors,",")
         return ok("{\"ok\":${errors.is_empty()},\"errors\":[$joined],\"resolved\":{\"mode\":\"$mode\",\"localBranch\":$local}}")
@@ -668,13 +668,13 @@ priv fn create_steps(ctx: Context, op: Operation, b: std.json.Value, book: Book,
     if created.common_dir != ctx.checkout.common_dir || created.git_dir == created.common_dir { fail changed() }
     let row = registered(created)?
     if !pull.sha.is_empty() && row.head != pull.sha {
-        undo(ctx,reserved,dest.path,if create_local { local_branch } else { "" },reused.tip,"Created worktree revision does not match the requested change request head",run)?
+        undo(ctx,reserved,dest.path,if existing && create_local { local_branch } else { "" },reused.tip,"Created worktree revision does not match the requested change request head",run)?
     }
     if row.head != head || row.branch != local_branch { fail changed() }
     let fork_revision = ""
     if pull.fork {
         let kept = send(Command { root: ctx.directory.clone(), kind: "fork-record", args: [dest.path.clone(),value(b,"startCommand").trim()] },run)?
-        if kept.code != 0 { undo(ctx,reserved,dest.path,if create_local { local_branch } else { "" },reused.tip,kept.out,run)? }
+        if kept.code != 0 { undo(ctx,reserved,dest.path,if existing && create_local { local_branch } else { "" },reused.tip,kept.out,run)? }
         fork_revision = kept.out.trim()
     }
     state.admin = created.git_dir.clone()
