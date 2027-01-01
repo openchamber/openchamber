@@ -47,23 +47,6 @@ priv fn optional_string_push(mut out: std.json.ObjectBuilder, key: str, value: O
     }
 }
 
-priv fn session_id_input(obj: std.json.Value) -> Result<std.json.Value, str> {
-    let out = std.json.object()
-    if obj.is_object() {
-        match required_trimmed(obj.clone(), "sessionId", 1, 256) {
-            .Ok(s) => out.push("sessionId", .Str(s)),
-            .Err(e) => return .Err(e),
-        }
-        match unknown_keys(obj, ["sessionId"]) {
-            .Ok(_) => {},
-            .Err(e) => return .Err(e),
-        }
-    } else {
-        return .Err(type_error("object", .Some(obj)))
-    }
-    .Ok(out.finish())
-}
-
 priv fn validate_sessions_start(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
     let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
     let out = std.json.object()
@@ -383,13 +366,13 @@ priv fn validate_opencode_set(input: Option<std.json.Value>) -> Result<std.json.
     }
     if get_field(obj.clone(), "unset") is .Some(raw_unset) {
         let items = match array_value(.Some(raw_unset)) { .Ok(v) => v, .Err(e) => return .Err(e) }
+        if items.len() > 32 { return .Err("Too big: expected array to have <=32 items") }
         let unset_out: Vec<std.json.Value> = []
         for item in items.clone() {
             let s = match string_value(.Some(item.clone())) { .Ok(v) => v, .Err(e) => return .Err(e) }
             if !safe_plugin_key(s.clone()) { return .Err("option key is invalid.") }
             unset_out.push(.Str(s))
         }
-        if items.len() > 32 { return .Err("Too big: expected array to have <=32 items") }
         out.push("unset", ocext.list(unset_out))
     }
     if get_field(obj.clone(), "replace") is .Some(raw_replace) {
@@ -480,3 +463,6 @@ pub fn host_call(body: std.json.Value) -> Result<(str, std.json.Value), str> {
     }
     .Ok((method, input))
 }
+
+// The body of a notice a page of an extension sends.
+pub fn notify_input(body: std.json.Value) -> Result<std.json.Value, str> { validate_notify(.Some(body.clone())) }

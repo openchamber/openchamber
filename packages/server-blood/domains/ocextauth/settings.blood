@@ -351,3 +351,17 @@ pub fn patch_settings(file: str, guest: std.json.Value, body: std.json.Value) ->
         .Err(_) => answer_json(500, error_body("Failed to save guest settings")),
     }
 }
+
+// What the service of an extension reads: fields of its integration, then its own settings with their secrets. .None when the store is unreadable.
+pub fn service_settings(file: str, guest: std.json.Value) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let entry = ocext.field(read_guests(file)?, ocext.text(guest, "id"))
+    let out = std.json.object().finish()
+    let stored = ocext.field(entry, "settings")
+    for name in ocext.names(stored) {
+        for row in ocext.items(ocext.field(ocext.field(guest, "integration"), "settings")) { if ocext.text(row, "id") == name { out = ocext.assign(out, name, ocext.field(stored, name)) } }
+    }
+    let own = extension_settings_of(entry, ocext.field(guest, "settings"))
+    for name in ocext.names(own.settings) { out = ocext.assign(out, name, ocext.field(own.settings, name)) }
+    for name in ocext.names(own.secrets) { out = ocext.assign(out, name, ocext.field(own.secrets, name)) }
+    .Some(out)
+}

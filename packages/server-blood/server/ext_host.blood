@@ -9,6 +9,8 @@ priv struct ExtPin {
     upload_max: u64 = 52428800,
     inline: bool = false,
     temp: str = "/tmp",
+    // All of it, unlike the environment requests work with.
+    env: std.sys.EnvMap = std.sys.EnvMap.empty(),
 }
 
 priv fn ext_pin() -> ExtPin needs { std.sys.Env } {
@@ -18,6 +20,7 @@ priv fn ext_pin() -> ExtPin needs { std.sys.Env } {
         policy: occapabilities.ExtensionPin.capture(),
         upload_max: if limit >= 1.0 && limit <= 52428800.0 { limit.to_u64() } else { 52428800 },
         inline: std.sys.Env.var("OPENCHAMBER_GUEST_FRAME_INLINE") == .Some("1"),
+        env: std.sys.Env.snapshot(),
         temp: if temp.len() > 1 && temp.ends_with("/") { temp[0..temp.len() - 1].clone() } else { temp },
     }
 }
@@ -33,6 +36,16 @@ priv struct ExtState {
     signins: Vec<ExtSignin> = [],
     held: Vec<str> = [],
     services: ExtServices = ExtServices {},
+    marks: ocextwork.Marks = ocextwork.Marks.new(),
+    events: ocextwork.Rate = ocextwork.Rate.new(30, ocextwork.EVENT_CHARS_PER_SECOND),
+    // When a limited call was made, by what it is counted for.
+    spent: Map<str, Vec<u64>> = Map.new(),
+    // Sessions a service starts right now: a word only this server knows, and the extension.
+    starters: Map<str, str> = Map.new(),
+    mounted: ocextplugin.MountedMemory = ocextplugin.MountedMemory {},
+    // The extensions changed, and OpenCode has not been told.
+    stale: bool = false,
+    reload_at: u64 = 0,
 }
 
 // Every ordinary release. A pinned catalogue and a supervised server answer for themselves.
@@ -76,8 +89,20 @@ priv fn ext_find(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
 }
 
 priv fn ext_announce(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { pages.with_mutex { mut p => p.guests_changed = true } }
-priv fn ext_activated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) { ext_announce(pages) }
-priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) { ext_announce(pages) }
+priv fn ext_activated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) {
+    ext_announce(pages)
+    pages.with_mutex { mut p => p.extensions.stale = true }
+}
+// `removed` when it is gone for good, not only switched off.
+priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) {
+    ext_announce(pages)
+    let marked = pages.with_mutex { mut p =>
+        p.extensions.stale = true
+        let _ = p.extensions.memory.notes.shift_remove(id)
+        p.extensions.marks.clear(id)
+    }
+    if marked { ext_marks_moved(pages) }
+}
 
 // ---- Git
 
@@ -225,7 +250,11 @@ priv layer ExtHost(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         ext_stop(pages, id)
         pages.with_mutex { mut p => let _ = p.extensions.services.failures.shift_remove(id) }
     }
-    fn forget_options(_id: str) {}
+    fn forget_options(id: str) {
+        provide { ExtHost(config, pages, env), ExtTool, std.sys.Env.Fixed(config.extensions.env.clone()) } {
+            let _ = ocextplugin.forget_options(id, ext_options_file(config), .Some(ext_vault(config, pages)))
+        }
+    }
     fn warn(text: str) { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), text, 0, "") } }
     fn git(args: Vec<str>, timeout_ms: u64) -> ocext.Ran {
         provide { std.sys.Env.Fixed(env.clone()) } { ext_git(args, ext_git_env([]), timeout_ms) }

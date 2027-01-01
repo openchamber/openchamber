@@ -179,7 +179,13 @@ priv enum GlobTok {
 
 priv fn pattern_chars(s: str) -> Vec<u32> {
     let out: Vec<u32> = []
-    for c in s.chars() { let u: u32 = c; out.push(u) }
+    for c in s.chars() {
+        let u: u32 = c
+        if u > 65535 {
+            out.push(0xd800 + ((u - 0x10000) >> 10))
+            out.push(0xdc00 + ((u - 0x10000) & 1023))
+        } else { out.push(u) }
+    }
     out
 }
 
@@ -336,6 +342,9 @@ priv fn resolve_guest_file_path(raw: str, project: Option<str>, patterns: Vec<st
             .None => return .Err(public_fault("NO_DIRECTORY", "No project is open.")),
             .Some(p) => if p.is_empty() { return .Err(public_fault("NO_DIRECTORY", "No project is open.")) } else { p },
         }
+        let _present = std.sys.Fs.stat(project_dir.clone()) catch {
+            std.sys.IoError { .. } => return .Err(public_fault("NO_DIRECTORY", "The open project directory is not available.")),
+        }
         let project_real = std.sys.Fs.resolve(project_dir) catch {
             std.sys.IoError { .. } => return .Err(public_fault("NO_DIRECTORY", "The open project directory is not available.")),
         }
@@ -488,7 +497,7 @@ pub fn file_operation(guest: std.json.Value, body: std.json.Value, disabled: boo
     let .Some(request) = parse_file_request(body) else {
         return answer_json(400, error_body("invalid-request"))
     }
-    let needed = file_scope(request.path.clone())
+    let needed = if file_scope(request.path.clone()) == "project" { "files" } else { "filesystem" }
     let grants = ocext.strings(occonfig.field(guest.clone(), "capabilityGrants"))
     if !grants.contains(needed.clone()) {
         let message = if needed == "files" {

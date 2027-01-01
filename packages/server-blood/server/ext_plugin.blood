@@ -1,0 +1,304 @@
+namespace server
+
+// Plugins that extensions bring to OpenCode: their options and secrets, and what of them OpenCode is told when it
+// starts. The old opencode-plugin.ts, opencode-plugin-routes.ts and agent-context.ts.
+
+priv layer ExtTool: ocextplugin.Tool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    fn run(command: str, args: Vec<str>, input: Option<str>, timeout_ms: u64) -> ocextplugin.Ran {
+        let cmd = std.sys.command(command)
+        for arg in args { cmd.args.push(arg.clone()) }
+        let until = std.sys.Clock.now() + timeout_ms * 1000000
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) ?? return ocextplugin.Ran { error: .Some("spawn") }
+        defer std.sys.IoChild.abort(move child)
+        if input is .Some(text) { child.write_all(std.bytes.of_str(text).view_of()) ?? () }
+        child.close_stdin()
+        let out = std.bytes.Bytes.new()
+        let err = std.bytes.Bytes.new()
+        loop {
+            let now = std.sys.Clock.now()
+            if now >= until { return ocextplugin.Ran { error: .Some("timeout") } }
+            let one = child.read_stdout_within(mut out, 5000000) catch { std.sys.IoError { kind: .TimedOut, .. } => 1, std.sys.IoError { .. } => 0 }
+            let two = child.read_stderr_within(mut err, 1000000) catch { std.sys.IoError { kind: .TimedOut, .. } => 1, std.sys.IoError { .. } => 0 }
+            if out.len() > 1048576 { return ocextplugin.Ran { error: .Some("too much output") } }
+            if one != 0 || two != 0 { continue }
+            let .Some(how) = child.wait_within(until - now) ?? .None else { return ocextplugin.Ran { error: .Some("timeout") } }
+            let code: Option<i64> = match how { .Code { code } => .Some(code.to_i64()), _ => .None }
+            return ocextplugin.Ran { code, stdout: std.text.from_utf8_lossy(out.view_of()), stderr: std.text.from_utf8_lossy(err.view_of()) }
+        }
+    }
+    fn executable(path: str) -> bool { program_runs(path) }
+}
+
+priv fn ext_options_file(config: Access) -> str { ocextplugin.options_file_from_extensions(ext_file(config)) }
+
+priv fn ext_vault(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ocextplugin.Vault needs { std.sys.Fs, ocextplugin.Tool } {
+    let known = pages.with_mutex { mut p => p.extensions.mounted.clone() }
+    let (vault, next) = provide { std.sys.Env.Fixed(config.extensions.env.clone()) } { ocextplugin.server_vault(ocextplugin.VaultOptions { data_dir: config.profile.path.clone() }, known) }
+    pages.with_mutex { mut p => p.extensions.mounted = next }
+    vault
+}
+
+// Only the OpenCode of this program reads secrets: it is taught to take them from the vault.
+priv fn ext_secrets(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, launching: bool = false) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !launching && (!config.managed || pages.with_mutex({ mut p => p.opencode.shared })) { return false }
+    provide { std.sys.Env.Fixed(config.extensions.env.clone()) } { health_binary_source(config, config.opencode_binary) == "bundled" }
+}
+
+// The file a package names as its entry, as Node and Bun resolve it.
+priv fn ext_exported(value: std.json.Value, depth: u64 = 0) -> str {
+    if value.as_str() is .Some(text) { return text.clone() }
+    if depth > 16 || !(value.is_object() || value.is_array()) { return "" }
+    for name in ocext.names(value) {
+        if !"bun node import default".split(" ").contains(name) { continue }
+        let found = ext_exported(ocext.field(value, name), depth + 1)
+        if !found.is_empty() { return found }
+    }
+    ""
+}
+
+priv fn ext_entry_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let manifest = std.json.Value.parse(std.sys.Fs.read_text("$folder/package.json") ?? "") ?? std.json.Value.Null
+    let exports = ocext.field(manifest, "exports")
+    let out: Vec<str> = []
+    if ocext.field(manifest, "name").is_str() && occonfig.has(manifest, "exports") {
+        let bare = exports.is_str()
+        if !bare {
+            bare = true
+            for name in ocext.names(exports) { if name.starts_with(".") { bare = false } }
+        }
+        for path in ["./server", "."] {
+            let target: std.json.Value = if bare { if path == "." { exports.clone() } else { .Null } } else if exports.is_object() { ocext.field(exports, path) } else { .Null }
+            let file = ext_exported(target)
+            if !file.is_empty() { out.push(file) }
+        }
+        return out
+    }
+    for base in ["server", "index"] { for end in [".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".cts", ".cjs"] { out.push("$base$end") } }
+    out
+}
+
+priv fn ext_real(path: str) -> Option<str> needs { std.sys.Fs } { if std.sys.Fs.exists(path) ?? false { .Some(occonfig.real(path)) } else { .None } }
+
+// Node's path.resolve(root, name).
+priv fn ext_under(root: str, name: str) -> str {
+    let path = std.path.normalize(if name.starts_with("/") { name.clone() } else { "$root/$name" })
+    if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path }
+}
+
+// The folder of a plugin inside its package, empty when it is not one.
+priv fn ext_plugin_folder(guest: std.json.Value) -> str needs { std.sys.Fs, std.os.Libc } {
+    let given = ocext.field(guest, "opencodePlugin")
+    let entry = if given.as_str() is .Some(text) { text.clone() } else { ocext.text(given, "entry") }
+    if entry.is_empty() { return "" }
+    let root = ext_real(ocext.text(guest, "packageRoot")) ?? return ""
+    let folder = ext_real(ext_under(root, entry)) ?? return ""
+    if !folder.starts_with("$root/") || !ocext.is_dir(folder) { return "" }
+    for name in ext_entry_files(folder) {
+        let file = ext_real(ext_under(folder, name)) ?? continue
+        if file.starts_with("$folder/") && ocext.is_file(file) { return folder }
+    }
+    ""
+}
+
+// ---- What OpenCode is told
+
+priv struct ExtShare { plugins: Vec<std.json.Value> = [], skills: Vec<str> = [] }
+
+priv fn ext_gives(guest: std.json.Value, capability: str) -> bool { ocext.enabled(guest) && ocext.approved(guest) && ocext.granted(guest).contains(capability) }
+
+priv fn ext_share(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, launching: bool = false) -> ExtShare
+    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let out = ExtShare {}
+    if !ext_open(config) { return out }
+    provide { ExtHost(config, pages, config.extensions.env), ExtTool, std.sys.Env.Fixed(config.extensions.env.clone()) } {
+        let file = ext_options_file(config)
+        let vault = ext_vault(config, pages)
+        if ocextplugin.flush_deletions(file, .Some(vault.clone())) is .Err(why) { ocext.Host.warn("[guests] Could not flush pending OpenCode plugin secret deletions: $why") }
+        let active: Vec<std.json.Value> = []
+        for guest in ext_list(config, pages) ?? [] {
+            let skills = ocext.text(guest, "skills")
+            if !skills.is_empty() && ext_gives(guest, "skills") { out.skills.push(ext_under(ocext.text(guest, "packageRoot"), skills)) }
+            if occonfig.truthy(ocext.field(guest, "opencodePlugin")) && ext_gives(guest, "opencodePlugin") { active.push(guest.clone()) }
+        }
+        let bindings: Vec<ocextplugin.Binding> = []
+        let rows: Vec<(str, std.json.Value, std.json.Value)> = []
+        let stored = if active.is_empty() { std.json.Value.Null } else {
+            match ocextplugin.read_store(file) { .Ok(store) => ocext.section(store, "guests"), .Err(why) => { ocext.Host.warn("[guests] Could not read stored OpenCode plugin options: $why"); std.json.Value.Null } }
+        }
+        for guest in active {
+            let folder = ext_plugin_folder(guest)
+            if folder.is_empty() { continue }
+            let markers = std.json.object().finish()
+            if !folder.contains("{file:") && !folder.contains("{env:") {
+                match ocextplugin.secret_options(guest, folder, file, .Some(vault.clone())) {
+                    .Ok(found) => {
+                        markers = found.markers.clone()
+                        if found.binding is .Some(binding) { bindings.push(binding.clone()) }
+                    },
+                    .Err(why) => ocext.Host.warn("[guests] Could not read stored OpenCode plugin options: $why"),
+                }
+            }
+            rows.push((folder, ocextplugin.effective_options(guest, ocext.field(stored, ocext.text(guest, "id"))), markers))
+        }
+        let written = ocextplugin.write_bindings(config.profile.path, bindings)
+        if written is .Err(why) { ocext.Host.warn("[guests] Could not write OpenCode plugin secret bindings: $why") }
+        let secret = ext_secrets(config, pages, launching)
+        for (folder, options, markers) in rows {
+            let all = options.clone()
+            // Another OpenCode would take the sign for the value itself.
+            if written.is_ok() && secret { for name in ocext.names(markers) { all = ocext.assign(all, name, ocext.field(markers, name)) } }
+            out.plugins.push(if ocext.names(all).is_empty() { std.json.Value.Str(folder.clone()) } else { ocext.assign(ocext.one("package", .Str(folder.clone())), "options", all) })
+        }
+    }
+    out
+}
+
+// Brings the file OpenCode reads in line with the extensions of now. OpenCode is told once more after a while: it may
+// have looked while the package was still being written.
+priv fn ext_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, options: bool = false) -> bool
+    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let share = ext_share(config, pages)
+    if bridge_delivery(config, pages) != "file" { return false }
+    let before = agent_file("${config.profile.path}/$SWITCH_CONFIG")
+    if !switch_refresh(config, .Some(share)) { return false }
+    if options || agent_file("${config.profile.path}/$SWITCH_CONFIG") != before {
+        let due = std.sys.Clock.now() + 5000000000
+        pages.with_mutex { mut p => p.extensions.reload_at = due }
+    }
+    true
+}
+
+priv fn ext_reload(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let now = std.sys.Clock.now()
+    let due = pages.with_mutex { mut p =>
+        let due = p.extensions.reload_at != 0 && p.extensions.reload_at <= now
+        if due { p.extensions.reload_at = 0 }
+        due
+    }
+    if !due || bridge_delivery(config, pages) != "file" { return }
+    let path = "${config.profile.path}/$SWITCH_CONFIG"
+    let text = std.sys.Fs.read_text(path) ?? return
+    let _ = switch_save(config, SWITCH_CONFIG, text)
+}
+
+// ---- Routes
+
+priv fn ext_plugin_refused(guest: std.json.Value) -> Option<http.Response> {
+    if ocext.strings(ocext.field(guest, "enterpriseBlocked")).contains("opencodePlugin") { return .Some(problem(403, "enterprise-mode")) }
+    if !ext_gives(guest, "opencodePlugin") { return .Some(problem(409, "inactive")) }
+    .None
+}
+
+priv fn ext_plugin_view(value: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if occonfig.truthy(ocext.field(value, "secretStorage")) && !ext_secrets(config, pages) { return ocext.assign(value, "secretStorage", .Str("unsupported")) }
+    value.clone()
+}
+
+priv fn ext_plugins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests: Vec<std.json.Value>) -> std.json.Value needs { std.sys.Fs, std.os.Libc } {
+    let out = std.json.object()
+    out.push("delivery", .Str(bridge_delivery(config, pages)))
+    let path = ""
+    let listed: Vec<str> = []
+    let targets: Vec<str> = []
+    if (try bridge_list(config)) is .Ok(list) {
+        path = list.path.clone()
+        for layer in list.layers { for entry in ocplugins.entries([plugin_config_layer(layer, false)]) { if ocplugins.local_path(entry.item.spec, layer.path) is .Some(spec) { targets.push(occonfig.real(spec)) } } }
+    }
+    for guest in guests {
+        if !occonfig.truthy(ocext.field(guest, "opencodePlugin")) || targets.is_empty() { continue }
+        let folder = ext_plugin_folder(guest)
+        if !folder.is_empty() && targets.contains(folder) { listed.push(ocext.text(guest, "id")) }
+    }
+    out.push("globalConfigPath", if path.is_empty() { .Null } else { .Str(path) })
+    out.push("inGlobalConfig", ocext.string_list(listed))
+    out.finish()
+}
+
+priv fn ext_plugin_route(route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
+    needs { ocext.Host, http.Client, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let wrong = match route { 364 => "Failed to read OpenCode plugin options", _ => "Failed to update OpenCode plugin options" }
+    let .Some(guest) = ext_find(config, pages, id) else { return if route == 373 { ext_plugin_unwritten("") } else { ext_failed(wrong) } }
+    if guest.is_null() { return problem(404, "not-found") }
+    if !occonfig.truthy(ocext.field(guest, "opencodePlugin")) { return problem(404, "no-plugin") }
+    if route == 373 {
+        return ext_plugin_listed(config, pages, guest) catch { occonfig.Failure { message, .. } => ext_plugin_unwritten(message) }
+    }
+    let file = ext_options_file(config)
+    let delivery = bridge_delivery(config, pages)
+    provide { ExtTool, std.sys.Env.Fixed(config.extensions.env.clone()) } {
+        let vault = ext_vault(config, pages)
+        if route == 364 {
+            return match ocextplugin.read_options(guest, file, .Some(vault), true) {
+                .Ok(value) => ext_answer(200, ocext.assign(ext_plugin_view(value, config, pages), "delivery", .Str(delivery))),
+                .Err(_) => ext_failed(wrong),
+            }
+        }
+        if ocext.strings(ocext.field(guest, "enterpriseBlocked")).contains("opencodePlugin") { return problem(403, "enterprise-mode") }
+        match ocextplugin.update_options(guest, body, file, .Some(vault), true, ext_secrets(config, pages)) {
+            .Err(_) => ext_failed(wrong),
+            .Ok(.Failed { error, message }) => ext_answer(if error == "vault-unavailable" { 503 } else { 400 }, ocext.assign(ocext.one("error", .Str(error.clone())), "message", .Str(message.clone()))),
+            .Ok(.Ok { projected }) => {
+                let applied = ext_plugin_refused(guest).is_none() && delivery == "file" && ext_refresh(config, pages, true)
+                ext_event(pages, "openchamber:guest-plugin-options-changed", ocext.one("guestId", .Str(id.clone())))
+                ext_answer(200, ocext.assign(ocext.assign(ext_plugin_view(projected, config, pages), "applied", .Bool(applied)), "delivery", .Str(delivery)))
+            },
+        }
+    }
+}
+
+priv fn ext_plugin_unwritten(message: str) -> http.Response {
+    ext_answer(500, ocext.assign(ocext.one("error", .Str("write-failed")), "message", .Str(if message.is_empty() { "Failed to write the OpenCode config." } else { message.clone() })))
+}
+
+// Names the plugin in the user's own OpenCode configuration, for an OpenCode this server does not start.
+priv fn ext_plugin_listed(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value) -> http.Response
+    needs { std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    if ext_plugin_refused(guest) is .Some(refused) { return refused }
+    let delivery = bridge_delivery(config, pages)
+    if delivery != "restart" && delivery != "none" { return ext_answer(409, ocext.assign(ocext.one("error", .Str("not-needed")), "delivery", .Str(delivery))) }
+    let folder = ext_plugin_folder(guest)
+    if folder.is_empty() { return problem(409, "plugin-missing") }
+    let list = bridge_list(config)?
+    if !list.broken.is_empty() { return bridge_broken(list.broken) }
+    for layer in list.layers { for entry in ocplugins.entries([plugin_config_layer(layer, false)]) {
+        if ocplugins.local_path(entry.item.spec, layer.path) is .Some(spec) && occonfig.real(spec) == folder { return ext_answer(200, ocext.one("path", .Str(list.path.clone()))) }
+    } }
+    let doc = occonfig.read_config(list.path)?
+    let edit = ocplugins.create(ocplugins.Layer { path: list.path.clone(), doc }, folder, .Null) ?? return bridge_broken("")
+    occonfig.write_config(edit.path, edit.doc)?
+    ext_announce(pages)
+    ext_answer(200, ocext.one("path", .Str(list.path.clone())))
+}
+
+// The same options, asked by the service of the extension.
+priv fn ext_plugin_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, write: bool, input: std.json.Value) -> ExtSaid
+    needs { ocext.Host, http.Client, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let file = ext_options_file(config)
+    let id = ocext.text(guest, "id")
+    provide { ExtTool, std.sys.Env.Fixed(config.extensions.env.clone()) } {
+        let vault = ext_vault(config, pages)
+        if !write { return match ocextplugin.read_options(guest, file, .Some(vault)) { .Ok(value) => ext_ok(value), .Err(_) => ext_session_fault(500, "") } }
+        if !ext_spend(pages, "options:$id", 30, 60000) { return ext_no(429, "TOO_MANY_EVENTS", "A service updates its OpenCode plugin options at most 30 times a minute.") }
+        match ocextplugin.update_options(guest, input, file, .Some(vault), false, ext_secrets(config, pages)) {
+            .Err(_) => ext_session_fault(500, ""),
+            .Ok(.Failed { error, message }) => if error == "vault-unavailable" { ext_no(503, "VAULT_UNAVAILABLE", message) } else { ext_no(400, "INVALID_OPTIONS", message) },
+            .Ok(.Ok { projected }) => {
+                let applied = ext_refresh(config, pages, true)
+                ext_event(pages, "openchamber:guest-plugin-options-changed", ocext.one("guestId", .Str(id)))
+                let out = std.json.object()
+                out.push("options", ocext.field(projected, "options"))
+                out.push("secretsSet", ocext.field(projected, "secretsSet"))
+                out.push("applied", .Bool(applied))
+                ext_ok(out.finish())
+            },
+        }
+    }
+}
+
+// Before the first start, when nothing of the running server exists yet.
+priv fn ext_first_share(config: Access) -> ExtShare
+    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    ext_share(config, pages, true)
+}

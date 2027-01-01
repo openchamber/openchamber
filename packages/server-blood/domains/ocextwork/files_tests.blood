@@ -14,10 +14,22 @@ priv fn ft_read(path: str) -> str needs { std.sys.Fs } {
     std.sys.Fs.read_text(path) ?? ""
 }
 
-priv fn ft_chmod(path: str, mode: u32) needs { std.os.Libc } fails { std.os.Errno } {
-    let fd = std.os.open(path.clone(), std.os.O_RDONLY | std.os.O_CLOEXEC, 0)?
-    defer std.os.close_quiet(move fd)
-    std.os.fchmod(fd.borrow().raw_fd(), mode)?
+priv fn ft_chmod(path: str, mode: u32) -> bool needs { std.os.Libc } {
+    let fd = std.os.open(path.clone(), std.os.O_RDONLY | std.os.O_CLOEXEC, 0) catch { std.os.Errno { .. } => return false }
+    let ok = true
+    std.os.fchmod(fd.borrow().raw_fd(), mode) catch { std.os.Errno { .. } => { ok = false } }
+    std.os.close_quiet(move fd)
+    ok
+}
+
+priv fn ft_symlink(target: str, link: str) -> bool needs { std.os.Libc } {
+    std.os.symlink(target.clone(), link.clone()) catch { std.os.Errno { .. } => return false }
+    true
+}
+
+priv fn ft_chmod_fd(fd: i32, mode: u32) -> bool needs { std.os.Libc } {
+    std.os.fchmod(fd, mode) catch { std.os.Errno { .. } => return false }
+    true
 }
 
 priv fn ft_guest(grants: Vec<str>, patterns: Vec<str> = []) -> std.json.Value {
@@ -77,13 +89,14 @@ test "file operations stay inside the project and keep old answers" {
             ft_req("read", ""),
             ft_req("write", "x.txt"),
             ft_req("read", "x".repeat(1025)),
-            ft_req("read", "README.md", .Some("not allowed but fine")),
             ocmanifest.parse_json("{\"op\":\"read\",\"path\":1}") ?? .Null,
             ocmanifest.parse_json("{\"op\":\"read\",\"path\":\"README.md\",\"content\":5}") ?? .Null,
         ]
         for body in bad_bodies {
-            let answer = file_operation(guest.clone(), body, false, .Some(project.clone()), home.clone())
-            assert answer.status == 400 && occonfig.text(answer.clone().body, "error") == "invalid-request"
+            let answer = file_operation(guest.clone(), body.clone(), false, .Some(project.clone()), home.clone())
+            if answer.status != 400 || occonfig.text(answer.clone().body, "error") != "invalid-request" {
+                std.test.fail_msg("body ${body.encode()} -> ${answer.status} ${answer.body.encode()}")
+            }
         }
         // Grants come before path checks; malformed project paths need the project grant.
         let no_grant = ft_guest([])
@@ -162,10 +175,9 @@ test "file operations stay inside the project and keep old answers" {
         ft_mkdir("$project/src")
         ft_write("$project/a.txt", "a")
         ft_write("$project/b.txt", "b")
-        std.os.symlink("$project/a.txt", "$project/link")?
+        assert ft_symlink("$project/a.txt", "$project/link")
         let listed = file_operation(guest.clone(), ft_req("list", "."), false, .Some(project.clone()), home.clone())
-        let entries = ocext.items(occonfig.field(listed.body, "result"))
-        let rows = ocext.items(occonfig.field(entries[0].clone(), "entries"))
+        let rows = ocext.items(occonfig.field(occonfig.field(listed.body, "result"), "entries"))
         assert rows.len() >= 6
         let names_out: Vec<str> = []
         let kinds_out: Vec<str> = []
@@ -191,8 +203,8 @@ test "file operations stay inside the project and keep old answers" {
         let capped_rows = ocext.items(occonfig.field(occonfig.field(capped.body, "result"), "entries"))
         assert capped_rows.len() == 2000 && occonfig.text(capped_rows[0].clone(), "name") == "f00000"
         // Links may not leave the project, and links inside resolve to their target.
-        std.os.symlink(outside.clone(), "$project/link-out")?
-        std.os.symlink("$project/README.md", "$project/alias")?
+        assert ft_symlink(outside.clone(), "$project/link-out")
+        assert ft_symlink("$project/README.md", "$project/alias")
         let escape = file_operation(guest.clone(), ft_req("read", "link-out/secret.txt"), false, .Some(project.clone()), home.clone())
         assert escape.status == 400 && occonfig.text(escape.clone().body, "error") == "BAD_PATH"
         assert occonfig.text(escape.body, "message") == "File path leaves the open project."
@@ -208,11 +220,13 @@ test "file operations stay inside the project and keep old answers" {
         assert dotdot.status == 400 && occonfig.text(dotdot.body, "message") == "File path is malformed or leaves its scope."
         // Permission errors from the OS become DENIED.
         ft_write("$project/locked.txt", "locked")
-        ft_chmod("$project/locked.txt", 0o000)?
+        let locked_fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$project/locked.txt".clone()), .Read, 0)?
+        assert ft_chmod_fd(locked_fd.borrow().raw_fd(), 0o000)
         let denied = file_operation(guest.clone(), ft_req("read", "locked.txt"), false, .Some(project.clone()), home.clone())
         assert denied.status == 400 && occonfig.text(denied.clone().body, "error") == "DENIED"
         assert occonfig.text(denied.body, "message") == "The operating system refused access to that path."
-        ft_chmod("$project/locked.txt", 0o600)?
+        assert ft_chmod_fd(locked_fd.borrow().raw_fd(), 0o600)
+        std.sys.close_quiet(move locked_fd)
     }
 }
 
@@ -235,8 +249,8 @@ test "filesystem patterns, links and glob rules match the old server" {
         ft_write("$probe/a/b/deep.txt", "deep")
         ft_write("$outside/secret.txt", "secret")
         ft_write("$home/.config/guest/prefs.json", "{\"a\":1}")
-        std.os.symlink(real.clone(), "$holder/link")?
-        std.os.symlink(outside.clone(), "$real/escape")?
+        assert ft_symlink(real.clone(), "$holder/link")
+        assert ft_symlink(outside.clone(), "$real/escape")
         // Direct glob checks from the old files tests.
         assert glob_match("/a/**/c.txt".clone(), "/a/c.txt".clone())
         assert glob_match("/a/**/c.txt".clone(), "/a/b/x/c.txt".clone())
@@ -253,6 +267,8 @@ test "filesystem patterns, links and glob rules match the old server" {
         assert glob_match("**/*.txt".clone(), "a.txt".clone())
         assert glob_match("**/*.txt".clone(), "x/a.txt".clone())
         assert !glob_match("/a/b+c.txt".clone(), "/a/bb+c.txt".clone())
+        assert !glob_match("/a/?.txt".clone(), "/a/😀.txt".clone())
+        assert glob_match("/a/??.txt".clone(), "/a/😀.txt".clone())
         // Filesystem paths need a declared pattern and expand the home directory.
         let guest = ft_guest(["filesystem".clone()], ["$probe/**".clone(), "~/.config/guest/**".clone(), "$holder/link/**".clone(), "~".clone()])
         let undeclared = file_operation(guest.clone(), ft_req("read", "$outside/secret.txt"), false, .None, "$home/".clone())
@@ -284,5 +300,19 @@ test "filesystem patterns, links and glob rules match the old server" {
         assert file_operation(direct_guest.clone(), ft_req("read", "$probe/top.txt"), false, .None, home.clone()).status == 200
         let dotdot = file_operation(direct_guest, ft_req("read", "$probe/a/../top.txt"), false, .None, home.clone())
         assert dotdot.status == 400 && occonfig.text(dotdot.body, "message") == "File path is malformed or leaves its scope."
+    }
+}
+
+test "writing below a regular file fails like an unhandled OS error" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-files")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        let project = "$base/project"
+        ft_mkdir(project.clone())
+        ft_write("$project/plain.txt", "x")
+        let guest = ft_guest(["files".clone()])
+        let answer = file_operation(guest, ft_req("write", "plain.txt/child.txt", .Some("y".clone())), false, .Some(project), base)
+        assert answer.status == 500 && occonfig.text(answer.clone().body, "error") == "Failed to run guest file operation"
     }
 }

@@ -13,7 +13,7 @@ priv fn ext_limit(id: u32) -> u64 {
         355 | 374 | 375 => 81920,
         368 => 12582912,
         369 => 524288,
-        379 | 373 => 1048576,
+        379 => 98304,
         _ => 16384,
     }
 }
@@ -53,8 +53,8 @@ priv fn ext_folders(config: Access, value: std.json.Value) -> Option<Vec<str>> {
     .Some(out)
 }
 
-priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str) -> http.Response
-    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
+priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { http.SseHub, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     if !call_live(pages, meta) && !ext_free(meta.route_id) { return problem(401, "Authentication required") }
     let id = ""
     let raw = req.param(0) ?? ""
@@ -78,6 +78,8 @@ priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, p
             352 | 354 => ext_switch(config, pages, id, body, meta.route_id == 354),
             353 => ext_save_folders(config, pages, id, body),
             365 | 366 | 375 | 376 | 380 => ext_service_route(req, meta, config, pages, env, id, body),
+            364 | 373 | 379 => ext_plugin_route(meta.route_id, config, pages, id, body),
+            359 | 361 | 368 | 369 | 370 | 371 | 377 | 383 | 384 => ext_work_route(req, meta.route_id, config, pages, queue, env, id, body),
             355 => turn.with { mut _held => ext_storage(req, config, pages, id) },
             _ => problem(404, "Not found"),
         }
@@ -107,11 +109,7 @@ priv fn ext_catalog(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     for guest in guests { rows.push(ocext.public_guest(ext_with_update(pages, guest))) }
     let out = std.json.object()
     out.push("guests", ocext.list(rows))
-    let plugins = std.json.object()
-    plugins.push("delivery", .Str(if config.managed { "file" } else { "none" }))
-    plugins.push("globalConfigPath", .Null)
-    plugins.push("inGlobalConfig", ocext.list([]))
-    out.push("opencodePlugins", plugins.finish())
+    out.push("opencodePlugins", ext_plugins(config, pages, guests))
     ext_answer(200, out.finish())
 }
 

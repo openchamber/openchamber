@@ -1,0 +1,150 @@
+namespace server
+
+// What a page of an extension asks for besides its service: files, a text of the Small Model, a notice, mentions, marks,
+// its cards in a chat and the workflow runs of a session. The rules are in domains/ocextwork.
+
+priv layer ExtWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap): ocextwork.Service
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    fn ask(guest: std.json.Value, request: ocextwork.Ask) -> Result<ocextwork.Got, (str, str)> {
+        let query = std.json.object().finish()
+        for (name, value) in request.query { query = ocext.assign(query, name, .Str(value.clone())) }
+        let sent: Option<Vec<u8>> = if request.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
+        let ask = ExtAsk { method: request.method.clone(), path: request.path.clone(), query, body: sent, accept: request.accept.clone(),
+            timeout_ms: request.timeout_ms, idle_ms: request.idle_ms, max: request.max_bytes }
+        match ext_service(config, pages, env, guest, ask, || false) {
+            .Ok(got) => .Ok(ocextwork.Got { status: got.status, body: std.text.from_utf8_lossy(got.body.view_of()) }),
+            .Err((code, message)) => .Err((code.clone(), message.clone())),
+        }
+    }
+}
+
+priv layer ExtRuns(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): ocextwork.WorkflowWorld
+    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    fn guest(id: str) -> std.json.Value { ext_find(config, pages, id) ?? .Null }
+    fn session_directory(session_id: str) -> Option<str> {
+        let folder = ext_session_folder(config, session_id)
+        if folder.is_empty() { .None } else { .Some(folder) }
+    }
+    fn project_id(directory: str) -> Option<str> {
+        let path = secret_project(config, directory)
+        if path.is_empty() { .None } else { .Some(ocknowledge.project_id(path)) }
+    }
+    fn runs(session_id: str) -> Vec<std.json.Value> {
+        let .Some((status, said)) = ext_own(config, "GET", "/api/openchamber/workflows?sessionId=${service_part(session_id)}") else { return [] }
+        if status != 200 { return [] }
+        ocext.items(if said.is_array() { said } else { ocext.field(said, "runs") })
+    }
+    fn enabled() -> bool { ocext.is_true(limit_settings(config), "agentWorkflowToolEnabled") }
+}
+
+// The folder a request names, when it is there.
+priv fn ext_work_folder(req: http.Request) -> str needs { std.sys.Fs } {
+    if query_values(req, "machineOnly") == ["1"] { return "" }
+    let named = request_folder(req)
+    if named.is_empty() || !ocext.is_dir(named) { return "" }
+    occonfig.real(named)
+}
+
+priv fn ext_work_text(body: std.json.Value, key: str, max: u64) -> Option<str> {
+    let text = ext_text(body, key)?
+    if occonfig.js_length(text) > max { .None } else { .Some(text) }
+}
+
+priv fn ext_wrong(code: str, message: str) -> std.json.Value { ocext.assign(ocext.one("error", .Str(code.clone())), "message", .Str(message.clone())) }
+priv fn ext_refusal(status: u16, code: str, message: str) -> http.Response { ext_answer(status, ext_wrong(code, message)) }
+
+priv fn ext_short_header(req: http.Request, key: str) -> str {
+    let text = occonfig.js_trim(req.header(key) ?? "")
+    if occonfig.js_length(text) > 200 { "" } else { text }
+}
+
+priv fn ext_generate(req: http.Request, config: Access, guest: std.json.Value, body: std.json.Value) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if guest.is_null() { return problem(404, "not-found") }
+    let name = ocext.text(guest, "name")
+    if !ocext.enabled(guest) { return ext_refusal(400, "DISABLED", "$name is disabled in Settings → Extensions.") }
+    if !ocext.granted(guest).contains("model") { return ext_refusal(400, "NOT_GRANTED", "$name has not been allowed to use the Small Model. Review it in Settings → Extensions.") }
+    let bad = problem(400, "invalid-request")
+    let input = std.json.object()
+    input.push("prompt", .Str(ext_work_text(body, "prompt", 64000) ?? return bad))
+    if occonfig.has(body, "system") { input.push("system", .Str(ext_work_text(body, "system", 8000) ?? return bad)) }
+    if occonfig.has(body, "maxOutputTokens") {
+        let given = ocext.field(body, "maxOutputTokens").as_f64() ?? return bad
+        if std.f64.floor(given) != given || given < 1.0 || given > 4000.0 { return bad }
+        input.push("maxOutputTokens", std.json.Value.from_u64(given.to_u64()))
+    }
+    let provider = ext_short_header(req, "x-openchamber-provider")
+    if !provider.is_empty() {
+        input.push("preferredProviderID", .Str(provider))
+        let model = ext_short_header(req, "x-openchamber-model")
+        if !model.is_empty() { input.push("preferredModelID", .Str(model)) }
+    }
+    let scoped = config.clone()
+    let folder = ext_work_folder(req)
+    if !folder.is_empty() { scoped.root = folder }
+    let (status, said) = model_generate(scoped, limit_settings(config), input.finish())
+    if status == 404 || status == 422 { return ext_refusal(400, "NO_MODEL", "No Small Model is available. Choose one in Settings → Sessions → Small Model.") }
+    if status >= 400 { return ext_refusal(502, "MODEL_FAILED", "The Small Model could not complete this request.") }
+    let text = ocext.text(said, "text")
+    if occonfig.js_length(text) > 256000 {
+        let units: u64 = 0
+        let end: u64 = 0
+        for c in text.chars() {
+            units += if c > 65535 { 2 } else { 1 }
+            if units > 256000 { break }
+            end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        }
+        text = text[0..end].clone()
+    }
+    ext_answer(200, ocext.assign(ocext.one("ok", .Bool(true)), "result", ocext.one("text", .Str(text))))
+}
+
+priv fn ext_notice_route(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, guest: std.json.Value, body: std.json.Value) -> http.Response
+    needs { ocext.Host, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    if guest.is_null() { return problem(404, "not-found") }
+    let input = match ocextwork.notify_input(body) { .Ok(value) => value, .Err(why) => return ext_answer(400, ext_wrong("HOST_REJECTED", why)) }
+    let done = ext_notify(config, pages, queue, ocext.text(guest, "id"), input, "")
+    if done.said.status == 200 { return ext_answer(200, ocext.assign(ocext.one("ok", .Bool(true)), "result", ocext.field(done.said.body, "result"))) }
+    let fault = ocext.field(done.said.body, "error")
+    let answer = ext_answer(done.said.status, ext_wrong(ocext.text(fault, "code"), ocext.text(fault, "message")))
+    if done.retry > 0 { answer.headers = "${answer.headers}Retry-After: ${done.retry}\r\n" }
+    answer
+}
+
+priv fn ext_work_route(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, id: str, body: std.json.Value) -> http.Response
+    needs { ocext.Host, http.SseHub, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    provide { ExtWork(config, pages, env), ExtRuns(config, pages) } {
+        if route == 361 || route == 370 {
+            let .Some(guests) = ext_list(config, pages) else { return ext_failed(if route == 361 { "Failed to list extension marks" } else { "Failed to search extension mentions" }) }
+            let done = if route == 370 { ocextwork.mention_groups(guests, body) } else {
+                let (marks, live) = pages.with_mutex { mut p => (p.extensions.marks.clone(), p.extensions.services.live()) }
+                ocextwork.marks_answer(guests, mut marks, live)
+            }
+            return ext_answer(done.status, done.body)
+        }
+        if route == 359 {
+            let done = ocextwork.workflow_rows(id, body)
+            return ext_answer(done.status, done.body)
+        }
+        let .Some(guest) = ext_find(config, pages, id) else {
+            return match route {
+                368 => ext_failed("Failed to run guest file operation"),
+                369 => ext_failed("Failed to run guest generation"),
+                371 => ext_failed("Failed to send guest notification"),
+                377 => problem(502, "MENTION_FAILED"),
+                _ => problem(500, "HOST_UNAVAILABLE"),
+            }
+        }
+        if route == 369 { return ext_generate(req, config, guest, body) }
+        if route == 371 { return ext_notice_route(config, pages, queue, guest, body) }
+        let done = match route {
+            368 => {
+                let folder = ext_work_folder(req)
+                ocextwork.file_operation(guest, body, !guest.is_null() && !ocext.enabled(guest), if folder.is_empty() { .None } else { .Some(folder) }, gh_home(config))
+            },
+            377 => ocextwork.mention_text(guest, body),
+            383 => ocextwork.widget_action(guest, body),
+            _ => ocextwork.widget_content(guest, body),
+        }
+        ext_answer(done.status, done.body)
+    }
+}

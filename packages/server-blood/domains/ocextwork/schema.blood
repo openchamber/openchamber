@@ -184,8 +184,6 @@ priv fn valid_https_url(value: str) -> bool {
         && !parsed.host.is_empty()
 }
 
-priv fn zone_text(v: std.json.Value) -> str { v.as_str() ?? "" }
-
 // z.union of string/number/boolean, optionally an array of short strings.
 priv fn value_union(v: Option<std.json.Value>, string_max: u64, allow_array: bool) -> Result<std.json.Value, str> {
     let .Some(x) = v else { return .Err(type_error("string", .None)) }

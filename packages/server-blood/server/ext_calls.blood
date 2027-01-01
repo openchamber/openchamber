@@ -1,0 +1,589 @@
+namespace server
+
+// What the background service of an extension may ask of this server: the old host-callback.ts and service-host-api.ts.
+// It asks on a listener of its own, so that nothing else of this server answers there.
+
+priv const EXT_CALL_MAX: u64 = 6200000
+priv const EXT_CALL: u32 = 1
+priv const EXT_TITLE_MAX: u64 = 120
+
+priv fn ext_call_text(status: u16, body: std.json.Value, close: bool = false) -> http.Response {
+    http.Response { status, content_type: "application/json", headers: if close { "Connection: close\r\nCache-Control: no-store\r\n" } else { "Cache-Control: no-store\r\n" }, body: .Text(body.encode()) }
+}
+
+priv fn ext_call_error(status: u16, code: str, message: str) -> std.json.Value {
+    let inner = std.json.object()
+    inner.push("message", .Str(message.clone()))
+    inner.push("code", .Str(code.clone()))
+    ocext.one("error", inner.finish())
+}
+
+priv fn ext_call_bearer(req: http.Request) -> str {
+    let given = req.header("authorization") ?? ""
+    if given.starts_with("Bearer ") { given[7..given.len()].trim() } else { "" }
+}
+
+priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Post, "/service/call", EXT_CALL, ext_plan(EXT_CALL_MAX + 65536))?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if req.header("origin").is_some() { return .Reply(ext_call_text(403, ext_call_error(403, "BAD_ORIGIN", "Browsers cannot call this listener"))) }
+        let bearer = ext_call_bearer(req)
+        if bearer.is_empty() { return .Reply(ext_call_text(401, ext_call_error(401, "HANDLE_UNKNOWN", "A bearer is required"))) }
+        if pages.with_mutex({ mut p => p.extensions.services.by_token(bearer).is_empty() }) {
+            return .Reply(ext_call_text(401, ext_call_error(401, "HANDLE_UNKNOWN", "This service is no longer running."), true))
+        }
+        if (std.num.parse_u64(req.header("content-length") ?? "") ?? 0) > EXT_CALL_MAX {
+            return .Reply(ext_call_text(413, ext_call_error(413, "BODY_TOO_LARGE", "The request body is too large"), true))
+        }
+        .Proceed
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let path = std.text.from_utf8_slice(req.path()) ?? ""
+        if path == "/service/call" { return .Reply(ext_call_text(405, ext_call_error(405, "BAD_METHOD", "Callback routes take POST"))) }
+        .Reply(ext_call_text(404, ext_call_error(404, "NOT_FOUND", "Unknown callback route")))
+    }
+}
+
+priv layer ExtCallTicks(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Ticker {
+    fn on_tick(_now: u64) -> http.TickAction { if pages.with_mutex({ mut p => p.extensions.services.closed }) { .Stop } else { .Continue } }
+}
+
+priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap): http.WorkerHandler
+    needs { http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let raw = req.body_bytes()
+        if raw.len() > EXT_CALL_MAX { return .Reply(ext_call_text(413, ext_call_error(413, "BODY_TOO_LARGE", "The request body is too large"), true)) }
+        let .Some(body) = ext_json(raw.to_vec()) else { return .Reply(ext_call_text(400, ext_call_error(400, "BAD_REQUEST", "The request body is not JSON"))) }
+        provide { std.sys.Env.Fixed(env.clone()), ExtHost(config, pages, env) } {
+            let done = ext_call(config, pages, queue, ext_call_bearer(req), body)
+            .Reply(ext_call_text(done.status, done.body))
+        }
+    }
+}
+
+// Runs until the services are closed.
+priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, pool: http.WorkerPool)
+    needs { std.sys.Stdio, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks, occapabilities.Idna } {
+    let (listener, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0, drain_ms: 500, tick_ms: .Some(50) }) ?? {
+        std.sys.Stdio.eprintln("No listener for extension services")
+        return
+    }
+    defer handle.release()
+    pages.with_mutex { mut p => p.extensions.services.callback = handle.port() }
+    provide { ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.None, ExtCallTicks(pages) } {
+        scope {
+            let workers = fork { pool.run() }
+            listener.run() ?? std.sys.Stdio.eprintln("The listener for extension services stopped")
+            pool.close()
+            std.tasks.Task.join_ok<()>(move workers)
+        }
+    }
+}
+
+// ---- The calls
+
+priv fn ext_json(raw: Vec<u8>) -> Option<std.json.Value> { .Some(std.json.Value.parse_bytes(raw) ?? return .None) }
+
+priv struct ExtSaid { status: u16, body: std.json.Value }
+
+priv fn ext_ok(result: std.json.Value) -> ExtSaid { ExtSaid { status: 200, body: ocext.one("result", result) } }
+priv fn ext_no(status: u16, code: str, message: str) -> ExtSaid { ExtSaid { status, body: ext_call_error(status, code, message) } }
+priv fn ext_call_over() -> ExtSaid { ext_no(401, "HANDLE_UNKNOWN", "This service is no longer running.") }
+priv fn ext_call_off() -> ExtSaid { ext_no(403, "DISABLED", "The extension is paused or not approved.") }
+
+priv fn ext_needs(guest: std.json.Value, capability: str) -> Option<ExtSaid> {
+    if ocext.granted(guest).contains(capability) { .None }
+    else { .Some(ext_no(403, "NOT_GRANTED", "This call needs the \"$capability\" approval. Ask the user to approve the extension in Settings → Extensions.")) }
+}
+
+priv fn ext_session_fault(status: u16, message: str) -> ExtSaid {
+    ext_no(status, "SESSION_FAILED", if status >= 500 { "OpenChamber could not reach the session." } else if message.is_empty() { "The call was refused." } else { message.clone() })
+}
+
+// Counts one use when the limit leaves room for it.
+priv fn ExtState.spend(mut s: ExtState, key: str, limit: u64, window_ms: u64, now: u64) -> bool {
+    let recent: Vec<u64> = []
+    for at in s.spent.lookup(key) ?? [] { if now - at < window_ms { recent.push(at) } }
+    let allowed = recent.len() < limit
+    if allowed { recent.push(now) }
+    s.spent.insert(key.clone(), recent)
+    allowed
+}
+
+priv fn ext_spend(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str, limit: u64, window_ms: u64) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now() / 1000000
+    pages.with_mutex { mut p => p.extensions.spend(key, limit, window_ms, now) }
+}
+
+priv fn ext_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, kind: str, properties: std.json.Value) {
+    let event = std.json.object()
+    event.push("type", .Str(kind.clone()))
+    event.push("properties", properties)
+    let text = event.finish().encode()
+    pages.with_mutex { mut p => p.routing_events.push(text) }
+}
+
+priv fn ext_marks_moved(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { ext_event(pages, "openchamber:guest-marks-changed", std.json.object().finish()) }
+
+// The running services by token, for what may live only as long as they do.
+fn ExtServices.live(s: ExtServices) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for run in s.runs { if s.current.lookup(run.id) == .Some(run.seq) && (run.life == .Starting || run.life == .Ready) { out.insert(run.token.clone(), run.id.clone()) } }
+    out
+}
+
+// A request to this server itself, as its own tools make them. OpenCode's addresses go through the same door.
+priv fn ext_own(config: Access, method: str, path: str, body: Option<std.json.Value> = .None, folder: str = "", timeout_ms: u64 = 180000) -> Option<(u16, std.json.Value)> needs { FetchNative, std.sys.Clock } {
+    let headers: Vec<(str, str)> = [("Accept", "application/json"), ("Authorization", "Bearer ${config.token}")]
+    let sent: Option<Vec<u8>> = .None
+    if body is .Some(value) {
+        headers.push(("Content-Type", "application/json"))
+        sent = .Some(ext_bytes(value.encode()))
+    }
+    if !folder.is_empty() { headers.push(("x-opencode-directory", service_part(folder))) }
+    match ext_fetch(ExtFetch { url: "http://127.0.0.1:${config.port}$path", method: method.clone(), headers, body: sent, timeout_ms, limit: 50331648 }, || false) {
+        .Ok(got) => .Some((got.status, std.json.Value.parse_bytes(got.body.clone()) ?? .Null)),
+        .Err(_) => .None,
+    }
+}
+
+priv fn ext_control(config: Access, action: str, input: std.json.Value) -> Result<std.json.Value, ExtSaid> needs { FetchNative, std.sys.Clock } {
+    let body = ocext.assign(ocext.one("action", .Str(action.clone())), "input", input)
+    let .Some((status, said)) = ext_own(config, "POST", "/api/openchamber/control", .Some(body)) else { return .Err(ext_session_fault(500, "")) }
+    if status >= 400 { return .Err(ext_session_fault(status, ocext.text(said, "error"))) }
+    .Ok(said)
+}
+
+priv fn ext_session_folder(config: Access, id: str) -> str needs { FetchNative, std.sys.Clock } {
+    if ext_own(config, "GET", "/api/session/${service_part(id)}") is .Some((status, said)) && status == 200 {
+        let row = if ocext.field(said, "data").is_object() { ocext.field(said, "data") } else { said }
+        let place = ocext.text(ocext.field(row, "location"), "directory")
+        if place.is_empty() { place = ocext.text(row, "directory") }
+        if !place.is_empty() { return place }
+    }
+    let seen: Vec<str> = []
+    let cursor = ""
+    loop {
+        let .Some((status, said)) = ext_own(config, "GET", if cursor.is_empty() { "/api/session" } else { "/api/session?cursor=${service_part(cursor)}" }) else { return "" }
+        if status != 200 { return "" }
+        for row in ocext.items(ocext.field(said, "data")) { if ocext.text(row, "id") == id { return ocext.text(ocext.field(row, "location"), "directory") } }
+        cursor = ocext.text(ocext.field(said, "cursor"), "next")
+        if cursor.is_empty() || seen.contains(cursor) { return "" }
+        seen.push(cursor.clone())
+    }
+}
+
+priv fn ext_read_session(config: Access, action: str, input: std.json.Value) -> Result<std.json.Value, ExtSaid> needs { FetchNative, std.sys.Clock } {
+    let folder = ext_session_folder(config, ocext.text(input, "sessionId"))
+    if folder.is_empty() { return .Err(ext_session_fault(404, "Session not found")) }
+    ext_control(config, action, ocext.assign(input, "directory", .Str(folder)))
+}
+
+priv fn ext_gone_tag(tag: str) -> bool { "SessionNotFoundError PermissionNotFoundError FormNotFoundError FormAlreadySettledError".split(" ").contains(tag) }
+
+// One request to OpenCode about a waiting question, its refusals worded as in the old server.
+priv fn ext_answer_ask(config: Access, method: str, path: str, body: Option<std.json.Value>, folder: str) -> Result<std.json.Value, (ExtSaid, str)> needs { FetchNative, std.sys.Clock } {
+    let .Some((status, said)) = ext_own(config, method, path, body, folder) else { return .Err((ext_session_fault(500, ""), "")) }
+    if status < 400 { return .Ok(said) }
+    let tag = ocext.text(said, "_tag")
+    if tag.is_empty() { tag = ocext.text(said, "name") }
+    if ext_gone_tag(tag) { return .Err((ext_session_fault(404, "This request is no longer waiting for an answer"), tag)) }
+    if tag == "FormInvalidAnswerError" || tag == "InvalidRequestError" {
+        let why = ocext.text(said, "message")
+        return .Err((ext_session_fault(400, "OpenCode refused the answer: ${if why.is_empty() { tag } else { why }}"), tag))
+    }
+    .Err((ext_session_fault(500, ""), tag))
+}
+
+priv fn ext_dismiss_forms(config: Access, id: str) -> Option<ExtSaid> needs { FetchNative, std.sys.Clock } {
+    let folder = ext_session_folder(config, id)
+    if folder.is_empty() { return .Some(ext_session_fault(404, "Session not found: $id")) }
+    let base = "/api/session/${service_part(id)}/form"
+    let said = match ext_answer_ask(config, "GET", base, .None, folder) { .Ok(value) => value, .Err((fault, _)) => return .Some(fault) }
+    for form in ocext.items(if said.is_array() { said } else { ocext.field(said, "data") }) {
+        let name = ocext.text(form, "id")
+        let state = ocext.field(form, "state")
+        if name.is_empty() || (occonfig.truthy(state) && ocext.text(state, "status") != "pending") { continue }
+        if ext_answer_ask(config, "POST", "$base/${service_part(name)}/cancel", .Some(std.json.object().finish()), folder) is .Err((fault, tag)) && !ext_gone_tag(tag) { return .Some(fault) }
+    }
+    .None
+}
+
+// ---- The answer to a form, filled up with what its fields say
+
+priv fn ext_form_default(row: std.json.Value) -> std.json.Value {
+    let value = ocext.field(row, "default")
+    match ocext.text(row, "type") {
+        "string" => if value.as_str() is .Some(text) && !occonfig.js_trim(text).is_empty() { value } else { .Null },
+        "number" | "integer" => if value.is_number() { value } else { .Null },
+        "boolean" => if value.is_bool() { value } else { .Bool(false) },
+        "multiselect" => if value.is_array() && value.len() > 0 { value } else { .Null },
+        _ => .Null,
+    }
+}
+
+priv fn ext_form_answer(fields: std.json.Value, values: std.json.Value) -> std.json.Value {
+    let out = std.json.object().finish()
+    for row in ocext.items(fields) {
+        let .Some(key) = ocext.field(row, "key").as_str() else { continue }
+        let given = occonfig.has(values, key)
+        if ocext.text(row, "type") == "external" {
+            if given { out = ocext.assign(out, key, ocext.field(values, key)) }
+            continue
+        }
+        let wanted = true
+        for clause in ocext.items(ocext.field(row, "when")) {
+            let name = ocext.text(clause, "key")
+            if !occonfig.has(out, name) { wanted = false; continue }
+            let answer = ocext.field(out, name)
+            let value = ocext.field(clause, "value")
+            let hit = if answer.is_array() { ocext.items(answer).contains(value) } else { answer == value }
+            if hit != (ocext.text(clause, "op") == "eq") { wanted = false }
+        }
+        if !wanted { continue }
+        if given { out = ocext.assign(out, key, ocext.field(values, key)); continue }
+        let value = ext_form_default(row)
+        if !value.is_null() { out = ocext.assign(out, key, value) }
+    }
+    out
+}
+
+// ---- Accounts of the model providers
+
+priv fn ext_accounts(config: Access) -> Option<Vec<std.json.Value>> needs { FetchNative, std.sys.Clock } {
+    let (code, said) = ext_own(config, "GET", "/api/provider", .None, config.root, 10000)?
+    let (also, held) = ext_own(config, "GET", "/api/credential", .None, "", 10000)?
+    if code != 200 || also != 200 { return .None }
+    let out: Vec<std.json.Value> = []
+    for provider in ocext.items(if said.is_array() { said } else { ocext.field(said, "data") }) {
+        let key = ocext.text(provider, if ocext.field(provider, "integrationID").is_str() { "integrationID" } else { "id" })
+        let accounts: Vec<std.json.Value> = []
+        for row in ocext.items(if held.is_array() { held } else { ocext.field(held, "data") }) {
+            if ocext.text(row, "integrationID") != key { continue }
+            let account = std.json.object()
+            for name in ["id", "label", "active"] { account.push(name, ocext.field(row, name)) }
+            account.push("plan", .Null)
+            accounts.push(account.finish())
+        }
+        if accounts.is_empty() { continue }
+        let group = std.json.object()
+        group.push("id", ocext.field(provider, "id"))
+        group.push("name", ocext.field(provider, "name"))
+        group.push("accounts", ocext.list(accounts))
+        out.push(group.finish())
+    }
+    .Some(out)
+}
+
+priv fn ext_account_group(config: Access, id: str) -> Option<std.json.Value> needs { FetchNative, std.sys.Clock } {
+    for row in ext_accounts(config)? { if ocext.text(row, "id") == id { return .Some(row.clone()) } }
+    .Some(.Null)
+}
+
+// Seconds until another notice may go, 0 when this one may and is counted.
+priv fn ExtState.notice_wait(mut s: ExtState, own: str, now: u64) -> u64 {
+    let budgets: Vec<(str, u64)> = [(own.clone(), 5), ("notices", 20)]
+    for (key, limit) in budgets {
+        let recent: Vec<u64> = []
+        for at in s.spent.lookup(key) ?? [] { if now - at < 60000 { recent.push(at) } }
+        s.spent.insert(key.clone(), recent.clone())
+        if recent.len() >= limit {
+            let left = (recent[0] + 60000 - now + 999) / 1000
+            return if left == 0 { 1 } else { left }
+        }
+    }
+    let _ = s.spend(own, 5, 60000, now)
+    let _ = s.spend("notices", 20, 60000, now)
+    0
+}
+
+// What now stands in the way of a call that was allowed when it came.
+priv fn ext_accounts_refused(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, bearer: str) -> Option<ExtSaid>
+    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let now = ext_active(config, pages, id)
+    if pages.with_mutex({ mut p => p.extensions.services.by_token(bearer) }) != id { return .Some(ext_call_over()) }
+    let .Some(row) = now else { return .Some(ext_call_off()) }
+    if !occonfig.truthy(ocext.field(row, "providerAccounts")) { return .Some(ext_call_off()) }
+    ext_needs(row, "providerAccounts")
+}
+
+priv fn ext_provider_accounts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, bearer: str, method: str, input: std.json.Value) -> ExtSaid
+    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let id = ocext.text(guest, "id")
+    let broken = ext_no(502, "PROVIDER_ACCOUNTS_UNAVAILABLE", "OpenChamber could not read or confirm the provider accounts.")
+    if method == "providerAccounts.list" {
+        let .Some(rows) = ext_accounts(config) else { return broken }
+        return ext_accounts_refused(config, pages, id, bearer) ?? ext_ok(ocext.one("providers", ocext.list(rows)))
+    }
+    let wanted = ocext.text(input, "accountId")
+    let .Some(before) = ext_account_group(config, ocext.text(input, "providerId")) else { return broken }
+    let missing = ext_no(404, "ACCOUNT_NOT_FOUND", "That provider does not have the requested stored account.")
+    if ext_accounts_refused(config, pages, id, bearer) is .Some(refused) { return refused.clone() }
+    let active = ""
+    let known = false
+    for row in ocext.items(ocext.field(before, "accounts")) {
+        if ocext.text(row, "id") == wanted { known = true }
+        if ocext.is_true(row, "active") { active = ocext.text(row, "id") }
+    }
+    if !known { return missing }
+    let status = "activated"
+    let after = before.clone()
+    if occonfig.has(input, "expectedActiveAccountId") && ocext.text(input, "expectedActiveAccountId") != active { status = "stale" }
+    else if active != wanted {
+        let .Some((code, _)) = ext_own(config, "POST", "/api/credential/${service_part(wanted)}/activate", .Some(std.json.object().finish()), "", 30000) else { return broken }
+        if code == 404 { return missing }
+        if code >= 400 { return broken }
+        let .Some(fresh) = ext_account_group(config, ocext.text(input, "providerId")) else { return broken }
+        let taken = false
+        for row in ocext.items(ocext.field(fresh, "accounts")) { if ocext.text(row, "id") == wanted && ocext.is_true(row, "active") { taken = true } }
+        if !taken { return broken }
+        after = fresh.clone()
+    }
+    ext_accounts_refused(config, pages, id, bearer) ?? ext_ok(ocext.assign(ocext.one("status", .Str(status)), "provider", after))
+}
+
+// ---- Notices
+
+// The old clampTitle and formatGuestNotificationTitle.
+priv fn ext_notice_title(name: str, title: str) -> str {
+    let own = occonfig.js_trim(name)
+    let text = occonfig.js_trim(title)
+    let whole = if own.is_empty() || std.text.ascii_lower_str(text).starts_with("${std.text.ascii_lower_str(own)}:") { text } else { "$own: $text" }
+    if occonfig.js_length(whole) <= EXT_TITLE_MAX { return whole }
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in whole.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > EXT_TITLE_MAX - 1 { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    let cut = whole[0..end].clone()
+    while !cut.is_empty() && occonfig.js_trim("x$cut").len() < cut.len() + 1 { cut = occonfig.js_trim("x$cut"); cut = cut[1..cut.len()].clone() }
+    "$cut…"
+}
+
+priv struct ExtNotice { said: ExtSaid, retry: u64 = 0 }
+
+priv fn ext_notice_right(guest: Option<std.json.Value>) -> Option<ExtSaid> {
+    let .Some(row) = guest else { return .Some(ext_no(404, "NOT_FOUND", "Extension not found.")) }
+    if row.is_null() { return .Some(ext_no(404, "NOT_FOUND", "Extension not found.")) }
+    let name = ocext.text(row, "name")
+    if !ocext.enabled(row) { return .Some(ext_no(403, "DISABLED", "$name is disabled in Settings → Extensions.")) }
+    if !ocext.approved(row) { return .Some(ext_no(403, "DISABLED", "$name is waiting for approval in Settings → Extensions.")) }
+    if !ocext.requested(row).contains("notify") || !ocext.granted(row).contains("notify") {
+        return .Some(ext_no(403, "NOT_GRANTED", "$name has not been allowed to send notifications. Review it in Settings → Extensions."))
+    }
+    .None
+}
+
+// `bearer` is the service that asks, empty when a page of the extension does.
+priv fn ext_notify(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, input: std.json.Value, bearer: str) -> ExtNotice
+    needs { ocext.Host, http.SseHub, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let quiet = ext_ok(ocext.assign(ocext.one("delivered", .Bool(false)), "reason", .Str("extension-disabled")))
+    let settings: std.json.Value = .Null
+    let guest: std.json.Value = .Null
+    for turn in 0..2 {
+        if turn == 1 { settings = limit_settings(config) }
+        if !bearer.is_empty() && pages.with_mutex({ mut p => p.extensions.services.by_token(bearer) }) != id { return ExtNotice { said: ext_call_over() } }
+        let found = ext_find(config, pages, id)
+        if ext_notice_right(found) is .Some(refused) { return ExtNotice { said: refused.clone() } }
+        guest = found ?? .Null
+        if !ocext.is_true(guest, "notifyEnabled") { return ExtNotice { said: quiet } }
+    }
+    let now = std.sys.Clock.now() / 1000000
+    let wait = pages.with_mutex { mut p => p.extensions.notice_wait("notice:$id", now) }
+    let name = ocext.text(guest, "name")
+    if wait > 0 { return ExtNotice { said: ext_no(429, "TOO_MANY_NOTIFICATIONS", "$name sends at most 5 notifications a minute."), retry: wait } }
+    let title = ext_notice_title(name, ocext.text(input, "title"))
+    let body = occonfig.js_trim(ocext.text(input, "body"))
+    let given = occonfig.js_trim(ocext.text(input, "tag"))
+    let digest = if given.is_empty() { ocext.random_hex(8) } else { ocext.digest_text("$id\0$given")[0..16].clone() }
+    let payload = std.json.object()
+    payload.push("title", .Str(title.clone()))
+    if !body.is_empty() { payload.push("body", .Str(body.clone())) }
+    payload.push("tag", .Str("plugin-ext-$digest"))
+    payload.push("kind", .Str("plugin"))
+    payload.push("guestId", .Str(id.clone()))
+    payload.push("requireHidden", .Bool(true))
+    payload.push("showWhenFocused", .Bool(ocext.is_true(input, "showWhenFocused") || ocext.text(settings, "notificationMode") == "always"))
+    payload.push("desktopNotificationDelivered", .Bool(false))
+    payload.push("desktopStdoutActive", .Bool(false))
+    let frame = "{\"type\":\"openchamber:notification\",\"properties\":${payload.finish().encode()}}"
+    push_notice(queue, PushNotice { title, body, tag: "plugin-ext-$digest", url: "/?extension=${service_part(id)}", link: "openchamber://extension/${service_part(id)}" })
+    if ocext.field(settings, "nativeNotificationsEnabled").as_bool() != .Some(false) {
+        let at = std.sys.Clock.now()
+        pages.with_mutex { mut p => notice_broadcast(mut p, frame, at) }
+    }
+    ExtNotice { said: ext_ok(ocext.one("delivered", .Bool(true))) }
+}
+
+// ---- One call
+
+// The extension when it is on and has every approval it asks for.
+priv fn ext_active(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<std.json.Value> needs { ocext.Host, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let guest = ext_find(config, pages, id)?
+    if guest.is_null() || !ocext.enabled(guest) || !ocext.approved(guest) { .None } else { .Some(guest) }
+}
+
+priv fn ext_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bearer: str, body: std.json.Value) -> ExtSaid
+    needs { http.Client, ocext.Host, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let (method, input) = match ocextwork.host_call(body) { .Ok((name, value)) => (name.clone(), value.clone()), .Err(why) => return ext_no(400, "BAD_REQUEST", why) }
+    let id = pages.with_mutex { mut p => p.extensions.services.by_token(bearer) }
+    if id.is_empty() { return ext_call_over() }
+    let .Some(guest) = ext_active(config, pages, id) else { return ext_call_off() }
+    let session = ocext.text(input, "sessionId")
+    if method.starts_with("sessions.") {
+        if ext_needs(guest, "sessionControl") is .Some(refused) { return refused.clone() }
+        let crowded = ext_no(429, "TOO_MANY_PROMPTS", "A service sends at most 60 prompts an hour.")
+        let allowed = ocext.field(guest, "sessionControl")
+        match method {
+            "sessions.start" => {
+                if !ext_spend(pages, "prompt:$id", 60, 3600000) { return crowded }
+                // The server alone knows this word, so only a service can leave the name of its extension in a session.
+                let word = ocext.random_hex(24)
+                pages.with_mutex { mut p => p.extensions.starters.insert(word.clone(), id.clone()) }
+                let said = ext_control(config, "session.create", ocext.assign(input, "startedByExtension", .Str(word.clone())))
+                pages.with_mutex { mut p => let _ = p.extensions.starters.shift_remove(word) }
+                return match said {
+                    .Ok(row) => ext_ok(ocext.assign(ocext.one("sessionId", ocext.field(row, "sessionId")), "directory", ocext.field(row, "directory"))),
+                    .Err(fault) => fault.clone(),
+                }
+            },
+            "sessions.send" => {
+                if !ext_spend(pages, "prompt:$id", 60, 3600000) { return crowded }
+                if ext_dismiss_forms(config, session) is .Some(fault) { return fault.clone() }
+                return match ext_control(config, "session.send", input) { .Ok(_) => ext_ok(ocext.one("sent", .Bool(true))), .Err(fault) => fault.clone() }
+            },
+            "sessions.retry" => {
+                let ask = ocext.assign(ocext.assign(ocext.one("sessionId", .Str(session.clone())), "role", .Str("user")), "limit", std.json.Value.from_u64(20))
+                let said = match ext_read_session(config, "session.messages", ask) { .Ok(value) => value, .Err(fault) => return fault.clone() }
+                let prompt = ""
+                for row in ocext.items(ocext.field(said, "messages")) { if !occonfig.truthy(ocext.field(row, "attached")) { prompt = ocext.text(row, "text") } }
+                if prompt.is_empty() { return ext_no(409, "NOTHING_TO_RETRY", "The session has no message to send again.") }
+                if !ext_spend(pages, "prompt:$id", 60, 3600000) { return crowded }
+                return match ext_control(config, "session.send", ocext.assign(ocext.one("sessionId", .Str(session)), "prompt", .Str(prompt))) { .Ok(_) => ext_ok(ocext.one("sent", .Bool(true))), .Err(fault) => fault.clone() }
+            },
+            "sessions.status" => {
+                let said = match ext_read_session(config, "session.status", input) { .Ok(value) => value, .Err(fault) => return fault.clone() }
+                let kind = ocext.text(ocext.field(said, "sessionStatus"), "type")
+                return ext_ok(ocext.one("status", .Str(if kind.is_empty() { "idle" } else { kind })))
+            },
+            "sessions.lastReply" => {
+                if ext_needs(guest, "transcript") is .Some(refused) { return refused.clone() }
+                if !ocext.is_true(allowed, "content") { return ext_no(403, "NOT_GRANTED", "Reading a reply needs sessionControl.content in the manifest.") }
+                let ask = ocext.assign(ocext.assign(ocext.one("sessionId", .Str(session)), "role", .Str("assistant")), "limit", std.json.Value.from_u64(1))
+                let said = match ext_read_session(config, "session.messages", ask) { .Ok(value) => value, .Err(fault) => return fault.clone() }
+                let rows = ocext.items(ocext.field(said, "messages"))
+                return ext_ok(ocext.one("reply", if rows.is_empty() { .Null } else { ocext.field(rows[0], "text") }))
+            },
+            _ => {},
+        }
+        if method != "sessions.stop" {
+            if ext_needs(guest, "sessionAnswers") is .Some(refused) { return refused.clone() }
+            if !ocext.is_true(allowed, "answers") { return ext_no(403, "NOT_GRANTED", "Answering the agent needs sessionControl.answers in the manifest.") }
+        }
+        let folder = ext_session_folder(config, session)
+        if folder.is_empty() { return ext_session_fault(404, "Session not found: $session") }
+        let base = "/api/session/${service_part(session)}"
+        if method == "sessions.stop" {
+            return match ext_answer_ask(config, "POST", "$base/interrupt", .None, folder) {
+                .Ok(said) => ext_ok(ocext.one("stopped", .Bool(ocext.is_true(if ocext.field(said, "data").is_object() { ocext.field(said, "data") } else { said }, "interrupted")))),
+                .Err((fault, _)) => fault.clone(),
+            }
+        }
+        let answered = ext_ok(ocext.one("answered", .Bool(true)))
+        if method == "sessions.answerPermission" {
+            let deny = ocext.text(input, "decision") == "deny"
+            let reply = ocext.one("decision", .Str(if deny { "reject" } else { "once" }))
+            let why = ocext.text(input, "message")
+            if deny && !why.is_empty() { reply = ocext.assign(reply, "message", .Str(why)) }
+            return match ext_answer_ask(config, "POST", "$base/permission/${service_part(ocext.text(input, "requestId"))}/reply", .Some(reply), folder) { .Ok(_) => answered, .Err((fault, _)) => fault.clone() }
+        }
+        let form = "$base/form/${service_part(ocext.text(input, "formId"))}"
+        let values = ocext.field(input, "values")
+        if !occonfig.truthy(values) {
+            let why = ocext.text(input, "message")
+            return match ext_answer_ask(config, "POST", "$form/cancel", .Some(if why.is_empty() { std.json.object().finish() } else { ocext.one("message", .Str(why)) }), folder) { .Ok(_) => answered, .Err((fault, _)) => fault.clone() }
+        }
+        let shown = match ext_answer_ask(config, "GET", form, .None, folder) { .Ok(value) => value, .Err((fault, _)) => return fault.clone() }
+        let fields = ocext.field(if ocext.field(shown, "data").is_object() { ocext.field(shown, "data") } else { shown }, "fields")
+        return match ext_answer_ask(config, "POST", "$form/reply", .Some(ocext.one("answer", ext_form_answer(fields, values))), folder) { .Ok(_) => answered, .Err((fault, _)) => fault.clone() }
+    }
+    match method {
+        "instructions.set" => {
+            if ext_needs(guest, "instructions") is .Some(refused) { return refused.clone() }
+            ext_hold(pages, "instructions")
+            let saved = ocextwork.instructions_set(config.profile.path, id, ocext.field(input, "directory").as_str(), ocext.text(input, "text"))
+            ext_release(pages, "instructions")
+            if !saved { return ext_session_fault(500, "") }
+            ext_ok(ocext.one("saved", .Bool(true)))
+        },
+        "panels.emit" => {
+            let data = ocext.field(input, "data")
+            let chars = occonfig.js_length(data.encode())
+            if chars > 64000 { return ext_no(413, "EVENT_TOO_LARGE", "An event carries at most 64000 characters of JSON.") }
+            let now = std.sys.Clock.now() / 1000000
+            if !pages.with_mutex({ mut p => p.extensions.events.allow(id, chars, now) }) { return ext_no(429, "TOO_MANY_EVENTS", "A service sends at most 30 events or ${ocextwork.EVENT_CHARS_PER_SECOND} characters a second.") }
+            ext_event(pages, "openchamber:guest-service-event", ocext.assign(ocext.assign(ocext.one("guestId", .Str(id)), "topic", ocext.field(input, "topic")), "data", data))
+            ext_ok(ocext.one("delivered", .Bool(true)))
+        },
+        "settings.read" => {
+            let .Some(settings) = ocextauth.service_settings(ext_auth_file(config), guest) else { return ext_session_fault(500, "") }
+            ext_ok(ocext.one("settings", settings))
+        },
+        "locale.read" => ext_ok(ocext.one("locale", .Str(ext_locale(config, "")))),
+        "opencodePlugin.getOptions" | "opencodePlugin.setOptions" => {
+            if ext_needs(guest, "opencodePlugin") is .Some(refused) { return refused.clone() }
+            if !occonfig.truthy(ocext.field(guest, "opencodePlugin")) { return ext_no(403, "NOT_GRANTED", "This call needs contributes.opencodePlugin in the manifest.") }
+            ext_plugin_call(config, pages, guest, method == "opencodePlugin.setOptions", input)
+        },
+        "status.set" => {
+            if !ext_spend(pages, "status:$id", 30, 60000) { return ext_no(429, "TOO_MANY_EVENTS", "A service sets its status at most 30 times a minute.") }
+            let note = ocext.field(input, "needsConfiguration").as_str()
+            let moved = pages.with_mutex { mut p =>
+                let had = p.extensions.memory.notes.lookup(id)
+                if note is .Some(text) { p.extensions.memory.notes.insert(id.clone(), text.clone()) } else { let _ = p.extensions.memory.notes.shift_remove(id) }
+                had != note
+            }
+            if moved { ext_announce(pages) }
+            ext_ok(ocext.one("saved", .Bool(true)))
+        },
+        "marks.set" => {
+            if ext_needs(guest, "marks") is .Some(refused) { return refused.clone() }
+            if !ocext.is_true(guest, "marks") { return ext_no(403, "NOT_GRANTED", "Setting a mark needs contributes.marks in the manifest.") }
+            let now = std.sys.Clock.now() / 1000000
+            let outcome = pages.with_mutex { mut p =>
+                let live = p.extensions.services.live()
+                let marks = p.extensions.marks.clone()
+                // Counted only when the mark really changes, so the room is looked up first and taken after.
+                let probe = ExtState { spent: p.extensions.spent.clone() }
+                let room = probe.spend("marks:$id", 60, 60000, now)
+                let outcome = marks.set(id, bearer, live, ocext.field(input, "target"), ocext.field(input, "mark"), { || room })
+                if outcome == "changed" || outcome == "limited" { let _ = p.extensions.spend("marks:$id", 60, 60000, now) }
+                p.extensions.marks = marks
+                outcome
+            }
+            match outcome {
+                "ended" => ext_call_over(),
+                "limited" => ext_no(429, "TOO_MANY_EVENTS", "A service changes its marks at most 60 times a minute."),
+                "full" => ext_no(409, "TOO_MANY_MARKS", "A service holds at most 200 marks; remove one first."),
+                _ => {
+                    if outcome == "changed" { ext_marks_moved(pages) }
+                    ext_ok(ocext.one("saved", .Bool(true)))
+                },
+            }
+        },
+        "notifications.send" => {
+            if ext_needs(guest, "notify") is .Some(refused) { return refused.clone() }
+            if !ocext.requested(guest).contains("notify") { return ext_no(403, "NOT_GRANTED", "Sending notifications needs notify in contributes.capabilities.") }
+            ext_notify(config, pages, queue, id, input, bearer).said
+        },
+        _ => {
+            if ext_needs(guest, "providerAccounts") is .Some(refused) { return refused.clone() }
+            if !occonfig.truthy(ocext.field(guest, "providerAccounts")) { return ext_no(403, "NOT_GRANTED", "This call needs contributes.providerAccounts in the manifest.") }
+            ext_provider_accounts(config, pages, guest, bearer, method, input)
+        },
+    }
+}

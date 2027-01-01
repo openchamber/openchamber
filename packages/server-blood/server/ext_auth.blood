@@ -116,23 +116,27 @@ priv fn ext_host_failure(message: str) -> std.json.Value {
     out.finish()
 }
 
+// One change of a shared file at a time. True when somebody else had it before.
+priv fn ext_hold(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) -> bool needs { std.sys.Clock } {
+    let waited = false
+    loop {
+        let taken = pages.with_mutex { mut p =>
+            let taken = p.extensions.held.contains(key)
+            if !taken { p.extensions.held.push(key.clone()) }
+            taken
+        }
+        if !taken { return waited }
+        waited = true
+        std.sys.Clock.sleep(NATIVE_WAIT)
+    }
+}
+
+priv fn ext_release(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) { pages.with_mutex { mut p => p.extensions.held.retain { row => row != key } } }
+
 priv layer ExtWire(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str): ocextauth.Wire
     needs { FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, occapabilities.Idna } {
-    fn hold(key: str) -> bool {
-        let waited = false
-        loop {
-            let taken = pages.with_mutex { mut p =>
-                let taken = p.extensions.held.contains(key)
-                if !taken { p.extensions.held.push(key.clone()) }
-                taken
-            }
-            if !taken { break }
-            waited = true
-            std.sys.Clock.sleep(NATIVE_WAIT)
-        }
-        waited
-    }
-    fn release(key: str) { pages.with_mutex { mut p => p.extensions.held.retain { row => row != key } } }
+    fn hold(key: str) -> bool { ext_hold(pages, key) }
+    fn release(key: str) { ext_release(pages, key) }
     fn send(ask: ocextauth.Ask) -> Result<ocextauth.Got, str> { ext_send(config, ask) }
     fn host(op: str, provider: str) -> std.json.Value {
         if provider != "linear" { return .Null }
