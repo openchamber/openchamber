@@ -159,6 +159,7 @@ const activateBlood = async (token, main) => {
       port: chosenPort, host: config.bindHost, uiPassword: config.uiPassword, lanActive: config.lanActive,
       lanBlockedReason: config.lanBlockedReason,
       desktopClientToken: token, signal: lifetime.signal, service: true, ...desktopHost,
+      getDesktopRuntimeConfig: () => hostState.runtimeConfig,
       onWindowTrusted: () => { windowMain = attachingMain; },
       onDesktopNotification: (payload) => {
         if (!stopping && !control.notifyMain(windowMain, payload) && !control.hasMain()) showWithoutMain(payload);

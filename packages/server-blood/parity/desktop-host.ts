@@ -1,10 +1,14 @@
 // Plays the same requests on the old server and on Blood while a stand-in
 // desktop app answers the calls behind them: update check, install, restart
-// and the SSH port of a linked machine.
+// the SSH port of a linked machine, and the server a window shows behind a proxy with headers of its own.
+// PARTS=live plays one part. PARTS=open asks without the window's key: the old server let anybody
+// on this computer in when there was no password, Blood asks for the key. It is not played by itself.
 //   sudo unshare -n sh -c 'ip link set lo up; exec setpriv --reuid=1000 --regid=1000 --init-groups env HOME=$HOME /usr/bin/node parity/desktop-host.ts <old checkout> <unpacked Blood package>'
 import { fork } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import net, { type AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,7 +16,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Line = { step: string; value: Json };
-type Part = 'target' | 'updates' | 'absent' | 'link' | 'forward';
+type Part = 'target' | 'updates' | 'absent' | 'link' | 'forward' | 'live' | 'open';
 
 const NODES = '/api/openchamber/nodes';
 const CHECK = '/api/openchamber/update-check?appType=web&currentVersion=1.0.0&reportUsage=false';
@@ -32,6 +36,7 @@ async function part(name: Part, kind: string, old: string, blood: string, home: 
     forward: async (): Promise<number | null> => target,
   };
   const note = (text: string) => { calls.push(text); };
+  let window: Json = null;
   const connected = name !== 'absent' && name !== 'target' && name !== 'link';
   const options = {
     port: 0, host: '127.0.0.1', uiPassword: name === 'target' ? password : '', attachSignals: false, exitOnShutdown: false,
@@ -43,6 +48,7 @@ async function part(name: Part, kind: string, old: string, blood: string, home: 
         restart: () => { note('restart'); return app.restart(); },
       },
       desktopSshForward: (hostId: string) => { note(`forward ${hostId}`); return app.forward(); },
+      getDesktopRuntimeConfig: () => window,
     }),
   };
   const data = path.join(home, 'data');
@@ -170,8 +176,117 @@ async function part(name: Part, kind: string, old: string, blood: string, home: 
     app.forward = () => new Promise(() => {});
     await settle('silent app', false);
   }
+  if (name === 'live' || name === 'open') await live(name === 'open', base, token, (next) => { window = next; }, (text, value) => { lines.push({ step: text, value }); });
   await Promise.race([handle.stop({ exitProcess: false }), delay(8000)]);
   process.send?.({ lines });
+}
+
+// A server behind a proxy that turns away whoever lacks its header, and what reaches it.
+async function live(keyless: boolean, base: string, token: string, show: (config: Json) => void, note: (step: string, value: Json) => void) {
+  const came: string[] = [];
+  let id = 'server-far'; let open = true;
+  const tell = (req: http.IncomingMessage) => {
+    const kept = ['x-access', 'cookie', 'authorization', 'accept', 'last-event-id', 'origin', 'x-foreign', 'sec-websocket-protocol'].filter((key) => req.headers[key] !== undefined);
+    came.push(`${req.method} ${req.url} ${kept.map((key) => `${key}=${String(req.headers[key]).replace(/127\.0\.0\.1:\d+/, '<far>')}`).join(' ')}`);
+  };
+  const far = http.createServer((req, res) => {
+    tell(req);
+    if (req.headers.host?.startsWith('localhost')) came.push(`asked as localhost ${req.url}`);
+    if (req.url === '/health' && (open || req.headers['x-access'])) { res.setHeader('content-type', 'application/json').end(JSON.stringify({ serverId: id })); return; }
+    if (req.headers['x-access'] !== 'pass') { res.writeHead(403).end('Access'); return; }
+    if (req.url?.startsWith('/api/notifications/stream?away')) { res.writeHead(302, { location: `http://localhost:${at.split(':')[1]}/api/event` }).end(); return; }
+    if (req.url?.startsWith('/api/notifications/stream')) { res.writeHead(302, { location: '/api/event' }).end(); return; }
+    if (req.url?.startsWith('/api/openchamber/events')) { res.writeHead(503, { 'content-type': 'text/plain' }).end('later'); return; }
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-far': '1' });
+    res.write('data: one\n\n'); setTimeout(() => res.end('data: two\n\n'), 200);
+  });
+  far.on('upgrade', (req, line) => {
+    tell(req);
+    if (req.headers['x-access'] !== 'pass' || req.url?.startsWith('/api/terminal')) { line.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n'); return; }
+    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    line.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    line.on('error', () => undefined);
+    line.write(Buffer.from([0x81, 2, 104, 105]));
+    line.once('data', (part: Buffer) => {
+      const text = Buffer.from(part.subarray(6, 6 + ((part[1] ?? 0) & 127))).map((byte, at) => byte ^ (part[2 + at % 4] ?? 0));
+      line.write(Buffer.concat([Buffer.from([0x81, text.length]), text]));
+      line.end(Buffer.from([0x88, 5, 0x0f, 0xa1, 98, 121, 101]));
+    });
+  });
+  await new Promise<void>((done) => { far.listen(0, '127.0.0.1', done); });
+  const at = `127.0.0.1:${(far.address() as AddressInfo).port}`;
+  const config = { apiBaseUrl: `http://${at}/`, requestHeaders: { 'X-Access': 'pass', Cookie: 'door=1', Authorization: 'Bearer saved', 'bad:name': 'x', empty: ' ' }, serverId: '' };
+  const key = await fetch(`${base}/auth/url-token`, { method: 'POST', headers: { authorization: `Bearer ${token}`, origin: base, 'content-type': 'application/json' }, body: '{}' }).then((reply) => reply.json()) as { token?: string };
+  const address = (kind: string, target: string, signed = key.token ?? '') => `${base}/api/openchamber/realtime-proxy/${kind}?url=${encodeURIComponent(target)}${signed && `&oc_url_token=${signed}`}`;
+  const seen = (step: string) => { note(`${step}: at the far server`, came.splice(0)); };
+  const stream = async (step: string, target: string, more: { [name: string]: string } = {}, signed?: string) => {
+    const reply = await fetch(address('sse', target, signed), { headers: { origin: base, accept: 'text/event-stream', 'last-event-id': '7', 'x-foreign': '1', ...more }, redirect: 'manual' }).catch((error) => String(error));
+    if (typeof reply === 'string') note(step, reply);
+    else note(step, { status: reply.status, type: reply.headers.get('content-type'), cache: reply.headers.get('cache-control'), far: reply.headers.get('x-far'), policy: reply.headers.get('content-security-policy'), body: await reply.text() });
+    seen(step);
+  };
+  const socket = async (step: string, target: string, origin = base, signed?: string) => {
+    note(step, await new Promise<Json>((done) => {
+      const url = new URL(address('ws', target, signed)); const parts: Buffer[] = [];
+      const line = net.connect(Number(url.port), url.hostname, () => {
+        line.write(`GET ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nOrigin: ${origin}\r\nX-Foreign: 1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+        setTimeout(() => line.write(Buffer.from([0x81, 0x83, 0, 0, 0, 0, 97, 98, 99])), 500);
+      });
+      const end = () => { clearTimeout(timer); line.destroy(); const whole = Buffer.concat(parts); const cut = whole.indexOf('\r\n\r\n'); done({ head: whole.subarray(0, cut).toString().toLowerCase().split('\r\n').filter((row) => !row.startsWith('date') && row !== 'content-length: 0').sort(), frames: whole.subarray(cut + 4).toString('hex') }); };
+      const timer = setTimeout(end, 5000);
+      line.on('data', (part: Buffer) => { parts.push(part); if (/88(02|05|1f|20|27)[0-9a-f]*$/.test(Buffer.concat(parts).toString('hex'))) setTimeout(end, 200); });
+      line.on('close', end); line.on('error', () => undefined);
+    }));
+    seen(step);
+  };
+  const both = async (step: string, config_: Json) => {
+    show(config_);
+    await stream(`stream, ${step}`, `http://${at}/api/event?directory=%2Fp&x=1`);
+    await socket(`socket, ${step}`, `ws://${at}/api/event/ws?a=1`);
+  };
+  if (keyless) {
+    show({ ...config, serverId: id });
+    await stream('no key', `http://${at}/api/event`, {}, '');
+    await socket('socket with no key', `ws://${at}/api/event/ws`, base, '');
+    for (const way of ['', '?oc_url_token=oc_url_wrong']) {
+      for (const plain of ['/api/openchamber/events', '/api/fs/home', '/api/openchamber/nodes']) {
+        const abort = new AbortController();
+        const reply = await fetch(`${base}${plain}${way}`, { headers: { origin: base }, signal: abort.signal }).catch((error) => String(error));
+        note(`plain ${plain}${way}`, typeof reply === 'string' ? reply : reply.status);
+        abort.abort();
+      }
+    }
+    await stream('wrong key', `http://${at}/api/event`, {}, 'oc_url_wrong');
+    await socket('socket with a wrong key', `ws://${at}/api/event/ws`, base, 'oc_url_wrong');
+  } else {
+    await both('no window yet', { apiBaseUrl: '', requestHeaders: {} });
+    await both('no headers', { ...config, requestHeaders: {} });
+    await both('no name known', config);
+    await both('the right server', { ...config, serverId: id });
+    open = false;
+    await both('health behind the door', { ...config, serverId: id });
+    id = 'server-other';
+    await both('another server', { ...config, serverId: 'server-far' });
+    id = 'server-far'; open = true;
+    await both('wrong door key', { ...config, serverId: id, requestHeaders: { 'X-Access': 'old' } });
+    await both('another address', { ...config, apiBaseUrl: 'http://127.0.0.1:9' });
+    for (const serverId of ['', id]) {
+      show({ ...config, apiBaseUrl: 'http://127.0.0.1:9', serverId });
+      await stream(`nobody there ${serverId}`, 'http://127.0.0.1:9/api/event');
+      await socket(`nobody there, socket ${serverId}`, 'ws://127.0.0.1:9/api/event/ws');
+    }
+    for (const serverId of ['', id]) {
+      show({ ...config, serverId });
+      await stream(`redirected ${serverId}`, `http://${at}/api/notifications/stream`);
+      await stream(`redirected away ${serverId}`, `http://${at}/api/notifications/stream?away`);
+      await stream(`refused ${serverId}`, `http://${at}/api/openchamber/events`);
+    }
+    for (const target of [`http://${at}/api/config/settings`, `http://${at}/api/event/`, `http://other.example/api/event`, `https://${at}/api/event`, `ws://${at}/api/event`, 'nonsense', '']) await stream(`target ${target.replace(at, '<far>')}`, target);
+    for (const target of [`ws://${at}/api/terminal/ws`, `ws://${at}/api/spaces/0123456789ab/terminal/ws`, `ws://${at}/api/spaces/x/terminal/ws`, `ws://${at}/api/guests/demo/surface/ws`, `ws://${at}/api/dev-tunnel`, `wss://${at}/api/event/ws`, `http://${at}/api/event/ws`]) await socket(`target ${target.replace(at, '<far>')}`, target);
+    await stream('another page', `http://${at}/api/event`, { origin: 'https://foreign.example' });
+    await socket('socket of another page', `ws://${at}/api/event/ws`, 'https://foreign.example');
+  }
+  far.closeAllConnections(); far.close();
 }
 
 if (first === '--part') {
@@ -203,7 +318,7 @@ if (first === '--part') {
     const { port = 0 } = await target.message;
     const play = async (kind: string) => {
       const found: Line[] = [];
-      for (const name of ['updates', 'absent', 'link', 'forward'] as const) {
+      for (const name of (['updates', 'absent', 'link', 'forward', 'live', 'open'] as const).filter((item) => (process.env.PARTS || 'updates,absent,link,forward,live').split(',').includes(item))) {
         const home = path.join(root, kind, name === 'forward' ? 'link' : name);
         if (name === 'forward') {
           const file = path.join(home, 'data/nodes/nodes.json');

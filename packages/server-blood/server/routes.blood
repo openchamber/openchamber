@@ -861,6 +861,16 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
 
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
         if meta.route_id == NODE_PREVIEW { return node_preview_intercept(meta,req,config,session,pages) }
+        if request_headers(req) is .Some(fields) && node_carried(req,fields) {
+            let scope = config.clone()
+            desktop_refresh(mut scope,pages)
+            return node_carry(meta,req,fields,config,scope,web,session,captures,pages)
+        }
+        if realtime_asked(req,config) && request_headers(req) is .Some(fields) {
+            let scope = config.clone()
+            desktop_refresh(mut scope,pages)
+            return realtime_carry(meta,req,fields,config,scope,web,session,captures,pages)
+        }
         if node_dispatched(req) { return .Pass }
         let spaces = pages.with_mutex { mut p => p.spaces_on }
         if !spaces && !upload_route(meta.route_id) { return .Pass }
@@ -870,7 +880,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             if request_headers(req) is .Some(fields) && relay_refused(req,fields,scope,url_rest(req).len() != req.query().len) is .Some(answer) {
                 return .Reply(answer)
             }
-            let taken = space_intercept(meta,req,config,scope,web,session,captures,pages)
+            let taken = socket_bare(req,space_intercept(meta,req,config,scope,web,session,captures,pages))
             if !(taken is .Pass) { return move taken }
         }
         if !upload_route(meta.route_id) { return .Pass }
