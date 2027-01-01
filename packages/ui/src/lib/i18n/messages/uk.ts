@@ -2644,7 +2644,6 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.documentAttach.save": "Прикріпити як є",
   "chat.chatInput.documentAttach.convert": "Перетворити на текст",
   "chat.chatInput.toast.addedFileMentions": "Додано згадки файлів {count}",
-  "chat.chatInput.toast.attachFileFailed": "Не вдалося прикріпити файл",
   "chat.chatInput.mentionChip.editHint": "Двічі клацніть, щоб редагувати як текст",
   "chat.chatInput.toast.attachNamedFailed": "Не вдалося прикріпити {name}",
   "chat.chatInput.toast.unsupportedAttachmentModalities": "{model} не може прочитати вміст типу {modalities} у {files}. Після надсилання агент отримає шляхи до збережених файлів.",

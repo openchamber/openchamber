@@ -32,9 +32,10 @@ const REFERENCE_DETAIL = ". Its content is not in this message. Read what you ne
 const SAVED_NOTE_OPENING = "File saved on disk: "
 const PLAIN_TEXT_BASE64 = "data:text/plain;base64,"
 
-export const fileReferenceNoteText = (path: string, size: string, video?: VideoMetadata): string => (
-  `${REFERENCE_NOTE_OPENING}${path} (${video ? formatVideoMetadata(video) : size})${REFERENCE_DETAIL}\n`
-)
+export const fileReferenceNoteText = (path: string, size: string, video?: VideoMetadata): string => {
+  const detail = video ? formatVideoMetadata(video) : size
+  return `${REFERENCE_NOTE_OPENING}${path}${detail && ` (${detail})`}${REFERENCE_DETAIL}\n`
+}
 
 export const savedFileNoteText = (filename: string, path: string, detail: string, video?: VideoMetadata): string => {
   const target = path.replace(/\\/g, "/")

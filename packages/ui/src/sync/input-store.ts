@@ -21,6 +21,7 @@ import {
   VIDEO_EXTENSION,
   withRestoredPathNoteMarker,
 } from "./attachment-files"
+import { preparationFailure, readFileAsDataUrl } from "./attachment-read"
 import { probeVideoMetadata, type VideoMetadata } from "@/lib/video/metadata"
 import { getChatDraftIdentityKey, subscribeChatDraftDeletion, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
 import { isElectronShell, pathForDroppedFile } from "@/lib/desktop"
@@ -104,18 +105,6 @@ const hasGeneratedFilenameCollision = (filenames: string[], attachedFiles: Attac
   const attachedFilenames = new Set(attachedFiles.map((attachment) => attachment.filename.toLowerCase()))
   return filenames.some((filename) => attachedFilenames.has(filename.toLowerCase()))
 }
-
-const readFileAsDataUrl = (file: File, mime: string): Promise<string> => new Promise((resolve, reject) => {
-  const reader = new FileReader()
-  reader.onload = () => {
-    const value = typeof reader.result === "string" ? reader.result : ""
-    const commaIndex = value.indexOf(",")
-    resolve(commaIndex === -1 ? value : `data:${mime};base64,${value.slice(commaIndex + 1)}`)
-  }
-  reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"))
-  reader.onabort = () => reject(new Error("File read aborted"))
-  reader.readAsDataURL(file)
-})
 
 export const prepareLocalAttachments = async (
   file: File,
@@ -567,7 +556,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
     const media = /^(audio|video)\//i.test(file.type)
     const declaredVideo = getAttachmentInputModality(file.type) === "video"
     const largeText = declaredVideo && !redacted && file.size > MAX_INLINE_ATTACHMENT_BYTES
-      && (referencePath || file.size <= MAX_SAVED_ATTACHMENT_BYTES) && await inspectTextContent(file)
+      && (referencePath || file.size <= MAX_SAVED_ATTACHMENT_BYTES) && await inspectTextContent(file).catch((error) => { if (referencePath) return null; throw preparationFailure(file.name, error) })
     const video = declaredVideo && !largeText
     const land = (files: AttachedFile[]): boolean => {
       set((state) => appendAttachedFiles(state, files, target))
@@ -587,7 +576,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
     }
     const holdUntilSend = async (source = file): Promise<boolean> => {
       assertUploadSize(source)
-      const held = await prepareBinaryAttachment(source, source.size <= MAX_INLINE_ATTACHMENT_BYTES)
+      const held = await prepareBinaryAttachment(source, source.size <= MAX_INLINE_ATTACHMENT_BYTES).catch((error) => { throw preparationFailure(file.name, error) })
       return isStale() ? false : land([{ ...held, saveOnSend: true }])
     }
 
@@ -599,9 +588,10 @@ export const useInputStore = create<InputState>()((set, get) => ({
       if (!redacted) return holdUntilSend()
       assertUploadSize(file)
       const prepared = await Promise.resolve(prepareAttachmentFile(file)).catch(() => undefined)
-      if (!prepared || isStale()) return false
+      if (isStale()) return false
+      if (!prepared) throw preparationFailure(file.name)
       if (prepared.file.size > MAX_INLINE_ATTACHMENT_BYTES) return holdUntilSend(prepared.file)
-      const attached = await prepareBinaryAttachment(prepared.file)
+      const attached = await prepareBinaryAttachment(prepared.file).catch((error) => { throw preparationFailure(file.name, error) })
       return isStale() ? false : land([attached])
     }
 
@@ -611,15 +601,25 @@ export const useInputStore = create<InputState>()((set, get) => ({
       try {
         attachedFiles = await prepareLocalAttachments(file, reservedFilenames)
       } catch (error) {
-        if (!(error instanceof HeicConversionError) || isStale()) return false
-        return referencePath ? attachReference(referencePath) : holdUntilSend()
+        if (isStale()) return false
+        if (referencePath) return attachReference(referencePath)
+        if (error instanceof HeicConversionError) return holdUntilSend()
+        throw preparationFailure(file.name, error)
       }
       if (isStale()) return false
       if (!attachedFiles) {
         if (referencePath && !media) return attachReference(referencePath)
-        if (redacted || isDocumentAttachmentFilename(file.name)) return false
+        if (redacted || isDocumentAttachmentFilename(file.name)) throw preparationFailure(file.name)
         if (!referencePath) return holdUntilSend()
-        attachedFiles = [{ ...await prepareBinaryAttachment(file), agentPath: referencePath }]
+        let binary: AttachedFile
+        try {
+          binary = await prepareBinaryAttachment(file)
+        } catch (error) {
+          if (isStale()) return false
+          if (referencePath) return attachReference(referencePath)
+          throw preparationFailure(file.name, error)
+        }
+        attachedFiles = [{ ...binary, agentPath: referencePath }]
         if (isStale()) return false
       }
 

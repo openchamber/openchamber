@@ -1460,7 +1460,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.snippetAutocomplete.footer': '↑↓ nawigacja • Enter wybierz • Esc zamknij',
   'chat.chatInput.projectRoot': 'Katalog główny projektu',
   'chat.chatInput.toast.addedFileMentions': 'Dodano {count} wzmianek o plikach',
-  'chat.chatInput.toast.attachFileFailed': 'Nie udało się dołączyć pliku',
   'chat.chatInput.mentionChip.editHint': 'Kliknij dwukrotnie, aby edytować jako tekst',
   'chat.chatInput.toast.attachNamedFailed': 'Nie udało się dołączyć {name}',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "Model {model} nie może odczytać danych {modalities} w {files}. Po wysłaniu agent otrzyma ścieżki do zapisanych plików.",

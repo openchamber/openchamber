@@ -2636,7 +2636,6 @@ export const dict: LocaleDictionary = {
   "chat.chatInput.documentAttach.save": "Anexar tal cal",
   "chat.chatInput.documentAttach.convert": "Converter en texto",
   "chat.chatInput.toast.addedFileMentions": "Engadíronse {count} mención(s) de ficheiro",
-  "chat.chatInput.toast.attachFileFailed": "Non se puido anexar o ficheiro",
   "chat.chatInput.mentionChip.editHint": "Fai dobre clic para editar como texto",
   "chat.chatInput.toast.attachNamedFailed": "Non se puido anexar {name}",
   "chat.chatInput.toast.unsupportedAttachmentModalities": "{model} non pode ler a entrada {modalities} de {files}. Ao enviar, o axente recibirá as rutas dos ficheiros gardados.",

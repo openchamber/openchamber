@@ -2649,7 +2649,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.documentAttach.save': 'そのまま添付',
   'chat.chatInput.documentAttach.convert': 'テキストに変換',
   'chat.chatInput.toast.addedFileMentions': '{count}件のファイルメンションを追加しました',
-  'chat.chatInput.toast.attachFileFailed': 'ファイルの添付に失敗しました',
   'gitView.commit.aiHighlights.insertAria': '挿入のariaラベル',
   'gitView.commit.aiHighlights.insertTooltip': '挿入のツールチップ',
   'gitView.commit.commitAria': 'コミットのariaラベル',

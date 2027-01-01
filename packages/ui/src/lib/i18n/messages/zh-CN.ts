@@ -2653,7 +2653,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.documentAttach.save': '按原样附加',
   'chat.chatInput.documentAttach.convert': '转换为文本',
   'chat.chatInput.toast.addedFileMentions': '已添加 {count} 个文件提及',
-  'chat.chatInput.toast.attachFileFailed': '附加文件失败',
   'chat.chatInput.mentionChip.editHint': '双击以文本形式编辑',
   'chat.chatInput.toast.attachNamedFailed': '附加 {name} 失败',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "{model} 无法读取 {files} 中的 {modalities} 输入。发送时，代理将收到已保存文件的路径。",

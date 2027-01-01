@@ -2653,7 +2653,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.documentAttach.save': '그대로 첨부',
   'chat.chatInput.documentAttach.convert': '텍스트로 변환',
   'chat.chatInput.toast.addedFileMentions': '파일 멘션 {count}개 추가됨',
-  'chat.chatInput.toast.attachFileFailed': '첨부 파일 실패',
   'chat.chatInput.mentionChip.editHint': '두 번 클릭하여 텍스트로 편집',
   'chat.chatInput.toast.attachNamedFailed': '첨부 {name} 실패',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "{model}은(는) {files}의 {modalities} 입력을 읽을 수 없습니다. 보내면 에이전트가 저장된 파일의 경로를 받습니다.",

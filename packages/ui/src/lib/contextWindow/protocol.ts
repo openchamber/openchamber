@@ -109,7 +109,7 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
     target: attachmentTargetSchema.nullable(),
     options: z.object({ shared: z.boolean().optional(), saveOnSend: z.enum(['reference', 'copy']).optional() }).optional(),
   }),
-  z.object({ kind: z.literal('attached'), ownerId: z.string(), requestId: z.string(), files: z.array(attachedFileSchema).nullable().catch(null) }),
+  z.object({ kind: z.literal('attached'), ownerId: z.string(), requestId: z.string(), files: z.array(attachedFileSchema).nullable().catch(null), error: z.string().optional(), tooLarge: z.boolean().optional() }),
   z.object({
     kind: z.literal('save-comment-edits'),
     ownerId: z.string(),

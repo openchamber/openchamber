@@ -94,7 +94,7 @@ test("a large notebook is held as its readable text, and a large broken HAR is r
   const [held] = useInputStore.getState().attachedFiles
   expect(held).toMatchObject({ dataUrl: "", saveOnSend: true })
   expect(await held.file.text()).not.toContain("cGl4ZWxz")
-  expect(await input.addAttachedFile(new File([source], "broken.har"))).toBe(false)
+  await expect(input.addAttachedFile(new File([source], "broken.har"))).rejects.toThrow("Failed to attach broken.har: unreadable")
   expect(useInputStore.getState().attachedFiles).toHaveLength(1)
 })
 
