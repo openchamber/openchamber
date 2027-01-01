@@ -150,6 +150,8 @@ export class Play {
     this.note(`${step}: ${folder}/`, existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((name) => statSync(path.join(root, name)).isFile()).sort() : '<missing>');
   }
   // Events of a server since the last look, each different one once.
+  // Forgets what was told so far: how much of it came before this moment is chance.
+  async drained(at: Machine) { await this.told('', at); this.records.pop(); this.lastTold.delete(at); }
   async told(step: string, at: Machine, type = /^openchamber:account/) {
     await Bun.sleep(300);
     const list = at.events.slice(at.from).filter((event: any) => type.test(event?.type ?? event?.payload?.type ?? ''));

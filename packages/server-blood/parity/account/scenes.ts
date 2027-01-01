@@ -190,7 +190,7 @@ const signin: Chain = {
     const first = await play.signIn(play.a, 'acc_first');
     await play.signIn(play.a, 'acc_second');
     await settle();
-    await play.told('before', play.a);
+    await play.drained(play.a);
     play.service.remove(first);
     await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1 && body.machine?.instanceId, 20);
     await settle();
@@ -366,7 +366,7 @@ const keys: Chain = {
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
     const before = play.service.keysOf('acc_first').generation;
     play.passed('before');
-    await play.told('before', play.a);
+    await play.drained(play.a);
     play.service.remove(phone.id);
     await play.wait(() => play.service.keysOf('acc_first').generation > before, 20);
     await settle();
@@ -491,8 +491,8 @@ const sync: Chain = {
   },
   'changes travel by themselves': async (play) => {
     const arrives = (at: Machine, name: string, text: string, seconds = 30) => play.wait(() => { try { return readFileSync(path.join(snippets(at), name), 'utf8') === text; } catch { return false; } }, seconds);
-    await play.told('before', play.a);
-    await play.told('before', play.b);
+    await play.drained(play.a);
+    await play.drained(play.b);
     seed(play.a, { 'snippet/alone.md': 'Nobody pressed anything\n' });
     play.note('a new file arrives', await arrives(play.b, 'alone.md', 'Nobody pressed anything\n'));
     seed(play.b, { 'snippet/alone.md': 'And back\n' });
@@ -887,6 +887,8 @@ const outside: Chain = {
   'the service is behind the proxy': async (play) => {
     await play.ask('without the proxy', play.a, 'POST', '/sign-in', { body: {} });
     for (const at of [play.a, play.b]) await play.send(at, 'PUT', '/api/config/settings', { body: { outboundProxyUrl: play.outside.url } });
+    await play.ask('a sign-in begins', play.a, 'POST', '/sign-in', { body: {} });
+    await play.send(play.a, 'DELETE', '/sign-in');
     Object.assign(play.service.accounts.acc_first, { avatarUrl: 'https://pictures.test/one.png' });
     await play.signIn(play.a);
     await play.setUp(play.a);

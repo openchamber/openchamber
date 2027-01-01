@@ -253,6 +253,10 @@ priv fn change_loop(mut p: Project, s: Scope, ctx: Context, op: str, task: std.j
         if enabled && op == "schedule.toggle" && !f.personal {
             return error(409,"\"${text(task,"name")}\" comes from this repository. Enable it in Scheduled tasks.")
         }
+        if enabled && op == "schedule.toggle" && s.access.caller == .Hub && f.synced && f.held {
+            let why = "\"${text(task,"name")}\" came from another device and needs this machine's approval. Enable it in Scheduled tasks on this machine."
+            return result(409,"{\"error\":${std.json.encode(why)},\"code\":\"approve_on_machine\"}")
+        }
         if enabled && !f.personal && f.fingerprint.is_empty() { return error(503,"Loop approval unavailable") }
         let updated = ctx.clone()
         updated.loops = []
