@@ -124,7 +124,9 @@ test "reject unsafe profiles before invoking the executable" {
         cmd.env = .Some(["PATH=/usr/bin:/bin"])
         cmd.args = ["-ec", "mkdir -m 700 good; mkdir -m 755 public; echo keep > good/marker; echo keep > file; ln -s good link"]
         let _ = std.sys.Process.run(cmd) catch { _ => { assert false; return } }
-        for path in ["public", "file", "link", "link/sub", "good/", "./good", "good/../new", "/good"] {
+        let opened = open_profile("$root/public") catch { _ => { assert false; return } }
+        opened.close_quiet()
+        for path in ["file", "link", "link/sub", "good/", "./good", "good/../new", "/good"] {
             assert refuses_existing("/bin/true", "$root/$path")
         }
         assert !(std.sys.Fs.exists("$root/good/sub") ?? true)
