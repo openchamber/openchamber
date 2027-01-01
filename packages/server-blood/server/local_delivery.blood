@@ -6,8 +6,7 @@ priv layer TimerGate(config:Access, pages:std.sync.Shared<std.sync.Mutex<Pages>>
     needs { std.sys.Fs, std.os.Libc } {
     fn current() -> bool {
         schedule_core(config) && config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
-            fork_root(config.root) == config.automation_root && work_clean(config.profile.path) &&
-            !pages.with_mutex({ mut p => p.admission.closed })
+            fork_root(config.root) == config.automation_root && !pages.with_mutex({ mut p => p.admission.closed })
     }
 }
 

@@ -518,6 +518,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     std.sys.Stdio.eprintln("Another server already uses ${durable.profile.path}: the web server with process $web")
                     return 78
                 }
+                queue_tidy(durable.profile.path)
                 if durable_web_receipts(durable.profile.path).is_none() {
                     pending_web = durable_pending(durable.profile.path)
                     if pending_web.is_none() {

@@ -2,11 +2,25 @@ namespace server
 
 priv fn call_route(id: u32) -> bool { id >= 181 && id <= 183 }
 
-priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+// An action works in the folder or project it names, or in the caller's.
+priv fn control_scoped(launch: Access, call: occaller.Call) -> Access needs { std.sys.Fs, std.os.Libc } {
+    let folder = service_text(call.input, "directory")
+    let project = service_text(call.input, "projectId")
+    if folder.is_empty() && !project.is_empty() { folder = field_text(service_project(service_settings(launch), "id", project), "path") }
+    if folder.is_empty() { folder = context_trim(call.directory) }
+    if folder.is_empty() || !folder_open(launch, folder) { return launch.clone() }
+    service_scope(launch, folder)
+}
+
+priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestMeta, launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
-    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
     if call.caller is .Hub(_) && meta.route_id != 183 && call.action != "models.search" { return call_error(call, 403, "Owner access required") }
+    if meta.route_id == 182 && !(call.caller is .Hub(_)) && control_serves(call.action) {
+        return control_service(call, launch, meta, pages, writes, queue)
+    }
+    let config = control_scoped(launch, call)
     if meta.route_id == 182 && call.action == "machines.list" && !(call.input.get("target") ?? .Null).is_null() {
         return call_error(call, 400, "machines.list does not take target")
     }
@@ -53,7 +67,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         return call_error(call, 400, "${call.action} must be called from a session")
     }
     if meta.route_id == 182 && (call.action == "secret.run" || call.action == "secret.request" || call.action == "secret.forget") {
-        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() { return call_error(call,401,"Local authorization required") }
         if !valid_profile(config) { return call_error(call,503,"Private profile unavailable") }
         if refusal(config,config.root,false) is .Some(answer) { return answer }
         let snapshot = reader.with { mut state =>
@@ -63,7 +76,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         return control_secret_denial(call, (doc.get("agentSecretToolEnabled") ?? .Null) == .Bool(false))
     }
     if meta.route_id == 182 && call.action == "render.page" {
-        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() { return call_error(call,401,"Local authorization required") }
         if !valid_profile(config) { return call_error(call,503,"Private profile unavailable") }
         if refusal(config,config.root,false) is .Some(answer) { return answer }
         return control_render(call,config,meta,pages,reader)
@@ -72,9 +84,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         return call_error(call,403,"openchamber_report is only for a session another agent runs; end your turn with your answer")
     }
     if meta.route_id == 182 && call.action == "notify.send" {
-        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() {
-            return call_error(call,401,"Local authorization required")
-        }
         return reader.with { mut _state => control_notify(call,config,meta,pages,queue) }
     }
     if meta.route_id == 182 && call.action == "machines.list" {
@@ -89,9 +98,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         return call_error(call, 403, "Local owner required")
     }
     if meta.route_id == 182 && call.action.starts_with("knowledge.") {
-        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() {
-            return call_error(call,401,"Local authorization required")
-        }
         return writes.with { mut _guard =>
             reader.with { mut _settings => control_knowledge(call,config,meta,pages) }
         }
@@ -101,7 +107,7 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         if refusal(config,config.root,false) is .Some(answer) { return answer }
         return reader.with { mut _state => control_memory(call,config,meta,pages) }
     }
-    if call.action == "file.open" && call.caller is .Cli(_) && meta.route_id == 182 {
+    if call.action == "file.open" && meta.route_id == 182 {
         if !valid_profile(config) { return call_error(call, 503, "Private profile unavailable") }
         if refusal(config, config.root, false) is .Some(answer) { return answer }
         return chat_viewer(call, pages, meta)
@@ -109,8 +115,8 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     let reads: Vec<str> = ["projects.list", "models.list", "folder.list", "session.status", "session.list"]
     if meta.route_id == 182 { reads.push("models.search") }
     let usage = meta.route_id == 182 && call.action == "usage.read"
-    let browser = call.action.starts_with("browser.") && call.caller is .Cli(_) && meta.route_id == 182
-    let image = call.action == "image.generate" && call.caller is .Cli(_) && meta.route_id == 182
+    let browser = call.action.starts_with("browser.") && meta.route_id == 182
+    let image = call.action == "image.generate" && meta.route_id == 182
     if meta.route_id == 182 { reads.push("session.messages") }
     let session_meta = meta.route_id == 182 && (call.action == "session.track" || call.action == "session.markDone" ||
         call.action == "session.link" || call.action == "session.unlink")
@@ -195,7 +201,7 @@ priv fn control_request(req: http.Request, meta: http.RequestMeta, config: Acces
     reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
     home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    needs { occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let route = match meta.route_id { 181 => occaller.Route.Agent, 182 => occaller.Route.Control, _ => occaller.Route.Node }
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid request body")

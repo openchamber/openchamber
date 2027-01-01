@@ -37,7 +37,7 @@ export type Scene = { id: string; steps: Step[];
   // Events this scene is not about.
   quiet?: string[] };
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
-export type Transcript = { scene: string; took: Took[]; events: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[] };
+export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[] };
 
 process.umask(0o077);
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
@@ -45,7 +45,7 @@ const DOOR = `#!/usr/bin/node
 const net = require('node:net');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.7.0'); process.exit(0); }
-require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args }));
+require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args, pid: process.pid }));
 const of = (name, other) => { const at = args.indexOf(name); return at < 0 ? other : args[at + 1]; };
 const server = net.createServer((near) => {
   const far = net.connect(STUB, '127.0.0.1');
@@ -61,7 +61,7 @@ const freePort = () => new Promise<number>((done) => {
 // Headers and files that say nothing about this group.
 const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
 const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
-  /^projects\//, /^git-credential/, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
+  /^projects\//, /^message-queue\.blood/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 export class Names {
   private seen = new Map<string, string>();
@@ -96,6 +96,8 @@ export class Names {
 
 const fieldOf = (value: Json | undefined, at: string): Json | undefined => at.split('.').reduce<Json | undefined>((now, key) => (now && typeof now === 'object' ? (now as Record<string, Json>)[key] : undefined), value);
 const parse = (text: string): Json => { try { return JSON.parse(text) as Json; } catch { return text; } };
+// The page of a broken body quotes the source of Express, which only the old server has.
+const page = (text: string) => text.replace(/<pre>([^<]*?)(<br>[\s\S]*?)?<\/pre>/, (_all, first: string) => `<pre>${first.split('\n')[0]}</pre>`);
 export const show = (ask: Ask) => `${ask.method ?? (ask.body === undefined && ask.raw === undefined ? 'GET' : 'POST')} ${ask.path}${ask.as && ask.as !== 'owner' ? ` as ${ask.as}` : ''}`;
 
 export async function play(scene: Scene, old: string, binary: string): Promise<Transcript> {
@@ -197,6 +199,10 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     await Promise.race([child.exited, Bun.sleep(6000)]);
     child.kill('SIGKILL');
     await child.exited;
+    // A killed server leaves its OpenCode behind, and in here the next one cannot look at it to take it over.
+    const door = path.join(root, 'tmp/opencode-env.json');
+    const pid = existsSync(door) ? Number(fieldOf(JSON.parse(readFileSync(door, 'utf8')) as Json, 'pid')) : 0;
+    if (pid > 1 && existsSync(`/proc/${pid}/cmdline`) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/p/bin/opencode')) process.kill(pid, 'SIGKILL');
   };
   const mint = async (role: Role) => {
     if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
@@ -208,7 +214,9 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     if (role === 'revoked') await (await fetch(`${url}/api/client-auth/clients/${body.client?.id}`, { method: 'DELETE', headers: head('owner') })).arrayBuffer();
   };
   const kept = new Map<string, string>();
-  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => kept.get(name) ?? `missing-${name}`);
+  // What the server gave to the OpenCode it started.
+  const agentToken = () => String(fieldOf(JSON.parse(readFileSync(path.join(root, 'tmp/opencode-env.json'), 'utf8')) as Json, 'env.OPENCHAMBER_AGENT_TOOL_TOKEN') ?? 'missing');
+  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken() : kept.get(name) ?? `missing-${name}`);
   const marks = new Map<string, string>();
   const filesNow = () => {
     const out: Record<string, Json> = {};
@@ -254,7 +262,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const from = stub.log.length;
     try {
       const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(20_000) });
-      const value = parse(clean(await reply.text()));
+      const value = parse(page(clean(await reply.text())));
       for (const [name, at] of Object.entries(step.keep ?? {})) kept.set(name, String(fieldOf(value, at) ?? `missing-${name}`));
       const took: Took = { at: show(step), status: reply.status, headers: {}, body: names.value(value) };
       for (const [name, item] of reply.headers) if (!quietHeaders.has(name)) (took.headers as Record<string, string>)[name] = names.text(clean(item));
@@ -337,9 +345,11 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
     const aside = /"type":"(openchamber:session-metadata|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos)"|"phase":"idle"/;
+    // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
+    const queued = /"type":"openchamber:message-queue/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
-    return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line)).map(tidy), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
+    return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
       sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads };
   } finally {
     await halt('SIGKILL').catch(() => {});

@@ -29,9 +29,7 @@ const settings = {
   lastDirectory: '/p/project',
 };
 const roleScene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({
-  id, env: { OPENCHAMBER_DATA_DIR: '/p/data/runtime-bridge' },
-  files: { 'data/runtime-bridge/settings.json': settings as unknown as Json },
-  steps, ...more,
+  id, steps, ...more,
 });
 const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({
   method: 'POST', path, ...(body === undefined ? {} : { body }), ...more,
@@ -443,6 +441,23 @@ export const scenes: Scene[] = [
       get('/api/session/active'),
     ],
   },
+  {
+    id: 'compact-errors',
+    files: { 'data/sessions-unread.json': { since: 1700000000000 } },
+    chats: [chat(S, { time: { created: 1700000000000, updated: 1700000000000, idle: 1700000000100, viewed: 1700000000200 } }),
+      fail(`^POST /api/session/${S}/compact$`, 2)],
+    steps: [
+      post(`/api/session/${S}/compact`, {}),
+      post(`/api/session/${S}/compact`, {}),
+      get('/api/session/active'),
+      raw(`/api/session/${S}/compact`, { body: {} }),
+      { sleep: 100 },
+      get('/api/session/active'),
+      { opencode: { do: 'compact', id: S } },
+      { until: { sent: `POST /api/session/${S}/view` } },
+      get('/api/session/active'),
+    ],
+  },
   roleScene('compact-roles', [
     get('/api/session/active'),
     get('/api/session/active', { as: 'none' }),
@@ -495,6 +510,8 @@ export const scenes: Scene[] = [
     chats: [chat(S)],
     steps: [
       { opencode: failPatch(S) },
+      { method: 'PUT', path: `/api/permission-auto-accept/sessions/${S}`, body: { mode: 'auto' } },
+      { opencode: failGet(S) },
       { method: 'PUT', path: `/api/permission-auto-accept/sessions/${S}`, body: { mode: 'auto' } },
       { method: 'PUT', path: `/api/permission-auto-accept/sessions/${S}`, body: { mode: 'auto' } },
       raw(`/api/permission-auto-accept/sessions/${S}`, { method: 'PUT', body: { mode: 'auto' } }),

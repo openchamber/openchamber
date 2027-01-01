@@ -31,7 +31,7 @@ priv fn sign_saved() -> std.json.Value needs { http.ClientStubCtrl } {
 }
 
 priv fn sign_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, kind: str) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    assist_event(config,queue,std.json.Value.parse("{\"type\":\"$kind\",\"data\":{\"sessionID\":\"ses_a\"}}") ?? .Null)
+    assist_event(config,queue,std.json.Value.parse("{\"type\":\"$kind\",\"data\":{\"sessionID\":\"ses_a\"}}") ?? .Null, config.root)
 }
 
 // Runs what the events left to do, the way assist_loop does.

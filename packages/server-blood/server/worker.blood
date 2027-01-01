@@ -333,13 +333,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
         }
         if meta.route_id == 289 { return .Reply(watch_http(req, config, meta, pages)) }
-        if (meta.route_id >= 300 && meta.route_id <= 308) ||
-            (meta.route_id == 61 && metadata_person(req, config)) {
-            return metadata.with { mut _guard =>
-                session_work.with { mut owner =>
-                    http.Outcome.Reply(session_work_request(req, meta, config, pages, mut owner))
-                }
-            }
+        if meta.route_id == 61 || (meta.route_id >= 300 && meta.route_id <= 308) {
+            return .Reply(marks_request(req, meta, config, pages))
         }
         if sb_route(meta.route_id) && !config.scm_fixture {
             return network.with { mut owner =>

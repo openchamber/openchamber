@@ -1,0 +1,5 @@
+namespace server
+
+priv fn folder_open(config: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    !folder.starts_with("/nodes/") && !folder.starts_with("/spaces/") && !directory(folder).is_empty()
+}

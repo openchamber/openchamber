@@ -24,7 +24,7 @@ priv fn drafts(req: http.Request, dir: str, now: u64) -> http.Response needs { s
     }
     let id = req.param(0) ?? ""
     if req.route_id == 55 {
-        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid draft")
+        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid session draft")
         let saved = store.save(id, raw, now)?
         return json(200, "{\"draft\":${std.json.encode(saved.public_value(.None))}}")
     }
@@ -59,7 +59,7 @@ priv fn local_state_events(req: http.Request, config: Access, mut events: Vec<st
         }
     }
     drafts(req, config.profile.path, now) catch {
-        ocdrafts.Error.Invalid | ocdrafts.Error.InvalidData(_) => problem(400, "Invalid draft"),
+        ocdrafts.Error.Invalid | ocdrafts.Error.InvalidData(_) => problem(400, "Invalid session draft"),
         ocdrafts.Error.TooLarge => problem(413, "Payload too large"),
         ocdrafts.Error.Limit => problem(409, "Draft limit reached"),
         ocdrafts.Error.OutsideScope | ocdrafts.Error.Missing | ocdrafts.Error.Pending => problem(404, "Draft not found"),

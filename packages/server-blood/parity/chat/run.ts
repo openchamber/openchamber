@@ -26,7 +26,7 @@ const twins = scenes.map((scene) => scene.id).filter((id, i, all) => all.indexOf
 if (twins.length > 0) throw new Error(`Two scenes are called ${twins.join(', ')}`);
 const chosen = scenes.filter((scene) => only.test(scene.id));
 
-const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : typeof value === 'string' ? value : JSON.stringify(value); return text.length > 300 ? `${text.slice(0, 300)}…` : text; };
+const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : typeof value === 'string' ? value : JSON.stringify(value); return (text.length > 300 ? `${text.slice(0, 300)}…` : text).replaceAll('\n', '⏎'); };
 // Every difference as "place: old -> new".
 const differ = (at: string, a: Json | undefined, b: Json | undefined, found: string[]) => {
   if (Bun.deepEquals(a, b)) return;
@@ -66,6 +66,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
     }
   }
   lines('event', a.events, b.events, found);
+  lines('queue event', a.queue, b.queue, found);
   lines('aside', a.aside, b.aside, found);
   // Blood names queued messages itself, so a crash does not send one twice. A name only the old server gave is lost.
   const named = / ((?:\{|.*,))"id":"<msg \d+>",?/;

@@ -57,7 +57,7 @@ priv fn queue_goal_scope(config: Access) -> Option<Access> needs { std.sys.Fs, s
 priv layer QueueGoalGate(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ticket: ocqueue.Ticket):
     DispatchGate needs { std.sys.Fs, std.os.Libc } {
     fn current() -> bool {
-        fork_root(config.root) == config.session_work_root && work_clean(config.profile.path) && queue_can_send(config,owner,ticket)
+        fork_root(config.root) == config.session_work_root && queue_can_send(config,owner,ticket)
     }
 }
 

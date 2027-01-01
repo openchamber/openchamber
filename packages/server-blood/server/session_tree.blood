@@ -27,8 +27,7 @@ priv fn session_tree_enabled(config: Access, flag: Option<str>) -> bool {
 priv fn session_tree_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if meta.route_id != 182 || !config.git_writes || config.session_tree_root.path.is_empty() ||
-        config.session_tree_root != fork_root(config.root) || !repo_live(config,meta,pages) ||
-        !work_clean(config.profile.path) { return false }
+        config.session_tree_root != fork_root(config.root) || !repo_live(config,meta,pages) { return false }
     let reader = ocsettings.Reader.new(config.profile.path)
     let snapshot = reader.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
     if snapshot.settings != .Valid || (snapshot.preferences != .Valid && snapshot.preferences != .Missing) { return false }

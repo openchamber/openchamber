@@ -314,7 +314,7 @@ priv fn queue_project(scope: Access) -> Access {
 }
 
 priv fn queue_folder(launch: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
-    managed_chat_open(launch, folder) || project_paths(launch).contains(folder) || checkout_open(launch, folder, "", false, true)
+    folder_open(launch, folder)
 }
 
 // The queue of another folder without a request that names it. A worktree lies inside the profile,
@@ -344,9 +344,10 @@ priv fn queue_authorized(config: Access) -> bool needs { std.sys.Fs, std.os.Libc
 priv fn queue_init(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let owner = queue_load(config)
     if !config.durable.home.is_empty() {
-        for root in project_paths(config) {
-            let scoped = queue_project(project_scoped(config, root))
-            owner.projects.push(queue_load(scoped))
+        let .Object { keys: _, values } = queue_value(shared_queue(config.profile.path) ?? .Null, "sessions") else { return owner }
+        for i in 0..values.len() {
+            let root = ocknowledge.clean(field_text(values[i], "directory"))
+            if root != config.root && queue_folder(config, root) { let _ = queue_open(mut owner, queue_scoped(config, root)) }
         }
         queue_restore_chats(mut owner, config)
     }
@@ -363,7 +364,10 @@ priv fn queue_restore_chats(mut owner: QueueOwner, config: Access) needs { std.s
         let path = "$profile/${entry.name}"
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) ?? continue
         let file: QueueFile = std.json.decode(bytes.to_str() ?? continue) ?? continue
-        if file.root == config.root || (!managed_chat_open(config, file.root) && !checkout_open(config, file.root, "", false, true)) { continue }
+        if file.root == config.root || !queue_folder(config, file.root) { continue }
+        let loaded = false
+        for known in owner.projects { if known.root == file.root { loaded = true } }
+        if loaded { continue }
         let scoped = queue_scoped(config, file.root)
         if queue_path(scoped) != path { continue }
         let child = queue_load(scoped)
@@ -870,6 +874,12 @@ priv fn queue_event(mut q: QueueOwner, config: Access, payload: std.json.Value, 
     }
     let location = field_text(queue_value(payload, "location"), "directory")
     let folder = if location.is_empty() || location == "global" { source.clone() } else { location.clone() }
+    if event == "session.moved" {
+        let data = payload.get("data") ?? .Null
+        let to = field_text(queue_value(data, "location"), "directory")
+        if !to.is_empty() { let _ = queue_move(mut q, config, field_text(data, "sessionID"), to) }
+        return
+    }
     for child in mut q.projects {
         if child.root != folder && folder != "global" { continue }
         if !child.public_items.is_empty() && queue_folder(config, child.root) {
@@ -934,7 +944,7 @@ priv enum QueueAction {
     Remove(str)
 }
 
-priv fn queue_request(req: http.Request, directory: str, now: u64, nonce: str) -> QueueAction fails { QueueInput } {
+priv fn queue_request(req: http.Request, now: u64, nonce: str) -> QueueAction fails { QueueInput } {
     let arg = req.param(1) ?? ""
     match req.route_id {
         112 => return .TakeAll,
@@ -962,7 +972,6 @@ priv fn queue_request(req: http.Request, directory: str, now: u64, nonce: str) -
         return .Order(move order)
     }
     if ocknowledge.clean(field_text(body, "directory")).is_empty() { fail .Invalid("directory is required") }
-    if ocknowledge.clean(field_text(body, "directory")) != directory { fail .Invalid("Directory not authorized") }
     let key: Option<str> = .None
     if body.get_view("clientKey").is_some() {
         let k = field_text(body, "clientKey")
@@ -1147,88 +1156,114 @@ priv fn queue_joined(first: std.json.Value, second: std.json.Value) -> std.json.
     out.finish()
 }
 
-// Clients read the launch folder once for the whole server. A paired computer
-// (limited) sees no other confirmed project here, as in its remaining requests.
-priv fn queue_snapshot(mut q: QueueOwner, config: Access, limited: bool) -> str
+// One entry for every chat with waiting messages, whatever its folder.
+priv fn queue_snapshot(mut q: QueueOwner, config: Access) -> str
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let open: Vec<str> = []
-    if config.queue_launch.is_empty() && !limited {
-        open = project_paths(config)
-        // A project confirmed after startup may already have saved messages.
-        if !config.durable.home.is_empty() {
-            for path in open { let _ = queue_open(mut q, queue_project(project_scoped(config, path))) }
-        }
-    }
     let sessions: Vec<std.json.Value> = []
-    for id in q.queue.sessions() {
-        if q.places.lookup(id) is .Some(place) { if !open.contains(place) { continue } }
-        sessions.push(q.session(id))
-    }
-    if config.queue_launch.is_empty() {
-        for child in q.projects {
-            // One unreadable file must not hide the messages of other folders.
-            // Requests for that folder itself still report the failure.
-            if !child.ready || !(open.contains(child.root) || managed_chat_open(config, child.root) ||
-                (!limited && checkout_open(config, child.root, "", false, true))) { continue }
-            for id in child.queue.sessions() {
-                let entry = child.session(id)
-                let known = for i in 0..sessions.len() {
-                    if field_text(sessions[i], "sessionId") != id || field_text(sessions[i], "directory") != child.root { continue }
-                    let joined = queue_joined(sessions[i], entry)
-                    sessions[i] = move joined
-                    break true
-                } else { false }
-                if !known { sessions.push(move entry) }
-            }
+    for id in q.queue.sessions() { sessions.push(q.session(id)) }
+    for child in q.projects {
+        // One unreadable file must not hide the messages of other folders.
+        if !child.ready || !queue_folder(config, child.root) { continue }
+        for id in child.queue.sessions() {
+            let entry = child.session(id)
+            let known = for i in 0..sessions.len() {
+                if field_text(sessions[i], "sessionId") != id || field_text(sessions[i], "directory") != child.root { continue }
+                let joined = queue_joined(sessions[i], entry)
+                sessions[i] = move joined
+                break true
+            } else { false }
+            if !known { sessions.push(move entry) }
         }
     }
     "{\"revision\":${q.visible_revision},\"sessions\":${std.json.encode(sessions)}}"
 }
 
+// The launch folder of a request that was narrowed to another one.
+priv fn queue_launch(scope: Access) -> Access {
+    if scope.queue_root.is_empty() { return scope.clone() }
+    let launch = scope.clone()
+    launch.root = scope.queue_root.clone()
+    launch.queue_root = ""
+    if scope.checkout_pin.is_some() {
+        launch.checkout_pin = .None
+        launch.git_writes = true
+    }
+    launch
+}
+
+// Where the messages of a chat wait now.
+priv fn queue_place(q: QueueOwner, id: str) -> Option<str> {
+    if !q.queue.ids(id).is_empty() { return .Some(q.places.lookup(id) ?? q.root.clone()) }
+    for child in q.projects { if !child.queue.ids(id).is_empty() { return .Some(child.root.clone()) } }
+    .None
+}
+
+// A chat that works in another folder now takes its waiting messages along.
+priv fn queue_move(mut root: QueueOwner, launch: Access, id: str, to: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(from) = queue_place(root, id) else { return true }
+    if from == to { return true }
+    let target = if to == launch.root { queue_project(launch) } else { queue_scoped(launch, to) }
+    if to != launch.root && (!queue_authorized(target) || !queue_open(mut root, target)) { return false }
+    let source = if from == launch.root { queue_project(launch) } else { queue_scoped(launch, from) }
+    let left: Option<Vec<ocqueue.Item>> = queue_in(mut root, source) { mut q =>
+        let next = q.queue.clone()
+        let .Some(left) = next.leave(id) else { return [] }
+        if !q.available(source) || q.dirty || !queue_store(source, next) { return [] }
+        q.queue = move next
+        let _ = q.due.remove(id)
+        let _ = q.known.remove(id)
+        let _ = q.places.remove(id)
+        q.prune()
+        move left
+    }
+    let items = left ?? []
+    if items.is_empty() { return false }
+    let now = queue_now()
+    queue_in(mut root, target) { mut q =>
+        let _ = q.known.insert(id.clone())
+        for item in items {
+            let .Some(shown) = queue_projection(item) else { continue }
+            let .Ok(.Some(_)) = (try q.queue.enqueue(id, target.root, item.clone())) else { continue }
+            q.public_items.insert(item.id.clone(), move shown)
+        }
+        q.dirty = !queue_store(target, q.queue)
+        q.due.insert(id.clone(), now + 500)
+        q.changed(id)
+        true
+    } ?? false
+}
+
 priv fn queue_api(req: http.Request, scope: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Outcome
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let config = queue_project(scope)
-    if !valid_profile(config) { return .Reply(problem(503, "Private profile unavailable")) }
-    let .Some(params) = parameters(req) else { return .Reply(problem(400, "Invalid query")) }
-    for (name, value) in params {
-        if name != "directory" && name != "location[directory]" { return .Reply(problem(400, "Invalid query")) }
-        if value != config.root { return .Reply(problem(403, "Directory not authorized")) }
-    }
-    if !config.queue_launch.is_empty() {
-        let opened = owner.with_mutex { mut q =>
-            if q.stopped || q.root != config.queue_launch || !queue_authorized(config) { return false }
-            queue_open(mut q, config)
-        }
-        if !opened { return .Reply(problem(403, "Directory not authorized")) }
-    }
+    let launch = queue_launch(scope)
+    if !valid_profile(launch) { return .Reply(problem(503, "Private profile unavailable")) }
     if req.route_id == 110 {
-        let limited = req.header("authorization").is_some() && !owner_request(req, scope) && !device_request(req, scope)
-        let response = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
-            if !queue_authorized(config) { return problem(403, "Directory not authorized") }
-            if !q.available(config) || q.dirty { return problem(503, "Message queue unavailable") }
-            json(200, queue_snapshot(mut q, config, limited))
-        } }
-        return .Reply(response ?? problem(503, "Message queue unavailable"))
-    }
-    let id = req.param(0) ?? ""
-    if id.len() < 4 || id.len() > 128 || !safe_id(id) { return .Reply(problem(400, "sessionId is invalid")) }
-    if req.route_id == 111 || req.route_id == 113 {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415, "Expected application/json"))
+        let response = owner.with_mutex { mut q =>
+            if !q.available(queue_project(launch)) || q.dirty { return problem(503, "Message queue unavailable") }
+            json(200, queue_snapshot(mut q, queue_project(launch)))
         }
+        return .Reply(response)
     }
+    let id = (req.param(0) ?? "").trim()
+    if id.len() < 4 || id.len() > 128 || !safe_id(id) { return .Reply(problem(400, "sessionId is invalid")) }
     let now = queue_now()
     let nonce = "${std.sys.Clock.wall().ns}${std.sys.Clock.now()}"
-    let op = queue_request(req, config.root, now, nonce) catch {
-        QueueInput.Invalid(message) => return .Reply(problem(if message == "Directory not authorized" { 403 } else { 400 }, message)),
+    let op = queue_request(req, now, nonce) catch {
+        QueueInput.Invalid(message) => return .Reply(problem(400, message)),
     }
-    if req.route_id == 111 {
-        if refusal(config, config.root, false) is .Some(denied) { return .Reply(denied) }
+    // A new message names its folder. Everything else finds the chat where it waits.
+    let named = if req.route_id == 111 {
+        ocknowledge.clean(field_text(request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null), "directory"))
+    } else { "" }
+    let response: Option<http.Response> = owner.with_mutex { mut root =>
+        if root.stopped { return .None }
+        let folder = if named.is_empty() { queue_place(root, id) ?? launch.root.clone() } else { named.clone() }
+        let config = if folder == launch.root { queue_project(launch) } else { queue_scoped(launch, folder) }
+        if folder != launch.root && (!queue_authorized(config) || !queue_open(mut root, config)) { return .None }
+        if !named.is_empty() && !queue_move(mut root, launch, id, folder) { return .Some(problem(409, "message is being sent")) }
+        queue_in(mut root, config) { mut q => queue_change_apply(mut q, config, id, op, now) }
     }
-    let response = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
-        if !queue_authorized(config) { return problem(403, "Directory not authorized") }
-        queue_change_apply(mut q, config, id, op, now)
-    } }
     .Reply(response ?? problem(503, "Message queue unavailable"))
 }
 

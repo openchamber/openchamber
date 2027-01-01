@@ -209,7 +209,7 @@ priv fn review_pending(owner: ReviewOwner) -> bool {
 
 priv fn review_trusted(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     valid_profile(config) && !config.automation_root.path.is_empty() && fork_root(config.root) == config.automation_root &&
-        refusal(config, config.root, false).is_none() && work_clean(config.profile.path)
+        refusal(config, config.root, false).is_none()
 }
 
 priv fn review_signal(mut p: Pages, id: str, event: ocgoals.Event) {

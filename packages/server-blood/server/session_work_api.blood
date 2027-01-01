@@ -62,24 +62,13 @@ priv fn work_id(id: str) -> bool {
     id.starts_with("ses_") && id.len() > 4 && safe_id(id)
 }
 
-// This launcher has no overlay migration service. Even a dangling symlink
-// must block a conditional delete rather than look like an empty overlay.
-priv fn work_clean(profile: str) -> bool needs { std.os.Libc } {
-    for file in ["sessions-archive.json", "sessions-metadata.json"] {
-        let absent = try std.os.lstat("$profile/$file")
-        if absent is .Err(err) && err.code == std.os.ENOENT { continue }
-        return false
-    }
-    true
-}
-
 priv layer SessionWorkGate(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>):
     DispatchGate needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn current() -> bool {
         let pin = config.session_work_root
         let live = fork_root(config.root)
         !pin.path.is_empty() && pin.path == live.path && pin.dev == live.dev && pin.inode == live.inode &&
-            work_clean(config.profile.path) && call_live(pages, meta)
+            call_live(pages, meta)
     }
 }
 
@@ -389,7 +378,7 @@ priv fn session_work_request(req: http.Request, meta: http.RequestMeta, launch: 
         if !dispatch_allowed(config) { return work_error(403, "Session unavailable.") }
         let archived: Vec<str> = []
         let answer = work_run(config, input, data, .Null, mut archived, meta.route_id == 61)
-        for done in archived { shell_order(pages, config, done) }
+        for done in archived { shell_order(pages, done) }
         answer
     }
 }

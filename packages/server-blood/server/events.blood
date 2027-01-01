@@ -357,8 +357,10 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     }
     let heard = observe_event(pages, payload)
     pages.with_mutex { mut p => goal_observe(mut p,payload) }
+    // The folder of the chat, whichever project it is in.
+    let home = if accepted.directory != "global" { accepted.directory.clone() } else { placement.clone() }
     if turns_kept(config) {
-        let at = if accepted.directory != "global" { accepted.directory.clone() } else if !placement.is_empty() { placement.clone() } else { config.root.clone() }
+        let at = if home.is_empty() { config.root.clone() } else { home.clone() }
         queue.with_mutex { mut owner => turn_event(mut owner.turns, payload, at, machine_time()) }
     }
     if !config.inside.permission.is_empty() { pages.with_mutex { mut p => space_chat_seen(mut p,payload) } }
@@ -395,10 +397,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             }
         }
     }
-    if !config.assist_root.path.is_empty() && (follow_up || (accepted.directory == "global" &&
-        global_follow_up(config,pages,payload,false,true))) {
-        assist_event(config, queue, payload)
-    }
+    if !config.assist_root.path.is_empty() && !home.is_empty() { assist_event(config, queue, payload, home) }
     if !config.session_work_root.path.is_empty() && accepted.directory == config.root {
         queue.with_mutex { mut owner => context_enqueue(mut owner, payload, accepted.directory) }
     }

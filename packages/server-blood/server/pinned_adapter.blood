@@ -76,7 +76,7 @@ priv layer ContextGate(config: Access, queue: std.sync.Shared<std.sync.Mutex<Que
         let pin = config.session_work_root
         let live = fork_root(config.root)
         !pin.path.is_empty() && pin.path == live.path && pin.dev == live.dev && pin.inode == live.inode &&
-            work_clean(config.profile.path) && !queue.with_mutex({ mut q => q.stopped })
+            !queue.with_mutex({ mut q => q.stopped })
     }
 }
 

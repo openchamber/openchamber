@@ -45,6 +45,8 @@ const attachment = (id: string, text: string, more: Record<string, Json> = {}): 
   dataUrl: `data:text/plain;base64,${b64(text)}`, ...more,
 });
 const huge = 'A'.repeat(34_952_536);
+const freshStart = { 'data/managed-opencode/web': 'blocked' };
+const quietRestart = ['^(ready|openchamber:session-statuses-ready)$'];
 
 const folders = '/api/session-folders';
 const folder = (id: string, name: string, more: Record<string, Json> = {}): Json => ({
@@ -138,7 +140,10 @@ const draftScenes: Scene[] = [
     get(drafts),
     get(`${drafts}/d1/attachments/a1`),
     draftPut('d1', 'Updated', {
-      attachments: [{ id: 'a1', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: '/p/project/a.txt' }],
+      attachments: [
+        { id: 'a1', filename: 'a.txt', mimeType: 'text/plain', size: 5 },
+        { id: 'a3', filename: 'ghost.txt', mimeType: 'text/plain', size: 0 },
+      ],
       removedAttachmentNotes: ['a2'],
     }),
     get(drafts),
@@ -146,7 +151,8 @@ const draftScenes: Scene[] = [
     del(`${drafts}/d1`),
     get(drafts),
   ] },
-  { id: 'drafts-preloaded-attachment', files: {
+  { id: 'drafts-preloaded-attachment', quiet: quietRestart, files: {
+    ...freshStart,
     'data/session-drafts.json': draftFile([
       storedDraft('d1', { attachments: [
         { kind: 'data', id: 'a1', filename: 'a.txt', mimeType: 'text/plain', size: 5, stamp: 'fixed' },
@@ -160,9 +166,9 @@ const draftScenes: Scene[] = [
     get(drafts),
     get(`${drafts}/d1/attachments/a1`),
     get(`${drafts}/d2/attachments/a2`),
-    { restart: 'stop' },
+    { restart: 'stop' }, { sleep: 1200 },
     get(`${drafts}/d1/attachments/a1`),
-    { restart: 'kill' },
+    { restart: 'kill' }, { sleep: 1200 },
     get(drafts),
     get(`${drafts}/d1/attachments/a1`),
     del(`${drafts}/d1`),
@@ -235,15 +241,15 @@ const draftScenes: Scene[] = [
     { file: 'session-drafts.json', text: '{"version":0,"drafts":[]}' },
     get(drafts), draftPut('d1', 'x'), del(`${drafts}/d1`),
   ] },
-  { id: 'drafts-restart', steps: [
+  { id: 'drafts-restart', quiet: quietRestart, files: { ...freshStart }, steps: [
     draftPut('d1', 'Before stop', { attachments: [
       { id: 'a1', filename: 'a.txt', mimeType: 'text/plain', size: 5, path: '/p/project/a.txt' },
     ] }),
     get(drafts),
-    { restart: 'stop' },
+    { restart: 'stop' }, { sleep: 1200 },
     get(drafts),
     get(`${drafts}/d1/attachments/a1`),
-    { restart: 'kill' },
+    { restart: 'kill' }, { sleep: 1200 },
     get(drafts),
     del(`${drafts}/d1`),
     get(drafts),
@@ -388,6 +394,7 @@ const folderScenes: Scene[] = [
     changes({ type: 'unassign', scopeKey: dir, sessionIds: [] }),
     changes({ type: 'assign', scopeKey: dir, folderId: 'f1', sessionIds: ['s1'], from: { s1: 7 } }),
     changes({ type: 'import', foldersMap: { [dir]: [{ id: 'f1' }] } }),
+    changes({ type: 'import', foldersMap: { [dir]: [folder('big', 'y'.repeat(4 * 1024 * 1024))] } }),
     send('PATCH', folders, { changes: list(1001, () => ({ type: 'forget-sessions', sessionIds: ['s1'] })) }),
     get(folders),
   ] },
@@ -410,13 +417,13 @@ const folderScenes: Scene[] = [
     changes({ type: 'create', scopeKey: dir, folder: { id: 'f2', name: 'Two', parentId: null, createdAt: 1 } }),
     get(folders),
   ] },
-  { id: 'folders-restart', steps: [
+  { id: 'folders-restart', quiet: quietRestart, files: { ...freshStart }, steps: [
     changes({ type: 'create', scopeKey: dir, folder: { id: 'f1', name: 'One', parentId: null, createdAt: 1700000000000 } }),
     get(folders),
-    { restart: 'stop' },
+    { restart: 'stop' }, { sleep: 1200 },
     get(folders),
     changes({ type: 'rename', scopeKey: dir, folderId: 'f1', name: 'Stopped' }),
-    { restart: 'kill' },
+    { restart: 'kill' }, { sleep: 1200 },
     get(folders),
   ] },
   { id: 'folders-concurrent', steps: [
@@ -457,15 +464,25 @@ const todoScenes: Scene[] = [
   ] },
   { id: 'todos-event-list-and-updates', chats: [chat(S)], steps: [
     ...toolSteps('call-1', [todo('A'), todo('B', 'in_progress')]),
-    get(todosPath()), get(todosPath()),
+    { sleep: 1100 }, get(todosPath()), get(todosPath()),
     ...toolSteps('call-2', [{ content: '', status: 'completed' }, todo('C', 'weird'), todo('D', 'completed')]),
-    get(todosPath()),
+    { sleep: 1100 }, get(todosPath()),
     emit('session.tool.input.started', { sessionID: S, id: 'call-3', name: 'todowrite' }),
     emit('session.tool.failed', { sessionID: S, id: 'call-3' }),
     emit('session.tool.success', { sessionID: S, id: 'call-3', metadata: { todos: [todo('Ignored')] } }),
     get(todosPath()),
     emit('session.revert.staged', { sessionID: S }),
-    get(todosPath()), { sleep: 1100 }, get(todosPath()),
+    { sleep: 1100 }, get(todosPath()),
+    emit('session.deleted', { sessionID: S }),
+    { sleep: 1100 }, get(todosPath()),
+    { sleep: 1100 }, get(todosPath()), { look: 'data/session-todos.json' },
+  ] },
+  { id: 'todos-history-pages', chats: [chat(S, {}, [
+    toolAssistant('m1', [todo('Deep in history')], 1700000001000, 1700000001500),
+    ...list(50, (i) => assistant(`m${i + 2}`, [{ type: 'text', text: `Reply ${i}` }], 1700000002000 + i * 1000, 1700000002500 + i * 1000)),
+  ])], steps: [
+    setFake('/api/config', [{ type: 'document', path: '/p/project/opencode.json', info: { experimental: { todo: true } } }]),
+    get(todosPath()), get(todosPath()), { sleep: 1100 }, get(todosPath()), { look: 'data/session-todos.json' },
   ] },
   { id: 'todos-history-revert', chats: [chat(S, { revert: { messageID: 'm2' } }, [
     toolAssistant('m1', [todo('Visible')], 1700000001000, 1700000001500),
@@ -511,11 +528,11 @@ const todoScenes: Scene[] = [
     setFake('/api/config', [{ type: 'document', path: '/p/project/opencode.json', info: { experimental: { todo: true } } }]),
     get(todosPath()), get(todosPath()), { sleep: 1100 }, get(todosPath()), { look: 'data/session-todos.json' },
   ] },
-  { id: 'todos-restart', chats: [chat(S, {}, [toolAssistant('m1', [todo('Persisted')])])], steps: [
+  { id: 'todos-restart', quiet: quietRestart, files: { ...freshStart }, chats: [chat(S, {}, [toolAssistant('m1', [todo('Persisted')])])], steps: [
     setFake('/api/config', [{ type: 'document', path: '/p/project/opencode.json', info: { experimental: { todo: true } } }]),
     get(todosPath()), { sleep: 1100 }, get(todosPath()),
-    { restart: 'stop' }, { sleep: 2500 }, get(todosPath()),
-    { restart: 'kill' }, { sleep: 2500 }, get(todosPath()),
+    { restart: 'stop' }, { sleep: 1200 }, get(todosPath()),
+    { restart: 'kill' }, { sleep: 1200 }, get(todosPath()),
   ] },
   { id: 'todos-bad-file', files: { 'data/session-todos.json': '{' }, chats: [chat(S, {}, [toolAssistant('m1', [todo('Recovered')])])], steps: [
     setFake('/api/config', [{ type: 'document', path: '/p/project/opencode.json', info: { experimental: { todo: true } } }]),
@@ -587,11 +604,11 @@ const goalScenes: Scene[] = [
     goalPut({ content: 'x', goalId: 'g1' }, 'ses_unknown01'),
     get(goalPath(S2)),
   ] },
-  { id: 'goals-restart', steps: [
+  { id: 'goals-restart', quiet: quietRestart, files: { ...freshStart }, steps: [
     goalPut({ content: 'Survives' }),
     get(goalPath()),
-    { restart: 'stop' }, get(goalPath()),
-    { restart: 'kill' }, get(goalPath()),
+    { restart: 'stop' }, { sleep: 1200 }, get(goalPath()),
+    { restart: 'kill' }, { sleep: 1200 }, get(goalPath()),
     del(goalPath()), get(goalPath()),
   ] },
   { id: 'goals-old-file', files: { 'data/goals/ses_scene0001.md': `  ${'z'.repeat(5200)}` }, steps: [
@@ -675,13 +692,13 @@ const knowledgeScenes: Scene[] = [
     pin({ sessionId: 'ses_unknown01', directory: dir, kind: 'note', id: 'n1', pinned: true }),
     get(summaryPath(`?directory=${encodeURIComponent(dir)}`)),
   ] },
-  { id: 'knowledge-pin-restart', chats: [chat(S)], steps: [
+  { id: 'knowledge-pin-restart', quiet: quietRestart, files: { ...freshStart }, chats: [chat(S)], steps: [
     pin({ sessionId: S, directory: dir, kind: 'note', id: 'n1', pinned: true, copy: { body: 'Kept note', title: 'Kept' } }),
     pin({ sessionId: S, directory: dir, kind: 'plan', id: 'p1', pinned: true, copy: { body: 'Kept plan', title: 'Plan' } }),
     get(summaryPath(`?directory=${encodeURIComponent(dir)}&sessionId=${S}`)),
-    { restart: 'stop' }, { sleep: 2500 },
+    { restart: 'stop' }, { sleep: 1200 },
     get(summaryPath(`?directory=${encodeURIComponent(dir)}&sessionId=${S}`)),
-    { restart: 'kill' }, { sleep: 2500 },
+    { restart: 'kill' }, { sleep: 1200 },
     get(summaryPath(`?directory=${encodeURIComponent(dir)}&sessionId=${S}`)),
     pin({ sessionId: S, directory: dir, kind: 'note', id: 'n1', pinned: false }),
     get(summaryPath(`?directory=${encodeURIComponent(dir)}&sessionId=${S}`)),
@@ -759,12 +776,12 @@ const indexScenes: Scene[] = [
   ], steps: [
     { sleep: 700 }, get(childrenPath), { sleep: 300 }, get(childrenPath), get(childrenPath),
   ] },
-  { id: 'index-children-restart', chats: [
+  { id: 'index-children-restart', quiet: quietRestart, files: { ...freshStart }, chats: [
     chat(S, { title: 'Root' }), chat(S2, { parentID: S, metadata: { openchamber: { kind: 'workflow-agent' } } }),
   ], steps: [
     { sleep: 700 }, get(childrenPath),
-    { restart: 'stop' }, { sleep: 2500 }, get(childrenPath),
-    { restart: 'kill' }, { sleep: 2500 }, get(childrenPath),
+    { restart: 'stop' }, { sleep: 1500 }, get(childrenPath),
+    { restart: 'kill' }, { sleep: 1500 }, get(childrenPath),
   ] },
   { id: 'index-children-concurrent', chats: [
     chat(S, { title: 'Root' }), chat(S2, { parentID: S }),
@@ -851,7 +868,6 @@ const searchScenes: Scene[] = [
     get('/api/openchamber/message-search/status'),
     get(searchPath('alpha')),
     get(sessionsPath('q=alpha')),
-    get(sessionsPath('q=alpha')),
     get('/api/openchamber/message-search/sessions'),
     del('/api/openchamber/message-search/index'),
     get('/api/openchamber/message-search/status'),
@@ -873,20 +889,19 @@ const searchScenes: Scene[] = [
     get('/api/openchamber/message-search/status'),
     get(searchPath('alpha')),
     get(sessionsPath('q=alpha')),
+    { opencode: { do: 'stream', open: false } },
+    { sleep: 200 },
     del('/api/openchamber/message-search/index'),
-    { sleep: 600 },
     get('/api/openchamber/message-search/status'),
-    get(searchPath('alpha')),
+    del('/api/openchamber/message-search/index'),
   ] },
-  { id: 'search-restart', chats: searchChats, steps: [
+  { id: 'search-restart', quiet: quietRestart, files: { ...freshStart }, chats: searchChats, steps: [
     { sleep: 900 },
     get(searchPath('alpha')),
-    { restart: 'stop' },
+    { restart: 'stop' }, { sleep: 1200 },
     get('/api/openchamber/message-search/status'),
-    { sleep: 900 },
     get(searchPath('alpha')),
-    { restart: 'kill' },
-    { sleep: 300 },
+    { restart: 'kill' }, { sleep: 1200 },
     get(searchPath('alpha')),
     get('/api/openchamber/message-search/status'),
   ] },

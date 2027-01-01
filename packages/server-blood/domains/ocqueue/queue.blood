@@ -323,6 +323,19 @@ pub fn Queue.enqueue(mut q: Queue, session: str, directory: str, move item: Item
     return .Some(id)
 }
 
+/// Everything a chat still holds, for the queue of the folder it moved to. None while a message is being sent.
+pub fn Queue.leave(mut q: Queue, session: str) -> Option<Vec<Item>> {
+    if q.flights.contains(session) { return .None }
+    let i = index(q, session)?
+    for row in q.state.sessions[i].rows { if row.uncertain || row.cancelled { return .None } }
+    let items: Vec<Item> = []
+    for row in q.state.sessions[i].rows { items.push(row.item.clone()) }
+    q.state.sessions.retain { s => s.id != session }
+    let _ = q.retries.remove(session)
+    q.state.revision += 1
+    return .Some(move items)
+}
+
 pub fn Queue.reorder(mut q: Queue, session: str, ids: Vec<str>) fails { Error } {
     if !token(session, 4) { fail .Invalid }
     let .Some(i) = index(q, session) else { return }

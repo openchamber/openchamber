@@ -142,7 +142,7 @@ priv layer GoalGate(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     DispatchGate needs { std.sys.Fs, std.os.Libc } {
     fn current() -> bool {
         let pin = config.session_work_root
-        if pin.path.is_empty() || fork_root(config.root) != pin || !work_clean(config.profile.path) { return false }
+        if pin.path.is_empty() || fork_root(config.root) != pin { return false }
         pages.with_mutex { mut p =>
             if !p.connected || !p.goal_watching || p.dispatch_closed { return false }
             for signal in p.goal_signals {

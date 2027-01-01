@@ -35,8 +35,7 @@ priv layer LocalAnswerWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
 priv fn page_current(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     if meta.route_id != 292 || !local_answer_listener(config) || config.writer_pin.path != "wait.lock" ||
-        config.automation_root.path.is_empty() || fork_root(config.root) != config.automation_root ||
-        !work_clean(config.profile.path) { return false }
+        config.automation_root.path.is_empty() || fork_root(config.root) != config.automation_root { return false }
     if !owner_request(req,config) && !(pages.with_mutex({ mut p =>
         let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
         ticket.id == meta.request_id && ticket.browser != 0

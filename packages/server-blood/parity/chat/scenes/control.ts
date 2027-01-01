@@ -17,9 +17,7 @@ const settings = {
   lastDirectory: '/p/project',
 };
 const roleScene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({
-  id, env: { OPENCHAMBER_DATA_DIR: '/p/data/runtime-bridge' },
-  files: { 'data/runtime-bridge/settings.json': settings as unknown as Json },
-  steps, ...more,
+  id, steps, ...more,
 });
 const chat = (id = S, more: Record<string, Json> = {}) => ({
   do: 'chat' as const,
@@ -265,6 +263,7 @@ export const scenes: Scene[] = [
       post('/api/openchamber/secret/answer', { sessionId: S, callId: 'c1', value: 'secret' }, { headers: { 'x-forwarded-proto': 'http' } }),
       post('/api/openchamber/secret/forget-saved', {}),
       post('/api/openchamber/secret/forget-saved', { sessionId: S, callId: 'c1' }),
+      raw('/api/openchamber/secret/forget-saved', { body: { sessionId: S, callId: 'c1' } }),
       raw('/api/openchamber/secret/answer', { body: { sessionId: S, callId: 'c1', value: 'x' } }),
       post('/api/openchamber/secret/answer', { sessionId: S, callId: 'c1', declined: true }),
     ],
@@ -302,6 +301,16 @@ export const scenes: Scene[] = [
     get('/api/openchamber/render/later', { as: 'hub' }),
     get('/api/openchamber/render/later', { as: 'no origin' }),
     get('/api/openchamber/render/later', { as: 'foreign origin' }),
+    post('/api/openchamber/render/answer', {}, { as: 'none' }),
+    post('/api/openchamber/render/answer', {}, { as: 'device' }),
+    post('/api/openchamber/render/answer', {}, { as: 'hub' }),
+    post('/api/openchamber/render/answer', {}, { as: 'no origin' }),
+    post('/api/openchamber/render/answer', {}, { as: 'foreign origin' }),
+    post('/api/openchamber/secret/answer', {}, { as: 'none' }),
+    post('/api/openchamber/secret/answer', {}, { as: 'device' }),
+    post('/api/openchamber/secret/answer', {}, { as: 'hub' }),
+    post('/api/openchamber/secret/answer', {}, { as: 'no origin' }),
+    post('/api/openchamber/secret/answer', {}, { as: 'foreign origin' }),
   ], { chats: [chat(S)] }),
   roleScene('control-hub-routes', [
       ctl('projects.list', {}, { path: '/api/openchamber/node/agent-action' }),

@@ -1,0 +1,322 @@
+namespace server
+
+// Metadata, links and the archive of chats as the web server kept them: OpenCode
+// holds both, and what older versions kept in two files moves there on use.
+
+priv const MARKS_FILE: str = "sessions-metadata.json"
+priv const ARCHIVE_FILE: str = "sessions-archive.json"
+
+priv layer MarksGate(): DispatchGate {
+    fn current() -> bool { true }
+}
+
+// An unreadable file is set aside. `.None` is a file that could not be read.
+priv fn marks_old(config: Access, name: str) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Clock } {
+    let path = "${config.profile.path}/$name"
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(std.json.object().finish()) } else { .None } },
+        _ => "",
+    }
+    let doc = std.json.Value.parse(text) ?? .Null
+    if doc.is_object() { return .Some(doc) }
+    let _ = try std.sys.Fs.rename(path, "$path.corrupt-${machine_time()}")
+    .Some(std.json.object().finish())
+}
+
+priv fn marks_without(doc: std.json.Value, id: str) -> std.json.Value {
+    let out = std.json.object()
+    if doc is .Object { keys, values } {
+        for i in 0..keys.len() { if keys.get(i) != id { out.push(keys.get(i), values.get(i)) } }
+    }
+    out.finish()
+}
+
+priv fn marks_save(config: Access, name: str, doc: std.json.Value) -> bool needs { std.sys.Fs } {
+    let path = "${config.profile.path}/$name"
+    (try std.sys.Fs.write_atomic(path, doc.encode())).is_ok()
+}
+
+// The metadata an older version kept beside OpenCode, until the next write.
+priv fn marks_kept(config: Access, id: str) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    let doc = marks_old(config, MARKS_FILE) ?? fail ServiceStop { status: 500, message: "session metadata is unavailable" }
+    let value = doc.get(id) ?? .Null
+    if value.is_object() { .Some(value) } else { .None }
+}
+
+priv fn marks_moved(config: Access, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    let doc = marks_old(config, MARKS_FILE) ?? return
+    let rest = marks_without(doc, id)
+    let path = "${config.profile.path}/$MARKS_FILE"
+    if rest.len() == 0 { let _ = try std.sys.Fs.rename(path, "$path.migrated") } else { let _ = marks_save(config, MARKS_FILE, rest) }
+}
+
+// The permission mode an older version kept in the settings.
+priv fn marks_mode(config: Access, id: str, metadata: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.os.Libc } {
+    if ocpermissions.metadata_mode(metadata).is_some() { return metadata.clone() }
+    let kept = service_settings(config).get("permissionAutoAccept") ?? return metadata.clone()
+    if kept.is_null() { return metadata.clone() }
+    let mode = ocpermissions.Stored.load(kept, .Auto).mode(id) ?? return metadata.clone()
+    fork_replace(metadata, "permissions", std.json.Value.parse("{\"mode\":${std.json.encode(mode.name())}}") ?? .Null)
+}
+
+// `.None` when the chat is gone.
+priv fn marks_row(config: Access, id: str) -> Option<std.json.Value> needs { http.Client } fails { ServiceStop } {
+    let row = service_session(config, id) catch {
+        ServiceStop { status, message, code, .. } => {
+            if code == "SessionNotFoundError" { return .None }
+            fail ServiceStop { status, message, code }
+        },
+    }
+    .Some(row)
+}
+
+priv fn marks_object(value: std.json.Value) -> std.json.Value { if value.is_object() { value.clone() } else { std.json.object().finish() } }
+
+priv fn marks_read(config: Access, given: str) -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let id = context_trim(given)
+    if id.is_empty() { fail ServiceStop { status: 400, message: "a session id is required" } }
+    let out = std.json.Value.Null
+    if marks_kept(config, id)? is .Some(old) { out = marks_mode(config, id, old) } else {
+        let .Some(row) = marks_row(config, id)? else { return std.json.Value.parse("{\"metadata\":{}}") ?? .Null }
+        let metadata = marks_object(row.get("metadata") ?? .Null)
+        // A subsession carries the lead mark of its source. It leads nothing.
+        if !field_text(row, "parentID").is_empty() && !queue_value(queue_value(metadata, "openchamber"), "lead").is_null() {
+            metadata = ocsession.patched(metadata, std.json.Value.parse("{\"openchamber\":{\"lead\":null}}") ?? .Null)
+        }
+        out = marks_mode(config, id, metadata)
+    }
+    std.json.Value.parse("{\"metadata\":${out.encode()}}") ?? .Null
+}
+
+// Reads, decides and writes while no other writer of this profile does.
+// A null patch leaves the chat as it is.
+priv fn marks_change(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, folder: str, closes: bool,
+    decide: std.json.Value -> std.json.Value) -> (std.json.Value, bool)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    match provide { MarksGate() } { try work_owner(config, 10000000000) } {
+        .Ok(held) => {
+            defer release_results(move held)
+            marks_change_held(config, pages, id, folder, closes, decide)?
+        },
+        // A damaged store of results must not keep a chat from being changed.
+        .Err(_) => marks_change_held(config, pages, id, folder, closes, decide)?,
+    }
+}
+
+priv fn marks_change_held(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, folder: str, closes: bool,
+    decide: std.json.Value -> std.json.Value) -> (std.json.Value, bool)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let old = marks_kept(config, id)?
+    let metadata = std.json.Value.Null
+    if old is .Some(kept) { metadata = kept.clone() } else {
+        let .Some(row) = marks_row(config, id)? else { fail ServiceStop { status: 500, message: "session $id was not found", code: "SessionNotFoundError" } }
+        metadata = marks_object(row.get("metadata") ?? .Null)
+    }
+    metadata = marks_mode(config, id, metadata)
+    let patch = decide(metadata)
+    if !patch.is_object() { return (metadata, false) }
+    let next = if closes { ocsession.stored(metadata, patch, machine_time(), true) } else { ocsession.patched(metadata, patch) }
+    let text = next.encode()
+    let _ = service_call(config, "/api/session/${service_part(id)}", .Some("{\"metadata\":$text}"), true)?
+    if old.is_some() { marks_moved(config, id) }
+    marks_tell(pages, folder, id, text)
+    (next, true)
+}
+
+priv fn marks_tell(pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, id: str, metadata: str) {
+    let event = "{\"type\":\"openchamber:session-metadata\",\"properties\":{\"sessionID\":${std.json.encode(id)},\"metadata\":$metadata}}"
+    pages.with_mutex { mut p => p.folder_events.push((if folder.is_empty() { "global" } else { folder.clone() }, event)) }
+}
+
+priv fn marks_answer(metadata: std.json.Value) -> std.json.Value { std.json.Value.parse("{\"metadata\":${metadata.encode()}}") ?? .Null }
+
+priv fn marks_set(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, given: str, body: std.json.Value, compare: bool) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let id = context_trim(given)
+    if id.is_empty() { fail ServiceStop { status: 400, message: "a session id is required" } }
+    let patch = body.get("patch") ?? .Null
+    if !patch.is_object() { fail ServiceStop { status: 400, message: "patch must be an object" } }
+    let folder = service_text(body, "directory")
+    if !compare {
+        let (metadata, _) = marks_change(config, pages, id, folder, true, { _current => patch.clone() })?
+        return marks_answer(metadata)
+    }
+    let expected = body.get("expected") ?? .Null
+    if !expected.is_object() { fail ServiceStop { status: 400, message: "expected must be an object" } }
+    let conflict = false
+    let (metadata, _) = marks_change(config, pages, id, folder, false, { current =>
+        conflict = !ocsession.same_json(current, expected)
+        if conflict { std.json.Value.Null } else { ocsession.owned_patch(current, patch) }
+    })?
+    let out = std.json.object()
+    out.push("metadata", metadata)
+    out.push("conflict", .Bool(conflict))
+    out.finish()
+}
+
+priv fn marks_link(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, given: str, body: std.json.Value) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let id = context_trim(given)
+    if id.is_empty() { fail ServiceStop { status: 400, message: "a session id is required" } }
+    if ocsession.link_refusal(body) is .Some(message) { fail ServiceStop { status: 400, message } }
+    let (metadata, _) = marks_change(config, pages, id, service_text(body, "directory"), false, { current => ocsession.link_change(current, body) })?
+    marks_answer(metadata)
+}
+
+priv fn archive_ids(body: std.json.Value) -> Vec<str> fails { ServiceStop } {
+    let given = body.get("ids") ?? .Null
+    if !given.is_array() || given.len() == 0 { fail ServiceStop { status: 400, message: "ids must be a non-empty array of session ids" } }
+    if given.len() > 500 { fail ServiceStop { status: 400, message: "ids must contain at most 500 session ids" } }
+    let out: Vec<str> = []
+    for i in 0..given.len() {
+        let id = context_trim((given.at(i) ?? .Null).as_str() ?? "")
+        if id.is_empty() { fail ServiceStop { status: 400, message: "ids must contain non-empty session ids" } }
+        out.push(id)
+    }
+    out
+}
+
+// Whether OpenCode took the change, and whether the chat is unknown to it.
+priv fn archive_push(config: Access, id: str, archived: bool) -> (bool, bool) needs { http.Client } {
+    let _ = service_call(config, "/api/session/${service_part(id)}", .Some("{\"archived\":$archived}"), true) catch {
+        ServiceStop { code, .. } => return (false, code == "SessionNotFoundError"),
+    }
+    (true, false)
+}
+
+// What the file of an older version says about a chat: absent, null or a time.
+priv fn archive_kept(config: Access, id: str) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Clock } {
+    try (marks_old(config, ARCHIVE_FILE) ?? return .None).get(id)
+}
+
+priv fn archive_forget(config: Access, id: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let doc = marks_old(config, ARCHIVE_FILE) ?? return false
+    doc.get_view(id).is_none() || marks_save(config, ARCHIVE_FILE, marks_without(doc, id))
+}
+
+priv fn archive_apply(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, archived: bool, at: u64) -> bool
+    needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    if !archive_push(config, id, archived).0 { return false }
+    if archived { shell_order(pages, id) }
+    let had = archive_kept(config, id).is_some()
+    if !archive_forget(config, id) { return false }
+    if had {
+        let value = if archived { "$at" } else { "null" }
+        pages.with_mutex { mut p => p.folder_events.push(("global", "{\"type\":\"openchamber:session-archived\",\"properties\":{\"sessionID\":${std.json.encode(id)},\"archivedAt\":$value}}")) }
+    }
+    true
+}
+
+priv fn archive_batch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, archived: bool) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    let ids = archive_ids(body)?
+    let at = machine_time()
+    if archived && body.get_view("archivedAt") is .Some(stamp) {
+        let value = stamp.as_f64() ?? 0.0
+        if !stamp.is_number() || value < 1.0 || value > 9007199254740991.0 || value.to_u64().to_f64() != value {
+            fail ServiceStop { status: 400, message: "archivedAt must be a positive integer timestamp" }
+        }
+        at = value.to_u64()
+    }
+    let done: Vec<std.json.Value> = []
+    let failed: Vec<str> = []
+    for id in ids {
+        if !archive_apply(config, pages, id, archived, at) { failed.push(id.clone()); continue }
+        let row = std.json.object()
+        row.push("id", .Str(id.clone()))
+        row.push("archivedAt", if archived { std.json.Value.from_u64(at) } else { .Null })
+        done.push(row.finish())
+    }
+    let key = if archived { "archived" } else { "restored" }
+    std.json.Value.parse("{\"$key\":${std.json.encode(done)},\"failedIds\":${std.json.encode(failed)}}") ?? .Null
+}
+
+priv fn archive_remove(config: Access, given: str, body: std.json.Value) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    let id = context_trim(given)
+    let before = body.get("archivedBefore") ?? .Null
+    let cutoff = before.as_f64() ?? 0.0
+    let folder = body.get("directory") ?? .Str("")
+    if id.is_empty() { fail ServiceStop { status: 400, message: "a session id is required" } }
+    if !before.is_number() || cutoff < 1.0 || cutoff > 9007199254740991.0 || cutoff.to_u64().to_f64() != cutoff || !folder.is_str() {
+        fail ServiceStop { status: 400, message: "archivedBefore must be a positive integer timestamp" }
+    }
+    let kept = marks_old(config, ARCHIVE_FILE) ?? fail ServiceStop { status: 500, message: "Could not read the legacy session archive overlay" }
+    let at = std.json.Value.Null
+    let outcome = ""
+    if kept.get_view(id) is .Some(value) { at = value.to_owned() } else if marks_row(config, id)? is .Some(row) {
+        at = queue_value(queue_value(row, "time"), "archived")
+    } else { outcome = "missing" }
+    if outcome.is_empty() {
+        if !at.is_number() || (at.as_f64() ?? 0.0) >= cutoff { outcome = "kept" } else {
+            outcome = "deleted"
+            service_remove(config, id) catch {
+                ServiceStop { status, message, code, .. } => {
+                    if code != "SessionNotFoundError" { fail ServiceStop { status, message, code } }
+                    outcome = "missing"
+                },
+            }
+            if outcome == "deleted" { let _ = archive_forget(config, id) }
+        }
+    }
+    std.json.Value.parse("{\"outcome\":\"$outcome\"}") ?? .Null
+}
+
+// Once OpenCode answers, hands it the archive an older version kept in a file.
+priv fn archive_migrate(config: Access) needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let doc = marks_old(config, ARCHIVE_FILE) ?? return
+    let .Object { keys, values } = doc else { return }
+    for i in 0..keys.len() {
+        let id = context_trim(keys.get(i))
+        let value = values.get(i)
+        if id.is_empty() || (!value.is_null() && (value.as_f64() ?? 0.0) <= 0.0) { continue }
+        let (done, unknown) = archive_push(config, id, !value.is_null())
+        if done || unknown { let _ = archive_forget(config, id) }
+    }
+}
+
+priv fn marks_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    let parsed = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let body = if parsed.is_object() { parsed } else { std.json.object().finish() }
+    let id = req.param(0) ?? ""
+    let answer = service_run(meta, config, pages, id, body) catch {
+        ServiceStop { status, message, code, partial, session, folder } => {
+            if meta.route_id == 304 && code == "SessionNotFoundError" {
+                return service_json(404, std.json.Value.parse("{\"error\":\"Session is unavailable.\"}") ?? .Null)
+            }
+            let fallback = match meta.route_id {
+                301 => "Failed to create session",
+                303 => "Failed to fork session",
+                306 => "Failed to send session",
+                307 => "Failed to archive sessions",
+                308 => "Failed to unarchive sessions",
+                304 => "Failed to update session links",
+                302 => "Failed to delete the archived session",
+                300 => "Failed to read session metadata",
+                _ => "Failed to store session metadata",
+            }
+            return service_error(ServiceStop { status, message: if message.is_empty() { fallback } else { message }, code, partial, session, folder })
+        },
+    }
+    service_json(200, answer)
+}
+
+priv fn service_run(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    fails { ServiceStop } {
+    match meta.route_id {
+        300 => marks_read(config, id)?,
+        301 => service_create(config, meta, pages, body, true)?,
+        302 => archive_remove(config, id, body)?,
+        303 => service_existing(config, meta, pages, id, body, true)?,
+        304 => {
+            if body.get_view("extension").is_some() { fail ServiceStop { status: 400, message: "Invalid extension link operation." } }
+            marks_link(config, pages, id, body)?
+        },
+        306 => service_existing(config, meta, pages, id, body, false)?,
+        307 => archive_batch(config, pages, body, true)?,
+        308 => archive_batch(config, pages, body, false)?,
+        _ => marks_set(config, pages, id, body, meta.route_id == 305)?,
+    }
+}

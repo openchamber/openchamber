@@ -39,7 +39,7 @@ priv fn automation_enabled(config: Access) -> bool needs { std.sys.Fs, std.os.Li
 
 priv fn automation_visible(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     id: str, stopping: bool, existing: bool = true) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client } {
-    if !work_id(id) || config.upstream == 0 || config.upstream_auth.is_empty() || !work_clean(config.profile.path) { return false }
+    if !work_id(id) || config.upstream == 0 || config.upstream_auth.is_empty() { return false }
     let pinned = config.clone()
     if !workflow_tree(config) { pinned.session_work_root = config.automation_root.clone() }
     provide { SessionWorkGate(pinned,meta,pages) } {
