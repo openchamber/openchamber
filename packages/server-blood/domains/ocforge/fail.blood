@@ -1,0 +1,36 @@
+namespace ocforge
+
+// An error the old server would throw: its words, code and what the host answered.
+pub struct Fail {
+    pub message: str
+    pub code: str = ""
+    // 0 when the error names no status.
+    pub status: u16 = 0
+    // Status the code host answered with, when it differs from `status`.
+    pub upstream: u16 = 0
+    // needs-auth, rate-limited and the like.
+    pub kind: str = ""
+    // Members some callers send along: current, reason, accountId.
+    pub extra: std.json.Value = .Null
+    // A whole answer already worded by a provider.
+    pub body: std.json.Value = .Null
+    // The write never reached the host.
+    pub unapplied: bool = false
+}
+
+pub fn err(message: str, code: str = "", status: u16 = 0) -> Fail { Fail { message: message.clone(), code: code.clone(), status } }
+// Status of the host behind an error.
+pub fn Fail.answered(f: Fail) -> u16 { if f.upstream > 0 { f.upstream } else { f.status } }
+pub fn Fail.local(f: Fail) -> bool { f.code.starts_with("SOURCE_CONTROL_") || f.code.starts_with("INVALID_SOURCE_CONTROL_") }
+
+pub struct Answer {
+    pub status: u16 = 200
+    pub body: std.json.Value = .Null
+    // Anything but JSON.
+    pub bytes: Vec<u8> = []
+    pub kind: str = ""
+    pub headers: Vec<(str, str)> = []
+}
+pub fn ok(body: std.json.Value) -> Answer { Answer { body: body.clone() } }
+pub fn reply(status: u16, body: std.json.Value) -> Answer { Answer { status, body: body.clone() } }
+pub fn said(status: u16, message: str, code: str = "") -> Answer { Answer { status, body: obj([("error", s(message)), ("code", text_or_undef(code))]) } }

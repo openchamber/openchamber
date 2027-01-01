@@ -1,7 +1,7 @@
 Workspace {
     members: [
         "http", "ocservicehost", "ocaccess", "ocaccountsource", "ocaccountsync", "ocanswers", "ocauthority",
-        "occonfig", "occomposer", "ocfiles/search", "ocgit", "ocgitdiff",
+        "occonfig", "occomposer", "ocfiles/search", "ocforge", "ocgit", "ocgitdiff",
         "ocmemory", "ocmove", "ocskills", "octerminal", "octrust", "ocworktrees", "ocworktrees/lifecycle",
         "ocbrowser", "occaller", "occapabilities", "occatalog", "occhatassets",
         "occhildren", "occlassify", "occompact", "ocdesk", "ocdiagnostics",
@@ -16,7 +16,7 @@ Workspace {
         "ocqueue", "ocquota", "ocreplay", "ocrepo", "ocrouting", "ocruntimebinding",
         "ocsatellite", "ocschedule", "ocschedule/ocprojectstore", "ocsearch",
         "ocsession", "ocsessionmembership", "ocsettings", "ocsnapshot", "ocsnippetsync",
-        "ocspaces", "ocsquad", "ocstatic", "ocstorage", "ocsync", "octeam", "octhemes",
+        "ocsquad", "ocstatic", "ocstorage", "ocsync", "octeam", "octhemes",
         "octodos", "octracked", "ocuisecret", "ocunlockedsource", "ocunread",
         "ocusage", "ocwait", "ocwalkthrough", "ocwarming", "ocwatch"
     ]

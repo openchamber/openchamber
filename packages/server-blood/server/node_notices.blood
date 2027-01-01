@@ -125,6 +125,8 @@ priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.V
 priv fn node_remotes_keep(mut p: Pages, kept: Set<str>, linked: Vec<str>) {
     let gone: Vec<str> = []
     for id in p.node_events.remotes.keys_view() { if !kept.contains(id) { gone.push(id.clone()) } }
+    // Isolated spaces are followed beside the machines.
+    gone.retain { id => p.node_events.remotes.get_view(id) is .Some(held) && held.binding != "space" }
     for id in gone { let _ = p.node_events.remotes.remove(id) }
     let silent: Vec<str> = []
     for id in p.node_events.guest_rates.keys_view() { if !linked.contains(id) { silent.push(id.clone()) } }

@@ -42,7 +42,7 @@ func Departed(fd int) bool        { return C.departed(C.int(fd)) != 0 }
 
 // Docker for Windows expects ordinary inherited pipes, not Winsock handles.
 // Keep the HTTP side deadline-capable without opening a loopback listener.
-func Bridge(cmd *Cmd) (net.Conn, error) {
+func Bridge(cmd *Cmd, ended func(error)) (net.Conn, error) {
 	in, e := cmd.StdinPipe()
 	if e != nil {
 		return nil, e
@@ -59,6 +59,6 @@ func Bridge(cmd *Cmd) (net.Conn, error) {
 	}
 	client, stream := net.Pipe()
 	go func() { io.Copy(in, stream); in.Close() }()
-	go func() { io.Copy(stream, out); stream.Close(); out.Close(); cmd.Wait() }()
+	go func() { io.Copy(stream, out); ended(cmd.Wait()); stream.Close(); out.Close() }()
 	return client, nil
 }

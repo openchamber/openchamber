@@ -43,11 +43,8 @@ priv struct Access {
     related_work: bool = false,
     // Only recaps and suggestions. It opens no route, see assist_pin.
     assist_root: Profile = Profile {},
-    local_spaces: bool = false,
-    place_enabled: bool = false,
     // Files the host writes for the server inside a space.
     inside: SpaceInside = SpaceInside {},
-    place_writes: bool = false,
     native_voice: bool = false,
     api_only: bool = false,
     desktop_voice: bool = false,
@@ -458,8 +455,13 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if file_open_admit(req, fields, config, session) is .Some(verdict) { return verdict }
     if req.route_id == 2210 { return .Proceed }
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
-    if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
-    if node_dispatched(req) { return node_admission(req,fields,config,session) }
+    if disabled_account(path,config) is .Some(answer) {
+        // The sign-in page asks some of these. The ones about machines want to know the caller first.
+        if std.text.ascii_lower_str(path).starts_with("/api/openchamber/node") && node_admission(req,fields,config,session) is .Reply(refusal) && refusal.status == 401 { return .Reply(refusal) }
+        return .Reply(answer)
+    }
+    if relay_route(req.route_id) && !relay_owner_host(config) && req.route_id != 1740 { return .Reply(problem(404,"Not found")) }
+    if node_dispatched(req) || session.space || space_route(req.route_id) || relay_route(req.route_id) { return node_admission(req,fields,config,session) }
     if old_signin(req, config) &&
         (forward_route(req.route_id) || req.route_id == 1708 || !request_folder(req).starts_with("/nodes/")) {
         return forward_admission(req, fields, config, session)
@@ -627,11 +629,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(403,r#"{"error":"A paired device is a local way in; add it after signing in with the password","code":"account_session"}"#))
     }
     if device_route(req.route_id) && config.supervised.is_none() { return device_admit(req, fields, config, valid) }
-    if req.route_id == 1740 || (req.route_id >= 1795 && req.route_id <= 1797) {
-        if device || session.keyed.is_some() { return .Reply(problem(403,"Owner access required")) }
-        if req.route_id != 1740 && !relay_owner_host(config) { return .Reply(problem(404,"Not found")) }
-        return relay_admit(req, fields, config, valid)
-    }
     if session_project_route(req.route_id) { return session_project_admit(req, fields, config, valid) }
     if system_route(req.route_id) { return system_admit(req, fields, config, valid) }
     if req.route_id == SPACE_TITLE { return space_title_admit(req, fields, config, valid) }
@@ -665,15 +662,12 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if directory_scope(req, fields, config) is .Some(r) { return .Reply(r.clone()) }
         return .Proceed
     }
-    if req.route_id >= 1200 && req.route_id <= 1223 {
+    if tracker_route(req.route_id) {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
             return .Reply(problem(404, "Not found"))
         }
         if req.route_id == 1210 && path == "/linear/oauth/callback" && req.method() == http.Method.Get { return .Proceed }
         if req.method() == http.Method.Get && sc_guest_oauth_callback("GET", path.clone()) { return .Proceed }
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
-        }
         if !valid { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
@@ -795,7 +789,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
-    if space_route(req.route_id) { return space_admit(req,fields,config,valid) }
+    if forge_wide(req.route_id) {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404, "Not found")) }
+        return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
+    }
     if (req.route_id >= 740 && req.route_id <= 763) || hub_route(req.route_id) {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
             return .Reply(problem(404, "Not found"))

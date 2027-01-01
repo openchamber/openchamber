@@ -130,13 +130,13 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.get("/api/openchamber/share-pages/sent"),
             http.TestReq.post("/api/openchamber/share-pages/walkthrough").body_json("{}"),
             http.TestReq.post("/api/browser-control/claim").body_json("{}"),
+            http.TestReq.get("/api/openchamber/relay/status"),
         ]
         let closed: Vec<http.TestReq> = [
             http.TestReq.get("/api/source-control/github/auth/accounts"),
             http.TestReq.delete("/api/source-control/github/auth"),
             http.TestReq.post("/api/openchamber/update-install").body_json("{}"),
             http.TestReq.post("/api/opencode/upgrade").body_json("{}"),
-            http.TestReq.get("/api/openchamber/relay/status"),
             http.TestReq.post("/api/git/repository-credential").body_json("{}"),
         ]
         provide { PairedApp(config, path, pages) } {

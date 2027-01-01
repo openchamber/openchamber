@@ -171,12 +171,12 @@ priv fn node_admission(req: http.Request, fields: http.ClientHeaders, config: Ac
     needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
     if authorized(fields,config.token) || browser_authorized(fields,session,false) { return .Proceed }
     if fields.get("cookie").is_some() && browser_authorized(forward_without_authorization(fields),session,false) { return .Proceed }
-    if hub(req,config).is_some() { return .Reply(settings_plain(transit(),trust_route(req.route_id))) }
+    if hub(req,config).is_some() { return if space_route(req.route_id) || relay_route(req.route_id) { .Proceed } else { .Reply(settings_plain(transit(),trust_route(req.route_id))) } }
     .Reply(json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
 }
 
 // No machine was ever added here.
-priv fn machines_absent(config: Access) -> bool needs { std.sys.Fs } { !std.sys.Fs.exists("${config.profile.path}/nodes/nodes.json") }
+priv fn machines_absent(config: Access) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists("${config.profile.path}/nodes/nodes.json") ?? true) }
 
 priv fn node_enterprise(config: Access) -> (bool,bool) needs { occapabilities.Idna, std.sys.Fs } {
     let env = config.policy ?? return (false,false)

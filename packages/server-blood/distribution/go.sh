@@ -3,10 +3,9 @@ cp integration/git-live-sdk/server-signals.h "$work/include/"
 # -trimpath records ./go-build<random>/... in the server's Go line table.
 mkdir "$work/git"
 cp server/external_core.go server/git_ssh.go "$work/git/"
-cp -R integration/place-transfer "$work/git/transfer"
 cp -R integration/transport/plat "$work/git/plat"
 printf 'module ocplace\n\ngo 1.27\n\nrequire golang.org/x/sys v0.0.0\nreplace golang.org/x/sys => ./sys\n' > "$work/git/go.mod"
-cp integration/git-live-sdk/transport.go server/git_fetch.go server/theme_http.go server/push_*.go server/space_io.go server/place.go server/place_vectors.go server/journey.go server/resources.go server/docker_setup.go server/grants.go server/setup_journal.go server/space_notes.go server/archive.go server/archive_store.go server/archive_bridge.go server/project_context.go "$work/git/"
+cp integration/git-live-sdk/transport.go server/git_fetch.go server/theme_http.go server/push_*.go server/space_io.go server/space_notes.go server/project_context.go "$work/git/"
 if [[ -n $account ]]; then cp integration/native-account-runtime/account_lease.go "$work/git/"; fi
 if [[ -n $account ]]; then cp integration/native-client-registry/registry.go "$work/git/"; fi
 if [[ -n $account ]]; then cp integration/native-account-pages/*.go "$work/git/"; fi
