@@ -1,6 +1,3 @@
 # Accepted differences from the old server: request or *, place and values. Written by accept.ts.
 9eb2c071.1	status: 400 -> 401
 29e48e0f.1	status: 400 -> 401
-*	answer.sttKeyProvider: "\ud83d" -> "�"
-*	answer.sttLanguage: "\ud83d" -> "�"
-*	answer.lastSelectedModel: "\ud83d" -> "�"

@@ -8,6 +8,7 @@ priv fn catalog_view_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
     b.add_with_plan(http.Method.Get, "/api/openchamber/settings/catalog/provider", 1750, read)?
     b.add(http.Method.Get, "/api/openchamber/settings/catalog/provider/{id}", 1751, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
     b.trim_encoded_spaces(1751)
+    b.take_any_tail(1751)
     b.add_with_plan(http.Method.Get, "/api/openchamber/settings/catalog/model", 1752, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/settings/catalog/model/default", 1753, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/models-metadata", 1754, read)?

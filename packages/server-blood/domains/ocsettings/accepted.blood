@@ -35,8 +35,6 @@ priv fn usable_projects(value: std.json.Value) -> std.json.Value {
             if id.is_empty() || path.is_empty() || ids.contains(id) || paths.contains(path) { continue }
             let _ = ids.insert(id.clone())
             let _ = paths.insert(path.clone())
-            items.push(.Str(""))
-            let _ = items.pop()
             let item = std.json.object()
             for k in keys_of(row) { item.push(k, field(row, k)) }
             items.push(item.finish())

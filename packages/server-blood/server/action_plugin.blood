@@ -36,10 +36,13 @@ priv fn managed_plugin_change(update: std.json.Value) -> bool {
     false
 }
 
-/// A managed-plugin settings save refreshes the plugin secret bindings file.
+/// The old server writes the bindings of installed plugins after such a save.
+/// That list belongs to the plugin code, so only a missing file is created here:
+/// an empty list over an existing one would lose the saved secrets of plugins.
 priv fn guest_plugin_bindings_refresh(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(file) = agent_file("${config.profile.path}/guest-plugin-secret-bindings.json") else { return false }
+    if file.raw is .Some(_) { return true }
     let edit = AgentEdit { before: file, after: .Some("{\n  \"version\": 1,\n  \"plugins\": []\n}\n") }
     agent_publish(config, meta, pages, edit, .None)
 }
