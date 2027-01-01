@@ -266,7 +266,9 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     } else if config.ui_password.is_empty() {
         if !sc_rebind_safe(host, config.lan_host) { return false }
     }
-    if !relay && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
+    // Git's helper and the plugins of this computer's OpenCode bring their own secrets. Their addresses ask for the same machine themselves.
+    let helper = route == 404 || (config.limit_token.len() >= 32 && authorized(fields, config.limit_token))
+    if !relay && !helper && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
         (!lan_key(fields, config) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
     // A preview page is sandboxed and has no origin. The grant in its address decides.
     if route == 1783 { return true }

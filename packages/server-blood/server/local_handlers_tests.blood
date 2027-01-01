@@ -173,7 +173,8 @@ test "session lists page within confirmed projects and stop only interrupts an o
             assert(local_handlers(config,call,pages,queue,owner,transfer).body.contains("ownWork"))
             call.input = std.json.Value.parse(r#"{"sessionId":"ses_child"}"#)?
             assert project_save(dir,std.json.encode(ProjectGrants {}))
-            assert(!local_handlers(config,call,pages,queue,owner,transfer).body.contains("stopped"))
+            // A chat in a folder nobody confirmed is stopped like any other.
+            assert(local_handlers(config,call,pages,queue,owner,transfer).body.contains(r#""stopped":false"#))
         }
     }
 }
@@ -601,7 +602,8 @@ priv fn moved_actions(part: MovedPart) needs { std.test.Asserts, std.sys.Host, s
             std.sys.write_text(journal,before.replace(proof.claim,"expired"))?
             assert !agent_transfer_current(config,proof)
             std.sys.write_text(journal,before)?
-            std.sys.Fs.remove(tree_marker(tree,dest))?
+            // Any worktree of the repository can be used, the move itself is proved by its seal.
+            std.sys.Fs.remove("${created.git_dir}/openchamber-move")?
             assert !agent_transfer_current(config,proof)
         }
     }
