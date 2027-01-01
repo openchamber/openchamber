@@ -102,7 +102,6 @@ Upgrade traps:
 - `yaml.Doc.as_f64` returns `None` for untagged integers.
 - `domains/http/` is a fork merged three ways with upstream. Keep the local `from_fetch_headers`.
 - The Windows std extraction `distribution/windows/std.go` pins the hash and file count of the compiler's `std.pack`.
-
 - A non-Windows arm64 build needs Clang 18 or Apple Clang 17 (Xcode 16.3) since 0.0.30.
 - Give the kit a new name when a package of Blood changes, so that checkouts on the old version keep theirs.
 
