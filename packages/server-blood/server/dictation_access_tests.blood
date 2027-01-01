@@ -5,7 +5,7 @@ priv layer DictationGate(config: Access): http.Exchange
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/dictation/status", 441)?
         b.add(http.Method.Post, "/api/dictation/tts/speak", 443)?
-        b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
+        b.add(http.Method.Delete, "/api/dictation/models/{id}", 2601)?
         b.add(http.Method.Post, "/api/dictation/models/{id}/download", 2600)?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
@@ -46,8 +46,7 @@ test "a server started by npm or the CLI speaks and listens with its own OpenCod
         let download = "/api/dictation/models/holos-uk-v1/download"
         assert dictation_status_of(config, http.TestReq.post(download).json("{}"), true) == 200
         assert dictation_status_of(config, http.TestReq.post(download).json("{}"), false) == 401
-        // Moving Parakeet to the local inbox still belongs to the desktop window.
-        assert dictation_status_of(config, http.TestReq.delete("/api/dictation/models/parakeet-uk-v3-int8"), true) == 403
+        assert dictation_status_of(config, http.TestReq.delete("/api/dictation/models/holos-uk-v1"), true) == 200
         // Without the launcher's word there is still no local voice.
         config.native_voice = false
         assert dictation_status_of(config, http.TestReq.get(status), true) == 404

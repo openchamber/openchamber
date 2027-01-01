@@ -22,7 +22,7 @@ test "a dictation through a server answers, is cut at a pause and ends once its 
         defer pages.release_mutex()
         let config = Access { port: 4321, token: "", root: "", upstream: 0 }
         let host = VoiceHost {}
-        let start = r#"{"type":"start","dictationId":"d","format":"audio/pcm;rate=16000;bits=16","options":{"provider":"openai-compatible","openaiCompatible":{"baseUrl":"https://speech.example.com/v1","model":"m","apiKey":"k"}}}"#
+        let start = r#"{"type":"start","dictationId":"d","format":"audio/pcm;rate=16000;bits=16","options":{"provider":"openai-compatible","openaiCompatible":{"baseUrl":"http://127.0.0.1:9/v1","model":"m","apiKey":"k"}}}"#
         voice_message(mut host, 1, std.bytes.of_str(start), 1, config, pages)
         assert heard(mut host) == "1 {\"type\":\"ack\",\"dictationId\":\"d\",\"ackSeq\":-1}"
         let sound = std.enc.base64_str(spoken(1, 8000), .Standard)

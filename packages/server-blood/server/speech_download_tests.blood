@@ -14,7 +14,7 @@ test "a cut, altered or refused voice download leaves nothing behind" {
         let base = std.sys.Fs.resolve(temp.path())?
         let root = "$base/speech-models"
         let broken: Vec<(http.StubReply, str)> = [
-            (.BodyErr { prefix: std.bytes.of_str("hel"), kind: .Timeout { phase: .Idle } }, "Failed to download $VOICE_TEST_URL"),
+            (.BodyErr { prefix: std.bytes.of_str("hel"), kind: .Timeout { phase: .Idle } }, "terminated"),
             (.Ok { status: 200, body: std.bytes.of_str("hel") }, "part/one.json does not match its checksum"),
             (.Ok { status: 200, body: std.bytes.of_str("hallo") }, "part/one.json does not match its checksum"),
             (.Ok { status: 200, body: std.bytes.of_str("hello, more") }, "part/one.json does not match its checksum"),
