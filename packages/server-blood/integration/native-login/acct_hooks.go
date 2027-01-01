@@ -1,6 +1,9 @@
 package main
 
-import "os"
+import (
+	"os"
+	"syscall"
+)
 
 // Where the accounts meet the rest of the server. Blood owns client tokens,
 // streams and the relay, so these leave as calls in the same queue as events.
@@ -24,6 +27,10 @@ func (r *acctRuntime) access(kind, account string, live []string, epoch float64)
 }
 
 func (r *acctRuntime) signedOut(row acctRow) {
+	if stat, err := os.Lstat(r.dir); err == nil {
+		st, _ := stat.Sys().(*syscall.Stat_t)
+		browserForget(&loginOwner{files: loginFiles{path: r.dir, dev: uint64(st.Dev), ino: st.Ino}}, row.Account)
+	}
 	r.tell("signed-out", map[string]any{"account": row.Account})
 	r.spawn("account-keys", func() {
 		if f := acctTry(func() { r.forgetKeys(row.Account, row.Device) }); f != nil {

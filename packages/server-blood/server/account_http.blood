@@ -8,26 +8,12 @@ priv fn native_account_blocked(config: Access) -> bool needs { std.sys.Fs, occap
 
 priv fn native_account_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     account_machine_routes(mut b)?
-    let base = "/api/openchamber-account"
-    let read = http.BodyPlan.Worker { max_bytes:.Some(0) }
-    let post = http.BodyPlan.Worker { max_bytes:.Some(4096) }
-    b.add_with_plan(http.Method.Get,"$base/status",631,read)?
-    b.add_with_plan(http.Method.Post,"$base/refresh",632,post)?
-    b.add_with_plan(http.Method.Delete,"$base/sign-in",633,read)?
-    b.add_with_plan(http.Method.Post,"$base/sign-in",634,post)?
-    b.add_with_plan(http.Method.Get,"/api/openchamber-account/keys",635,read)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/keys/refresh",636,post)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/sign-out",637,post)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/setup",638,post)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/new-kit",630,post)?
-    b.add_with_plan(http.Method.Get,"/api/openchamber-account/accounts/{id}/keys/draft",639,read)?
-    b.add_with_plan(http.Method.Delete,"/api/openchamber-account/accounts/{id}/keys/draft",640,read)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/draft/confirm",641,post)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/restore",642,post)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/enrol",643,post)?
-    b.add_with_plan(http.Method.Delete,"/api/openchamber-account/accounts/{id}/keys/enrol",644,read)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/enrolments/{request}/check",645,post)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/enrolments/{request}/approve",646,post)?
+    // The native module knows every address of the accounts, in any letter case.
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Get,"/api/openchamber-account/*path",631,write)?
+    b.add_with_plan(http.Method.Delete,"/api/openchamber-account/*path",633,write)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/*path",634,write)?
+    b.add_with_plan(http.Method.Put,"/api/openchamber-account/*path",636,write)?
 }
 
 priv fn native_account_status(config: Access, refresh: bool) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
@@ -42,6 +28,7 @@ priv fn native_account_status(config: Access, refresh: bool) -> Option<str> need
     .Some(move status)
 }
 
+// The supervised owner still answers with its own key store.
 priv fn native_account_request(req: http.Request, config: Access, mut event: str) -> http.Response
     needs { LoginIO, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if config.image.api.is_empty() { return accounts_unavailable() }

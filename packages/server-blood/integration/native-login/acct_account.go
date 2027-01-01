@@ -149,6 +149,7 @@ func (r *acctRuntime) announce(gone ...string) {
 		Gone   []string `json:"signedOutRemotely"`
 	}{r.status(), gone})
 	r.reconcile(false)
+	r.project()
 }
 
 func (r *acctRuntime) refreshAvatar(row acctRow, profile acctProfile) *acctAvatar {

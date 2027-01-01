@@ -112,6 +112,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if image_guard(req, config, pages, writes, reader) is .Some(answer) { return answer }
         if node_dispatch(req, meta, config, pages, lists) is .Some(answer) { return move answer }
         if forward_route(meta.route_id) {
+            if account_anycase(mut req, config, pages) is .Some(answer) { return move answer }
             if published_read(req, config) is .Some(answer) { return move answer }
             return forward(req, meta, config, pages, home)
         }
@@ -270,9 +271,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if notice_route(meta.route_id) { return .Reply(notice_request(req,meta,config,pages,queue,reports)) }
         if push_route(meta.route_id) { return .Reply(push_http(config,req,meta,queue,pages)) }
-        if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 1360 && meta.route_id <= 1371) ||
-            (meta.route_id >= 630 && meta.route_id <= 646) || (meta.route_id >= 2660 && meta.route_id <= 2665) {
+        if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 631 && meta.route_id <= 636) || (meta.route_id >= 2660 && meta.route_id <= 2664) {
             if image_request(mut req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
+            if meta.route_id >= 631 && meta.route_id <= 636 { return forward(req, meta, config, pages, home) }
         }
         if meta.route_id == 413 { return .Reply(local_manual(req,meta,config,pages,queue)) }
         if meta.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }

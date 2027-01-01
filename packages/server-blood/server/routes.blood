@@ -970,6 +970,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let owner = key ?? UrlPass {}
             let until = if grant is .Some(g) { g.until } else if scope_state.tunnel_session { scope_state.tunnel_until } else { owner.until }
             let browser = if grant is .Some(g) { g.id } else { owner.browser }
+            if grant is .Some(g) && g.claim is .Some(claim) { pages.with_mutex { mut p => p.account_claims.insert(browser, claim.clone()) } }
             if (_meta.route_id == 407 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
                 return .Reply(problem(401, "Authentication required"))
             }

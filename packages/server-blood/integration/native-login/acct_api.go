@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -348,6 +349,9 @@ func (r *acctRuntime) wakeInstance(token, instance string) string {
 	return status
 }
 
+// The proxy for addresses outside the account service.
+var acctOutside atomic.Pointer[string]
+
 // The picture of a profile. Any failure keeps the one that is there.
 func (r *acctRuntime) fetchAvatar(source string) (raw []byte, kind string) {
 	u, err := url.Parse(source)
@@ -357,7 +361,11 @@ func (r *acctRuntime) fetchAvatar(source string) (raw []byte, kind string) {
 	r.await(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), acctRequestLimit)
 		defer cancel()
-		client, ok := loginClientFor()
+		via := ""
+		if value := acctOutside.Load(); value != nil {
+			via = *value
+		}
+		client, ok := loginClientVia(via)
 		if !ok {
 			return
 		}
@@ -365,6 +373,8 @@ func (r *acctRuntime) fetchAvatar(source string) (raw []byte, kind string) {
 		if err != nil {
 			return
 		}
+		req.Header.Set("Accept", "*/*")
+		req.Header.Set("User-Agent", "node")
 		follow := *client
 		follow.CheckRedirect, follow.Timeout = nil, 0
 		resp, err := follow.Do(req)

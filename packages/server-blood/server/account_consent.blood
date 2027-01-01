@@ -193,9 +193,6 @@ priv fn account_access_admit(req: http.Request, fields: http.ClientHeaders, conf
     let known = (!relayed(req, config) && authorized(fields, config.token)) || browser_authorized(fields, session, false)
     if !own {
         if known || hub(req, config).is_none() { return .None }
-        if fields.get("cookie").is_some() || fields.get("origin").is_some() || directory_present(req) {
-            return .Some(.Reply(problem(403, "Access denied")))
-        }
         return image_login_admission(req, fields, config)
     }
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {

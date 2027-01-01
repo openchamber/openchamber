@@ -26,6 +26,7 @@ type acctFacts struct {
 	Sync     bool   `json:"sync"`
 	Secrets  bool   `json:"secrets"`
 	Proxy    string `json:"proxy"`
+	Outside  string `json:"outside"`
 	OpenCode string `json:"opencode"`
 	Auth     string `json:"auth"`
 	Active   int    `json:"active"`
@@ -123,6 +124,13 @@ func (r *acctRuntime) keysAnswer() any { return map[string]any{"accounts": r.key
 
 // Nil means that main has no such route and the request goes on.
 func (r *acctRuntime) serve(c acctCall) *acctAnswer {
+	if c.Method == "CALL" {
+		var out any
+		if f := acctTry(func() { out = r.inner(c) }); f != nil {
+			acctWarn("account-keys", c.Path+": "+f.msg)
+		}
+		return acctReplyJSON(200, out)
+	}
 	lower := strings.ToLower(c.Path)
 	if !strings.HasPrefix(lower, acctBase+"/") {
 		return nil
@@ -680,6 +688,7 @@ func acctCurrent() *acctRuntime {
 
 func (r *acctRuntime) facts(f acctFacts) {
 	setLoginProxy(f.Proxy)
+	acctOutside.Store(&f.Outside)
 	r.sync.policy = acctPolicy{f.Sync, f.Secrets}
 	r.openCode.Store(&acctOpenCode{f.OpenCode, f.Auth})
 	r.host.Active = f.Active
@@ -716,7 +725,7 @@ func oc_account_start(input *C.char, n C.uint64_t) C.int32_t {
 	}
 	agent := "OpenChamber/" + acctCut(q.Version, 40)
 	loginAgent.Store(&agent)
-	r := &acctRuntime{dir: q.Dir, configDir: q.Config, code: q.Code, home: q.Home, api: q.API, blocked: q.Blocked,
+	r := &acctRuntime{dir: q.Dir, configDir: q.Config, code: q.Code, home: q.Home, api: q.API, relay: q.Relay, blocked: q.Blocked,
 		device: acctDeviceInfo{q.Name, q.Kind, q.Platform, acctCut(q.Version, 40)}, reachable: true,
 		roots: map[string]acctRoot{}, heads: map[string]string{}, refused: map[string]bool{}, channels: map[string]*acctChannel{},
 		sync: &acctSync{}, woken: make(chan struct{}, 1)}
@@ -885,6 +894,7 @@ func oc_account_stop() {
 		tick.Stop()
 	}
 	r.stopFlow()
+	r.project()
 	for token := range r.channels {
 		r.closeChannel(token)
 	}

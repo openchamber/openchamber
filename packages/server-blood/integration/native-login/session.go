@@ -203,6 +203,7 @@ func loginDialWithin(parent context.Context, api, token string, limit time.Durat
 	}
 	key := base64.StdEncoding.EncodeToString(pageRandom(16))
 	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("User-Agent", "") // ws names none
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set("Sec-WebSocket-Version", "13")
 	req.Header.Set("Sec-WebSocket-Key", key)
@@ -212,7 +213,11 @@ func loginDialWithin(parent context.Context, api, token string, limit time.Durat
 		cancel()
 		return nil, 0
 	}
-	res, err := client.Do(req)
+	// A whole-request limit would wrap the body, and the socket could not be
+	// written to. The dial above has its own.
+	lasting := *client
+	lasting.Timeout = 0
+	res, err := lasting.Do(req)
 	if err != nil {
 		cancel()
 		return nil, 0
@@ -302,8 +307,10 @@ var loginClient = &http.Client{Timeout: 15 * time.Second, Transport: &http.Trans
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // A proxy that cannot be used returns false and never connects directly.
-func loginClientFor() (*http.Client, bool) {
-	via, ok := outboundProxyURL(currentLoginProxy())
+func loginClientFor() (*http.Client, bool) { return loginClientVia(currentLoginProxy()) }
+
+func loginClientVia(proxy string) (*http.Client, bool) {
+	via, ok := outboundProxyURL(proxy)
 	if !ok {
 		return nil, false
 	}

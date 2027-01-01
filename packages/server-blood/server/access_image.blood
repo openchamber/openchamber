@@ -511,7 +511,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if req.route_id == 201 || agent_callback(req.route_id) { return .Proceed }
     if passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return passkey_admit(req, fields, config, session) }
-    if account_policy_reply(req,fields,session,path,config) is .Some(answer) { return .Reply(answer) }
     if static_route(req.route_id) {
         if config.dist.is_empty() && path != "/robots.txt" { return .Reply(problem(404, "Not found")) }
         return .Proceed
@@ -741,8 +740,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if image_login_admission(req,fields,config) is .Some(verdict) {
-        if !valid || device || session.keyed.is_some() { return .Reply(problem(401,"Authentication required")) }
-        return verdict
+        let entry = forward_admission(req,fields,config,session)
+        return if entry is .Proceed { verdict } else { move entry }
     }
     if req.route_id >= 441 && req.route_id <= 447 || voice_download_route(req.route_id) {
         if !config.native_voice || config.dist.is_empty() || (config.managed && !config.desktop_voice && !config.cli_ui) || config.supervised.is_some() || !config.move_session.is_empty() ||

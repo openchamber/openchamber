@@ -34,7 +34,7 @@ type acctRuntime struct {
 	configDir string
 	// The OpenCode configuration and the home of this person.
 	code, home string
-	api        string
+	api, relay string
 	device     acctDeviceInfo
 	blocked    bool
 	stopped    bool
@@ -67,7 +67,8 @@ type acctRuntime struct {
 	refused  map[string]bool
 	channels map[string]*acctChannel
 
-	sync *acctSync
+	sync  *acctSync
+	shown *acctProjected
 
 	events []string
 	woken  chan struct{}
@@ -148,7 +149,10 @@ func acctNow() float64 { return float64(time.Now().UnixMilli()) }
 
 // Pages that listen get each event in the order main would have sent it.
 func (r *acctRuntime) emit(kind string, properties any) {
-	r.events = append(r.events, string(acctJSON(map[string]any{"type": kind, "properties": properties})))
+	r.events = append(r.events, string(acctJSON(struct {
+		Type  string `json:"type"`
+		Props any    `json:"properties"`
+	}{kind, properties})))
 	select {
 	case r.woken <- struct{}{}:
 	default:

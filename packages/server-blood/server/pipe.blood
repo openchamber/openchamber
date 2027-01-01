@@ -142,6 +142,8 @@ priv struct Pages {
     priv account_login: AccountLoginState = AccountLoginState {},
     priv consent: ConsentBook = ConsentBook {},
     priv account_machines: AccountMachines = AccountMachines {},
+    // Chats working now. Kinds that upload when idle wait for none.
+    priv account_active: u64 = 0,
     priv provision: ProvisionBook = ProvisionBook {},
     // Upload sockets taken from the reactor and not closed yet.
     priv uploads_open: u64 = 0,

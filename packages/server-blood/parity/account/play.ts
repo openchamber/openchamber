@@ -72,6 +72,8 @@ export class Play {
       for (const [own, name] of [[this.a.server.url, '<a>'], [this.b.server.url, '<b>'], [this.a.server.serverId, '<a id>'], [this.b.server.serverId, '<b id>'], [ORIGIN, '<service>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
       return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<now>')
         .replace(/\b1[789]\d{11}\b/g, '<now>').replace(/openchamber-export-\d{4}-\d\d-\d\d/g, 'openchamber-export-<day>')
+        // Express prints its own stack there, with paths on the disk.
+        .replace(/<pre>[\s\S]*<\/pre>/g, '<pre><an error page></pre>')
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/OCK1(-[0-9A-Z]{4,5})+|(?:[0-9A-Z]{4,5}-){6,}[0-9A-Z]{1,5}/g, (found) => this.name('kit', found))
         .replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, (found) => this.name('code', found))

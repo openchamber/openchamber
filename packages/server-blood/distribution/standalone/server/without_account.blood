@@ -12,8 +12,6 @@ priv fn disabled_account(path: str, _config: Access) -> Option<http.Response> {
     if account_off(path, false, false) { return .Some(accounts_unavailable()) }
     .None
 }
-priv fn account_policy_reply(_req: http.Request, _fields: http.ClientHeaders, _session: BrowserSession,
-    _path: str, _config: Access) -> Option<http.Response> { .None }
 priv fn open_account_guests(_state: std.sync.Mutex<LocalCatalog>, _config: Access) -> bool { false }
 priv fn run_account_guests(_guests: std.sync.Mutex<GuestOwner>, _state: std.sync.Mutex<LocalCatalog>,
     _db: std.sync.Mutex<Vec<ocservicehost.Host>>) {}
@@ -30,7 +28,7 @@ priv fn image_skill_routes(mut b: http.RouterBuilder) fails { http.RouteConflict
 priv fn image_sync_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
-priv fn image_account_request(_req: http.Request, _meta: http.RequestMeta, _config: Access,
+priv fn image_account_request(mut _req: http.Request, _meta: http.RequestMeta, _config: Access,
     _pages: std.sync.Shared<std.sync.Mutex<Pages>>, _writes: std.sync.Mutex<u64>, _reader: std.sync.Mutex<ocsettings.Reader>)
     -> Option<http.Outcome> { .None }
 
@@ -67,3 +65,4 @@ priv layer NativeOffers: AccountOffers {
 priv fn account_blocked(_config: Access) -> bool { true }
 priv fn account_service(_config: Access, _op: str, _fields: Vec<(str,std.json.Value)>) -> std.json.Value { .Null }
 priv fn dream_synced(_config: Access) -> bool { true }
+priv fn account_anycase(mut _req: http.Request, _config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Outcome> { .None }

@@ -186,6 +186,9 @@ func (c *acctChannel) deliver(v any) {
 			r.notice(kind)
 		}
 	case "open", "keys", "enrolment", "revoked":
+		if kind == "open" || kind == "enrolment" {
+			r.notice("sweep")
+		}
 		r.refreshSoon(c.entry)
 		if kind == "open" && c.entry.account == r.syncing {
 			r.syncNotice("")

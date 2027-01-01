@@ -200,6 +200,7 @@ func (r *acctRuntime) announceKeys() {
 	}
 	r.emit("openchamber:account-keys.changed", map[string]any{"accounts": r.snapshot()})
 	r.observe()
+	r.project()
 }
 
 // live-members.ts: who may use this machine, once per verified head.

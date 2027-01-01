@@ -55,6 +55,7 @@ func (r *acctRuntime) checkLease() {
 		r.access("lapsed", r.holder, nil, 0)
 	}
 	r.holder = ""
+	r.project()
 	if r.leaseEnd != nil {
 		r.leaseEnd.Stop()
 		r.leaseEnd = nil
@@ -193,6 +194,7 @@ func (r *acctRuntime) beatOnce() {
 		at, epoch := acctNow(), answer.epoch
 		m.Instance, m.Beat, m.Epoch, m.Live, m.Push = &answer.instance, &at, &epoch, answer.live, answer.push
 	})
+	r.project()
 	r.access("reconcile", row.Account, answer.live, answer.epoch)
 	if changed {
 		r.announce()
