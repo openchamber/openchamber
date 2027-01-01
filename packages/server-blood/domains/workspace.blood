@@ -17,7 +17,7 @@ Workspace {
         "ocsatellite", "ocschedule", "ocschedule/ocprojectstore", "ocsearch",
         "ocsession", "ocsessionmembership", "ocsettings", "ocsnapshot", "ocsnippetsync",
         "ocsquad", "ocstatic", "ocstorage", "ocsync", "occrypt", "octls", "octeam", "octhemes",
-        "octodos", "octracked", "ocuisecret", "ocunlockedsource", "ocunread",
+        "octasks", "octodos", "octracked", "ocuisecret", "ocunlockedsource", "ocunread",
         "ocusage", "ocwait", "ocwalkthrough", "ocwarming", "ocwatch"
     ]
     grants: [
