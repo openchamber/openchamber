@@ -165,7 +165,7 @@ test "public health hides launch details and summarizes the startup error" {
         pages.with_mutex { mut p =>
             p.opencode.port = 5000
             p.opencode.error = "OpenCode process exited before serving with code 1. Binary used: /secret/opencode. stderr: secret"
-            p.opencode.last_process = managed_process_snapshot(99)
+            p.opencode.last_process = managed_process_snapshot(987654321)
         }
         let full = health_response("1.2.3", config, pages)
         let public = health_public_response(move full)
@@ -175,7 +175,7 @@ test "public health hides launch details and summarizes the startup error" {
         assert field_text(doc, "lastOpenCodeError") == "OpenCode process exited before serving with code 1"
         assert !encoded.contains("opencodeBinaryResolved") && !encoded.contains("opencodeLaunchBinary") &&
             !encoded.contains("opencodeLaunchArgs") && !encoded.contains("lastManagedOpenCodeProcess") &&
-            !encoded.contains("desktopNotifyEnabled") && !encoded.contains("/secret") && !encoded.contains("99")
+            !encoded.contains("desktopNotifyEnabled") && !encoded.contains("/secret") && !encoded.contains("987654321")
         for (message, expected) in [
             ("spawn /home/me/bin/opencode ENOENT", "OpenCode binary not found (ENOENT)"),
             ("spawn /home/EACCES/opencode ENOENT", "OpenCode binary not found (ENOENT)"),

@@ -43,6 +43,10 @@ request *ocrepo_new(void) {
     request *r = calloc(1,sizeof *r);
     if (!r) return NULL;
     if (git_libgit2_init() < 0) { free(r); return NULL; }
+    // The first start of the library reads every system certificate. Keep it
+    // started, or each look at a repository pays for that again.
+    static int kept;
+    if (!__atomic_exchange_n(&kept,1,__ATOMIC_ACQ_REL)) git_libgit2_init();
     r->dir = r->lock = -1;
     return r;
 }

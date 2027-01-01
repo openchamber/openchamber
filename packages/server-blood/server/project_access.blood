@@ -187,6 +187,8 @@ priv fn git_group_grant(config: Access, folder: str) -> GitGrant needs { std.sys
 priv fn git_group_scope(config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
     let scope = if folder.is_empty() || folder == config.root { config.clone() } else { project_scoped(config, folder) }
     scope.queue_root = ""
+    // The profile still belongs to the launch folder: the named one may hold it, as a home folder does, or lie in it.
+    if scope.root != config.root && scope.queue_launch.is_empty() { scope.queue_launch = config.root.clone() }
     scope.git_group_access = true
     scope.git_writes = true
     scope.git_primary = ""
@@ -348,8 +350,9 @@ priv fn checkout_open(config: Access, folder: str, id: str, checkout_read: bool,
     if sealed && !id.is_empty() && !repo_missing("$prefix$id") { return moved_checkout(tree,folder,id,admin,head) }
     // Composer reads carry no session ID. A missing seal must not turn a
     // recorded MOVE into an ordinary checkout.
-    for entry in std.sys.Fs.list(config.profile.path) ?? return false {
-        let file = "${config.profile.path}/${entry.name}"
+    let state = std.path.parent(tree.journal) ?? return false
+    for entry in std.sys.Fs.list(state) ?? return false {
+        let file = "$state/${entry.name}"
         if !file.starts_with(prefix) { continue }
         let session = file[prefix.len()..file.len()].clone()
         // A MOVE that is still writing its journal must not lose a save.
