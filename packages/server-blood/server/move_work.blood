@@ -140,7 +140,16 @@ priv fn move_shared_waits(config: Access, session: str) -> bool needs { std.sys.
     false
 }
 
-priv layer MoveAlways: DispatchGate { fn current() -> bool { true } }
+// A question that waits for the person. Right after its start OpenCode marks
+// these lists partial, and a chat with no question in them is free to go.
+priv fn move_asked(work: MoveWork, session: str) -> bool needs { http.Client } {
+    for path in ["/api/form", "/api/permission/request"] {
+        let (_, answer) = move_core(work, "GET", path) ?? continue
+        let rows = answer.get("data") ?? continue
+        for i in 0..rows.len() { if field_text(rows.at(i) ?? .Null, "sessionID") == session { return true } }
+    }
+    false
+}
 
 priv fn move_resting(work: MoveWork, session: str)
     needs { MoveWriters, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ProjectRefusal } {
@@ -159,9 +168,7 @@ priv fn move_resting(work: MoveWork, session: str)
     if code != 200 || !queued.is_array() || !active.is_object() { fail unread }
     let (_, row) = move_core(work, "GET", "/api/session/$session")?
     let goal = (((row.get("data") ?? .Null).get("metadata") ?? .Null).get("openchamber") ?? .Null).get("goal") ?? .Null
-    let own: Set<str> = Set.new()
-    let _ = own.insert(session.clone())
-    let asked = provide { MoveAlways } { dispatch_asked(config, own) } ?? fail unread
+    let asked = move_asked(work, session)
     if active.get_view(session).is_some() || !running.is_empty() || queued.len() > 0 || !move_queue_idle(work.queue, session) || asked ||
         field_text(goal, "status") == "active" {
         fail project_refusal("session_busy", "Finish the session’s current turn, queue or goal before moving it")
