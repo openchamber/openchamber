@@ -22,7 +22,7 @@ test "a tidying session changes only what its pass took, and the pass writes dow
         let remove = std.json.Value.parse(r#"{"scope":"project","memoryId":"p2"}"#)?
         assert control(ctx, "memory.save", rewrite, "", "ses_dream", mut passes).status == 200
         assert control(ctx, "memory.delete", remove, "", "ses_dream", mut passes).status == 200
-        let over = passes.end("ses_dream")?
+        let .Some(over) = passes.end("ses_dream") else { assert false; return }
         assert control(ctx, "memory.delete", remove, "", "ses_dream", mut passes).status == 409
         assert control(ctx, "memory.delete", remove, "", "ses_other", mut passes).status == 404
         let (told, kept) = over.record(Said { project: 5, docs: ["p3", "p2"] }, 3000)
@@ -48,7 +48,8 @@ test "a pass that reaches for another memory or a new entry ends as failed" {
         passes.begin("ses_dream", pass)
         let fresh = std.json.Value.parse(r#"{"scope":"global","title":"New","body":"entry"}"#)?
         assert control(ctx, "memory.save", fresh, "n1", "ses_dream", mut passes).status == 409
-        let (told, kept) = passes.end("ses_dream")?.record(Said { global: 1 }, 3000)
+        let .Some(over) = passes.end("ses_dream") else { assert false; return }
+        let (told, kept) = over.record(Said { global: 1 }, 3000)
         assert kept && told == ["global"]
         let record = field(std.json.Value.parse(std.sys.Fs.read_text("/private/memory-dream.json")?)?, "record")
         assert text(record, "status") == "failed" && text(record, "error") == "Memory target changed or is outside the dreaming pass"
