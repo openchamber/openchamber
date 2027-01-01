@@ -88,6 +88,8 @@ priv struct Access {
     hostname: str = "",
     runtime: str = "web",
     pub started: str = "",
+    // When this server began, on the clock that never goes back. Zero outside a running server.
+    born: u64 = 0,
     pub port: u16,
     pub limit_token: str = ""
     pub limit_generation: str = ""

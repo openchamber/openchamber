@@ -51,6 +51,8 @@ priv struct ServiceSent {
     error: str = ""
 }
 
+// As in web, a request before OpenCode listens.
+priv const NO_CORE: str = "OpenCode port is not available"
 priv const CHATS_SCOPE: str = "openchamber:chats"
 priv const EMPTY_AUTO: str = "Auto cannot be selected for an empty session; provide a prompt or a specific model"
 
@@ -58,10 +60,10 @@ priv fn service_text(value: std.json.Value, key: str) -> str { context_trim(fiel
 
 priv fn service_call(config: Access, path: str, body: Option<str> = .None, patching: bool = false, removing: bool = false) -> std.json.Value
     needs { http.Client } fails { ServiceStop } {
-    let .Some(req) = signed_request(config, path, body, removing, patching) else { fail ServiceStop { status: 500, message: "Transport" } }
+    let .Some(req) = signed_request(config, path, body, removing, patching) else { fail ServiceStop { status: 500, message: NO_CORE.clone() } }
     let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
         connect_ms: 15000, headers_ms: 120000, idle_ms: 120000, total_ms: 120000
-    })) catch { _ => fail ServiceStop { status: 500, message: "Transport" } }
+    })) catch { _ => fail ServiceStop { status: 500, message: if config.upstream_auth.is_empty() { NO_CORE.clone() } else { "Transport" } } }
     let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
     if reply.status >= 200 && reply.status < 300 { return doc }
     let tag = field_text(doc, "_tag")
@@ -607,10 +609,13 @@ priv fn service_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync
     out
 }
 
-priv fn service_receipt(mut out: std.json.ObjectBuilder, sent: ServiceSent, goal: ServiceGoal) {
+priv fn service_receipt(mut out: std.json.ObjectBuilder, sent: ServiceSent) {
     out.push("promptDispatched", .Bool(sent.error.is_empty()))
     out.push("dispatchedAsCommand", .Bool(sent.command))
     if !sent.message.is_empty() { out.push("assignmentId", .Str(sent.message.clone())) }
+}
+
+priv fn service_chosen(mut out: std.json.ObjectBuilder, sent: ServiceSent, goal: ServiceGoal) {
     if !sent.choice.model.id.is_empty() {
         let model = std.json.object()
         model.push("providerID", .Str(sent.choice.model.provider.clone()))
@@ -787,20 +792,19 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     let out = std.json.object()
     out.push("sessionId", .Str(id.clone()))
     out.push("directory", .Str(place.folder.clone()))
-    if !place.project.is_empty() { out.push("projectId", .Str(place.project.clone())) }
-    if !title.is_empty() { out.push("title", .Str(title)) }
-    if !made.is_null() { out.push("worktree", made) }
-    if !fallback.is_empty() { out.push("startDirectoryFallback", .Str(fallback)) }
-    if setup.skipped.len() > 0 { out.push("untrustedSetupCommandsSkipped", setup.skipped) }
     if prompt.is_empty() {
         sent.choice.agent = ""
         sent.error = ""
-        service_receipt(mut out, sent, goal)
-        if lead { out.push("lead", .Bool(true)) }
-        return fork_replace(out.finish(), "promptDispatched", .Bool(false))
     }
-    service_receipt(mut out, sent, goal)
+    service_receipt(mut out, sent)
+    if !place.project.is_empty() { out.push("projectId", .Str(place.project.clone())) }
+    if !title.is_empty() { out.push("title", .Str(title)) }
+    if !made.is_null() { out.push("worktree", made) }
+    service_chosen(mut out, sent, goal)
+    if !fallback.is_empty() { out.push("startDirectoryFallback", .Str(fallback)) }
+    if setup.skipped.len() > 0 { out.push("untrustedSetupCommandsSkipped", setup.skipped) }
     if lead { out.push("lead", .Bool(true)) }
+    if prompt.is_empty() { return fork_replace(out.finish(), "promptDispatched", .Bool(false)) }
     out.finish()
 }
 
@@ -1078,7 +1082,8 @@ priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync
         if !title.is_empty() { out.push("title", .Str(title)) }
         if !answer.is_empty() { out.push("baselineAssistantMessageId", .Str(answer)) }
         if idle is .Some(record) { out.push("baselineIdleRecordId", if record.is_empty() { .Null } else { .Str(record.clone()) }) }
-        service_receipt(mut out, sent, goal)
+        service_receipt(mut out, sent)
+        service_chosen(mut out, sent, goal)
         return out.finish()
     } catch {
         ServiceStop { status, message, code, .. } => {

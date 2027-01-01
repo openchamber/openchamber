@@ -1,0 +1,397 @@
+namespace occli
+
+// Running servers discovered through the native program next to this one.
+// Rows come from `../bin/openchamber --session-owners [port]`, enriched with
+// the record in ~/.config/openchamber/run/openchamber-PORT.json.
+
+pub struct SessionOwner {
+    pub port: u64
+    pub pid: Option<i64>
+    pub address: str
+    pub protected: bool
+}
+
+pub struct Instance {
+    pub port: u64
+    pub pid: Option<i64>
+    pub host: Option<str>
+    pub address: str
+    pub protected: bool
+    pub pid_file_path: str
+    pub instance_file_path: str
+    pub mtime: i64
+    pub started_at: f64
+    pub launch_mode: str
+    pub runtime: str
+    pub source: str
+    pub api_only: bool
+    pub has_ui_password: bool
+    pub ui_password: Option<str>
+    pub launch_env: std.json.Value
+}
+
+pub struct TargetOptions {
+    pub port: u64 = 3000
+    pub explicit_port: bool = false
+    pub host: Option<str> = .None
+}
+
+pub struct NativeResult {
+    pub code: Option<i32>
+    pub stdout: str
+    pub stderr: str
+}
+
+pub struct ServeNativeOptions {
+    pub port: u64 = 3000
+    pub explicit_port: bool = true
+    pub host: Option<str> = .None
+    pub ui_password: Option<str> = .None
+    pub explicit_ui_password: bool = false
+    pub api_only: bool = false
+    pub foreground: bool = false
+    pub json: bool = false
+    pub quiet: bool = false
+    pub plain: bool = false
+}
+
+priv fn parent_dir(path: str) -> str {
+    let last: Option<u64> = .None
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { last = .Some(i) }
+    }
+    match last {
+        .Some(at) => if at == 0 { "/" } else { path[0..at].clone() },
+        .None => ".",
+    }
+}
+
+pub fn native_program() -> str needs { std.sys.Process } {
+    let exe = std.sys.Process.self_path() ?? ""
+    if exe.is_empty() { return "openchamber" }
+    let parent = parent_dir(exe)
+    std.path.normalize(std.path.join(parent, "../bin/openchamber"))
+}
+
+pub fn run_native(args: Vec<str>, env: Option<Vec<str>> = .None) -> NativeResult needs { std.sys.Process } {
+    let program = native_program()
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    if env.is_some() { cmd.env = env.clone() }
+    let output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => {
+            return NativeResult { code: .None, stdout: "", stderr: "${kind.message()}".clone() }
+        }
+    }
+    let code: Option<i32> = match output.status {
+        .Code { code } => .Some(code.to_i32()),
+        _ => .None,
+    }
+    NativeResult { code, stdout: output.stdout.clone(), stderr: output.stderr.clone() }
+}
+
+pub fn pid_file_path(port: u64) -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.normalize(std.path.join(run_dir(), "openchamber-${port}.pid"))
+}
+
+pub fn read_pid_file(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let content = std.sys.Fs.read_text(path) ?? return .None
+    let text = content.trim()
+    if text.is_empty() { return .None }
+    let i: u64 = 0
+    let negative = text.byte(0) == '-'
+    if negative || text.byte(0) == '+' { i = 1 }
+    let start = i
+    while i < text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { break }
+        i += 1
+    }
+    if i == start { return .None }
+    let digits = text[start..i]
+    let parsed = std.num.parse_u64(digits) catch { _ => return .None }
+    if parsed > 9_007_199_254_740_991 { return .None }
+    let value = parsed.to_i64()
+    if negative { .Some(-value) } else { .Some(value) }
+}
+
+priv fn json_text(value: std.json.Value, key: str) -> Option<str> {
+    let field = value.get_view(key) ?? return .None
+    let text = field.as_str() ?? return .None
+    .Some(text.clone())
+}
+
+priv fn json_num(value: std.json.Value, key: str) -> Option<f64> {
+    let field = value.get_view(key) ?? return .None
+    field.as_f64()
+}
+
+priv fn json_flag(value: std.json.Value, key: str) -> bool {
+    let field = value.get_view(key) ?? return false
+    field.as_bool() ?? false
+}
+
+pub fn parse_session_owners(text: str) -> Vec<SessionOwner> {
+    let rows: Vec<SessionOwner> = []
+    let root = std.json.Value.parse(text) catch { std.json.Bad { .. } => return rows }
+    if !root.is_array() { return rows }
+    for i in 0..root.len() {
+        let row = root.at(i) catch { NotFound { .. } => continue }
+        let port_num = json_num(row, "port") ?? continue
+        if port_num <= 0.0 || port_num > 65535.0 { continue }
+        let port = port_num.to_u64()
+        let pid: Option<i64> = match json_num(row, "pid") {
+            .Some(value) => if value > 0.0 { .Some(value.to_i64()) } else { .None },
+            .None => .None,
+        }
+        let address = json_text(row, "address") ?? "127.0.0.1"
+        let protected = json_flag(row, "protected")
+        rows.push(SessionOwner { port, pid, address, protected })
+    }
+    rows
+}
+
+pub fn read_instance_record(port: u64) -> Option<std.json.Value> needs { std.sys.Env, std.sys.Fs } {
+    let parsed = read_json_file(instance_file_path(port)) ?? return .None
+    if parsed.is_null() { return .None }
+    .Some(parsed)
+}
+
+priv fn record_host(stored: Option<std.json.Value>) -> Option<str> {
+    let value = match stored { .Some(v) => v, .None => return .None }
+    match json_text(value, "host") {
+        .Some(text) => if text.is_empty() { .None } else { .Some(text) },
+        .None => .None,
+    }
+}
+
+pub fn discover_running_instances(target_port: Option<u64>, _read_only: bool) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let args: Vec<str> = ["--session-owners"]
+    match target_port {
+        .Some(port) => args.push("${port}"),
+        .None => {}
+    }
+    let result = run_native(args)
+    let owners = parse_session_owners(result.stdout.clone())
+    let instances: Vec<Instance> = []
+    for owner in owners {
+        let stored = read_instance_record(owner.port)
+        let host = record_host(stored.clone())
+        let info = fetch_system_info_from_port(owner.port, host.clone())
+        let runtime = match info.clone() {
+            .Some(value) => value.runtime.clone(),
+            .None => "cli",
+        }
+        if runtime == "desktop" { continue }
+        let reported_pid: Option<i64> = match info {
+            .Some(value) => match value.pid {
+                .Some(number) => if number > 0.0 { .Some(number.to_i64()) } else { .None },
+                .None => .None,
+            },
+            .None => .None,
+        }
+        let pid: Option<i64> = match reported_pid {
+            .Some(value) => Option.Some(value),
+            .None => owner.pid,
+        }
+        let started_at = 0.0
+        let launch_mode = "daemon"
+        let api_only = false
+        let has_ui_password = false
+        let ui_password: Option<str> = .None
+        let launch_env = std.json.Value.Null
+        match stored.clone() {
+            .Some(record) => {
+                match json_num(record, "startedAt") {
+                    .Some(value) => started_at = value,
+                    .None => {}
+                }
+                match json_text(record, "launchMode") {
+                    .Some("foreground") => launch_mode = "foreground",
+                    _ => {}
+                }
+                api_only = json_flag(record, "apiOnly")
+                has_ui_password = json_flag(record, "hasUiPassword")
+                match json_text(record, "uiPassword") {
+                    .Some(value) => {
+                        if !value.trim().is_empty() { has_ui_password = true }
+                        ui_password = .Some(value)
+                    }
+                    .None => {}
+                }
+                let env_field = record.get_view("launchEnv")
+                match env_field {
+                    .Some(value) => launch_env = value.to_owned(),
+                    .None => {}
+                }
+            }
+            .None => {}
+        }
+        let pid_path = pid_file_path(owner.port)
+        let inst_path = instance_file_path(owner.port)
+        instances.push(Instance {
+            port: owner.port,
+            pid,
+            host,
+            address: owner.address.clone(),
+            protected: owner.protected,
+            pid_file_path: pid_path,
+            instance_file_path: inst_path,
+            mtime: 0,
+            started_at,
+            launch_mode,
+            runtime,
+            source: "registry+probe",
+            api_only,
+            has_ui_password,
+            ui_password,
+            launch_env,
+        })
+    }
+    instances.sort_by { a, b => a.port.cmp(b.port) }
+    instances
+}
+
+pub fn is_desktop_runtime_for_port(info: Option<SystemInfo>, port: u64) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let value = match info { .Some(v) => v, .None => return false }
+    if value.runtime != "desktop" { return false }
+    match desktop_local_port() {
+        .Some(desktop_port) => desktop_port == port.to_f64(),
+        .None => true,
+    }
+}
+
+pub fn discover_open_chamber_instance_on_port(port: u64, host: Option<str>) -> Option<Instance> needs { http.Client, std.sys.Env, std.sys.Fs } {
+    if port == 0 { return .None }
+    let info = fetch_system_info_from_port(port, host.clone()) ?? return .None
+    if info.runtime == "desktop" && !is_desktop_runtime_for_port(.Some(info.clone()), port) { return .None }
+    let pid: Option<i64> = match info.pid {
+        .Some(number) => if number > 0.0 { .Some(number.to_i64()) } else { .None },
+        .None => .None,
+    }
+    .Some(Instance {
+        port,
+        pid,
+        host: host.clone(),
+        address: "127.0.0.1",
+        protected: false,
+        pid_file_path: pid_file_path(port),
+        instance_file_path: instance_file_path(port),
+        mtime: 0,
+        started_at: 0.0,
+        launch_mode: "daemon",
+        runtime: info.runtime,
+        source: "probe",
+        api_only: false,
+        has_ui_password: false,
+        ui_password: .None,
+        launch_env: std.json.Value.Null,
+    })
+}
+
+pub fn discover_lifecycle_instances(options: TargetOptions) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let running = discover_running_instances(.None, false)
+    if !options.explicit_port { return running }
+    for entry in running {
+        if entry.port == options.port { return [entry.clone()] }
+    }
+    match discover_open_chamber_instance_on_port(options.port, options.host.clone()) {
+        .Some(live) => [live],
+        .None => [],
+    }
+}
+
+pub fn resolve_target_port(options: TargetOptions) -> u64 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    if options.explicit_port && options.port > 0 { return options.port }
+    let desktop = discover_desktop_instance()
+    let lifecycle = discover_lifecycle_instances(options.clone())
+    match desktop {
+        .Some(port) => return port,
+        .None => {}
+    }
+    for entry in lifecycle.clone() {
+        if entry.runtime == "desktop" && entry.port > 0 { return entry.port }
+    }
+    let ports: Vec<u64> = []
+    for entry in lifecycle {
+        if entry.port > 0 && !ports.contains(entry.port) { ports.push(entry.port) }
+    }
+    if ports.len() == 1 { return ports[0] }
+    if ports.len() > 1 {
+        if ports.contains(DEFAULT_PORT) && is_server_health_ready(DEFAULT_PORT, 1200) { return DEFAULT_PORT }
+        let list: Vec<str> = []
+        for port in ports { list.push("${port}") }
+        let joined = std.text.join(list, ", ")
+        return fail CliError {
+            message: "Multiple OpenChamber instances are running (ports: ${joined}). Choose one with --port <port>.",
+            exit_code: 2,
+        }
+    }
+    if is_server_health_ready(DEFAULT_PORT, 1200) { return DEFAULT_PORT }
+    fail CliError {
+        message: "No running OpenChamber server found. Start one with `openchamber serve`, or pass --port <port>.",
+        exit_code: 1,
+    }
+}
+
+pub fn get_latest_instance(instances: [Instance]) -> Option<Instance> {
+    if instances.is_empty() { return .None }
+    let best = 0u64
+    for i in 1..instances.len() {
+        let a = instances[i]
+        let b = instances[best]
+        let better = false
+        if a.started_at > b.started_at { better = true }
+        else if a.started_at == b.started_at {
+            if a.mtime > b.mtime { better = true }
+            else if a.mtime == b.mtime && a.port > b.port { better = true }
+        }
+        if better { best = i }
+    }
+    .Some(instances[best].clone())
+}
+
+pub fn native_serve(options: ServeNativeOptions) -> NativeResult needs { std.sys.Process, std.sys.Env } {
+    let args = build_native_serve_args(options)
+    if !options.explicit_ui_password { return run_native(args) }
+    // Without a value the server makes one up.
+    if (options.ui_password ?? "").trim().is_empty() {
+        args.push("--ui-password=")
+        return run_native(args)
+    }
+    // Anyone on the computer can read the arguments of a process, its environment only this user can.
+    let env: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() {
+        if name != "OPENCHAMBER_UI_PASSWORD" && name != "OPENCHAMBER_UI_PASSWORD_FILE" { env.push("$name=$value") }
+    }
+    env.push("OPENCHAMBER_UI_PASSWORD=${options.ui_password ?? ""}")
+    run_native(args, .Some(env))
+}
+
+pub fn build_native_serve_args(options: ServeNativeOptions) -> Vec<str> {
+    let args: Vec<str> = ["serve"]
+    if options.explicit_port { args.push("--port=${options.port}") }
+    match options.host.clone() {
+        .Some(host) => if !host.is_empty() { args.push("--host=$host") },
+        .None => {}
+    }
+    if options.api_only { args.push("--api-only") }
+    if options.foreground { args.push("--foreground") }
+    if options.json { args.push("--json") }
+    if options.quiet { args.push("--quiet") }
+    if options.plain { args.push("--plain") }
+    args
+}
+
+pub fn native_stop(port: u64, explicit_port: bool, json: bool, quiet: bool, plain: bool) -> NativeResult needs { std.sys.Process } {
+    let args: Vec<str> = ["stop"]
+    if explicit_port { args.push("--port=${port}") }
+    if json { args.push("--json") }
+    if quiet { args.push("--quiet") }
+    if plain { args.push("--plain") }
+    run_native(args)
+}
+
+pub fn instance_fields_json(instance: Instance) -> str {
+    "{\"port\":${instance.port}}".clone()
+}

@@ -1,0 +1,588 @@
+namespace occli
+// QR Code generator ported from qrcode-terminal 0.12.0 / qrcode-generator.
+pub const QR_L_BLOCKS: [u64; 204] = [1, 26, 19, 1, 44, 34, 1, 70, 55, 1, 100, 80, 1, 134, 108, 2, 86, 68, 2, 98, 78, 2, 121, 97, 2, 146, 116, 2, 86, 68, 2, 87, 69, 4, 101, 81, 2, 116, 92, 2, 117, 93, 4, 133, 107, 3, 145, 115, 1, 146, 116, 5, 109, 87, 1, 110, 88, 5, 122, 98, 1, 123, 99, 1, 135, 107, 5, 136, 108, 5, 150, 120, 1, 151, 121, 3, 141, 113, 4, 142, 114, 3, 135, 107, 5, 136, 108, 4, 144, 116, 4, 145, 117, 2, 139, 111, 7, 140, 112, 4, 151, 121, 5, 152, 122, 6, 147, 117, 4, 148, 118, 8, 132, 106, 4, 133, 107, 10, 142, 114, 2, 143, 115, 8, 152, 122, 4, 153, 123, 3, 147, 117, 10, 148, 118, 7, 146, 116, 7, 147, 117, 5, 145, 115, 10, 146, 116, 13, 145, 115, 3, 146, 116, 17, 145, 115, 17, 145, 115, 1, 146, 116, 13, 145, 115, 6, 146, 116, 12, 151, 121, 7, 152, 122, 6, 151, 121, 14, 152, 122, 17, 152, 122, 4, 153, 123, 4, 152, 122, 18, 153, 123, 20, 147, 117, 4, 148, 118, 19, 148, 118, 6, 149, 119]
+pub const QR_L_OFFSETS: [u64; 41] = [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 33, 36, 42, 45, 51, 57, 63, 69, 75, 81, 87, 93, 99, 105, 111, 117, 123, 129, 135, 141, 147, 153, 156, 162, 168, 174, 180, 186, 192, 198, 204]
+pub const QR_EXP: [u8; 256] = [1, 2, 4, 8, 16, 32, 64, 128, 29, 58, 116, 232, 205, 135, 19, 38, 76, 152, 45, 90, 180, 117, 234, 201, 143, 3, 6, 12, 24, 48, 96, 192, 157, 39, 78, 156, 37, 74, 148, 53, 106, 212, 181, 119, 238, 193, 159, 35, 70, 140, 5, 10, 20, 40, 80, 160, 93, 186, 105, 210, 185, 111, 222, 161, 95, 190, 97, 194, 153, 47, 94, 188, 101, 202, 137, 15, 30, 60, 120, 240, 253, 231, 211, 187, 107, 214, 177, 127, 254, 225, 223, 163, 91, 182, 113, 226, 217, 175, 67, 134, 17, 34, 68, 136, 13, 26, 52, 104, 208, 189, 103, 206, 129, 31, 62, 124, 248, 237, 199, 147, 59, 118, 236, 197, 151, 51, 102, 204, 133, 23, 46, 92, 184, 109, 218, 169, 79, 158, 33, 66, 132, 21, 42, 84, 168, 77, 154, 41, 82, 164, 85, 170, 73, 146, 57, 114, 228, 213, 183, 115, 230, 209, 191, 99, 198, 145, 63, 126, 252, 229, 215, 179, 123, 246, 241, 255, 227, 219, 171, 75, 150, 49, 98, 196, 149, 55, 110, 220, 165, 87, 174, 65, 130, 25, 50, 100, 200, 141, 7, 14, 28, 56, 112, 224, 221, 167, 83, 166, 81, 162, 89, 178, 121, 242, 249, 239, 195, 155, 43, 86, 172, 69, 138, 9, 18, 36, 72, 144, 61, 122, 244, 245, 247, 243, 251, 235, 203, 139, 11, 22, 44, 88, 176, 125, 250, 233, 207, 131, 27, 54, 108, 216, 173, 71, 142, 1]
+pub const QR_LOG: [u8; 256] = [0, 0, 1, 25, 2, 50, 26, 198, 3, 223, 51, 238, 27, 104, 199, 75, 4, 100, 224, 14, 52, 141, 239, 129, 28, 193, 105, 248, 200, 8, 76, 113, 5, 138, 101, 47, 225, 36, 15, 33, 53, 147, 142, 218, 240, 18, 130, 69, 29, 181, 194, 125, 106, 39, 249, 185, 201, 154, 9, 120, 77, 228, 114, 166, 6, 191, 139, 98, 102, 221, 48, 253, 226, 152, 37, 179, 16, 145, 34, 136, 54, 208, 148, 206, 143, 150, 219, 189, 241, 210, 19, 92, 131, 56, 70, 64, 30, 66, 182, 163, 195, 72, 126, 110, 107, 58, 40, 84, 250, 133, 186, 61, 202, 94, 155, 159, 10, 21, 121, 43, 78, 212, 229, 172, 115, 243, 167, 87, 7, 112, 192, 247, 140, 128, 99, 13, 103, 74, 222, 237, 49, 197, 254, 24, 227, 165, 153, 119, 38, 184, 180, 124, 17, 68, 146, 217, 35, 32, 137, 46, 55, 63, 209, 91, 149, 188, 207, 205, 144, 135, 151, 178, 220, 252, 190, 97, 242, 86, 211, 171, 20, 42, 93, 158, 132, 60, 57, 83, 71, 109, 65, 162, 31, 45, 67, 216, 183, 123, 164, 118, 196, 23, 73, 236, 127, 12, 111, 246, 108, 161, 59, 82, 41, 157, 85, 170, 251, 96, 134, 177, 187, 204, 62, 90, 203, 89, 95, 176, 156, 169, 160, 81, 11, 245, 22, 235, 122, 117, 44, 215, 79, 174, 213, 233, 230, 231, 173, 232, 116, 214, 244, 234, 168, 80, 88, 175]
+
+priv fn qr_gexp(n_in: i64) -> u8 {
+    let n = n_in
+    while n < 0 { n += 255 }
+    while n >= 256 { n -= 255 }
+    QR_EXP[n.to_u64()]
+}
+
+priv fn qr_glog(n: u8) -> i64 {
+    if n == 0 { return 0 }
+    QR_LOG[n.to_u64()].to_i64()
+}
+
+priv struct QrPoly { num: Vec<u8> }
+
+priv fn qr_poly_new(num: [u8], shift: u64) -> QrPoly {
+    let offset: u64 = 0
+    while offset < num.len() && num[offset] == 0 { offset += 1 }
+    let out: Vec<u8> = []
+    for i in offset..num.len() { out.push(num[i]) }
+    for _ in 0..shift { out.push(0) }
+    QrPoly { num: out }
+}
+
+priv fn qr_poly_len(p: QrPoly) -> u64 { p.num.len() }
+
+priv fn qr_poly_at(p: QrPoly, i: u64) -> u8 {
+    if i < p.num.len() { p.num[i] } else { 0 }
+}
+
+priv fn qr_poly_multiply(p: QrPoly, e: QrPoly) -> QrPoly {
+    let out: Vec<u8> = []
+    for _ in 0..(p.num.len() + e.num.len().saturating_sub(1)) { out.push(0) }
+    for i in 0..p.num.len() {
+        for j in 0..e.num.len() {
+            let a = p.num[i]
+            let b = e.num[j]
+            if a != 0 && b != 0 {
+                let v = qr_gexp(qr_glog(a) + qr_glog(b))
+                out[i + j] = out[i + j] ^ v
+            }
+        }
+    }
+    let mut_num: [u8] = out
+    qr_poly_new(mut_num, 0)
+}
+
+priv fn qr_poly_mod(move p: QrPoly, move e: QrPoly) -> QrPoly {
+    if p.num.len() < e.num.len() { return p }
+    if e.num.len() == 0 { return p }
+    if p.num[0] == 0 || e.num[0] == 0 { return qr_poly_new([], 0) }
+    let ratio = qr_glog(p.num[0]) - qr_glog(e.num[0])
+    let arr: Vec<u8> = []
+    for i in 0..p.num.len() { arr.push(p.num[i]) }
+    for x in 0..e.num.len() {
+        if arr[x] != 0 || e.num[x] != 0 {
+            arr[x] = arr[x] ^ qr_gexp(qr_glog(e.num[x]) + ratio)
+        }
+    }
+    let next: [u8] = arr
+    qr_poly_mod(qr_poly_new(next, 0), move e)
+}
+
+pub struct QrBitBuffer {
+    pub buffer: Vec<u8>,
+    pub length: u64,
+}
+
+pub fn QrBitBuffer.new() -> QrBitBuffer {
+    QrBitBuffer { buffer: [], length: 0 }
+}
+
+pub fn QrBitBuffer.put(mut b: QrBitBuffer, num: u64, length: u64) {
+    for i in 0..length {
+        let bit = ((num >> (length - i - 1)) & 1) == 1
+        QrBitBuffer.put_bit(mut b, bit)
+    }
+}
+
+pub fn QrBitBuffer.put_bit(mut b: QrBitBuffer, bit: bool) {
+    let buf_index = b.length / 8
+    if b.buffer.len() <= buf_index { b.buffer.push(0) }
+    if bit { b.buffer[buf_index] = b.buffer[buf_index] | (0x80 >> (b.length % 8).to_u8()) }
+    b.length += 1
+}
+
+pub fn QrBitBuffer.bit(b: QrBitBuffer, index: u64) -> bool {
+    let buf_index = index / 8
+    if buf_index >= b.buffer.len() { return false }
+    ((b.buffer[buf_index] >> (7 - index % 8).to_u8()) & 1) == 1
+}
+
+pub fn QrBitBuffer.len(b: QrBitBuffer) -> u64 { b.length }
+
+priv struct QrRsBlock { total: u64, data: u64 }
+
+priv fn qr_rs_blocks(type_number: u64) -> Vec<QrRsBlock> {
+    let out: Vec<QrRsBlock> = []
+    let start = QR_L_OFFSETS[type_number - 1]
+    let end = QR_L_OFFSETS[type_number]
+    let i = start
+    while i < end {
+        let count = QR_L_BLOCKS[i]
+        let total = QR_L_BLOCKS[i + 1]
+        let data = QR_L_BLOCKS[i + 2]
+        for _ in 0..count { out.push(QrRsBlock { total, data }) }
+        i += 3
+    }
+    out
+}
+
+priv fn qr_length_bits(type_number: u64) -> u64 {
+    if type_number < 10 { 8 } else { 16 }
+}
+
+
+priv fn qr_pattern_positions(type_number: u64) -> Vec<u64> {
+    let out: Vec<u64> = match type_number {
+        2 => [6, 18],
+        3 => [6, 22],
+        4 => [6, 26],
+        5 => [6, 30],
+        6 => [6, 34],
+        7 => [6, 22, 38],
+        8 => [6, 24, 42],
+        9 => [6, 26, 46],
+        10 => [6, 28, 50],
+        11 => [6, 30, 54],
+        12 => [6, 32, 58],
+        13 => [6, 34, 62],
+        14 => [6, 26, 46, 66],
+        15 => [6, 26, 48, 70],
+        16 => [6, 26, 50, 74],
+        17 => [6, 30, 54, 78],
+        18 => [6, 30, 56, 82],
+        19 => [6, 30, 58, 86],
+        20 => [6, 34, 62, 90],
+        21 => [6, 28, 50, 72, 94],
+        22 => [6, 26, 50, 74, 98],
+        23 => [6, 30, 54, 78, 102],
+        24 => [6, 28, 54, 80, 106],
+        25 => [6, 32, 58, 84, 110],
+        26 => [6, 30, 58, 86, 114],
+        27 => [6, 34, 62, 90, 118],
+        28 => [6, 26, 50, 74, 98, 122],
+        29 => [6, 30, 54, 78, 102, 126],
+        30 => [6, 26, 52, 78, 104, 130],
+        31 => [6, 30, 56, 82, 108, 134],
+        32 => [6, 34, 60, 86, 112, 138],
+        33 => [6, 30, 58, 86, 114, 142],
+        34 => [6, 34, 62, 90, 118, 146],
+        35 => [6, 30, 54, 78, 102, 126, 150],
+        36 => [6, 24, 50, 76, 102, 128, 154],
+        37 => [6, 28, 54, 80, 106, 132, 158],
+        38 => [6, 32, 58, 84, 110, 136, 162],
+        39 => [6, 26, 54, 82, 110, 138, 166],
+        40 => [6, 30, 58, 86, 114, 142, 170],
+        _ => [],
+    }
+    out
+}
+
+priv fn qr_bch_digit(data_in: u64) -> u64 {
+    let data = data_in
+    let digit: u64 = 0
+    while data != 0 { digit += 1; data >>= 1 }
+    digit
+}
+
+priv fn qr_bch_type_info(data: u64) -> u64 {
+    let g15: u64 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | 1
+    let g15_mask: u64 = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1)
+    let d = data << 10
+    while qr_bch_digit(d) >= qr_bch_digit(g15) {
+        d = d ^ (g15 << (qr_bch_digit(d) - qr_bch_digit(g15)))
+    }
+    ((data << 10) | d) ^ g15_mask
+}
+
+priv fn qr_bch_type_number(data: u64) -> u64 {
+    let g18: u64 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | 1
+    let d = data << 12
+    while qr_bch_digit(d) >= qr_bch_digit(g18) {
+        d = d ^ (g18 << (qr_bch_digit(d) - qr_bch_digit(g18)))
+    }
+    (data << 12) | d
+}
+
+priv fn qr_mask(pattern: u64, i: u64, j: u64) -> bool {
+    if pattern == 0 { return (i + j) % 2 == 0 }
+    if pattern == 1 { return i % 2 == 0 }
+    if pattern == 2 { return j % 3 == 0 }
+    if pattern == 3 { return (i + j) % 3 == 0 }
+    if pattern == 4 { return (i / 2 + j / 3) % 2 == 0 }
+    if pattern == 5 { return ((i * j) % 2) + ((i * j) % 3) == 0 }
+    if pattern == 6 { return (((i * j) % 2) + ((i * j) % 3)) % 2 == 0 }
+    (((i * j) % 3) + ((i + j) % 2)) % 2 == 0
+}
+
+priv fn qr_error_correct_poly(n: u64) -> QrPoly {
+    let a: [u8] = [1]
+    let p = qr_poly_new(a, 0)
+    let out = p
+    for i in 0..n {
+        let row: [u8] = [1, qr_gexp(i.to_i64())]
+        let factor = qr_poly_new(row, 0)
+        out = qr_poly_multiply(out, factor)
+    }
+    out
+}
+
+pub struct QrCode {
+    pub type_number: u64,
+    pub module_count: u64,
+    pub modules: Vec<bool>,
+}
+
+priv fn qr_is_dark(q: QrCode, row: u64, col: u64) -> bool {
+    q.modules[row * q.module_count + col]
+}
+
+priv fn qr_unknown(q: QrCode, row: u64, col: u64) -> bool {
+    // unknown represented in a parallel Vec<u8>; see QrBuilder
+    false
+}
+
+priv struct QrBuilder {
+    type_number: u64,
+    module_count: u64,
+    modules: Vec<u8>,
+    data: Vec<u8>,
+}
+
+priv fn qb_new(t: u64) -> QrBuilder {
+    let count = t * 4 + 17
+    let mods: Vec<u8> = []
+    for _ in 0..(count * count) { mods.push(0) }
+    QrBuilder { type_number: t, module_count: count, modules: mods, data: [] }
+}
+
+priv fn qb_set(mut b: QrBuilder, row: u64, col: u64, value: u8) {
+    b.modules[row * b.module_count + col] = value
+}
+
+priv fn qb_get(b: QrBuilder, row: u64, col: u64) -> u8 {
+    b.modules[row * b.module_count + col]
+}
+
+priv fn qb_setup_position_probe(mut b: QrBuilder, row: u64, col: u64) {
+    let r: i64 = -1
+    while r <= 7 {
+        let rr = row.to_i64() + r
+        if rr >= 0 && rr < b.module_count.to_i64() {
+            let c: i64 = -1
+            while c <= 7 {
+                let cc = col.to_i64() + c
+                if cc >= 0 && cc < b.module_count.to_i64() {
+                    let dark = (0 <= r && r <= 6 && (c == 0 || c == 6)) ||
+                        (0 <= c && c <= 6 && (r == 0 || r == 6)) ||
+                        (2 <= r && r <= 4 && 2 <= c && c <= 4)
+                    qb_set(mut b, rr.to_u64(), cc.to_u64(), if dark { 1 } else { 2 })
+                }
+                c += 1
+            }
+        }
+        r += 1
+    }
+}
+
+priv fn qb_setup_adjust(mut b: QrBuilder) {
+    let pos = qr_pattern_positions(b.type_number)
+    for i in 0..pos.len() {
+        for j in 0..pos.len() {
+            let row = pos[i]
+            let col = pos[j]
+            if qb_get(b, row, col) != 0 { continue }
+            let r: i64 = -2
+            while r <= 2 {
+                let c: i64 = -2
+                while c <= 2 {
+                    let dark = r == -2 || r == 2 || c == -2 || c == 2 || (r == 0 && c == 0)
+                    qb_set(mut b, (row.to_i64() + r).to_u64(), (col.to_i64() + c).to_u64(), if dark { 1 } else { 2 })
+                    c += 1
+                }
+                r += 1
+            }
+        }
+    }
+}
+
+priv fn qb_setup_timing(mut b: QrBuilder) {
+    for r in 8..(b.module_count - 8) {
+        if qb_get(b, r, 6) != 0 { continue }
+        qb_set(mut b, r, 6, if r % 2 == 0 { 1 } else { 2 })
+    }
+    for c in 8..(b.module_count - 8) {
+        if qb_get(b, 6, c) != 0 { continue }
+        qb_set(mut b, 6, c, if c % 2 == 0 { 1 } else { 2 })
+    }
+}
+
+priv fn qb_setup_type_info(mut b: QrBuilder, testing: bool, mask_pattern: u64) {
+    let data = (1u64 << 3) | mask_pattern
+    let bits = qr_bch_type_info(data)
+    for v in 0..15 {
+        let mod = !testing && ((bits >> v) & 1) == 1
+        let value: u8 = if mod { 1 } else { 2 }
+        if v < 6 { qb_set(mut b, v, 8, value) }
+        else if v < 8 { qb_set(mut b, v + 1, 8, value) }
+        else { qb_set(mut b, b.module_count - 15 + v, 8, value) }
+    }
+    for h in 0..15 {
+        let mod = !testing && ((bits >> h) & 1) == 1
+        let value: u8 = if mod { 1 } else { 2 }
+        if h < 8 { qb_set(mut b, 8, b.module_count - h - 1, value) }
+        else if h < 9 { qb_set(mut b, 8, 15 - h - 1 + 1, value) }
+        else { qb_set(mut b, 8, 15 - h - 1, value) }
+    }
+    qb_set(mut b, b.module_count - 8, 8, if !testing { 1 } else { 2 })
+}
+
+priv fn qb_setup_type_number(mut b: QrBuilder, testing: bool) {
+    let bits = qr_bch_type_number(b.type_number)
+    for i in 0..18 {
+        let mod = !testing && ((bits >> i) & 1) == 1
+        qb_set(mut b, i / 3, i % 3 + b.module_count - 8 - 3, if mod { 1 } else { 2 })
+    }
+    for x in 0..18 {
+        let mod = !testing && ((bits >> x) & 1) == 1
+        qb_set(mut b, x % 3 + b.module_count - 8 - 3, x / 3, if mod { 1 } else { 2 })
+    }
+}
+
+priv fn qb_create_data(b: QrBuilder, type_number: u64) -> Vec<u8> {
+    let rs = qr_rs_blocks(type_number)
+    let buf = QrBitBuffer.new()
+    QrBitBuffer.put(mut buf, 4, 4)
+    QrBitBuffer.put(mut buf, b.data.len(), qr_length_bits(type_number))
+    for byte in b.data { QrBitBuffer.put(mut buf, byte.to_u64(), 8) }
+    let total: u64 = 0
+    for block in rs { total += block.data }
+    let max_bits = total * 8
+    if buf.len() + 4 <= max_bits { QrBitBuffer.put(mut buf, 0, 4) }
+    while buf.len() % 8 != 0 { QrBitBuffer.put_bit(mut buf, false) }
+    while true {
+        if buf.len() >= max_bits { break }
+        QrBitBuffer.put(mut buf, 0xec, 8)
+        if buf.len() >= max_bits { break }
+        QrBitBuffer.put(mut buf, 0x11, 8)
+    }
+    let max_dc: u64 = 0
+    let max_ec: u64 = 0
+    let dcdata: Vec<Vec<u8>> = []
+    let ecdata: Vec<Vec<u8>> = []
+    let offset: u64 = 0
+    for blk in rs {
+        let dc_count = blk.data
+        let ec_count = blk.total - dc_count
+        if dc_count > max_dc { max_dc = dc_count }
+        if ec_count > max_ec { max_ec = ec_count }
+        let dc: Vec<u8> = []
+        for i in 0..dc_count {
+            let idx = i + offset
+            dc.push(if idx < buf.buffer.len() { buf.buffer[idx] } else { 0 })
+        }
+        offset += dc_count
+        let rs_poly = qr_error_correct_poly(ec_count)
+        let dc_arr: [u8] = dc
+        let ec_len = rs_poly.num.len() - 1
+        let raw_poly = qr_poly_new(dc_arr, ec_len)
+        let mod_poly = qr_poly_mod(raw_poly, move rs_poly)
+        let ec: Vec<u8> = []
+        for x in 0..ec_len {
+            let len_diff = mod_poly.num.len().to_i64() - ec_len.to_i64()
+            let mod_index = x.to_i64() + len_diff
+            ec.push(if mod_index >= 0 { qr_poly_at(mod_poly, mod_index.to_u64()) } else { 0 })
+        }
+        dcdata.push(dc)
+        ecdata.push(ec)
+    }
+    let out: Vec<u8> = []
+    for z in 0..max_dc {
+        for s in 0..dcdata.len() {
+            if z < dcdata[s].len() { out.push(dcdata[s][z]) }
+        }
+    }
+    for xx in 0..max_ec {
+        for t in 0..ecdata.len() {
+            if xx < ecdata[t].len() { out.push(ecdata[t][xx]) }
+        }
+    }
+    out
+}
+
+priv fn qb_map_data(mut b: QrBuilder, data: [u8], mask_pattern: u64) {
+    let inc: i64 = -1
+    let mut_row = b.module_count.to_i64() - 1
+    let bit_index: i64 = 7
+    let byte_index: u64 = 0
+    let mut_col: i64 = b.module_count.to_i64() - 1
+    while mut_col > 0 {
+        if mut_col == 6 { mut_col -= 1 }
+        while true {
+            for c in 0..2 {
+                let row = mut_row.to_u64()
+                let col = (mut_col - c.to_i64()).to_u64()
+                if qb_get(b, row, col) == 0 {
+                    let dark = false
+                    if byte_index < data.len() && bit_index >= 0 {
+                        dark = ((data[byte_index] >> bit_index.to_u8()) & 1) == 1
+                    }
+                    let mask = qr_mask(mask_pattern, row, col)
+                    if mask { dark = !dark }
+                    qb_set(mut b, row, col, if dark { 1 } else { 2 })
+                    bit_index -= 1
+                    if bit_index == -1 {
+                        byte_index += 1
+                        bit_index = 7
+                    }
+                }
+            }
+            mut_row += inc
+            if mut_row < 0 || mut_row >= b.module_count.to_i64() {
+                mut_row -= inc
+                inc = -inc
+                break
+            }
+        }
+        mut_col -= 2
+    }
+}
+
+priv fn qb_lost_point(b: QrBuilder) -> u64 {
+    let count = b.module_count
+    let lost: u64 = 0
+    // LEVEL1
+    for row in 0..count {
+        for col in 0..count {
+            let same: u64 = 0
+            let dark = qb_get(b, row, col) == 1
+            let r0: i64 = if row == 0 { 0 } else { row.to_i64() - 1 }
+            let r1: i64 = if row + 1 >= count { count.to_i64() - 1 } else { row.to_i64() + 1 }
+            let c0: i64 = if col == 0 { 0 } else { col.to_i64() - 1 }
+            let c1: i64 = if col + 1 >= count { count.to_i64() - 1 } else { col.to_i64() + 1 }
+            let r = r0
+            while r <= r1 {
+                let c = c0
+                while c <= c1 {
+                    if !(r == row.to_i64() && c == col.to_i64()) {
+                        if (qb_get(b, r.to_u64(), c.to_u64()) == 1) == dark { same += 1 }
+                    }
+                    c += 1
+                }
+                r += 1
+            }
+            if same > 5 { lost += 3 + same - 5 }
+        }
+    }
+    // LEVEL2
+    for row in 0..(count - 1) {
+        for col in 0..(count - 1) {
+            let n: u64 = 0
+            if qb_get(b, row, col) == 1 { n += 1 }
+            if qb_get(b, row + 1, col) == 1 { n += 1 }
+            if qb_get(b, row, col + 1) == 1 { n += 1 }
+            if qb_get(b, row + 1, col + 1) == 1 { n += 1 }
+            if n == 0 || n == 4 { lost += 3 }
+        }
+    }
+    // LEVEL3 horizontal
+    for row in 0..count {
+        for col in 0..(count - 6) {
+            if qb_get(b, row, col) == 1 && qb_get(b, row, col + 1) != 1 &&
+                qb_get(b, row, col + 2) == 1 && qb_get(b, row, col + 3) == 1 &&
+                qb_get(b, row, col + 4) == 1 && qb_get(b, row, col + 5) != 1 &&
+                qb_get(b, row, col + 6) == 1 { lost += 40 }
+        }
+    }
+    for col in 0..count {
+        for row in 0..(count - 6) {
+            if qb_get(b, row, col) == 1 && qb_get(b, row + 1, col) != 1 &&
+                qb_get(b, row + 2, col) == 1 && qb_get(b, row + 3, col) == 1 &&
+                qb_get(b, row + 4, col) == 1 && qb_get(b, row + 5, col) != 1 &&
+                qb_get(b, row + 6, col) == 1 { lost += 40 }
+        }
+    }
+    let dark_count: u64 = 0
+    for i in 0..(count * count) { if b.modules[i] == 1 { dark_count += 1 } }
+    let ratio = ((100.0 * dark_count.to_f64() / count.to_f64() / count.to_f64() - 50.0).abs()) / 5.0
+    lost += (ratio * 10.0).to_u64()
+    lost
+}
+
+priv fn qb_make_impl(mut b: QrBuilder, testing: bool, mask_pattern: u64, data: [u8]) {
+    for i in 0..b.modules.len() { b.modules[i] = 0 }
+    qb_setup_position_probe(mut b, 0, 0)
+    qb_setup_position_probe(mut b, b.module_count - 7, 0)
+    qb_setup_position_probe(mut b, 0, b.module_count - 7)
+    qb_setup_adjust(mut b)
+    qb_setup_timing(mut b)
+    qb_setup_type_info(mut b, testing, mask_pattern)
+    if b.type_number >= 7 { qb_setup_type_number(mut b, testing) }
+    qb_map_data(mut b, data, mask_pattern)
+}
+
+pub fn qr_generate_modules(input: str) -> QrCode {
+    let bytes = std.bytes.of_str(input)
+    let data: Vec<u8> = []
+    for b in bytes { data.push(b) }
+    let type_number: u64 = 1
+    while type_number < 40 {
+        let rs = qr_rs_blocks(type_number)
+        let buf = QrBitBuffer.new()
+        let total: u64 = 0
+        for blk in rs { total += blk.data }
+        QrBitBuffer.put(mut buf, 4, 4)
+        QrBitBuffer.put(mut buf, data.len(), qr_length_bits(type_number))
+        for byte in data { QrBitBuffer.put(mut buf, byte.to_u64(), 8) }
+        if buf.len() <= total * 8 { break }
+        type_number += 1
+    }
+    let builder = qb_new(type_number)
+    builder.data = data.clone()
+    let encoded = qb_create_data(builder, type_number)
+    let data_arr: [u8] = data
+    let encoded_arr: [u8] = encoded.clone()
+    let best_pattern: u64 = 0
+    let min_lost: u64 = 0
+    let test_builder = qb_new(type_number)
+    for i in 0..8 {
+        qb_make_impl(mut test_builder, true, i, encoded_arr)
+        let lost = qb_lost_point(test_builder)
+        if i == 0 || min_lost > lost {
+            min_lost = lost
+            best_pattern = i
+        }
+    }
+    qb_make_impl(mut builder, false, best_pattern, encoded_arr)
+    let mods: Vec<bool> = []
+    for v in builder.modules { mods.push(v == 1) }
+    QrCode { type_number, module_count: builder.module_count, modules: mods }
+}
+
+pub fn qr_small_text(input: str) -> str {
+    let qr = qr_generate_modules(input)
+    let count = qr.module_count
+    let rows: Vec<Vec<bool>> = []
+    for r in 0..count {
+        let row: Vec<bool> = []
+        for c in 0..count { row.push(qr.modules[r * count + c]) }
+        rows.push(row)
+    }
+    let odd_row = count % 2 == 1
+    if odd_row {
+        let blank: Vec<bool> = []
+        for _ in 0..count { blank.push(false) }
+        rows.push(blank)
+    }
+    let out = ""
+    let border_count = count + 3
+    // repeat(color).times(n) in qrcode-terminal is new Array(n).join(color) -> n-1 copies
+    for _ in 0..(border_count - 1) { out.push("▄") }
+    out.push("
+")
+    let row = 0
+    while row < count {
+        out.push("█")
+        for col in 0..count {
+            let top = rows[row][col]
+            let bottom = rows[row + 1][col]
+            let ch = if !top && !bottom { "█" } else if !top && bottom { "▀" } else if top && !bottom { "▄" } else { " " }
+            out.push(ch)
+        }
+        out.push("█
+")
+        row += 2
+    }
+    if !odd_row {
+        for _ in 0..(border_count - 1) { out.push("▀") }
+    }
+    out
+}

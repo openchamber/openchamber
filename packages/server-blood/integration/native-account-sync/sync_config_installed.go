@@ -163,7 +163,7 @@ func configInstalledID(dir *os.File) (string, error) {
 }
 
 func (c *configSync) readInstalled() error {
-	raw, _, err := configReadFile(c.p.t.profile, configInstalledFile, 0)
+	raw, _, err := configReadFile(c.p.t.profile, configInstalledFile)
 	if err != nil {
 		return err
 	}
@@ -439,7 +439,7 @@ func (c *configSync) removeInstalled(name string) error {
 	if err = configRename(root, folder, hidden); err != nil {
 		return err
 	}
-	_, mode, err := configReadFile(c.p.t.profile, configInstalledFile, 0)
+	_, mode, err := configReadFile(c.p.t.profile, configInstalledFile)
 	meta := syncMap{}
 	if mode&0111 != 0 {
 		meta["executable"] = true

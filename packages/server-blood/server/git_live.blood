@@ -52,7 +52,7 @@ priv fn git_local_pin(root: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let pin = ""
     for path in [root.clone(), dir.clone(), "$dir/config"] {
         let info = std.os.lstat(path) ?? return ""
-        if !own_mode(info,0o022) { return "" }
+        if !ocdirlock.mine(info) { return "" }
         pin.push("${std.sys.stat_dev(info)}:${std.sys.stat_ino(info)}:")
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/config", 1048576) ?? return ""

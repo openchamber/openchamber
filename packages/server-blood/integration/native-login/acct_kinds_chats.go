@@ -1348,7 +1348,7 @@ func (r *acctRuntime) dropAttachment(draft, id string, confirm func(string) bool
 	done := false
 	defer func() {
 		if !done {
-			if err := os.Link(staged, file); err != nil {
+			if err := acctLink(staged, file); err != nil {
 				return
 			}
 		}
@@ -1356,6 +1356,21 @@ func (r *acctRuntime) dropAttachment(draft, id string, confirm func(string) bool
 	}()
 	done = confirm(staged) && (before == nil || before())
 	return done
+}
+
+// acctLink puts a file back unless another one took its name. Where the disk has no hard links it is renamed.
+func acctLink(from, to string) error {
+	err := os.Link(from, to)
+	if err == nil || os.IsExist(err) {
+		return err
+	}
+	if _, look := os.Lstat(to); !os.IsNotExist(look) {
+		if look == nil {
+			return os.ErrExist
+		}
+		return look
+	}
+	return os.Rename(from, to)
 }
 
 func (r *acctRuntime) recoverAttachments(drafts []acctJSONMap) {
@@ -1375,11 +1390,13 @@ func (r *acctRuntime) recoverAttachments(drafts []acctJSONMap) {
 			if draft != nil && (acctRowAt(acctRows(draft, "detachedAttachments"), id) != nil || held != nil && held["kind"] == "data" && held["pending"] != true) {
 				to := r.attachmentFile(draft["id"], id)
 				acctStep(os.MkdirAll(filepath.Dir(to), 0777))
-				if err := os.Link(staged, to); err != nil && !os.IsExist(err) {
+				if err := acctLink(staged, to); err != nil && !os.IsExist(err) {
 					panic(err)
 				}
 			}
-			acctStep(os.Remove(staged))
+			if err := os.Remove(staged); !pcGone(err) {
+				acctStep(err)
+			}
 		}
 		acctStep(os.Remove(filepath.Join(root, name)))
 	}

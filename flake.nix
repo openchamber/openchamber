@@ -138,7 +138,7 @@
           blood-cli = if pkgs.stdenv.hostPlatform.isDarwin then self.packages.${system}.openchamber.core else pkgs.stdenv.mkDerivation {
             pname = "openchamber-blood-cli";
             inherit version src;
-            nativeBuildInputs = [ pkgs.go pkgs.jq ];
+            nativeBuildInputs = [ self.packages.${system}.blood pkgs.jq ];
             buildInputs = [ pkgs.libsodium ];
             buildPhase = ''
               export HOME="$TMPDIR"
@@ -149,7 +149,7 @@
             '';
             installPhase = ''
               install -Dm755 cli/openchamber-native "$out/bin/openchamber-native"
-              install -Dm755 cli/oc-session-cli "$out/libexec/oc-session-cli"
+              install -Dm755 cli/oc-cli-commands "$out/libexec/oc-cli-commands"
             '';
           };
           blood-packages = inputs.packages;

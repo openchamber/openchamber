@@ -1,0 +1,105 @@
+namespace occli
+
+priv fn test_options() -> Vec<SelectOption> {
+    let opts: Vec<SelectOption> = []
+    opts.push(option("one", "One"))
+    opts.push(option("two", "Two", .Some("hint two")))
+    opts.push(option("three", "Three"))
+    opts
+}
+
+test "prompt decodes arrows, escape, control and text keys" {
+    assert decode_keys("\x1b[A") == [PromptKey.Up]
+    assert decode_keys("\x1b[B") == [PromptKey.Down]
+    assert decode_keys("\x1b[C") == [PromptKey.Right]
+    assert decode_keys("\x1b[D") == [PromptKey.Left]
+    assert decode_keys("\x1bOA") == [PromptKey.Up]
+    assert decode_keys("\x1b") == [PromptKey.Escape]
+    assert decode_keys("\x03") == [PromptKey.CtrlC]
+    assert decode_keys("\x15") == [PromptKey.CtrlU]
+    assert decode_keys("\r") == [PromptKey.Enter]
+    assert decode_keys("\n") == [PromptKey.Enter]
+    assert decode_keys(" ") == [PromptKey.Space]
+    assert decode_keys("\x7f") == [PromptKey.Backspace]
+    assert decode_keys("\x08") == [PromptKey.Backspace]
+    assert decode_keys("ab") == [PromptKey.Char { byte: 97 }, PromptKey.Char { byte: 98 }]
+    assert decode_keys("\x1b[Bq") == [PromptKey.Down, PromptKey.Char { byte: 113 }]
+}
+
+test "prompt select moves, wraps, submits and cancels" {
+    let opts = test_options()
+    let state = select_state(.None, opts)
+    assert state.cursor == 0 && state.status == .Active
+    assert select_key(state, PromptKey.Down, opts.len()).cursor == 1
+    assert select_key(state, PromptKey.Char { byte: 106 }, opts.len()).cursor == 1
+    assert select_key(select_key(state, PromptKey.Up, opts.len()), PromptKey.Up, opts.len()).cursor == 1
+    let at_three = SelectState { cursor: 2, status: .Active }
+    assert select_key(at_three, PromptKey.Right, opts.len()).cursor == 0
+    assert select_key(at_three, PromptKey.Char { byte: 108 }, opts.len()).cursor == 0
+    assert select_key(SelectState { cursor: 1, status: .Active }, PromptKey.Left, opts.len()).cursor == 0
+    assert select_key(SelectState { cursor: 1, status: .Active }, PromptKey.Char { byte: 107 }, opts.len()).cursor == 0
+    assert select_key(state, PromptKey.Space, opts.len()).cursor == 0
+    assert select_key(state, PromptKey.Enter, opts.len()).status == .Submit
+    assert select_key(state, PromptKey.Escape, opts.len()).status == .Cancel
+    assert select_key(state, PromptKey.CtrlC, opts.len()).status == .Cancel
+    assert select_state(.Some("three".clone()), opts).cursor == 2
+    assert select_state(.Some("missing".clone()), opts).cursor == 0
+}
+
+test "prompt text edits with cursor, backspace and validation state" {
+    let state = text_state(.Some("prod".clone()))
+    assert state.value == "prod" && state.cursor == 4
+    let up = text_key(state, PromptKey.Up)
+    assert up.value == "prod" && up.cursor == 4
+    let left = text_key(state, PromptKey.Left)
+    assert left.cursor == 3
+    let inserted = text_key(left, PromptKey.Char { byte: 88 })
+    assert inserted.value == "proXd" && inserted.cursor == 4
+    let spaced = text_key(inserted, PromptKey.Space)
+    assert spaced.value == "proX d" && spaced.cursor == 5
+    let deleted = text_key(spaced, PromptKey.Backspace)
+    assert deleted.value == "proXd" && deleted.cursor == 4
+    let deleted_more = text_key(deleted, PromptKey.Backspace)
+    assert deleted_more.value == "prod" && deleted_more.cursor == 3
+    let moved = text_key(text_state(.Some("ab".clone())), PromptKey.Left)
+    assert moved.cursor == 1 && text_key(moved, PromptKey.Right).cursor == 2
+    let empty_reject = text_reject(state, "Required.")
+    assert empty_reject.status == .Error && empty_reject.error == .Some("Required.")
+    let recovered = text_key(empty_reject, PromptKey.Char { byte: 33 })
+    assert recovered.status == .Active && recovered.error.is_none() && recovered.value == "prod!"
+    let submitted = text_key(state, PromptKey.Enter)
+    assert submitted.status == .Submit && submitted.value == "prod"
+    assert text_key(state, PromptKey.Escape).status == .Cancel
+    assert text_key(state, PromptKey.CtrlC).status == .Cancel
+    let cleared = text_key(state, PromptKey.CtrlU)
+    assert cleared.value == "" && cleared.cursor == 0 && cleared.status == .Active
+    let empty = text_state(.None)
+    assert empty.value == "" && empty.cursor == 0
+    let back_at_start = text_key(empty, PromptKey.Backspace)
+    assert back_at_start.value == "" && back_at_start.cursor == 0
+    let left_at_start = text_key(empty, PromptKey.Left)
+    assert left_at_start.cursor == 0
+    let right_at_end = text_key(empty, PromptKey.Right)
+    assert right_at_end.cursor == 0
+}
+
+test "prompt confirm toggles and submits" {
+    let state = confirm_state(true)
+    assert state.value && state.status == .Active
+    assert !confirm_key(state, PromptKey.Left).value
+    assert !confirm_key(state, PromptKey.Space).value
+    assert !confirm_key(state, PromptKey.Char { byte: 107 }).value
+    assert confirm_key(confirm_key(state, PromptKey.Space), PromptKey.Down).value
+    assert confirm_key(state, PromptKey.Enter).status == .Submit
+    let escaped = confirm_key(state, PromptKey.Escape)
+    assert escaped.status == .Cancel && !escaped.value
+    let interrupted = confirm_key(state, PromptKey.CtrlC)
+    assert interrupted.status == .Cancel && interrupted.value
+    let no = confirm_key(state, PromptKey.Char { byte: 110 })
+    assert !no.value && no.status == .Submit
+    let yes = confirm_key(confirm_state(false), PromptKey.Char { byte: 121 })
+    assert yes.value && yes.status == .Submit
+    let off = confirm_state(false)
+    assert !off.value && confirm_state(true).value
+    assert !confirm_key(off, PromptKey.Enter).value
+}

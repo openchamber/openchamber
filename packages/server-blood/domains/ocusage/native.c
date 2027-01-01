@@ -15,6 +15,22 @@
 #include <unistd.h>
 #endif
 
+// Gives a finished file its name unless the name is taken. A disk without hard links, such as exFAT, gets a
+// plain rename after a look.
+static int name_new(int dir, const char *from, const char *to) {
+    struct stat st;
+    if (linkat(dir, from, dir, to, 0) == 0) {
+        unlinkat(dir, from, 0);
+        return 0;
+    }
+    if (errno == EEXIST) return -1;
+    if (fstatat(dir, to, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    return errno == ENOENT ? renameat(dir, from, dir, to) : -1;
+}
+
 // Use a calendar per operation. Changing TZ would race other worker threads.
 static UCalendar *calendar(const char *zone) {
     UChar name[256], canonical[256];
@@ -123,7 +139,7 @@ int32_t ocusage_lock(const char *path, int32_t acquire) {
     int fd = openat(dir, claim, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY, 0600);
     if (fd < 0) goto done;
     int ok = write(fd, pid, len) == len;
-    if (close(fd) == 0 && ok) result = linkat(dir, claim, dir, lock, 0) == 0 ? 1 : errno == EEXIST ? 0 : -1;
+    if (close(fd) == 0 && ok) result = name_new(dir, claim, lock) == 0 ? 1 : errno == EEXIST ? 0 : -1;
     unlinkat(dir, claim, 0);
 done:
 #ifdef _WIN32
@@ -139,8 +155,7 @@ int32_t ocusage_aside(const char *path, int64_t now) {
     char backup[100];
     snprintf(backup, sizeof(backup), "%s.unreadable-%lld", file, (long long)now);
     int result = -1;
-    if (holder(dir) == getpid() && linkat(dir, file, dir, backup, 0) == 0)
-        result = unlinkat(dir, file, 0);
+    if (holder(dir) == getpid()) result = name_new(dir, file, backup);
     close(dir);
     return result;
 }

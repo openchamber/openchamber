@@ -52,7 +52,7 @@ if (action !== 'inputs') {
   if (dryRun) assert.ok(!team && !process.env.OC_MAC_IDENTITY);
   else assert.match(team, /^[A-Z0-9]{10}$/);
   const requirement = `anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
-  const cli = ['bin/openchamber', 'bin/openchamber-native', 'libexec/oc-session-cli'];
+  const cli = ['bin/openchamber', 'bin/openchamber-native', 'libexec/oc-cli-commands'];
   for (const file of cli) accessSync(file, constants.X_OK);
   assert.equal(hash(cli[0]), hash(cli[1]));
   for (const file of [...cli, 'libexec/server', 'libexec/npm-owner', 'libexec/oc-workflow-vm', 'libexec/oc-workflow-engine',
