@@ -231,7 +231,7 @@ priv fn admit(rows: Vec<Map<str, std.json.Value>>, key: str, hub: bool, at: i64,
         out.kept.push(move row)
     }
     for row in mut out.kept {
-        if !absent(row, "issuedBy") && out.replaced.contains(text(row, "issuedBy")) && absent(row, "revokedAt") { row.insert("revokedAt", .Str(iso(at))) }
+        if out.replaced.contains(text(row, "issuedBy")) && absent(row, "revokedAt") { row.insert("revokedAt", .Str(iso(at))) }
     }
     out
 }

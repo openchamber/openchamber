@@ -94,10 +94,10 @@ priv fn readable_rows(raw: [u8], name: str) -> Vec<Map<str, std.json.Value>> nee
         if !entry.is_object() { continue }
         let row: Map<str, std.json.Value> = std.json.decode(entry.encode()) ?? continue
         if text(row, hash).is_empty() { continue }
-        if (row.get("id") ?? .Null).as_str().is_none() { row.insert("id", .Str(std.enc.hex_str(random(12)))) }
+        if text(row, "id").is_empty() { row.insert("id", .Str(std.enc.hex_str(random(12)))) }
         if name == CLIENTS {
-            // A field of another kind, or an empty one, counts as absent.
-            for field in ["revokedAt", "issuedBy", "dedupeKey", "clientKind"] { if text(row, field).is_empty() { let _ = row.remove(field) } }
+            // A field of another kind, or an empty one, counts as absent. The key stays: other readers of the file ask for it.
+            for field in ["revokedAt", "issuedBy", "dedupeKey", "clientKind"] { if text(row, field).is_empty() { row.insert(field, .Null) } }
             for field in ["agentsOff", "denyAccountAccess", "denyHubAccess"] {
                 if (row.get(field) ?? .Null).as_bool().is_none() { let _ = row.remove(field) }
             }
