@@ -1,0 +1,353 @@
+namespace ocextauth
+
+priv struct ExtSettings {
+    pub settings: std.json.Value,
+    pub secrets: std.json.Value,
+}
+
+priv fn accepts_setting(field_field: std.json.Value, value: str) -> bool {
+    let kind = ocext.text(field_field, "type")
+    if kind == "boolean" {
+        return value == "true" || value == "false"
+    }
+    if kind == "select" {
+        for option in ocext.items(ocext.field(field_field, "options")) {
+            let item = ocext.field(option, "value")
+            if item.as_str() is .Some(option_value) { if option_value == value { return true } }
+        }
+        return false
+    }
+    if kind == "text" {
+        if occonfig.js_length(value) > SETTING_VALUE_MAX { return false }
+        if occonfig.truthy(ocext.field(field_field, "secret")) && value.is_empty() { return false }
+        return true
+    }
+    false
+}
+
+priv fn extension_settings_of(entry: std.json.Value, sections: std.json.Value) -> ExtSettings {
+    let settings = std.json.object().finish()
+    let secrets = std.json.object().finish()
+    let stored = ocext.field(entry, "extensionSettings")
+    for section in ocext.items(sections) {
+        for field_item in ocext.items(ocext.field(section, "fields")) {
+            let id = ocext.text(field_item, "id")
+            let secret = ocext.text(field_item, "type") == "text" &&
+                ocext.field(field_item, "secret").as_bool() == .Some(true)
+            let saved = if stored.is_object() { ocext.field(stored, id.clone()) } else { std.json.Value.Null }
+            let accepted = saved.is_object() &&
+                ocext.field(saved, "secret").as_bool() == .Some(secret) &&
+                saved_value_ok(field_item, saved.clone())
+            if accepted {
+                let value = ocext.field(saved, "value")
+                if secret {
+                    secrets = occonfig.assign(secrets, id, value)
+                } else {
+                    settings = occonfig.assign(settings, id, value)
+                }
+            } else if !secret && ocext.has(field_item, "default") {
+                settings = occonfig.assign(settings, id, .Str(occonfig.stringify(ocext.field(field_item, "default"))))
+            }
+        }
+    }
+    ExtSettings { settings, secrets }
+}
+
+priv fn saved_value_ok(field_item: std.json.Value, saved: std.json.Value) -> bool {
+    let item = ocext.field(saved, "value")
+    let .Some(text) = item.as_str() else { return false }
+    accepts_setting(field_item, text)
+}
+
+priv fn field_secret(field_item: std.json.Value) -> bool {
+    occonfig.truthy(ocext.field(field_item, "secret"))
+}
+
+priv fn to_public_guest_auth(
+    entry: std.json.Value,
+    integration: std.json.Value,
+    sections: std.json.Value,
+) -> std.json.Value {
+    let extension = extension_settings_of(entry, sections)
+    let stored = if entry.is_object() && ocext.field(entry, "settings").is_object() {
+        ocext.field(entry, "settings")
+    } else {
+        ocext.empty()
+    }
+    let declared = if integration.is_object() && ocext.field(integration, "settings").is_array() {
+        ocext.items(ocext.field(integration, "settings"))
+    } else {
+        []
+    }
+    let secret_ids: Vec<str> = []
+    let public_ids: Vec<str> = []
+    for field_item in declared {
+        let id = ocext.text(field_item, "id")
+        if field_secret(field_item) {
+            secret_ids.push(id)
+        } else {
+            public_ids.push(id)
+        }
+    }
+    let stored_public = std.json.object()
+    for key in occonfig.names(stored) {
+        if public_ids.contains(key) {
+            stored_public.push(key, occonfig.field(stored, key.clone()))
+        }
+    }
+    let settings = occonfig.spread(stored_public.finish(), extension.settings)
+    let secret_rows: Vec<std.json.Value> = []
+    for key in occonfig.names(stored) {
+        if secret_ids.contains(key) && occonfig.truthy(occonfig.field(stored, key.clone())) {
+            secret_rows.push(.Str(key.clone()))
+        }
+    }
+    for key in occonfig.names(extension.secrets) {
+        secret_rows.push(.Str(key.clone()))
+    }
+    let connected = match ocext.field(entry, "accessToken").as_str() {
+        .Some(token) => !token.is_empty(),
+        .None => false,
+    }
+    let has_client = if occonfig.truthy(integration) {
+        let credentials = usable_client_credentials(entry, integration)
+        !credentials.0.is_empty()
+    } else {
+        match ocext.field(entry, "clientId").as_str() {
+            .Some(client) => !client.is_empty(),
+            .None => false,
+        }
+    }
+    let out = std.json.object()
+    out.push("connected", .Bool(connected))
+    out.push("account", .Str(ocext.text(entry, "account")))
+    out.push("hasClient", .Bool(has_client))
+    out.push("settings", settings)
+    out.push("secretsSet", ocext.list(secret_rows))
+    out.finish()
+}
+
+priv fn tool_link_ids(tools: std.json.Value) -> Vec<str> {
+    let ids: Vec<str> = []
+    for tool in ocext.items(tools) {
+        let card = ocext.field(tool, "card")
+        let link = ocext.field(card, "link")
+        let url_value = ocext.field(link, "url")
+        let .Some(url) = url_value.as_str() else { continue }
+        let i: u64 = 0
+        while i < url.len() {
+            if url.byte(i) != '{' {
+                i += 1
+                continue
+            }
+            if i + 9 > url.len() || url[i + 1..i + 9].clone() != "settings" {
+                i += 1
+                continue
+            }
+            let at = i + 9
+            let scan = at
+            while scan < url.len() && url.byte(scan) == '.' {
+                let next_at = scan + 1
+                if next_at >= url.len() || !placeholder_part(url.byte(next_at)) { break }
+                let mut_end = next_at
+                while mut_end < url.len() && placeholder_part(url.byte(mut_end)) { mut_end += 1 }
+                scan = mut_end
+            }
+            if scan < url.len() && url.byte(scan) == '}' && scan > at {
+                let id = url[at + 1..scan].clone()
+                if !ids.contains(id) { ids.push(id) }
+                i = scan + 1
+            } else {
+                i += 1
+            }
+        }
+    }
+    ids
+}
+
+priv fn placeholder_part(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+pub fn tool_link_settings(stored: std.json.Value, guest: std.json.Value) -> std.json.Value {
+    let published = to_public_guest_auth(stored, ocext.field(guest, "integration"), std.json.Value.Null)
+    let visible = ocext.field(published, "settings")
+    let out = std.json.object()
+    for id in tool_link_ids(ocext.field(guest, "tools")) {
+        if !occonfig.has(visible, id.clone()) { continue }
+        let item = occonfig.field(visible, id.clone())
+        let .Some(text) = item.as_str() else { continue }
+        if !text.is_empty() { out.push(id, .Str(text.clone())) }
+    }
+    out.finish()
+}
+
+priv fn map_allowed(integration: std.json.Value) -> Map<str, std.json.Value> {
+    let allowed: Map<str, std.json.Value> = Map.new()
+    let settings = ocext.field(integration, "settings")
+    if settings.is_array() {
+        for field_item in ocext.items(settings) {
+            allowed.insert(ocext.text(field_item, "id"), field_item.clone())
+        }
+    }
+    allowed
+}
+
+priv fn settings_section_ok(guest: std.json.Value) -> bool {
+    if ocext.field(guest, "enabled").as_bool() == .Some(false) { return false }
+    let blocked = ocext.field(guest, "enterpriseBlocked")
+    if (blocked.is_array() || blocked.is_str()) && blocked.len() > 0 { return false }
+    ocext.approved(guest)
+}
+
+priv struct SettingsSaved {
+    pub body: std.json.Value,
+    pub announce: bool,
+}
+
+priv fn save_settings_core(
+    file: str,
+    guest: std.json.Value,
+    body: std.json.Value,
+) -> SettingsSaved needs { std.sys.Fs, std.sys.Random, Wire } fails { Fault } {
+    let integration = ocext.field(guest, "integration")
+    let allowed = map_allowed(integration)
+    let settings = ocext.empty()
+    for key in occonfig.names(body) {
+        if !allowed.contains(key) { continue }
+        let item = occonfig.field(body, key.clone())
+        let .Some(raw) = item.as_str() else { continue }
+        let trimmed = js_slice(occonfig.js_trim(raw), SETTING_VALUE_MAX)
+        let .Some(definition) = allowed.lookup(key.clone()) else { continue }
+        if field_secret(definition) && trimmed.is_empty() { continue }
+        settings = occonfig.assign(settings, key, .Str(trimmed))
+    }
+    let id = ocext.text(guest, "id")
+    let _ = Wire.hold("store")
+    defer Wire.release("store")
+    let .Some(guests) = load_guests(file) else { fail Fault.Internal }
+    let current = current_entry(guests, id.clone())
+    let before = tool_link_settings(current.clone(), guest)
+    let current_settings = if current.is_object() && ocext.field(current, "settings").is_object() {
+        ocext.field(current, "settings")
+    } else {
+        ocext.empty()
+    }
+    let preserved = ocext.empty()
+    for key in occonfig.names(current_settings) {
+        let .Some(definition) = allowed.lookup(key.clone()) else { continue }
+        if field_secret(definition) {
+            preserved = occonfig.assign(preserved, key, occonfig.field(current_settings, key.clone()))
+        }
+    }
+    let next_settings = occonfig.spread(preserved, settings)
+    let edits: Vec<(str, Edit)> = [("settings", Edit.Put(next_settings))]
+    let next = apply_edits(current, edits)
+    let out_guests = put_entry(guests, id.clone(), next)
+    if !write_guests(file, out_guests.clone()) { fail Fault.Internal }
+    let saved = if ocext.has(out_guests, id) { ocext.field(out_guests, id) } else { std.json.Value.Null }
+    let after = tool_link_settings(saved.clone(), guest)
+    let response = to_guest_auth_response(integration, saved, ocext.field(guest, "settings"))?
+    SettingsSaved { body: response, announce: !occonfig.same(before, after) }
+}
+
+pub fn save_settings(file: str, guest: std.json.Value, body: std.json.Value) -> Answer needs {
+    std.sys.Fs, std.sys.Random, Wire,
+} {
+    if !occonfig.truthy(ocext.field(guest, "integration")) {
+        return answer_json(404, error_body("not-found"))
+    }
+    if !body.is_object() { return answer_json(400, error_body("invalid-settings")) }
+    let result: Result<SettingsSaved, Fault> = try save_settings_core(file, guest, body)
+    match result {
+        .Ok(saved) => Answer { status: 200, body: saved.body, announce: saved.announce },
+        .Err(_) => answer_json(500, error_body("Failed to save guest settings")),
+    }
+}
+
+priv struct SettingPatch {
+    pub id: str,
+    pub value: str,
+    pub secret: bool,
+}
+
+priv fn parse_setting_patch(body: std.json.Value) -> Option<SettingPatch> {
+    if !body.is_object() { return .None }
+    let keys = occonfig.names(body)
+    if keys.len() != 3 || !occonfig.has(body, "id") || !occonfig.has(body, "value") || !occonfig.has(body, "secret") {
+        return .None
+    }
+    let id_item = occonfig.field(body, "id")
+    let .Some(id) = id_item.as_str() else { return .None }
+    let value_item = occonfig.field(body, "value")
+    let .Some(value) = value_item.as_str() else { return .None }
+    let secret_item = occonfig.field(body, "secret")
+    let .Some(secret) = secret_item.as_bool() else { return .None }
+    .Some(SettingPatch { id: id.clone(), value: value.clone(), secret })
+}
+
+priv fn find_setting_field(guest: std.json.Value, id: str) -> Option<std.json.Value> {
+    for section in ocext.items(ocext.field(guest, "settings")) {
+        for field_item in ocext.items(ocext.field(section, "fields")) {
+            let item_id = ocext.field(field_item, "id")
+            let same = match item_id.as_str() {
+                .Some(found) => found == id,
+                .None => false,
+            }
+            if same { return .Some(field_item.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn patch_settings_core(
+    file: str,
+    guest: std.json.Value,
+    update: SettingPatch,
+) -> std.json.Value needs { std.sys.Fs, std.sys.Random, Wire } fails { Fault } {
+    let id = ocext.text(guest, "id")
+    let _ = Wire.hold("store")
+    defer Wire.release("store")
+    let .Some(guests) = load_guests(file) else { fail Fault.Internal }
+    let current = current_entry(guests, id.clone())
+    let base = if current.is_object() && ocext.field(current, "extensionSettings").is_object() {
+        ocext.field(current, "extensionSettings")
+    } else {
+        ocext.empty()
+    }
+    let saved_value = std.json.object()
+    saved_value.push("value", .Str(update.value.clone()))
+    saved_value.push("secret", .Bool(update.secret))
+    let next_extensions = occonfig.assign(base, update.id.clone(), saved_value.finish())
+    let edits: Vec<(str, Edit)> = [("extensionSettings", Edit.Put(next_extensions))]
+    let next = apply_edits(current, edits)
+    let out_guests = put_entry(guests, id.clone(), next)
+    if !write_guests(file, out_guests.clone()) { fail Fault.Internal }
+    let saved = if ocext.has(out_guests, id) { ocext.field(out_guests, id) } else { std.json.Value.Null }
+    to_guest_auth_response(ocext.field(guest, "integration"), saved, ocext.field(guest, "settings"))?
+}
+
+pub fn patch_settings(file: str, guest: std.json.Value, body: std.json.Value) -> Answer needs {
+    std.sys.Fs, std.sys.Random, Wire,
+} {
+    if !occonfig.truthy(ocext.field(guest, "settings")) {
+        return answer_json(404, error_body("not-found"))
+    }
+    if !settings_section_ok(guest) {
+        return answer_json(403, error_body("disabled"))
+    }
+    let .Some(update) = parse_setting_patch(body) else { return answer_json(400, error_body("invalid-settings")) }
+    let .Some(field_item) = find_setting_field(guest, update.id.clone()) else {
+        return answer_json(400, error_body("invalid-settings"))
+    }
+    let expected_secret = ocext.text(field_item, "type") == "text" &&
+        ocext.field(field_item, "secret").as_bool() == .Some(true)
+    if update.secret != expected_secret || !accepts_setting(field_item, update.value) {
+        return answer_json(400, error_body("invalid-settings"))
+    }
+    let result: Result<std.json.Value, Fault> = try patch_settings_core(file, guest, update)
+    match result {
+        .Ok(body_out) => answer_json(200, body_out),
+        .Err(_) => answer_json(500, error_body("Failed to save guest settings")),
+    }
+}

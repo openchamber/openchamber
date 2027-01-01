@@ -43,7 +43,8 @@ priv const WAIT_USAGE: u64 = 7
 priv const WAIT_FORWARD: u64 = 8
 priv const WAIT_CONTROL: u64 = 9
 priv const WAIT_WORKTREE: u64 = 10
-priv const WAIT_GROUPS: u64 = 11
+priv const WAIT_EXTENSION: u64 = 11
+priv const WAIT_GROUPS: u64 = 12
 
 priv struct WaitLine {
     groups: Vec<std.VecDeque<WaitItem>> = [],
@@ -79,6 +80,7 @@ priv fn wait_group(line: WaitLine, meta: http.RequestMeta, req: http.Request) ->
         .Usage => WAIT_USAGE,
         .Forward => WAIT_FORWARD,
         .Control => WAIT_CONTROL,
+        .Extension => WAIT_EXTENSION,
         .Network => WAIT_NETWORK,
         .Repository => WAIT_REPOSITORY,
         .Worktree => WAIT_WORKTREE,

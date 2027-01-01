@@ -73,6 +73,7 @@ Package {
         Dep { name: "ocguest" }
         Dep { name: "ocguestservice" }
         Dep { name: "ocext", caps: [.Fs, .Random, .Clock] }
+        Dep { name: "ocextauth", caps: [.Fs, .Random, .Clock] }
         Dep { name: "ocflow", caps: [.Fs] }
         Dep { name: "ochook", caps: [.Fs] }
         Dep { name: "ocgitnet", allow_ffi: true }
