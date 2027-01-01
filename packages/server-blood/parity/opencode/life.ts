@@ -58,7 +58,7 @@ const first = async (run: Run) => {
 const CALLS: [string, unknown][] = [
   ['openchamber', { action: 'projects.list', parameters: {} }], ['openchamber', { action: 'no.such' }], ['openchamber', { action: 'projects.list', parameters: { nope: 1 } }], ['openchamber', { action: 'projects.list', parameters: 'text' }],
   ['openchamber', { action: 'models.list', parameters: {} }], ['openchamber', { action: 'machines.list' }], ['openchamber', { action: 'session.list', parameters: {} }], ['openchamber', { action: 'session.status', parameters: { sessionId: 'ses_one' } }], ['openchamber', { action: 'folder.list' }],
-  ['openchamber', { action: 'watch.list' }], ['openchamber', { action: 'squad.list' }], ['openchamber_report', { state: 'done', summary: 'Text' }], ['openchamber_secret', { action: 'secret.list' }], ['openchamber_workflow', { action: 'workflow.list' }], ['openchamber_render', { action: 'render.page', parameters: {} }],
+  ['openchamber', { action: 'watch.list' }], ['openchamber', { action: 'squad.list' }], ['openchamber_report', { state: 'done', summary: 'Text' }], ['openchamber_secret', { action: 'secret.list' }], ['openchamber_workflow', { action: 'workflow.list' }], ['openchamber_render', { action: 'render.page', parameters: {} }], ['openchamber_render', { html: '<p>Lab</p>', title: 'Lab' }], ['openchamber_render', { ui: 'root = Stack([a])\na = Text("Lab")' }], ['openchamber_render', { html: '<p>Later</p>', answerLater: true }], ['openchamber_secret', { action: 'secret.request', parameters: {} }],
   ['openchamber_web', { action: 'web.list', parameters: {} }], ['openchamber_web', { action: 'web.snapshot', parameters: {} }],
   ['openchamber_memory', { action: 'memory.list', parameters: {} }], ['openchamber_memory', { action: 'memory.save', parameters: { text: 'Lab fact', scope: 'global' } }], ['openchamber_memory', { action: 'memory.list' }],
   ['openchamber_knowledge', { action: 'knowledge.list', parameters: {} }], ['openchamber_knowledge', { action: 'knowledge.save', parameters: { kind: 'note', title: 'Lab', content: 'Text' } }], ['openchamber_knowledge', { action: 'todo.list' }],
@@ -84,7 +84,9 @@ const loaded = async (run: Run) => {
   for (const [at, [tool, input]] of CALLS.entries()) {
     run.file('call.json', JSON.stringify({ id: at, tool, input }));
     await run.until(() => run.seen('answer.json').startsWith(`{"id":${at},`), 20);
-    run.note(`${at} ${tool} ${JSON.stringify(input)}`, JSON.parse(run.seen('answer.json') || 'null'));
+    const { answer } = JSON.parse(run.seen('answer.json') || '{}') as { answer?: { content?: string } };
+    // The order of the fields in the text is the one thing not compared.
+    run.note(`${at} ${tool} ${JSON.stringify(input)}`, { ...answer, ...(typeof answer?.content === 'string' ? { content: JSON.parse(answer.content) as unknown } : {}) });
   }
 };
 // What of OpenCode still runs once the server itself stopped, died or restarted it, and what the next server does with it.

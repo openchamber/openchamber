@@ -101,7 +101,7 @@ priv const TOOLS_ENTRY: str = r###"import plugin from './tools.js'
 const over = (target, changes) => target && new Proxy(target, { get(own, key) {
   if (Object.hasOwn(changes, key)) return changes[key]
   const value = Reflect.get(own, key)
-  return typeof value === 'function' ? value.bind(own) : value
+  return typeof value === 'function' ? (...args) => Reflect.apply(value, own, args) : value
 } })
 const nothing = async () => {}
 const shapes = globalThis[Symbol.for('openchamber.managed.shapes')] = new Map()
