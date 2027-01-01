@@ -506,7 +506,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if path == "/health" { return .Proceed }
     if req.route_id == SYSTEM_INFO { return system_admit(req, fields, config, false) }
     if image_admission(req,fields,config,session,owned) is .Some(verdict) { return verdict }
-    if req.route_id == 289 {
+    if req.route_id == 289 && !task_runs_here(config) {
         if !authorized(fields, config.token) { return .Reply(problem(401, "Unauthorized")) }
         if fields.get("cookie").is_some() || !valid_profile(config) { return .Reply(problem(403, "Watch not authorized")) }
         return .Proceed
@@ -778,7 +778,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     // Scheduled tasks ask only for a sign-in. Their handlers answer the rest.
-    if task_route(req.route_id) || (req.route_id == 310 || req.route_id == 311 || pull_watch_route(req.route_id)) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
+    if task_route(req.route_id) || (req.route_id == 289 || req.route_id == 310 || req.route_id == 311 || pull_watch_route(req.route_id)) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
     if local_timer_route(req.route_id) {
         if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {

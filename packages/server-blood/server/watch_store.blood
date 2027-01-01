@@ -132,8 +132,22 @@ priv layer WatchRead(config: Access, meta: http.RequestMeta, pages: std.sync.Sha
     fn current() -> bool { call_live(pages, meta) && !config.root.is_empty() }
 }
 
+// The newest reports come first. A chat that watches nothing, or is unknown, has an empty page.
+priv fn watch_page(req: http.Request) -> http.Response needs { WatchStore, std.sys.Clock } {
+    let input = std.json.object()
+    for name in ["cursor", "limit", "watchId"] {
+        let given = query_values(req, name)
+        if given.len() == 1 { input.push(name, .Str(given[0].clone())) }
+        if given.len() > 1 { let all: Vec<std.json.Value> = []; for one in given { all.push(.Str(one.clone())) }; input.push(name, octasks.list(all)) }
+    }
+    let ctx = ocwatch.Context { owner: task_param(req, 0) ?? "", now: machine_time() }
+    let reply = WatchStore.apply(ctx, .Http, input.finish()) ?? return problem(503, "Could not read watch activity")
+    json(reply.status, reply.json.clone())
+}
+
 priv fn watch_http(req: http.Request, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occrypt.Crypto, WatchStore, http.Client, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if task_runs_here(config) { return watch_page(req) }
     let id = req.param(0) ?? ""
     let denied = problem(403, "Watch not authorized")
     if !safe_id(id) || !id.starts_with("ses_") || id.len() <= 4 || (!config.watch_owner.is_empty() && config.watch_owner != id) ||
