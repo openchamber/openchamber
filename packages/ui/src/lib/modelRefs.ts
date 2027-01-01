@@ -27,6 +27,7 @@ export const getNextFavoriteModel = (
   const index = available.findIndex((item) => (
     item.providerID === current.providerID && item.modelID === current.modelID
   ));
-  const { providerID, modelID } = available[(index + delta + available.length) % available.length];
+  const from = index === -1 && delta < 0 ? 0 : index;
+  const { providerID, modelID } = available[(from + delta + available.length) % available.length];
   return { providerID, modelID };
 };

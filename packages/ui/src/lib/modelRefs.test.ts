@@ -54,6 +54,13 @@ describe('getNextFavoriteModel', () => {
     expect(getNextFavoriteModel(favorites, providers, [], ref('openai', 'gpt'), 1)).toEqual(ref('anthropic', 'opus'));
   });
 
+  test('cycles backward from an unavailable current model to the last available favorite', () => {
+    const three = [provider('anthropic', ['opus', 'sonnet', 'haiku'])];
+    const list = [ref('anthropic', 'opus'), ref('anthropic', 'sonnet'), ref('anthropic', 'haiku')];
+    expect(getNextFavoriteModel(list, three, [], ref('openai', 'gpt'), -1)).toEqual(ref('anthropic', 'haiku'));
+    expect(getNextFavoriteModel(favorites, providers, [], ref('openai', 'gpt'), -1)).toEqual(ref('anthropic', 'sonnet'));
+  });
+
   test('returns null when no favorite resolves', () => {
     expect(getNextFavoriteModel([ref('openai', 'gpt')], providers, [], ref('anthropic', 'opus'), 1)).toBeNull();
     expect(getNextFavoriteModel(favorites, providers, favorites, ref('anthropic', 'opus'), 1)).toBeNull();
