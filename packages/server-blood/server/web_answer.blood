@@ -660,6 +660,7 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
                 if res.body.len() > WEB_INLINE_SQUEEZE && web_coding(rules, ask, res) is .Some(coding) && squeeze_whole_head(res) is .Some(head) &&
                     ocsqueeze.open(coding) is .Some(stream) {
                     head.headers.set("content-encoding", coding.name()) ?? ()
+                    head.headers.remove("content-length")
                     let http.Response { body, .. } = move res
                     pulls.with { mut list => squeeze_keep(mut list, meta.request_id, SqueezePull { stream, body: .Some(move body) }) }
                     return .Pull { head, flight: http.FlightId.new(meta.request_id) }
