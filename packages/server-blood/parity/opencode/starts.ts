@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { PASSWORD, SERVER_ID } from '../fixtures.ts';
 
+process.umask(0o077);
 const args = process.argv.slice(2);
 const at = args.indexOf('--runs');
 const runs = at < 0 ? 10 : Number(args.splice(at, 2)[1]);
@@ -42,7 +43,8 @@ const listening = (port: number) => readFileSync('/proc/net/tcp', 'utf8').split(
 // The OpenCode of this run, found by its mount of the run's own folder.
 const program = (dir: string) => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).find((pid) => {
   try {
-    return / serve( |$)/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('serve.mjs')
+    // Node shows the title OpenCode instead of its command line once it runs.
+    return /^OpenCode|serve\.mjs/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8')) && !readFileSync(`/proc/${pid}/comm`, 'utf8').startsWith('bwrap')
       && readFileSync(`/proc/${pid}/mountinfo`, 'utf8').includes(dir);
   } catch { return false; }
 });
