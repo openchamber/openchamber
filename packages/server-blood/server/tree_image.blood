@@ -78,7 +78,8 @@ priv fn tree_claims_fork(body: std.json.Value, store: bool) -> bool {
 }
 
 priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, mut pin: str, naming: bool = false, creating: bool = false) -> http.Response
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, mut pin: str, naming: bool = false, creating: bool = false,
+    pull: octree.Pull = octree.Pull {}) -> http.Response
     needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let changed = problem(409, "Worktree changed")
@@ -146,7 +147,7 @@ priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home:
             scope.target_pin.revision > 0
         } else { scope.source_pin.revision > 0 },
         later: op is .Create && !creating && meta.route_id == 272 && (body.get("changeRequestSource") ?? .Null).is_null(),
-        now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64() }
+        now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64(), pull: pull.clone() }
     if ctx.contributor && (op is .Trust || op is .Decide) {
         let .Some((inspection,_)) = contributor_inspection(scope,config) else {
             return json(409,r#"{"code":"STALE_CONFIG","error":"Contributor worktree changed"}"#)
