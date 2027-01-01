@@ -152,4 +152,55 @@ describe('SessionSidebarRows header motion', () => {
     await scrollTo(0);
     expect(running.size).toBeGreaterThan(0);
   });
+
+  const inWork = (ids: readonly string[]) => buildSessionSidebarRowModel({
+    mode: 'normal', sections: [], authoritativeSections: [], chatGroup: null, foldersMap: {},
+    workEntries: ids.map((id) => ({
+      kind: 'session' as const,
+      item: {
+        // SAFETY: the row model and the stub row read only these session fields.
+        node: { session: { id, title: id, directory: '/a', time: { created: 1, updated: 1 } } as Session, children: [], worktree: null },
+        projectId: 'a', groupDirectory: '/a', secondaryMeta: null,
+      },
+    })),
+    collapsedProjects: new Set(), collapsedGroups: new Set(), collapsedFolders: new Set(), collapsedActivities: new Set(),
+    expandedParents: new Set(), visibleCountByContainer: new Map(), pinnedSessionIds: new Set(), sessionOrderIndex: new Map(),
+    groupStatusByKey: new Map(), folderAuthorityByOwner: new Map(), sessionOwnerById: new Map(),
+    activeProjectId: 'a', singleProjectMode: false, singleProjectId: null, showOnlyMainWorkspace: false, hideDirectoryControls: false,
+  });
+  // The section header stays over the top of the list, as in the sidebar.
+  const renderUnderHeader = (next: typeof OPEN) => act(async () => {
+    // The virtualizer clamps every scroll it makes to this height.
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 100 * ROW });
+    root.render(
+      <SessionSidebarRows
+        model={next}
+        scrollElement={scroller}
+        pinnedRowIndexes={noPins}
+        renderRow={(row) => <Row label={row.key} />}
+        onFirstVisibleIndexChange={ignoreFirstVisible}
+        getStickyHeaderHeight={() => ROW}
+      />,
+    );
+  });
+  const working = Array.from({ length: 40 }, (_, index) => `w-${index}`);
+
+  test('a list at the very top stays there when a session jumps to the top of In work', async () => {
+    await renderUnderHeader(inWork(working));
+    await renderUnderHeader(inWork(['w-5', ...working.filter((id) => id !== 'w-5')]));
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  test('a list at the very top stays there when a session arrives at the top of In work', async () => {
+    await renderUnderHeader(inWork(working));
+    await renderUnderHeader(inWork(['new', ...working]));
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  test('a scrolled list keeps its rows when a session arrives above', async () => {
+    await renderUnderHeader(inWork(working));
+    await scrollTo(3 * ROW);
+    await renderUnderHeader(inWork(['new', ...working]));
+    expect(scroller.scrollTop).toBe(4 * ROW);
+  });
 });
