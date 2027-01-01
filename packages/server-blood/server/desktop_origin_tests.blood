@@ -1,0 +1,43 @@
+namespace server
+
+priv layer DesktopOriginGate(config: Access): http.Exchange
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/config/settings", 14)?
+        b.add(http.Method.Put, "/api/config/settings", 851)?
+        b.add(http.Method.Get, "/api/terminal/ws", 9)?
+        b.add(http.Method.Get, "/api/dictation/ws", 442)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        admission(req, config, BrowserSession { active: [BrowserGrant { id: 1, cookie: "owner=session", until: std.u64.MAX }] })
+    }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.text(200, "{}"))
+    }
+}
+
+test "an app origin with a valid cookie reads like the old server; sockets keep their rule" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        let config = Access { root: "/work", port: 4321, token: "owner-token-at-least-32-characters-long", upstream: 0,
+            web_session: true, ui_password: "fixture", profile: profile("/p/home", "/work"),
+            policy: .Some(occapabilities.PolicyEnv.capture()) }
+        provide { DesktopOriginGate(config) } {
+            let app = http.TestServer.new()?
+            let base = http.TestReq.get("/api/config/settings").host("localhost:4321")
+                .header("origin", "openchamber-ui://app")
+            assert app.call(base.clone().header("cookie", "owner=session")).status == 200
+            assert app.call(base.clone().header("sec-fetch-site", "same-origin")).status == 401
+            let write = http.TestReq.put("/api/config/settings").host("localhost:4321")
+                .header("cookie", "owner=session").header("content-type", "application/json").body_json("{}")
+                .header("origin", "https://evil.example").header("sec-fetch-site", "cross-site")
+            assert app.call(write).status == 403
+            for path in ["/api/terminal/ws", "/api/dictation/ws"] {
+                let socket = http.TestReq.get(path).host("localhost:4321")
+                    .header("origin", "openchamber-ui://app").header("upgrade", "websocket")
+                    .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==").header("sec-fetch-site", "cross-site")
+                assert app.call(socket.clone()).status == 401
+                assert app.call(socket.clone().header("cookie", "owner=session")).status == 403
+            }
+        }
+    }
+}

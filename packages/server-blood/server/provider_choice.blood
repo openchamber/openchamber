@@ -99,6 +99,7 @@ priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     let .Some(docs) = occomposer.profile_documents(files.source, key, next, now) else { return bad }
     if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Authentication required") }
     if !icon_commit_docs(dir, files.settings, files.preferences, docs) { return bad }
+    if !icons && !guest_plugin_bindings_refresh(config, meta, pages) { return bad }
     if dropped { return web_send_status(409) }
     choice_reply(files.values, id, icons)
 }
@@ -113,6 +114,10 @@ priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Acces
     if id.is_empty() || icon_units(id) > (if icons { 128 } else { 256 }) { return web_send_status(400) }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     if req.method() == http.Method.Get {
+        let mut fresh = ocsettings.Reader.new(config.profile.path)
+        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+        let options = ocsettings.Options { home: if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }, cwd: config.root.clone() }
+        let _ = fresh.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
         let .Some(files) = choice_files(config, icons) else { return problem(500, "Failed to read provider setting") }
         return choice_reply(files.values, id, icons)
     }

@@ -643,6 +643,36 @@ pub fn Reader.seed_icon(reader: Reader, dev: u64, inode: u64, icon: str, options
     publish_settings(reader,dev,inode,update.finish(),options,now,registered,false,{ => false },true) ?? ()
 }
 
+priv fn templates_need_migration(input: std.json.Value) -> bool {
+    if !input.is_object() { return true }
+    for key in ["completion", "error", "question", "subtask", "workDone", "waitingOnYou"] {
+        let entry = field(input, key)
+        if !entry.is_object() || !field(entry, "title").is_str() || !field(entry, "message").is_str() { return true }
+    }
+    let completion = field(input, "completion")
+    let error = field(input, "error")
+    let question = field(input, "question")
+    let subtask = field(input, "subtask")
+    text(completion, "title") == "{agent_name} is ready" && text(completion, "message") == "{model_name} completed the task" &&
+        text(subtask, "title") == "{agent_name} is ready" && text(subtask, "message") == "{model_name} completed the task" &&
+        text(error, "title") == "Tool error" && text(error, "message") == "{last_message}" &&
+        text(question, "title") == "Input needed" && text(question, "message") == "{last_message}"
+}
+
+/// The old reader wrote migrated notification templates back before answering.
+pub fn Reader.migrate_templates(mut reader: Reader, dev: u64, inode: u64, options: Options, now: u64,
+    registered: str -> bool) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let _ = reader.read(options)
+    let fields = field(reader.profile, "fields")
+    let entry = field(fields, "notificationTemplates")
+    let input = if entry.get_view("value").is_some() { field(entry, "value") } else { field(reader.instance, "notificationTemplates") }
+    if !templates_need_migration(input) { return true }
+    let update = std.json.object()
+    update.push("notificationTemplates", templates(input, true))
+    publish_settings(reader, dev, inode, update.finish(), options, now, registered, false, { => false }) ?? return false
+    true
+}
+
 pub fn Reader.save(reader: Reader, dev: u64, inode: u64, update: std.json.Value, options: Options, now: u64,
     registered: str -> bool, project_edit: bool, project_live: () -> bool)
     -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {

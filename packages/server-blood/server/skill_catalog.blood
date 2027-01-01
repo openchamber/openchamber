@@ -153,8 +153,14 @@ priv fn skill_catalog_request(req: http.Request, meta: http.RequestMeta, config:
     if route == 1675 { return skill_switch(body, dir, meta, config, pages) }
     if route == 1677 {
         let .Some(rows) = ocsettings.catalog_update(body, ocskills.public_source) else { return catalog_status(400) }
+        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+        let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }, now, occomposer.profile_key)
         if !reader.save_catalogs(config.profile.dev, config.profile.inode, rows, ocskills.public_source) { return catalog_status(500) }
         return web_send_status(204)
+    }
+    if route == 1676 {
+        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+        let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }, now, occomposer.profile_key)
     }
     let .Some(custom) = catalog_custom(config, mut reader) else {
         if route == 1676 { return catalog_status(500) }

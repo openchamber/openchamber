@@ -276,6 +276,15 @@ test "a supervised update keeps registered keys and whole catalog rows" {
     assert !local_update(rows, true, some_profile)
 }
 
+test "usageModelGroups ignores an invalid provider config and keeps an empty valid one" {
+    let invalid = usable_update(std.json.Value.parse(r#"{"usageModelGroups":{"anthropic":{"customGroups":null,"modelAssignments":{"claude":7},"renamedGroups":[]}}}"#)?, any_key)
+    assert invalid.len() == 0
+    let empty = usable_update(std.json.Value.parse(r#"{"usageModelGroups":{}}"#)?, any_key)
+    assert field(empty, "usageModelGroups").len() == 0
+    let valid = usable_update(std.json.Value.parse(r#"{"usageModelGroups":{"anthropic":{"modelAssignments":{"claude":"g"}}}}"#)?, any_key)
+    assert field(valid, "usageModelGroups").len() == 1
+}
+
 test "settings of the machine, its tunnel and its agents are saved and read back" {
     let wanted = r#"{"opencodeBinary":"/opt/opencode","useGlobalOpenCodeService":false,"securityScopedBookmarks":["b"],"pinnedDirectories":["/work"],"desktopKeepAwakeEnabled":true,"desktopMinimizeToTrayEnabled":true,"desktopMacMenuBarEnabled":false,"desktopLinuxNativeFrame":true,"githubClientId":"gh","githubScopes":"repo","gitlabClientId":"gl","defaultGitIdentityId":"work","permissionDefaultMode":"safety","agentScheduleToolEnabled":false,"agentWebToolEnabled":false,"browserProvider":"builtin","agentNotifyToolEnabled":false,"agentUsageToolEnabled":false,"agentTerminalToolEnabled":false,"agentActionsToolEnabled":false,"agentImageToolEnabled":false,"agentSecretToolEnabled":false,"agentMemoryToolEnabled":false,"agentMemoryDreamingEnabled":true,"agentMemoryDreamingVariant":"high","agentKnowledgeToolEnabled":false,"leadsAutoCompact":true,"isolatedSpacesEnabled":true,"isolatedSpacesSshHost":"dev@host","autoDeleteEnabled":true,"autoDeleteAfterDays":30,"machinePreviewDomain":"dev.example.com","sessionRetentionOnlyArchived":true,"sessionRetentionIncludeInWork":true,"sessionRetentionAction":"delete","mergedWorktreeCleanupEnabled":true,"worktreeArchiveOnDoneEnabled":true,"openInAppId":"zed","sttProvider":"openai-compatible","sttOpencodeModel":"p/m","sttServerUrl":"https://stt.example.com","sttEndpointPath":"/v1","sttKeyProvider":"p","sttModel":"whisper","sttLocalModel":"small","tunnelProvider":"ngrok","tunnelMode":"managed-local","tunnelHttpsPort":8443,"tunnelBootstrapTtlMs":120000,"tunnelSessionTtlMs":600000,"managedLocalTunnelConfigPath":"/etc/tunnel.yml","managedRemoteTunnelHostname":"dev.example.com","managedRemoteTunnelSelectedPresetId":"one","agentImageModel":"p/m","agentMemoryDreamingModel":"p/m","isolatedSpacesIdleStop":{"enabled":true,"hours":4}}"#
     provide { std.sys.MemFs } {

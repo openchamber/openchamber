@@ -342,12 +342,13 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(http.Response.text(200, ""))
     }
     if desktop_chat_options(req.route_id) { return desktop_chat_preflight(req.route_id, fields, path) }
-    if (desktop_request(req.route_id) || desktop_chat(req.route_id, path)) &&
+    if (req.route_id == 9 || req.route_id == 442) &&
+        (desktop_request(req.route_id) || desktop_chat(req.route_id, path)) &&
         (fields.get("origin") ?? "") == "openchamber-ui://app" && !authorized(fields, config.token) &&
         !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
         // Chromium sockets use the window's short-lived URL grant. Browser
         // grants and mixed credentials cannot stand in for the owner or a device.
-        if (req.route_id != 9 && req.route_id != 442) || fields.get("authorization").is_some() ||
+        if fields.get("authorization").is_some() ||
             !(fields.get("upgrade") ?? "").eq_ignore_ascii_case("websocket") ||
             !(session.keyed is .Some(pass) && (pass.browser == 0 || device_session(session, pass.browser))) {
             return .Reply(problem(401, "Desktop authentication required"))
