@@ -1,0 +1,209 @@
+namespace server
+
+// What a request to one outbound address does: connect directly or through a
+// proxy. A non-empty proxy is validated by the Go transport; an invalid one is
+// never treated as direct.
+priv enum OutboundProxy {
+    Direct,
+    Proxy(str),
+}
+
+// The proxy variables read once at launch. Workers keep the launch environment.
+priv struct OutboundProxyEnv {
+    https_proxy: Option<str> = .None,
+    https_upper: Option<str> = .None,
+    http_proxy: Option<str> = .None,
+    http_upper: Option<str> = .None,
+    all_proxy: Option<str> = .None,
+    all_upper: Option<str> = .None,
+    no_proxy: Option<str> = .None,
+    no_upper: Option<str> = .None,
+}
+
+priv fn outbound_proxy_env() -> OutboundProxyEnv needs { std.sys.Env } {
+    OutboundProxyEnv {
+        https_proxy: std.sys.Env.var("https_proxy"), https_upper: std.sys.Env.var("HTTPS_PROXY"),
+        http_proxy: std.sys.Env.var("http_proxy"), http_upper: std.sys.Env.var("HTTP_PROXY"),
+        all_proxy: std.sys.Env.var("all_proxy"), all_upper: std.sys.Env.var("ALL_PROXY"),
+        no_proxy: std.sys.Env.var("no_proxy"), no_upper: std.sys.Env.var("NO_PROXY"),
+    }
+}
+
+// The saved setting as stored. Invalid text stays as given, so the transport
+// refuses it instead of falling back to a direct connection.
+priv fn stored_outbound_proxy(config: Access) -> str needs { std.sys.Fs } {
+    if config.profile.path.is_empty() { return "" }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/settings.json", 16777216) catch {
+        std.sys.IoError { .. } => return "",
+    }
+    let raw = bytes.to_str() ?? return ""
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let doc = std.json.Value.parse(raw[start..raw.len()]) ?? return ""
+    if !doc.is_object() { return "" }
+    let value = (doc.get("outboundProxyUrl") ?? .Null).as_str() ?? return ""
+    value.trim()
+}
+
+// Enterprise mode ignores the saved setting and keeps the launch environment.
+priv fn outbound_proxy_setting(config: Access) -> str needs { std.sys.Fs, occapabilities.Idna } {
+    if config.profile.path.is_empty() { return "" }
+    if config.policy is .Some(env) {
+        if env.policy().enterpriseMode { return "" }
+    }
+    stored_outbound_proxy(config)
+}
+
+priv fn proxy_text(value: Option<str>) -> str {
+    match value {
+        .Some(raw) => raw.trim(),
+        .None => "",
+    }
+}
+
+priv fn first_proxy(values: Vec<Option<str>>) -> str {
+    for value in values {
+        let raw = proxy_text(value)
+        if !raw.is_empty() { return raw }
+    }
+    ""
+}
+
+// Git reads lowercase names first, and an empty value turns the proxy off.
+// Requests of the server itself read uppercase names first and know no
+// ALL_PROXY, as web's resolveOutboundProxyEnv.
+priv fn env_outbound_proxy(env: OutboundProxyEnv, secure: bool, git: bool) -> str {
+    if git {
+        for value in [env.https_proxy.clone(), env.https_upper.clone(), env.all_proxy.clone(), env.all_upper.clone()] {
+            if value.is_some() { return proxy_text(value) }
+        }
+        return ""
+    }
+    if secure {
+        return first_proxy([env.https_upper.clone(), env.https_proxy.clone(), env.http_upper.clone(), env.http_proxy.clone()])
+    }
+    first_proxy([env.http_upper.clone(), env.http_proxy.clone()])
+}
+
+priv fn proxy_no_bypass(env: OutboundProxyEnv, git: bool) -> str {
+    if git { return if env.no_proxy is .Some(raw) { raw.clone() } else { proxy_text(env.no_upper) } }
+    // An entry's port is ignored here, while in Git such an entry covers nothing.
+    let entries: Vec<str> = []
+    for raw in first_proxy([env.no_upper.clone(), env.no_proxy.clone()]).split(",") {
+        let entry = raw.trim()
+        let colon = entry.rfind(":") ?? entry.len()
+        let bare = entry[0..colon].clone()
+        let ported = colon < entry.len() && (std.num.parse_u64(entry[colon + 1..entry.len()]) ?? 65536) < 65536 &&
+            (!bare.contains(":") || bare.ends_with("]"))
+        entries.push(if ported { bare } else { entry.clone() })
+    }
+    std.text.join(entries, ",")
+}
+
+priv fn proxy_host_name(host: str) -> str {
+    let lower = std.text.ascii_lower_str(host)
+    let bare = if lower.starts_with("[") && lower.ends_with("]") { lower[1..lower.len() - 1].clone() } else { lower }
+    if bare.ends_with(".") { bare[0..bare.len() - 1].clone() } else { bare }
+}
+
+priv fn proxy_loopback(host: str) -> bool {
+    let name = proxy_host_name(host)
+    if name == "localhost" || name.ends_with(".localhost") { return true }
+    match http.parse_ip(name) {
+        .Some(.V4 { addr }) => addr >> 24 == 127,
+        .Some(.V6 { hi, lo }) => hi == 0 && lo == 1,
+        _ => false,
+    }
+}
+
+priv fn proxy_cidr(host: str, entry: str) -> bool {
+    let parts = entry.split("/")
+    if parts.len() != 2 { return false }
+    let prefix = std.num.parse_u64(parts[1]) ?? return false
+    let network = http.parse_ip(parts[0]) ?? return false
+    let address = http.parse_ip(host) ?? return false
+    match (address, network) {
+        (.V4 { addr: a }, .V4 { addr: n }) => {
+            if prefix > 32 { return false }
+            let mask: u64 = if prefix == 0 { 0 } else { ((1u64 << prefix) - 1) << (32 - prefix) }
+            (a.to_u64() & mask) == (n.to_u64() & mask)
+        },
+        (.V6 { hi: ah, lo: al }, .V6 { hi: nh, lo: nl }) => {
+            if prefix > 128 { return false }
+            if prefix <= 64 {
+                let mask: u64 = if prefix == 0 { 0 } else { ((1u64 << prefix) - 1) << (64 - prefix) }
+                (ah & mask) == (nh & mask)
+            } else {
+                let bits = prefix - 64
+                let mask: u64 = if bits >= 64 { 0xffffffffffffffffu64 } else if bits == 0 { 0 } else { ((1u64 << bits) - 1) << (64 - bits) }
+                ah == nh && (al & mask) == (nl & mask)
+            }
+        },
+        _ => false,
+    }
+}
+
+// As in curl: a name covers its subdomains and an IP address can be covered
+// by a range. Entries with a port match nothing.
+priv fn no_proxy_bypass(host: str, list: str) -> bool {
+    let name = proxy_host_name(host)
+    let numeric = http.parse_ip(name).is_some()
+    for group in list.split(",") {
+        for token in std.text.split_whitespace(group) {
+            let text = token.trim()
+            if text == "*" { return true }
+            let entry = if text.starts_with("[") && text.ends_with("]") { text[1..text.len() - 1].clone() } else { text.clone() }
+            let entry = if entry.starts_with(".") { entry[1..entry.len()].clone() } else { entry }
+            let entry = if entry.ends_with(".") { entry[0..entry.len() - 1].clone() } else { entry }
+            if entry.is_empty() { continue }
+            if numeric {
+                if entry.contains("/") {
+                    if proxy_cidr(name, entry) { return true }
+                    continue
+                }
+                let one = http.parse_ip(entry) ?? continue
+                let same = match (http.parse_ip(name), one) {
+                    (.Some(.V4 { addr: a }), .V4 { addr: b }) => a == b,
+                    (.Some(.V6 { hi: ah, lo: al }), .V6 { hi: bh, lo: bl }) => ah == bh && al == bl,
+                    _ => false,
+                }
+                if same { return true }
+            } else if name == entry || name.ends_with(".$entry") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn outbound_proxy_decide(env: OutboundProxyEnv, saved: str, url: str, git: bool) -> OutboundProxy {
+    let parsed = http.parse_url(url) ?? return .Direct
+    let secure = parsed.scheme is http.Scheme.Https
+    let chosen = saved.trim()
+    let raw = if !chosen.is_empty() { chosen } else { env_outbound_proxy(env, secure, git) }
+    if raw.is_empty() { return .Direct }
+    let host = proxy_host_name(parsed.host)
+    if proxy_loopback(host) || no_proxy_bypass(host, proxy_no_bypass(env, git)) { return .Direct }
+    .Proxy(raw)
+}
+
+// One decision for every outbound product request.
+priv fn outbound_proxy_target(config: Access, url: str) -> OutboundProxy needs { std.sys.Fs, occapabilities.Idna } {
+    let saved = outbound_proxy_setting(config)
+    outbound_proxy_decide(config.proxy_env, saved, url, false)
+}
+
+// The raw proxy URL the Go transport receives, or "" for a direct connection.
+priv fn outbound_proxy_raw(config: Access, url: str) -> str needs { std.sys.Fs, occapabilities.Idna } {
+    match outbound_proxy_target(config, url) {
+        .Direct => "",
+        .Proxy(raw) => raw,
+    }
+}
+
+// The same for a Git repository, with Git's own reading of the environment.
+priv fn git_proxy_raw(config: Access, url: str) -> str needs { std.sys.Fs, occapabilities.Idna } {
+    match outbound_proxy_decide(config.proxy_env, outbound_proxy_setting(config), url, true) {
+        .Direct => "",
+        .Proxy(raw) => raw,
+    }
+}

@@ -89,6 +89,8 @@ test "a valid profile owns the whole profile, invalid sources keep independent s
         assert field(doc, "locale").is_null()
         assert field(doc, "messageSearchEnabled") == .Bool(false)
         assert field(doc, "outboundProxySupported") == .Bool(false)
+        let web = parsed(reader.read(Options { surface: "web", outbound_proxy: true }))
+        assert field(web, "outboundProxySupported") == .Bool(true)
         write("settings", "{\"messageSearchEnabled\":true}")
         write("preferences", "{\"version\":1,\"fields\":{\"themeId\":{\"surfaces\":{\"watch\":{\"value\":\"bad\"}}}}}")
         let broken = reader.read(Options {})

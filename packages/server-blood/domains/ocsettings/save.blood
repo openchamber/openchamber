@@ -37,7 +37,7 @@ pub fn local_update(update: std.json.Value, owned: bool, registered: str -> bool
 }
 priv fn instance_option(key: str) -> bool {
     match key {
-        "nodeIcon" => true,
+        "nodeIcon" | "outboundProxyUrl" => true,
         "autoIncludesLocal" | "nodeProjectsRoot" => true,
         "homeDirectory" | "lastDirectory" | "pwaAppName" | "pwaOrientation" | "serverUpdateChannel" | "desktopUpdateChannel"
         | "messageSearchEnabled" | "openCodeUpdateToastDismissedVersion" | "suppressMobilePushWhileDesktopActive"

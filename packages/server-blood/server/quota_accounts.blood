@@ -26,7 +26,7 @@ priv fn account_request(row: ocquota.Account, entries: std.json.Value) -> Option
 priv fn account_read(rows: Vec<ocquota.Account>, index: u64, entries: std.json.Value, quota: std.sync.Mutex<ocquota.Registry>,
     refresh: bool, until: u64, offset: i64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     reader: std.sync.Mutex<ocsettings.Reader>) -> ocquota.AccountState
-    needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { http.Client, FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let unavailable = ocquota.AccountState.unavailable()
     let .Some(row) = rows.get_view(index) else { return unavailable }
     let request = account_request(row, entries) ?? return unavailable
@@ -44,7 +44,7 @@ priv fn account_read(rows: Vec<ocquota.Account>, index: u64, entries: std.json.V
             },
             .Fetch => {
                 let heard = if quota_guard(config, pages, meta, reader, true).is_none() {
-                    quota_send(request.ask, (until - time) / 1000000)
+                    quota_send(request.ask, (until - time) / 1000000, config)
                 } else { QuotaHeard { read: .Failed } }
                 let at = ocquota.At { ms: machine_time(), offset }
                 return quota.with { mut r =>
@@ -57,7 +57,7 @@ priv fn account_read(rows: Vec<ocquota.Account>, index: u64, entries: std.json.V
 
 priv fn quota_accounts(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, offset: i64) -> http.Response
-    needs { std.tasks.Tasks, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net,
+    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net,
         std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     let providers = quota_selection(req) ?? return json(400, r#"{"code":"INVALID_REQUEST"}"#)
     let refresh = false

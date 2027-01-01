@@ -6,6 +6,7 @@ priv struct LoginWire {
     priv dev: u64,
     priv inode: u64,
     priv api: str,
+    priv proxy: str,
     priv relay: str,
     priv version: str,
     priv managed: bool,
@@ -14,10 +15,11 @@ priv struct LoginWire {
     priv input: str,
 }
 
-priv fn login_wire(c: Access, op: str, input: str) -> str {
+priv fn login_wire(c: Access, op: str, input: str) -> str needs { std.sys.Fs, occapabilities.Idna } {
     std.json.encode(LoginWire {
         path: c.profile.path.clone(), dev: c.profile.dev, inode: c.profile.inode,
-        api: c.image.api.clone(), relay: c.image.relay.clone(), version: "2.11.2",
+        api: c.image.api.clone(), proxy: outbound_proxy_raw(c, c.image.api.clone()),
+        relay: c.image.relay.clone(), version: "2.11.2",
         op: op.clone(), input: input.clone(), managed: c.supervised.is_some(),
         localConfig: if c.managed && !c.options.global_dirs.is_empty() { c.options.global_dirs[0].clone() } else { "" },
     })
@@ -43,7 +45,8 @@ priv fn login_prepare_request(req: http.Request, c: Access)
     login_prepare(c,"request",input)
 }
 
-priv fn login_io(c: Access, op: str, input: str = "") -> Option<std.json.Value> needs { LoginIO } {
+priv fn login_io(c: Access, op: str, input: str = "") -> Option<std.json.Value>
+    needs { LoginIO, std.sys.Fs, occapabilities.Idna } {
     let raw = login_wire(c,op,input)
     let cap: u64 = 65536
     let output = std.bytes.Bytes.zeroed(cap)

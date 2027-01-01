@@ -1,0 +1,70 @@
+namespace server
+
+priv fn test_proxy_value(decision: OutboundProxy) -> str {
+    match decision {
+        .Direct => "",
+        .Proxy(raw) => raw.clone(),
+    }
+}
+
+test "outbound proxy chooses saved, environment and bypasses once" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-outbound-proxy")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin }
+        config.proxy_env = OutboundProxyEnv {
+            https_proxy: .Some(" http://env.proxy:3128 "), http_upper: .Some("http://fallback.proxy:8080"),
+            all_proxy: .Some("socks5://all.proxy:1080"),
+            no_proxy: .Some("internal.test, ported.test:443, .sub.test, 203.0.113.0/24, [2001:db8::1]"),
+        }
+        assert test_proxy_value(outbound_proxy_target(config, "https://api.example/v1")) == "http://env.proxy:3128"
+        assert test_proxy_value(outbound_proxy_target(config, "http://plain.example/v1")) == "http://fallback.proxy:8080"
+        for url in ["https://a.internal.test/x", "https://ported.test/x", "https://host.sub.test/x", "https://203.0.113.9/x", "https://[2001:db8::1]/x",
+            "https://localhost/x", "https://127.0.0.1/x", "https://[::1]/x"] {
+            assert test_proxy_value(outbound_proxy_target(config, url)) == ""
+        }
+        let saved = "{\"outboundProxyUrl\":\"http://saved.proxy:9999\"}"
+        std.sys.write_text("$path/settings.json", saved)?
+        assert test_proxy_value(outbound_proxy_target(config, "https://api.example/v1")) == "http://saved.proxy:9999"
+        // A saved proxy is bypassed by NO_PROXY too, as in Git and fetch.
+        assert test_proxy_value(outbound_proxy_target(config, "https://a.internal.test/x")) == ""
+        // Enterprise mode ignores the saved value and keeps the launch environment.
+        let enterprise_env = std.sys.EnvMap.empty().set("OPENCHAMBER_ENTERPRISE_MODE", "1")?
+        config.policy = .Some(provide { std.sys.Env.Fixed(enterprise_env) } { occapabilities.PolicyEnv.capture() })
+        assert test_proxy_value(outbound_proxy_target(config, "https://api.example/v1")) == "http://env.proxy:3128"
+        // An invalid saved proxy stays an error for the transport, never direct.
+        config.policy = .None
+        std.sys.write_text("$path/settings.json", "{\"outboundProxyUrl\":\"socks4://bad.proxy\"}")?
+        assert test_proxy_value(outbound_proxy_target(config, "https://api.example/v1")) == "socks4://bad.proxy"
+        // Only Git knows ALL_PROXY; a wildcard bypasses it.
+        config.proxy_env = OutboundProxyEnv { all_proxy: .Some("socks5h://all.proxy:1080"), no_proxy: .Some("*") }
+        std.sys.write_text("$path/settings.json", "{}")?
+        assert test_proxy_value(outbound_proxy_decide(config.proxy_env, "", "https://api.example/v1", true)) == ""
+        config.proxy_env = OutboundProxyEnv { all_proxy: .Some("socks5h://all.proxy:1080") }
+        assert test_proxy_value(outbound_proxy_decide(config.proxy_env, "", "https://api.example/v1", true)) == "socks5h://all.proxy:1080"
+        assert test_proxy_value(outbound_proxy_target(config, "https://api.example/v1")) == ""
+        // HTTP_PROXY also serves HTTPS requests, but not those of Git.
+        config.proxy_env = OutboundProxyEnv { http_upper: .Some("http://http.proxy:80") }
+        assert test_proxy_value(outbound_proxy_target(config, "https://api.example/v1")) == "http://http.proxy:80"
+        // In Git a NO_PROXY entry with a port matches nothing, elsewhere the port is ignored.
+        config.proxy_env = OutboundProxyEnv { https_proxy: .Some("http://env.proxy:3128"), no_proxy: .Some("a.test:443") }
+        assert test_proxy_value(outbound_proxy_decide(config.proxy_env, "", "https://a.test/x", true)) == "http://env.proxy:3128"
+        assert test_proxy_value(outbound_proxy_target(config, "https://a.test/x")) == ""
+    }
+}
+
+test "outbound proxy environment is captured at launch" {
+    let values = std.sys.EnvMap.empty().set("https_proxy", " http://lower.proxy:3128 ")?
+    values = values.set("HTTPS_PROXY", "http://upper.proxy:3128")?
+    values = values.set("HTTP_PROXY", "http://http.proxy:8080")?
+    values = values.set("NO_PROXY", "upper.test")?
+    provide { std.sys.Env.Fixed(values) } {
+        let captured = outbound_proxy_env()
+        assert test_proxy_value(outbound_proxy_decide(captured, "", "https://api.example/x", false)) == "http://upper.proxy:3128"
+        assert test_proxy_value(outbound_proxy_decide(captured, "", "https://api.example/x", true)) == "http://lower.proxy:3128"
+        assert test_proxy_value(outbound_proxy_decide(captured, "", "https://upper.test/x", false)) == ""
+        assert test_proxy_value(outbound_proxy_decide(captured, "http://saved.proxy:9", "https://api.example/x", false)) == "http://saved.proxy:9"
+    }
+}

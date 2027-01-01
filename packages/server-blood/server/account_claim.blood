@@ -227,7 +227,7 @@ priv fn claim_waiting(view: std.json.Value, pages: std.sync.Shared<std.sync.Mute
 
 /// Called once a second by the account loop. A new session with requests is
 /// how a notice of the service shows here. An invitation is asked about anyway.
-priv fn claim_notice(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { LoginIO, std.sys.Fs } {
+priv fn claim_notice(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { LoginIO, std.sys.Fs, occapabilities.Idna } {
     let view = login_io(config, "enrol-waiting") ?? return
     let seen = sync_get(view, "seen").as_u64() ?? 0
     pages.with_mutex { mut p =>

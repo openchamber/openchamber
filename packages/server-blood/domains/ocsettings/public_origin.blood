@@ -1,0 +1,38 @@
+namespace ocsettings
+
+// Keep unknown fields and number spellings byte-for-byte. Only the first
+// non-blank string publicOrigin stays; a missing or non-string one is replaced.
+priv fn public_origin_edit(data: str, origin: str) -> str fails { Refused } {
+    let start: u64 = if data.starts_with("\u{feff}") { 3 } else { 0 }
+    let doc = std.json.Doc.parse_with(data[start..data.len()], std.json.ParseOptions { max_depth: 1024 }) ?? fail Refused {}
+    let value = doc.to_value()
+    if !unique_fields(value) || !valid_document(value, false) { fail Refused {} }
+    let current = field(value, "publicOrigin")
+    if current.as_str() is .Some(old) {
+        if !trim(old).is_empty() { return data.clone() }
+    }
+    let encoded = std.json.encode(origin)
+    let span = policy_span(data, "publicOrigin")?
+    let out = ""
+    if span is .Some(found) {
+        out = data[0..found.start].clone()
+        out.push(encoded)
+        out.push(data[found.end..data.len()])
+    } else {
+        let offset = start + std.json.skip_ws(data[start..data.len()].clone(), 0) + 1
+        out = data[0..offset].clone()
+        out.push("\"publicOrigin\":")
+        out.push(encoded)
+        if data[offset..data.len()].trim() != "}" { out.push(",") }
+        out.push(data[offset..data.len()])
+    }
+    let .Some(check) = policy_span(out, "publicOrigin")? else { fail Refused {} }
+    if out.len() > SETTINGS_LIMIT || check.value != .Str(origin.clone()) { fail Refused {} }
+    out
+}
+
+pub fn Reader.remember_public_origin(reader: Reader, dev: u64, inode: u64, origin: str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    store_instance_edit(reader.directory, dev, inode, |data| try public_origin_edit(data, origin)) ?? return false
+    true
+}

@@ -19,7 +19,7 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
     }
     let home = if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }
     let options = ocsettings.Options { surface, overview: config.overview,
-        outbound_proxy: !ocsettings.OUTBOUND_PROXY_SAVE || req.method() == http.Method.Get,
+        outbound_proxy: req.method() == http.Method.Get,
         home, cwd: config.root.clone() }
     if ACCOUNT_IMAGE && owned {
         options.selection = choice.paths.clone()
@@ -56,9 +56,6 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
             if env.policy().enterpriseMode { return json(403, r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#) }
             if !ocsettings.valid_proxy_update(update) { return problem(400, "Enter an HTTP or HTTPS proxy URL without credentials or a path.") }
             if options.surface.trim() == "mobile" || options.surface.trim() == "vscode" { return problem(403, "The outbound proxy cannot be changed from this client.") }
-            if !ocsettings.OUTBOUND_PROXY_SAVE {
-                return problem(501, "This server runtime cannot apply a saved outbound proxy. Configure the launch environment instead.")
-            }
         }
         if ocsettings.save_failure(update, options) { return problem(500, "Failed to save settings") }
         if !ocsettings.accepts_update(update, options, occomposer.profile_key) { return problem(400, "Invalid or unsupported setting") }

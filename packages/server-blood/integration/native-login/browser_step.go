@@ -14,10 +14,11 @@ import (
 // device, never as this machine. Only that device's enrolment is in reach.
 var browserStepPath = regexp.MustCompile(`^(POST /v1/keys/enrolments|(GET|DELETE) /v1/keys/enrolments/[A-Za-z0-9_-]{16,64}|POST /v1/keys/enrolments/[A-Za-z0-9_-]{16,64}/reveal)$`)
 
-type browserStepCall struct{ API, Token, Method, Path, Body string }
+type browserStepCall struct{ API, Proxy, Token, Method, Path, Body string }
 
 // Status 0 is a service that gave no answer. The token stays out of the reply.
 func (q browserStepCall) send() map[string]any {
+	setLoginProxy(q.Proxy)
 	if !loginToken.MatchString(q.Token) || !browserStepPath.MatchString(q.Method+" "+q.Path) {
 		return map[string]any{"status": 0, "body": ""}
 	}

@@ -26,7 +26,8 @@ root=${XDG_CACHE_HOME:-$HOME/.cache}/openchamber
 export BLOOD_CACHE_DIR=$root/blood-cache BLOOD_THREADS=${BLOOD_THREADS:-3} BLOOD_STD_SNAPSHOT=0
 pkgs=$BLOOD_CACHE_DIR/v1/pkgs
 mkdir -p "$pkgs" "$root/lab" /tmp/opencode
-take_slot() { slot=$1; exec 8>"$root/lab/$mode-$slot.lock"; flock -n 8; }
+source stores.sh
+take_slot() { slot=$1; exec 8>"$root/lab/$mode-$slot.lock"; flock -n 8 && touch "$root/lab/$mode-$slot.lock"; }
 if [[ -n ${OC_BLOOD_SLOT:-} ]]; then
   take_slot "$OC_BLOOD_SLOT" || { echo "This slot is busy. Leave OC_BLOOD_SLOT empty to get a free one." >&2; exit 1; }
 else
@@ -58,7 +59,11 @@ if [[ $verb != lint && $# == 0 ]]; then
   bash isolated.sh bun --no-install "$PWD/distribution/route-ids.mjs" "$stage/server" || rc=1
   if [[ $rc != 0 ]]; then echo 'FAILED step: package.lock or route-ids.mjs' >&2; [[ $verb == check ]] || exit 1; fi
 fi
-if [[ $mode == off || $verb == codegen ]]; then cd "$stage"; else store+=-$(pwd -P | sha256sum | cut -c1-16); fi
+if [[ $mode == off || $verb == codegen ]]; then cd "$stage"; else
+  tree=$(printf '%s' "$(pwd -P)" | sha256sum | cut -c1-16)
+  oc_store_tree "$root" "$tree" "$(pwd -P)"
+  store+=-$tree
+fi
 mkdir -p "$store"
 if [[ $verb == codegen ]]; then set -- build server.main --dev --emit ir -o "$stage/server.ir"
 elif [[ $verb == lint && $# == 0 ]]; then set -- lint server

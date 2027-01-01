@@ -349,6 +349,7 @@ func (a *machineAccount) verify(ctx context.Context, q machineAsk) map[string]an
 }
 
 func machineExchange(q machineAsk) any {
+	setLoginProxy(q.Proxy)
 	a, ok := machineOwner(q)
 	if !ok {
 		return nil

@@ -56,7 +56,7 @@ priv fn account_visit(req: http.Request, config: Access, pages: std.sync.Shared<
     let host = fields.get("host")?
     if fields.get("authorization").is_some() || fields.get_all("cookie").len() > 1 { return .None }
     if local(fields,config,req.route_id,path) {
-        if fields.get("x-forwarded-host").is_some() { return .Some(AccountVisit { origin: config.proxy_origin.clone(), tunnel: false, secure: true }) }
+        if fields.get("x-forwarded-host").is_some() { return .Some(AccountVisit { origin: live_proxy_origin(config), tunnel: false, secure: true }) }
         return .Some(AccountVisit { origin: "http://$host", tunnel: false, secure: false })
     }
     // The same head as remote_head, which serves the rest of the tunnel host.
@@ -162,10 +162,10 @@ priv fn origin_of(raw: str) -> str {
     "${if secure { "https" } else { "http" }}://${std.text.ascii_lower_str(url.host)}$port"
 }
 
-priv fn lan_origins(config: Access) -> Vec<str> needs { AccountGate } {
+priv fn lan_origins(config: Access) -> Vec<str> needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
     let network = config.desktop_lan || config.foreground_host == "0.0.0.0" || config.embedded_network
     let one = config.foreground_host.clone()
-    let data = account_ask("addresses",[])
+    let data = account_ask(config,"addresses",[])
     let set = origin_of(field_text(data,"url"))
     if !set.is_empty() { return [set] }
     if !network { return if one.is_empty() || one == "127.0.0.1" { [] } else { ["http://$one:${config.port}"] } }
@@ -194,7 +194,7 @@ priv fn account_origins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 
 // The heartbeat carries these. A change asks for the next one at once.
 priv fn account_advertise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { AccountGate, std.sys.Fs, std.os.Libc } {
+    needs { AccountGate, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let lan = lan_origins(config)
     let callbacks: Vec<str> = []
     for origin in account_origins(config,pages,lan) { if callbacks.len() < 8 { callbacks.push("$origin$ACCOUNT_CALLBACK_PATH") } }
@@ -202,7 +202,7 @@ priv fn account_advertise(config: Access, pages: std.sync.Shared<std.sync.Mutex<
     input.push("op",.Str("callbacks"))
     input.push("callbacks",std.json.Value.parse(std.json.encode(callbacks)) ?? .Null)
     input.push("lan",.Str(if lan.is_empty() { "" } else { lan[0].clone() }))
-    let _ = account_gate(input.finish())
+    let _ = account_gate(config, input.finish())
 }
 
 // ---- Start and callback ----
@@ -310,7 +310,7 @@ priv fn account_login_callback(req: http.Request, config: Access, pages: std.syn
     let target = account_login_target(config) ?? return account_login_ended(open.return_path,"unavailable",cleared)
     let known = browser_device_find(config,target.account,target.api,open.keys)
     let (name,platform) = if known.is_some() { ("","") } else { browser_named(req.header("user-agent") ?? "") }
-    let redeemed = account_ask("redeem",[("account",target.account.clone()),("code",code),("verifier",open.verifier.clone()),("name",name),("platform",platform)])
+    let redeemed = account_ask(config,"redeem",[("account",target.account.clone()),("code",code),("verifier",open.verifier.clone()),("name",name),("platform",platform)])
     let status = field_text(redeemed,"status")
     if status != "ok" && status != "rejected" { return account_login_ended(open.return_path,"unavailable",cleared) }
     if status == "rejected" || field_text(redeemed,"account") != target.account { return account_login_ended(open.return_path,"rejected",cleared) }

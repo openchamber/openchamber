@@ -1,0 +1,236 @@
+namespace server
+
+priv fn public_origin_headers(host: str, origin: str, proto: str, forwarded: str) -> http.ClientHeaders {
+    let fields = http.ClientHeaders.new()
+    fields.set("host", host) ?? ()
+    fields.set("origin", origin) ?? ()
+    fields.set("x-forwarded-proto", proto) ?? ()
+    fields.set("x-forwarded-host", forwarded) ?? ()
+    fields
+}
+
+priv fn public_origin_file(config: Access) -> str { "${config.profile.path}/settings.json" }
+
+test "saved public origin feeds proxy access live and keeps its guards" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-public-origin")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        assert !pin.path.is_empty()
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin,
+            web_session: true, ui_password: "01234567890123456789012345678901", proxy_allowed: true }
+        let file = public_origin_file(config)
+        let raw = "{\"unknown\":9007199254740993,\"publicOrigin\":${std.json.encode(" https://user:pass@Public.Example:443/path?x#y ")}}"
+        std.sys.write_text(file, raw)?
+        assert public_origin_setting(config) == "https://public.example"
+        assert live_proxy_origin(config) == "https://public.example"
+        assert local(public_origin_headers("127.0.0.1:4321", "https://public.example", "https", "public.example"),
+            config, 1, "/api/project")
+        assert local(public_origin_headers("127.0.0.1:4321", "https://public.example", "https", "public.example"),
+            config, 33, "/api/config")
+        assert !local(public_origin_headers("127.0.0.1:4321", "https://evil.example", "https", "public.example"),
+            config, 33, "/api/config")
+        assert !local(public_origin_headers("127.0.0.1:4321", "https://other.example", "https", "other.example"),
+            config, 1, "/api/project")
+        assert !local(public_origin_headers("127.0.0.1:4321", "http://public.example", "http", "public.example"),
+            config, 1, "/api/project")
+        // A saved HTTP origin still does not pass the HTTPS proxy branch.
+        std.sys.write_text(file, r#"{"publicOrigin":"http://public.example/path"}"#)?
+        assert public_origin_setting(config) == "http://public.example"
+        assert !local(public_origin_headers("127.0.0.1:4321", "https://public.example", "https", "public.example"),
+            config, 1, "/api/project")
+        // Saved changes apply to the next request.
+        std.sys.write_text(file, r#"{"publicOrigin":"https://first.example/old"}"#)?
+        assert live_proxy_origin(config) == "https://first.example"
+        assert local(public_origin_headers("127.0.0.1:4321", "https://first.example", "https", "first.example"),
+            config, 1, "/api/project")
+        std.sys.write_text(file, r#"{"publicOrigin":"https://second.example"}"#)?
+        assert live_proxy_origin(config) == "https://second.example"
+        assert !local(public_origin_headers("127.0.0.1:4321", "https://first.example", "https", "first.example"),
+            config, 1, "/api/project")
+        assert local(public_origin_headers("127.0.0.1:4321", "https://second.example", "https", "second.example"),
+            config, 1, "/api/project")
+        // The launcher environment keeps priority over the saved setting.
+        config.proxy_origin = "https://env.example"
+        assert live_proxy_origin(config) == "https://env.example"
+        assert local(public_origin_headers("127.0.0.1:4321", "https://env.example", "https", "env.example"),
+            config, 1, "/api/project")
+        assert !local(public_origin_headers("127.0.0.1:4321", "https://second.example", "https", "second.example"),
+            config, 1, "/api/project")
+        config.proxy_origin = ""
+        // A wildcard, Docker or desktop-LAN launch never uses the saved value.
+        config.proxy_allowed = false
+        assert live_proxy_origin(config) == ""
+        assert !local(public_origin_headers("127.0.0.1:4321", "https://second.example", "https", "second.example"),
+            config, 1, "/api/project")
+        config.proxy_allowed = true
+        // Bad saved values are ignored without affecting the other origins.
+        std.sys.write_text(file, r#"{"publicOrigin":"invalid"}"#)?
+        assert public_origin_setting(config) == ""
+        std.sys.write_text(file, r#"{"publicOrigin":123}"#)?
+        assert public_origin_setting(config) == ""
+        std.sys.write_text(file, r#"{"publicOrigin":true}"#)?
+        assert public_origin_setting(config) == ""
+        let blocked = std.sys.EnvMap.empty().set("OPENCHAMBER_FOREGROUND_BIND", "0.0.0.0")?
+        provide { std.sys.Env.Fixed(blocked) } { assert !browser_proxy_allowed() }
+        let docker = std.sys.EnvMap.empty().set("OPENCHAMBER_DOCKER_BIND", "1")?
+        provide { std.sys.Env.Fixed(docker) } { assert !browser_proxy_allowed() }
+        let allowed = std.sys.EnvMap.empty().set("OPENCHAMBER_FOREGROUND_BIND", "127.0.0.1")?
+        provide { std.sys.Env.Fixed(allowed) } {
+            assert browser_proxy_allowed()
+            assert browser_proxy_env() == ""
+        }
+    }
+}
+
+test "VAPID subject follows the environment order and saved origin" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { assert vapid_subject_env() == "" }
+    let public = std.sys.EnvMap.empty().set("OPENCHAMBER_PUBLIC_ORIGIN", " https://public.example/path ")?
+    provide { std.sys.Env.Fixed(public) } { assert vapid_subject_env() == "https://public.example/path" }
+    for origin in ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"] {
+        let loopback = std.sys.EnvMap.empty().set("OPENCHAMBER_PUBLIC_ORIGIN", origin)?
+        provide { std.sys.Env.Fixed(loopback) } { assert vapid_subject_env() == "mailto:openchamber@localhost" }
+    }
+    let plain = std.sys.EnvMap.empty().set("OPENCHAMBER_PUBLIC_ORIGIN", "http://public.example")?
+    provide { std.sys.Env.Fixed(plain) } { assert vapid_subject_env() == "http://public.example" }
+    let both = std.sys.EnvMap.empty().set("OPENCHAMBER_PUBLIC_ORIGIN", "https://public.example")?
+    both = both.set("OPENCHAMBER_VAPID_SUBJECT", " mailto:vapid@example ")?
+    provide { std.sys.Env.Fixed(both) } {
+        assert vapid_subject_env() == "mailto:vapid@example"
+    }
+}
+
+test "saved public origin supplies the VAPID subject live until the environment overrides it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-push-subject")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin }
+        let file = public_origin_file(config)
+        assert push_subject(config) == "mailto:openchamber@localhost"
+        std.sys.write_text(file, r#"{"publicOrigin":" https://push.example/path "}"#)?
+        assert stored_public_origin(config) == "https://push.example/path"
+        assert push_subject(config) == "https://push.example/path"
+        let doc = std.json.Value.parse(r#"{"vapidKeys":{"publicKey":"k","privateKey":"p","subject":"old"}}"#) ?? .Null
+        let keys = push_keys(config, doc)
+        assert field_text(keys, "subject") == "https://push.example/path"
+        for origin in ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"] {
+            std.sys.write_text(file, "{\"publicOrigin\":${std.json.encode(origin)}}")?
+            assert push_subject(config) == "mailto:openchamber@localhost"
+        }
+        std.sys.write_text(file, r#"{"publicOrigin":"https://saved.example"}"#)?
+        config.vapid_subject = "mailto:env@example"
+        assert push_subject(config) == "mailto:env@example"
+        assert field_text(push_keys(config, doc), "subject") == "mailto:env@example"
+        std.sys.write_text(file, r#"{"publicOrigin":42}"#)?
+        config.vapid_subject = ""
+        assert push_subject(config) == "mailto:openchamber@localhost"
+    }
+}
+
+test "push subscribe remembers only the first valid origin and keeps other settings" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-push-origin")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin }
+        let file = public_origin_file(config)
+        std.sys.write_text(file, " { \"other\":9007199254740993, \"publicOrigin\" : \"   \" } ")?
+        let before = std.sys.Fs.read_text(file) ?? ""
+        for raw in ["", "  ", "ftp://host.example", "HTTPS://host.example"] {
+            assert !push_remember_origin(config, raw)
+        }
+        assert (std.sys.Fs.read_text(file) ?? "") == before
+        assert push_remember_origin(config, " https://push.example/path ")
+        let saved = std.sys.Fs.read_text(file) ?? ""
+        assert saved.contains("\"other\":9007199254740993")
+        let doc = std.json.Value.parse(saved) ?? .Null
+        assert field_text(doc, "publicOrigin") == "https://push.example/path"
+        // A non-blank saved string is never replaced.
+        assert push_remember_origin(config, "https://later.example")
+        assert (std.sys.Fs.read_text(file) ?? "") == saved
+        // Non-string and blank strings are replaced.
+        std.sys.write_text(file, r#"{"publicOrigin":123,"other":true}"#)?
+        assert push_remember_origin(config, "http://localhost:3000")
+        let numeric = std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null
+        assert field_text(numeric, "publicOrigin") == "http://localhost:3000"
+        assert (numeric.get("other") ?? .Null) == .Bool(true)
+        std.sys.write_text(file, r#"{"other":"kept"}"#)?
+        assert push_remember_origin(config, "https://new.example")
+        let added = std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null
+        assert field_text(added, "publicOrigin") == "https://new.example"
+        assert field_text(added, "other") == "kept"
+        // Unsafe or malformed files stay untouched.
+        for raw in ["[]", "{", r#"{"publicOrigin":"a","publicOrigin":"b"}"#] {
+            std.sys.write_text(file, raw)?
+            assert !push_remember_origin(config, "https://new.example")
+            assert (std.sys.Fs.read_text(file) ?? "") == raw
+        }
+        std.sys.Fs.remove(file)?
+        assert push_remember_origin(config, "https://fresh.example")
+        let fresh = std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null
+        assert field_text(fresh, "publicOrigin") == "https://fresh.example"
+        // Like the old route, only the http(s) prefix is checked before saving.
+        std.sys.write_text(file, "{}")?
+        let prefix_only = "https://".clone()
+        assert push_remember_origin(config, prefix_only)
+        assert field_text(std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null, "publicOrigin") == "https://"
+    }
+}
+
+test "passkeys receive the normalized saved public origin live and refuse another" {
+    provide { std.sys.Host, std.os.Libc, ocpasskey.Native, ocuisecret.Native } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-passkey-origin")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin }
+        let file = public_origin_file(config)
+        let empty = passkey_context(config, "localhost:4321", .Direct, .Local)
+        assert empty.origin == "http://localhost:4321" && empty.public_origin == ""
+        std.sys.write_text(file, "{\"publicOrigin\":\" https://user:pass@LocalHost:443/path \"}")?
+        let saved = passkey_context(config, "localhost:4321", .Direct, .Local)
+        assert saved.origin == "http://localhost:4321" && saved.public_origin == "https://localhost"
+        std.sys.write_text(file, r#"{"publicOrigin":"https://127.0.0.1:8443/other"}"#)?
+        assert passkey_context(config, "127.0.0.1:8443", .Direct, .Local).public_origin == "https://127.0.0.1:8443"
+        std.sys.write_text(file, r#"{"publicOrigin":"not-a-url"}"#)?
+        assert passkey_context(config, "localhost:4321", .Direct, .Local).public_origin == ""
+        let runtime = ocpasskey.Runtime.new(path, "")
+        std.sys.write_text(file, r#"{"publicOrigin":"https://localhost:8443"}"#)?
+        let start = passkey_context(config, "localhost:4321", .Direct, .Local)
+        let begin = runtime.apply_checked(start, .Register(""), "test")
+        assert begin.status == 200
+        let payload = std.json.Value.parse(begin.body) ?? .Null
+        std.sys.write_text(file, r#"{"publicOrigin":"https://localhost:9443"}"#)?
+        let other = passkey_context(config, "localhost:4321", .Direct, .Local)
+        let refused = runtime.apply_checked(other, .Confirm(payload), "test")
+        assert refused.status == 400
+    }
+}
+
+test "passkeys use the admitted reverse proxy origin and keep direct origins" {
+    provide { std.sys.Host, std.os.Libc, ocpasskey.Native, ocuisecret.Native } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-passkey-proxy")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin,
+            web_session: true, ui_password: "01234567890123456789012345678901", proxy_allowed: true }
+        std.sys.write_text(public_origin_file(config), r#"{"publicOrigin":"https://public.example"}"#)?
+        let proxied = public_origin_headers("127.0.0.1:4321", "https://public.example", "https", "public.example")
+        assert request_proxy_origin(proxied, config) == "https://public.example"
+        let ctx = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(proxied, config))
+        assert ctx.origin == "https://public.example" && ctx.public_origin == "https://public.example"
+        // A forwarded host alone never changes the origin.
+        let foreign = public_origin_headers("127.0.0.1:4321", "https://evil.example", "https", "evil.example")
+        assert request_proxy_origin(foreign, config) == ""
+        let direct = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(foreign, config))
+        assert direct.origin == "http://127.0.0.1:4321" && direct.public_origin == "https://public.example"
+        let plain = public_origin_headers("127.0.0.1:4321", "http://public.example", "http", "public.example")
+        assert request_proxy_origin(plain, config) == ""
+        assert passkey_context(config, "127.0.0.1:4321", .Direct, .Local, "").origin == "http://127.0.0.1:4321"
+    }
+}

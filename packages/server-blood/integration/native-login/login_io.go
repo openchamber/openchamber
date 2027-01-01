@@ -17,10 +17,10 @@ import (
 )
 
 type loginWire struct {
-	Path, API, Relay, Op, Input, Version string
-	Dev, Inode                           uint64
-	Managed                              bool
-	LocalConfig                          string
+	Path, API, Proxy, Relay, Op, Input, Version string
+	Dev, Inode                                  uint64
+	Managed                                     bool
+	LocalConfig                                 string
 }
 type loginFlow struct {
 	Code, Site              string
@@ -112,6 +112,7 @@ func loginUnavailable(status int) bool {
 	return status == 429 || status >= 500 && status <= 599
 }
 func loginLoad(q loginWire) *loginOwner {
+	setLoginProxy(q.Proxy)
 	files := loginFiles{path: q.Path, dev: q.Dev, ino: q.Inode}
 	d := files.directory()
 	if d == nil {
@@ -625,6 +626,7 @@ func (o *loginOwner) refreshForRotation(candidate *loginKeys, prior *loginSpace,
 }
 
 func loginExchange(q loginWire) any {
+	setLoginProxy(q.Proxy)
 	o := loginHost
 	if q.Op == "public" {
 		if o != nil && (q.API != o.api || q.Relay != o.relay || q.Path != o.files.path || q.Dev != o.files.dev || q.Inode != o.files.ino || !o.files.current()) {

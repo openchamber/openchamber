@@ -56,26 +56,40 @@ func TestPackSideband(t *testing.T) {
 }
 
 func TestProxyRouting(t *testing.T) {
-	env := map[string]string{"HTTPS_PROXY": "proxy.test", "no_proxy": ".a.test,203.0.113.0/24"}
-	lookup := func(key string) (string, bool) { v, ok := env[key]; return v, ok }
-	for _, host := range []string{"x.A.test", "203.0.113.8"} {
-		if via, ok := gitProxy("http://saved.test", host, lookup); !ok || via != nil {
-			t.Fatalf("ignored bypass for %s", host)
-		}
+	if via, ok := outboundProxyURL(""); !ok || via != nil {
+		t.Fatalf("empty proxy: %v, %v", via, ok)
 	}
-	if via, ok := gitProxy("", "aa.test", lookup); !ok || via == nil || via.Host != "proxy.test:1080" {
-		t.Fatalf("unexpected suffix match or Git port: %v", via)
+	if via, ok := gitProxyURL("proxy.test"); !ok || via == nil || via.Scheme != "http" || via.Host != "proxy.test:1080" {
+		t.Fatalf("Git default proxy port: %v, %v", via, ok)
 	}
-	if _, ok := gitProxy("socks4://unsupported", "aa.test", lookup); ok {
+	if via, ok := outboundProxyURL("http://proxy.test"); !ok || via == nil || via.Host != "proxy.test" {
+		t.Fatal("a web request must keep the HTTP default port")
+	}
+	if via, ok := outboundProxyURL("http://proxy.test:3128"); !ok || via == nil || via.Host != "proxy.test:3128" {
+		t.Fatalf("explicit proxy port: %v, %v", via, ok)
+	}
+	if via, ok := outboundProxyURL("https://proxy.test"); !ok || via == nil || via.Scheme != "https" || via.Host != "proxy.test" {
+		t.Fatalf("https proxy: %v, %v", via, ok)
+	}
+	if via, ok := outboundProxyURL("socks5h://proxy.test:1080"); !ok || via == nil || via.Scheme != "socks5h" {
+		t.Fatalf("socks5h proxy: %v, %v", via, ok)
+	}
+	if _, ok := outboundProxyURL("socks4://unsupported"); ok {
 		t.Fatal("unsupported proxy fell back to a direct connection")
 	}
-	// A proxy must not make a local destination eligible for external fetch.
-	t.Setenv("https_proxy", "http://127.0.0.1:9")
-	t.Setenv("no_proxy", "")
+	if _, ok := outboundProxyURL("http://proxy.test:"); ok {
+		t.Fatal("malformed proxy fell back to a direct connection")
+	}
+	// The shared Blood decision has already counted. A proxy must not make a
+	// local destination eligible for external fetch.
 	for _, host := range []string{"a.test", "localhost", "127.0.0.1", "10.0.0.1"} {
-		rpc := fetchRPC{ctx: context.Background(), url: "https://" + host + "/a/b", system: true}
+		rpc := fetchRPC{ctx: context.Background(), url: "https://" + host + "/a/b", system: true, saved: "http://127.0.0.1:9"}
 		if ok := rpc.pin(); ok != (host == "a.test") || ok && rpc.via == nil {
-			t.Fatalf("proxy pin for %s: %v", host, ok)
+			t.Fatalf("proxy pin for %s: %v, %v", host, ok, rpc.via)
 		}
+	}
+	rpc := fetchRPC{ctx: context.Background(), url: "https://a.test/a/b", system: true, saved: "socks4://unsupported"}
+	if rpc.pin() {
+		t.Fatal("invalid resolved proxy fell back to a direct connection")
 	}
 }

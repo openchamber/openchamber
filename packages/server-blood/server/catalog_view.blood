@@ -127,7 +127,7 @@ priv fn models_metadata(config: Access, arrived: u64, reader: std.sync.Mutex<ocs
             if c.done / 1000000 > arrived / 1000000 { .Some(models_reply(c, false)) } else { .None }
         }
         if shared is .Some(answer) { return answer }
-        let proxy = if config.policy is .Some(env) { reader.with { mut state => skill_proxy(config, env, mut state) } } else { "" }
+        let proxy = outbound_proxy_raw(config, "https://models.dev/api.json")
         let result = models_download(proxy)
         cache.with { mut c =>
             c.done = std.sys.Clock.now()

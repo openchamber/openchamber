@@ -11,6 +11,7 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -740,23 +741,12 @@ func oc_rpc_write(id C.uintptr_t, data unsafe.Pointer, n C.size_t) C.int {
 	return 0
 }
 
-// The proxy for an address: the saved one, or the launch environment in the
-// order Git reads it. Lowercase names win, and an empty value turns it off.
-// false means a proxy is set but cannot be used. That never connects directly.
-func gitProxy(saved, host string, env func(string) (string, bool)) (*url.URL, bool) {
-	first := func(names ...string) string {
-		for _, name := range names {
-			if value, ok := env(name); ok {
-				return strings.TrimSpace(value)
-			}
-		}
-		return ""
-	}
-	raw := saved
+// The proxy URL a resolved decision carries. An empty value means a direct
+// connection. false means a proxy is set but cannot be used, which never
+// connects directly. The decision itself is shared in outbound_proxy.blood.
+func outboundProxyURL(raw string) (*url.URL, bool) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		raw = first("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
-	}
-	if raw == "" || bypassed(host, first("no_proxy", "NO_PROXY")) {
 		return nil, true
 	}
 	if !strings.Contains(raw, "://") {
@@ -766,12 +756,9 @@ func gitProxy(saved, host string, env func(string) (string, bool)) (*url.URL, bo
 	if err != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
 		return nil, false
 	}
+	u.Scheme = strings.ToLower(u.Scheme)
 	switch u.Scheme {
 	case "http", "socks5", "socks5h":
-		// Git uses curl, where only an HTTPS proxy has another default port.
-		if u.Port() == "" {
-			u.Host = net.JoinHostPort(u.Hostname(), "1080")
-		}
 		return u, true
 	case "https":
 		return u, true
@@ -779,31 +766,13 @@ func gitProxy(saved, host string, env func(string) (string, bool)) (*url.URL, bo
 	return nil, false
 }
 
-// As in curl: a name covers its subdomains, an entry with a port covers
-// nothing, and an IP address can be covered by a range.
-func bypassed(host, list string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	ip, err := netip.ParseAddr(host)
-	for _, entry := range strings.FieldsFunc(strings.ToLower(list), func(c rune) bool { return c == ',' || c == ' ' || c == '\t' }) {
-		if entry == "*" {
-			return true
-		}
-		entry = strings.TrimSuffix(strings.TrimPrefix(strings.Trim(entry, "[]"), "."), ".")
-		if entry == "" {
-			continue
-		}
-		if err == nil {
-			if block, bad := netip.ParsePrefix(entry); bad == nil && block.Contains(ip) {
-				return true
-			}
-			if one, bad := netip.ParseAddr(entry); bad == nil && one == ip {
-				return true
-			}
-		} else if host == entry || strings.HasSuffix(host, "."+entry) {
-			return true
-		}
+// Git uses curl, where a proxy without a port means 1080, except over HTTPS.
+func gitProxyURL(raw string) (*url.URL, bool) {
+	u, ok := outboundProxyURL(raw)
+	if ok && u != nil && u.Scheme != "https" && u.Port() == "" {
+		u.Host = net.JoinHostPort(u.Hostname(), "1080")
 	}
-	return false
+	return u, ok
 }
 
 func publicIP(ip netip.Addr) bool {
@@ -845,7 +814,7 @@ func (r *fetchRPC) pin() bool {
 		return false
 	}
 	if r.system {
-		via, ok := gitProxy(r.saved, u.Hostname(), os.LookupEnv)
+		via, ok := gitProxyURL(r.saved)
 		if !ok {
 			return false
 		}
@@ -969,33 +938,6 @@ const modelsAddress = "https://models.dev/api.json"
 // Ends the request in progress when the server stops.
 var modelsLife, modelsStop = context.WithCancel(context.Background())
 
-// The saved proxy, or the launch environment as web reads it. false means a
-// proxy is set but cannot be used. That never connects directly.
-func modelsProxy(saved, host string, env func(string) string) (*url.URL, bool) {
-	first := func(name string) string {
-		if value := strings.TrimSpace(env(name)); value != "" {
-			return value
-		}
-		return strings.TrimSpace(env(strings.ToLower(name)))
-	}
-	raw := saved
-	if raw == "" {
-		raw = first("HTTPS_PROXY")
-	}
-	direct := strings.Split(first("NO_PROXY"), ",")
-	for i := range direct {
-		direct[i] = strings.TrimSuffix(strings.TrimSpace(direct[i]), ":443")
-	}
-	if raw == "" || bypassed(host, strings.Join(direct, ",")) {
-		return nil, true
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, false
-	}
-	return u, true
-}
-
 // A download in progress. body and code are ready once done is closed.
 type modelsJob struct {
 	done chan struct{}
@@ -1114,7 +1056,7 @@ func ocfetch_models_state(id C.uint64_t) C.int64_t {
 func modelsFetch(saved string, limit int64, timeout time.Duration) ([]byte, int64) {
 	ctx, cancel := context.WithTimeout(modelsLife, timeout)
 	defer cancel()
-	via, ok := modelsProxy(saved, "models.dev", os.Getenv)
+	via, ok := outboundProxyURL(saved)
 	if !ok {
 		return nil, -1
 	}
@@ -1152,6 +1094,119 @@ func modelsFetch(saved string, limit int64, timeout time.Duration) ([]byte, int6
 		return nil, -1
 	}
 	return body, 0
+}
+
+// One proxied quota request. The decision to use a proxy was made once in
+// outbound_proxy.blood; the proxy is required here so this path never connects
+// directly. No request data, header or token is returned or logged.
+type quotaRequest struct {
+	URL       string      `json:"url"`
+	Method    string      `json:"method"`
+	Headers   [][2]string `json:"headers"`
+	Body      []byte      `json:"body,omitempty"`
+	TimeoutMS uint64      `json:"timeout_ms"`
+	Proxy     string      `json:"proxy"`
+}
+
+type quotaReply struct {
+	Status     int    `json:"status,omitempty"`
+	Body       []byte `json:"body,omitempty"`
+	RetryAfter string `json:"retry_after,omitempty"`
+	GRPCStatus string `json:"grpc_status,omitempty"`
+	Timeout    bool   `json:"timeout,omitempty"`
+	Failed     bool   `json:"failed,omitempty"`
+}
+
+func quotaHeaderSafe(name, value string) bool {
+	if name == "" || len(name) > 128 || len(value) > 16384 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 32 && value[i] != '\t' || value[i] == 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func quotaFetch(q quotaRequest) quotaReply {
+	failed := quotaReply{Failed: true}
+	if q.Method != http.MethodGet && q.Method != http.MethodPost || q.TimeoutMS == 0 || q.TimeoutMS > 60000 ||
+		len(q.Headers) > 64 || strings.TrimSpace(q.Proxy) == "" {
+		return failed
+	}
+	via, ok := outboundProxyURL(q.Proxy)
+	if !ok || via == nil {
+		return failed
+	}
+	u, err := url.Parse(q.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+		return failed
+	}
+	var body io.Reader
+	if len(q.Body) > 0 {
+		body = bytes.NewReader(q.Body)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(q.TimeoutMS)*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, q.Method, u.String(), body)
+	if err != nil {
+		return failed
+	}
+	for _, header := range q.Headers {
+		if !quotaHeaderSafe(header[0], header[1]) {
+			return failed
+		}
+		req.Header.Add(header[0], header[1])
+	}
+	tr := &http.Transport{Proxy: http.ProxyURL(via), DisableCompression: true, MaxResponseHeaderBytes: 100 << 10}
+	defer tr.CloseIdleConnections()
+	// The default TLS configuration verifies the host name and trusted roots.
+	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	res, err := client.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+			return quotaReply{Timeout: true}
+		}
+		return failed
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+			return quotaReply{Timeout: true}
+		}
+		return failed
+	}
+	if len(raw) > 1<<20 {
+		return failed
+	}
+	return quotaReply{Status: res.StatusCode, Body: raw, RetryAfter: res.Header.Get("Retry-After"), GRPCStatus: res.Header.Get("Grpc-Status")}
+}
+
+//export ocfetch_quota
+func ocfetch_quota(input unsafe.Pointer, n C.uint64_t, output unsafe.Pointer, capacity C.uint64_t) C.uint64_t {
+	if n > 8<<20 || capacity == 0 || capacity > 8<<20 || input == nil || output == nil {
+		return 0
+	}
+	var q quotaRequest
+	if json.Unmarshal(C.GoBytes(input, C.int(n)), &q) != nil {
+		return 0
+	}
+	reply := quotaFetch(q)
+	raw, err := json.Marshal(reply)
+	if err != nil || len(raw) == 0 || len(raw) > int(capacity) {
+		return 0
+	}
+	return C.uint64_t(copy(unsafe.Slice((*byte)(output), len(raw)), raw))
 }
 
 // Copies the bytes of a finished download and releases them.

@@ -329,19 +329,72 @@ priv fn quota_retry(raw: str, now: u64) -> Option<u64> {
     .None
 }
 
-priv fn quota_send(ask: QuotaAsk, left: u64) -> QuotaHeard needs { http.Client } {
+priv fn quota_native(ask: QuotaAsk, ms: u64, proxy: str) -> QuotaHeard needs { FetchNative } {
+    let failed = QuotaHeard { read: .Failed }
+    let request = std.json.object()
+    request.push("url", .Str(ask.url.clone()))
+    request.push("method", .Str(if ask.body is .Some(_) { "POST" } else { "GET" }))
+    let headers: buf<std.json.Value> = std.buf.new()
+    if ask.authorize {
+        let pair: buf<std.json.Value> = std.buf.new()
+        pair.push(.Str("Authorization"))
+        pair.push(.Str("${ask.scheme} ${ask.key}"))
+        headers.push(.List { items: pair })
+    }
+    let encoding: buf<std.json.Value> = std.buf.new()
+    encoding.push(.Str("Accept-Encoding"))
+    encoding.push(.Str("identity"))
+    headers.push(.List { items: encoding })
+    for (name, value) in ask.headers {
+        let pair: buf<std.json.Value> = std.buf.new()
+        pair.push(.Str(name.clone()))
+        pair.push(.Str(value.clone()))
+        headers.push(.List { items: pair })
+    }
+    request.push("headers", .List { items: headers })
+    if ask.body is .Some(body) {
+        request.push("body", .Str(std.enc.base64_str(std.bytes.of_str(body), .Standard)))
+    }
+    request.push("timeout_ms", std.json.Value.from_u64(ms))
+    request.push("proxy", .Str(proxy.clone()))
+    let raw = request.finish().encode()
+    let cap: u64 = 2097152
+    let output = std.bytes.Bytes.zeroed(cap)
+    let n = FetchNative.quota(std.bytes.of_str(raw), mut output.slice_mut(0, cap))
+    if n == 0 || n > cap { return failed }
+    let reply = std.json.Value.parse_bytes(output.view_of()[0..n]) ?? return failed
+    if (reply.get("timeout") ?? .Null).as_bool() == .Some(true) { return QuotaHeard { read: .Timeout } }
+    if (reply.get("failed") ?? .Null).as_bool() == .Some(true) { return failed }
+    let status_value = (reply.get("status") ?? .Null).as_u64() ?? return failed
+    let encoded = field_text(reply, "body")
+    let bytes: Vec<u8> = if encoded.is_empty() { [] } else { std.enc.base64_decode_vec(encoded, .Standard) ?? return failed }
+    let retry = field_text(reply, "retry_after").trim()
+    if ask.grpc {
+        let grpc: Option<str> = if reply.get_view("grpc_status").is_some() { .Some(field_text(reply, "grpc_status")) } else { .None }
+        return QuotaHeard { read: .Answer { status: status_value.to_u16(), body: "" }, bytes, grpc_status: grpc }
+    }
+    let body = std.text.from_utf8_slice(bytes) ?? ""
+    QuotaHeard { read: .Answer { status: status_value.to_u16(), body }, retry }
+}
+
+priv fn quota_send(ask: QuotaAsk, left: u64, config: Access) -> QuotaHeard
+    needs { http.Client, FetchNative, std.sys.Fs, occapabilities.Idna } {
     let failed = QuotaHeard { read: .Failed }
     if left == 0 { return QuotaHeard { read: .Timeout } }
     if ask.key.is_empty() || ask.key.len() > 16384 || !ask.url.starts_with("https://") { return failed }
     for i in 0..ask.key.len() {
         if ask.key.byte(i) < 33 || ask.key.byte(i) > 126 { return failed }
     }
+    let ms = std.num.min(ask.ms, left)
+    match outbound_proxy_target(config, ask.url) {
+        .Proxy(proxy) => return quota_native(ask, ms, proxy),
+        .Direct => (),
+    }
     let req = if ask.body is .Some(body) { http.ClientRequest.post(ask.url).with_bytes_body(std.bytes.of_str(body)) }
         else { http.ClientRequest.get(ask.url) }
     if ask.authorize { req = req.with_header("Authorization", "${ask.scheme} ${ask.key}") ?? return failed }
     req = req.with_header("Accept-Encoding", "identity") ?? return failed
     for (name, value) in ask.headers { req = req.with_header(name, value) ?? return failed }
-    let ms = std.num.min(ask.ms, left)
     // This client follows no redirect: a 3xx is an answer like any other.
     let res = http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
         total_ms: ms, connect_ms: ms, headers_ms: ms
@@ -380,11 +433,11 @@ priv fn quota_unwanted(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http
 
 // A silent provider may take its whole time. The server must not wait for it to stop, and a read
 // that nobody waits for any more must not keep one of the four workers.
-priv fn quota_until_stop(ask: QuotaAsk, left: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+priv fn quota_until_stop(ask: QuotaAsk, left: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     quota: std.sync.Mutex<ocquota.Registry>, ticket: u64) -> QuotaHeard
-    needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    needs { http.Client, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     race {
-        quota_send(ask, left)
+        quota_send(ask, left, config)
         {
             let dropped = quota_unwanted(pages, meta, quota, ticket)
             QuotaHeard { read: .Failed, dropped }
@@ -726,7 +779,7 @@ priv fn quota_wait(quota: std.sync.Mutex<ocquota.Registry>, id: str, turn: u64, 
 
 priv fn quota_direct(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, zone: str) -> http.Response
-    needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     if meta.route_id == 1295 { return quota_accounts(req, meta, config, pages, quota, reader, ocusage.offset(zone, machine_time().to_i64())) }
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
@@ -741,7 +794,7 @@ priv fn quota_direct(req: http.Request, meta: http.RequestMeta, config: Access, 
 
 priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, offset: i64, direct: bool, until: u64) -> BalanceResult
-    needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     let aliases = quota.with { mut r => r.aliases(id) }
     let selection = ""
     // A round that ends with status 0 met a new login or the end of the page that read. The next one starts from the logins.
@@ -771,7 +824,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
                             return QuotaHeard { read: .Failed }
                         }
                         let time = std.sys.Clock.now()
-                        let heard = quota_until_stop(ask, if time < until { (until - time) / 1000000 } else { 0 }, pages, meta, quota, job.ticket)
+                        let heard = quota_until_stop(ask, if time < until { (until - time) / 1000000 } else { 0 }, config, pages, meta, quota, job.ticket)
                         if heard.dropped { refused.store(1, .SeqCst) }
                         heard
                     }

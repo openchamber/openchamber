@@ -212,13 +212,13 @@ test "an expired Console login falls back to the separate Go key without sending
 }
 
 test "a key goes out over HTTPS only and never with a line break" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
         for ask in [QuotaAsk { url: "http://api.deepseek.com/user/balance", key: "synthetic" },
             QuotaAsk { url: "https://api.deepseek.com/user/balance", key: "synthetic\r\nX: y" },
             QuotaAsk { url: "https://api.deepseek.com/user/balance", key: "" }] {
-            assert(quota_send(ask, 1000).read is .Failed)
+            assert(quota_send(ask, 1000, Access { port: 4321, token: "", root: "", upstream: 0 }).read is .Failed)
         }
-        assert(quota_send(QuotaAsk { url: "https://api.deepseek.com/user/balance", key: "synthetic" }, 0).read is .Timeout)
+        assert(quota_send(QuotaAsk { url: "https://api.deepseek.com/user/balance", key: "synthetic" }, 0, Access { port: 4321, token: "", root: "", upstream: 0 }).read is .Timeout)
     }
 }
 
