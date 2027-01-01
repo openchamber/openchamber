@@ -908,7 +908,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 (key_read(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "") || relayed(req, config)) {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 // A live cookie wins, and then nobody looked at the key.
-                if losing_credential(fields, scope, current, _meta.route_id, false) != "authorization" && scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
+                if losing_credential(fields, scope, current, _meta.route_id, false) != "authorization" && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
                     settle_credentials(mut fields, scope, current, _meta.route_id, scope_state.tunnel_session)
                     if config.desktop_channel { restore_device(fields, scope, mut current) }
                     else { restore_device(fields, config, mut current) }
@@ -1052,7 +1052,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if machine_action(_meta.route_id) {
             // A refusal before the hub helper keeps its plain response.
-            if status != 401 && head.headers.get("x-oc-frame").is_none() { head.headers.set("cache-control", "no-store") ?? () }
+            if status != 401 { head.headers.set("cache-control", "no-store") ?? () }
         }
         if node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
             _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {

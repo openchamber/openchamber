@@ -28,6 +28,7 @@ priv struct ScopeState {
     scope: RequestScope = .Local,
     // The public host of the running tunnel, without a port.
     tunnel_host: str = "",
+    tunnel_origin: str = "",
     // The request carries a live tunnel session cookie.
     tunnel_session: bool = false,
     // Digest of that session, and when it ends on the monotonic clock.

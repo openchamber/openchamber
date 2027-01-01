@@ -135,7 +135,7 @@ priv fn scope_state(pages: std.sync.Shared<std.sync.Mutex<Pages>>, fields: http.
     let peer_text = sc_peer_text(peer)
     let scope = sc_scope(fields, peer_text, host.clone())
     let live_session = session && (scope is .Tunnel || scope is .UnknownPublic)
-    ScopeState { scope, tunnel_host: host, tunnel_session: live_session, tunnel_digest: if live_session { digest } else { "" },
+    ScopeState { scope, tunnel_host: host, tunnel_origin: if sc_url_origin(url) is .Some(parsed) { parsed.origin.clone() } else { "" }, tunnel_session: live_session, tunnel_digest: if live_session { digest } else { "" },
         tunnel_until: std.sys.Clock.now() + left * 1000000, peer, account_ready: ready }
 }
 
@@ -193,7 +193,7 @@ priv fn remote_connect(req: http.Request, meta: http.RequestMeta, fields: http.C
             owner.deadline = .None
             sc_connect_clear(mut p.connect_rates, key.clone())
             let cookie = sc_tunnel_cookie(fields, value, ttl / 1000, now / 1000)
-            (true, http.Response.text(302, "Found. Redirecting to /").with_header("Location", "/").with_header("Set-Cookie", cookie))
+            (true, http.Response.text(302, "Found. Redirecting to /").with_header("Location", "/").with_header("Vary", "Accept").with_header("Set-Cookie", cookie))
         }
         p.tunnel = .Some(move owner)
         move result

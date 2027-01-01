@@ -9,14 +9,16 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { startStub } from './stub.ts';
-import { PASSWORD, seedFiles, SERVER_ID } from './fixtures.ts';
+import { PASSWORD, seedFiles, SERVER_ID, TUNNEL_HOST } from './fixtures.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
-if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [--open] [name=server ...]');
+if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [--open] [--tunnel] [name=server ...]');
 // Without a password the server uses its host guard; signin-open compares that frame.
 const open = rest.includes('--open');
-const binaries = rest.filter((item) => item !== '--open');
+// A stand-in for cloudflared, so a public tunnel can be open without leaving this machine.
+const tunnel = rest.includes('--tunnel');
+const binaries = rest.filter((item) => !item.startsWith('--'));
 const here = import.meta.dir;
 const old = realpathSync(checkout);
 const version = (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
@@ -42,13 +44,21 @@ async function start(name: string, binary: string): Promise<Server> {
   const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
   writeFileSync(path.join(dir, 'data/settings.json'), JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }));
   for (const [name, text] of Object.entries(seedFiles(password))) writeFileSync(path.join(dir, 'data', name), text, { mode: 0o600 });
+  if (tunnel) {
+    mkdirSync(path.join(dir, 'tools'));
+    writeFileSync(path.join(dir, 'tools/cloudflared'), `#!/bin/bash
+[[ $1 == --version ]] && { echo 'cloudflared version 2026.1.0 (built 2026-01-01)'; exit 0; }
+echo 'INF |  https://${TUNNEL_HOST}  |' >&2
+exec sleep 3600
+`, { mode: 0o755 });
+  }
   const stub = startStub();
   stubs.push(stub);
   const port = await freePort();
   const hookPort = await freePort();
   // Never inherit the environment: a developer's shell holds real keys.
   const env: Record<string, string> = {
-    PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
+    PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
     XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
     // The Blood server takes a running OpenCode only in its Docker mode, so both run in it.

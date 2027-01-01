@@ -90,6 +90,10 @@ priv fn browser_sessions(blocked: bool) -> std.sync.Mutex<BrowserSession> {
     std.sync.Mutex.new(BrowserSession { blocked })
 }
 
+// Cookies reach every port of a host, so the same browser may bring the session
+// of another address too. Only the one named for this address counts.
+priv fn cookie_named(pair: str, name: str) -> bool { !pair.starts_with("oc_ui_session") || pair.starts_with("$name=") }
+
 priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, websocket: bool, now: u64) -> Option<BrowserGrant> {
     if fields.get("authorization") is .Some(auth) {
         if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return .None }
@@ -100,7 +104,9 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
     if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return .None }
     let _ = websocket
     let found: Option<BrowserGrant> = .None
+    let name = sc_session_cookie_name(fields)
     for pair in (fields.get("cookie") ?? "").split(";") {
+        if !cookie_named(pair.trim(), name) { continue }
         for grant in session.active {
             if grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(pair.trim(), grant.cookie) {
                 if found.is_some() { return .None }
@@ -118,7 +124,8 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
 priv fn losing_credential(fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32, tunnel: bool) -> str
     needs { std.sys.Clock } {
     if fields.get("cookie").is_none() || fields.get("authorization").is_none() { return "" }
-    if tunnel { return "authorization" }
+    // Managing devices asks who signed in first, and the tunnel after that.
+    if tunnel { return if device_route(route) || route == 1800 { "cookie" } else { "authorization" } }
     // The session status answers for the key, only keys are checked without a password,
     // and some work is for another machine alone.
     if route == 3 || hub_only_route(route) || config.ui_password.is_empty() { return "cookie" }
@@ -143,7 +150,9 @@ priv fn credential_strip(mut req: http.Request, meta: http.RequestMeta, pages: s
 priv fn cookie_authorized(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> bool {
     if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return false }
     let found: Option<BrowserGrant> = .None
+    let name = sc_session_cookie_name(fields)
     for pair in (fields.get("cookie") ?? "").split(";") {
+        if !cookie_named(pair.trim(), name) { continue }
         for grant in session.active {
             if grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(pair.trim(), grant.cookie) {
                 if found.is_some() { return false }

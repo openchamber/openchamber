@@ -325,7 +325,8 @@ priv fn pairing_request(req: http.Request, config: Access, mut rate: Rate, mut e
     let subject = pairing_raw.trim()
     let fields = request_headers(req) ?? http.ClientHeaders.new()
     let address = if peer.is_empty() { "unknown" } else {
-        sc_rate_limit_key(fields, peer.clone(), relayed(req, config), config.trusted_proxies, "unknown")
+        // Never a forwarded address: anyone could send a new one with every guess.
+        peer.clone()
     }
     let key = if sc_text_units(subject.clone()) > 128 { "${address}:oversized" }
         else if subject.is_empty() { "${address}:missing" } else { "${address}:$subject" }

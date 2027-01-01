@@ -298,9 +298,12 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
         head.headers.remove("x-oc-signed-out")
         head.headers.remove("x-oc-account-removed")
         head.headers.remove("x-oc-no-etag")
-    head.headers.remove("x-oc-frame")
+        head.headers.remove("x-oc-frame")
         return
     }
+    // The handshake never passed the middleware that adds these.
+    if head.status == 101 { return }
+    if head.status >= 300 && head.headers.get("content-type") == .Some("text/plain") { head.headers.set("content-type", "text/plain; charset=utf-8") ?? () }
     head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
     if !ask.path.starts_with("/api/preview/proxy/") {
         // A handler that set its own value meant it.
@@ -326,6 +329,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     head.headers.remove("x-oc-signed-out")
     head.headers.remove("x-oc-account-removed")
     head.headers.remove("x-oc-no-etag")
+    if head.headers.get("x-oc-frame").is_some() { head.headers.remove("cache-control") }
     head.headers.remove("x-oc-frame")
     if web_uncached(ask.route) && head.status >= (if ask.route == 167 || ask.route == 47 || ask.route == 205 { 400 } else { 200 }) && head.status != 201 { head.headers.remove("cache-control") }
     if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }

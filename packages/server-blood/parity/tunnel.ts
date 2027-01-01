@@ -1,0 +1,128 @@
+// The doors that matrix.ts does not open: a public tunnel with its one-time link, and WebSocket upgrades.
+// The same ordered steps go to the old server and to the Blood one.
+//   bun stand.ts <state.json> <old checkout> --tunnel blood=<server binary>   (in another shell)
+//   bun tunnel.ts <state.json> [b|blood]
+import http from 'node:http';
+import { tokens, TUNNEL_HOST } from './fixtures.ts';
+import type { Server } from './stand.ts';
+
+const [statePath = '', target = 'blood'] = process.argv.slice(2);
+const { servers } = await Bun.file(statePath).json() as { servers: Server[] };
+const pair = [servers.find((item) => item.name === 'a'), servers.find((item) => item.name === target)] as [Server, Server];
+
+type Answer = { status: number; headers: http.IncomingHttpHeaders; body: string };
+type Ask = { method?: string; path: string; headers?: Record<string, string>; body?: string; socket?: boolean };
+const ask = (server: Server, { method = 'GET', path, headers = {}, body, socket }: Ask) => new Promise<Answer>((done, fail) => {
+  const at = new URL(server.url);
+  const upgrade: Record<string, string> = socket ? { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'aW52ZW50ZWQta2V5LTAxMg==' } : {};
+  const request = http.request({ host: at.hostname, port: at.port, method, path, headers: { host: at.host, ...upgrade, ...(body === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }), ...headers } });
+  request.setTimeout(20000, () => request.destroy(new Error('no answer in 20 s')));
+  request.on('upgrade', (reply, stream) => { stream.destroy(); done({ status: reply.statusCode ?? 0, headers: reply.headers, body: '<socket>' }); });
+  request.on('response', (reply) => {
+    const parts: Buffer[] = [];
+    reply.on('data', (part: Buffer) => parts.push(part));
+    reply.on('end', () => done({ status: reply.statusCode ?? 0, headers: reply.headers, body: Buffer.concat(parts).toString() }));
+    reply.on('error', fail);
+  });
+  request.on('error', fail);
+  request.end(body);
+});
+
+// Random and clock values differ between any two servers.
+const calm = (text: string, server: Server) => text.replaceAll(new RegExp(`:${new URL(server.url).port}\\b(?=[,}])`, 'g'), ':0').replaceAll(new URL(server.url).port, '<port>')
+  .replaceAll(/<!doctype html><title>\w+<\/title>\s*/g, '<page>')
+  .replaceAll(/connect\?t=[\w-]+/g, 'connect?t=<token>').replaceAll(/oc_tunnel_session=[^;]{8,}/g, 'oc_tunnel_session=<session>')
+  .replaceAll(/oc_ui_session_<port>=[^;]{8,}/g, 'oc_ui_session_<port>=<session>')
+  .replaceAll(/"timestamp":"[^"]+"/g, '"timestamp":"<now>"').replaceAll(/\b1[789]\d{11}\b/g, '<ms>').replaceAll(/oc_url_[\w-]+/g, '<url token>')
+  .replaceAll(/"(challenge|requestId|id|secret|fingerprint|token|pairingId)":"[^"]{9,}"/g, '"$1":"<random>"')
+  .replaceAll(/<!doctype html>[\s\S]*<pre>(.*)<\/pre>[\s\S]*/gi, 'error page: $1').replaceAll(/"(bootstrapExpiresAt|expiresInMs|remainingMs)":\d+/g, '"$1":0')
+  .replaceAll(/(Expires|expires)=[^;]+GMT/g, 'Expires=<date>').replaceAll(/"sessionId":"[^"]+"/g, '"sessionId":"<id>"')
+  .replaceAll(/"(cpuLoad|memoryAvailable|diskFree|pid|port|openCodePort)":[\d.]+/g, '"$1":0').replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<iso>');
+const shown = ['content-type', 'set-cookie', 'location', 'cache-control', 'access-control-allow-origin', 'vary', 'referrer-policy', 'x-robots-tag', 'retry-after', 'sec-websocket-protocol'];
+const order = (value: unknown): unknown => (Array.isArray(value) ? value.map(order)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, order(item)])) : value);
+const face = (answer: Answer, server: Server) => {
+  let body = calm(answer.body, server);
+  try { body = JSON.stringify(order(JSON.parse(body))); } catch { /* text */ }
+  return [`${answer.status}`, ...shown.map((name) => `${name}: ${calm(String(answer.headers[name] ?? ''), server)}`), `body: ${body}`];
+};
+
+let steps = 0;
+let wrong = 0;
+const both = async (name: string, make: (server: Server, at: 0 | 1) => Ask): Promise<[Answer, Answer]> => {
+  const failed = (error: unknown): Answer => ({ status: 0, headers: {}, body: String(error) });
+  const [old, now] = await Promise.all(pair.map((server, at) => ask(server, make(server, at as 0 | 1)).catch(failed))) as [Answer, Answer];
+  steps += 1;
+  const [left, right] = [face(old, pair[0]), face(now, pair[1])];
+  // A page for a phone in a tunnel and an error of a dropped connection read the same once the status agrees.
+  const rows = left.flatMap((line, i) => (line === right[i] ? [] : [`    ${line.slice(0, 420)}\n    -> ${String(right[i]).slice(0, 420)}`]));
+  if (rows.length > 0) { wrong += 1; console.log(`${name}\n${rows.join('\n')}`); }
+  return [old, now];
+};
+
+const own = (server: Server) => ({ origin: server.url, 'sec-fetch-site': 'same-origin' });
+const away = { host: TUNNEL_HOST, 'x-forwarded-proto': 'https', 'cf-connecting-ip': '203.0.113.9', 'x-forwarded-for': '203.0.113.9' };
+const site = { ...away, origin: `https://${TUNNEL_HOST}`, 'sec-fetch-site': 'same-origin' };
+const keys: Record<string, (server: Server) => Record<string, string>> = {
+  none: () => ({}), owner: (server) => ({ cookie: server.cookie }),
+  // The browser names the session cookie after the port it sees, and a public address shows none.
+  'owner there': (server) => ({ cookie: `oc_ui_session=${server.cookie.split('=')[1] ?? ''}` }),
+  device: () => ({ authorization: `Bearer ${tokens.paired}` }), machine: () => ({ authorization: `Bearer ${tokens.hub}` }),
+  revoked: () => ({ authorization: `Bearer ${tokens.revoked}` }),
+};
+const visits: [string, string, string?][] = [
+  ['GET', '/'], ['GET', '/health'], ['GET', '/auth/session'], ['POST', '/auth/session', '{"password":"wrong"}'], ['DELETE', '/auth/session'],
+  ['GET', '/auth/passkey/status'], ['POST', '/auth/passkey/authenticate/options', '{}'], ['POST', '/auth/passkey/register/options', '{}'],
+  ['GET', '/api/passkeys'], ['POST', '/auth/url-token', '{}'], ['POST', '/api/auth/reset', '{"password":"wrong"}'],
+  ['GET', '/api/version'], ['GET', '/api/session'], ['GET', '/api/client-auth/clients'], ['POST', '/api/client-auth/pairing/redeem', '{}'],
+  ['POST', '/api/client-auth/pairing/sessions', '{}'], ['GET', '/api/system/info'], ['GET', '/api/system/free-port'], ['GET', '/api/diagnostics/local-files'],
+  ['GET', '/api/openchamber/tunnel/status'], ['GET', '/api/openchamber/node/status'], ['GET', '/api/config/settings'], ['GET', '/api/unknown-address'],
+];
+const walk = async (title: string, frame: (server: Server) => Record<string, string>, more: (server: Server, at: 0 | 1) => Record<string, string>) => {
+  for (const [method, path, body] of visits) await both(`${title} | ${method} ${path}`, (server, at) => ({ method, path, body, headers: { ...frame(server), ...more(server, at) } }));
+};
+const sockets = async (title: string, frame: (server: Server) => Record<string, string>, more: (server: Server, at: 0 | 1) => Record<string, string>) => {
+  for (const path of ['/api/event/ws', '/api/global/event/ws', '/api/terminal/ws', '/api/dictation/ws']) {
+    await both(`${title} | socket ${path}`, (server, at) => ({ path, socket: true, headers: { ...frame(server), ...more(server, at) } }));
+  }
+};
+
+// Sockets first, while no tunnel is open.
+for (const [role, key] of Object.entries(keys)) {
+  await sockets(`local ${role}`, own, key);
+  await sockets(`local ${role} foreign origin`, () => ({ origin: 'https://elsewhere.invalid' }), key);
+  await sockets(`local ${role} no origin`, () => ({}), key);
+  await sockets(`local ${role} null origin`, () => ({ origin: 'null' }), key);
+  await sockets(`local ${role} app origin`, () => ({ origin: 'openchamber-ui://app' }), key);
+}
+for (const [role, key] of Object.entries(keys)) await walk(`public host before a tunnel, ${role}`, () => site, key);
+await both('link without a tunnel', () => ({ path: '/connect?t=invented-token', headers: away }));
+
+const started = await both('start', (server) => ({ method: 'POST', path: '/api/openchamber/tunnel/start', body: '{"provider":"cloudflare","mode":"quick"}', headers: { ...own(server), cookie: server.cookie } }));
+await both('status while open', (server) => ({ path: '/api/openchamber/tunnel/status', headers: { ...own(server), cookie: server.cookie } }));
+console.log(`tunnel open: old ${started[0].status}, new ${started[1].status}`);
+const links = started.map((answer) => { try { return new URL(JSON.parse(answer.body).connectUrl as string); } catch { return new URL('http://invalid/connect?t=none'); } });
+for (const [role, key] of Object.entries(keys)) {
+  await walk(`tunnel ${role}`, () => site, key);
+  await sockets(`tunnel ${role}`, () => site, key);
+}
+await both('wrong link', () => ({ path: '/connect?t=invented-token', headers: away }));
+await both('empty link', () => ({ path: '/connect', headers: away }));
+await both('link on the own address', (_, at) => ({ path: `/connect${links[at]?.search}x`, headers: {} }));
+const entered = await both('link', (_, at) => ({ path: `/connect${links[at]?.search}`, headers: away }));
+const session = (_: Server, at: 0 | 1) => ({ cookie: String(entered[at].headers['set-cookie']?.[0] ?? '').split(';')[0] as string });
+await both('link again', (_, at) => ({ path: `/connect${links[at]?.search}`, headers: away }));
+await walk('tunnel visitor', () => site, session);
+await sockets('tunnel visitor', () => site, session);
+await sockets('tunnel visitor foreign origin', () => ({ ...away, origin: 'https://elsewhere.invalid' }), session);
+await walk('tunnel visitor on the own address', own, session);
+await walk('tunnel visitor with a device key', () => site, (server, at) => ({ ...session(server, at), authorization: `Bearer ${tokens.paired}` }));
+await walk('tunnel visitor with another public host', () => ({ ...site, host: 'chamber.example.test', origin: 'https://chamber.example.test' }), session);
+await both('visitors seen', (server) => ({ path: '/api/openchamber/tunnel/status', headers: { ...own(server), cookie: server.cookie } }));
+await both('visitor changes a setting', (server, at) => ({ method: 'PUT', path: '/api/config/settings', body: '{"locale":"uk"}', headers: { ...site, ...session(server, at) } }));
+await both('visitor from a foreign page', (server, at) => ({ method: 'PUT', path: '/api/config/settings', body: '{"locale":"uk"}', headers: { ...away, origin: 'https://elsewhere.invalid', 'sec-fetch-site': 'cross-site', ...session(server, at) } }));
+await both('stop', (server) => ({ method: 'POST', path: '/api/openchamber/tunnel/stop', body: '{}', headers: { ...own(server), cookie: server.cookie } }));
+await walk('visitor after stop', () => site, session);
+await walk('visitor after stop on the own address', own, session);
+console.log(`${steps} steps, ${wrong} differ`);
+process.exit(wrong > 0 ? 1 : 0);

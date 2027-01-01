@@ -273,12 +273,18 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
 
 priv fn tunnel_required(fields: http.ClientHeaders) -> http.Response {
     json(401, r#"{"error":"Tunnel authentication required","locked":true,"tunnelLocked":true}"#)
-        .with_header("Set-Cookie", sc_tunnel_clear_cookie(fields))
+        .with_header("Set-Cookie", sc_tunnel_clear_cookie(fields)).with_header("X-Oc-Frame", "1")
 }
 
 priv fn tunnel_locked(pages_ready: bool) -> http.Response {
     let ready = if pages_ready { "true" } else { "false" }
     json(401, "{\"authenticated\":false,\"locked\":true,\"tunnelLocked\":true,\"accountLogin\":{\"available\":$ready}}")
+}
+
+// The password session of a browser, a device key, or an address key either of them took.
+priv fn signed_in(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> bool {
+    cookie_authorized(fields, session, now) || session.keyed is .Some(_) ||
+        (browser_grant(fields, session, false, now) is .Some(grant) && !grant.client.is_empty())
 }
 
 priv fn ws_route(id: u32) -> bool {
@@ -345,16 +351,15 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             ws_allowed = true
         } else {
             let now = std.sys.Clock.now()
-            let tunnel_ok = in_tunnel && (scope_state.tunnel_session || hub_present)
-            let credential = if in_tunnel {
-                tunnel_ok
-            } else {
-                cookie_authorized(fields, session, now) || session.keyed is .Some(_) ||
-                    (browser_grant(fields, session, false, now) is .Some(grant) && !grant.client.is_empty()) ||
-                    (desktop_window(config) && authorized(fields, config.token)) || hub_present
-            }
-            if !credential {
-                if in_tunnel && req.route_id == 9 { return .Reply(ws_plain(401, "Tunnel authentication required")) }
+            let signed = signed_in(fields, session, now) || (desktop_window(config) && authorized(fields, config.token)) || hub_present
+            // A visitor of the tunnel gets a terminal. Event sockets never knew that session.
+            let visitor = in_tunnel && req.route_id == 9 && !signed
+            if visitor {
+                if !sc_origin_allowed(fields, config.allow_dev_origins, public_origin) || scope_state.tunnel_origin.is_empty() || fields.get("origin") != .Some(scope_state.tunnel_origin.clone()) {
+                    return .Reply(ws_invalid_origin())
+                }
+                if !scope_state.tunnel_session { return .Reply(ws_plain(401, "Tunnel authentication required")) }
+            } else if !signed {
                 return .Reply(ws_plain(401, "UI authentication required"))
             }
             if !sc_origin_allowed(fields, config.allow_dev_origins, public_origin) {
@@ -363,8 +368,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             ws_allowed = true
         }
     }
+    // Managing devices takes a signed-in browser or a device key anywhere, a tunnel included.
+    let own_way = device_route(req.route_id) && signed_in(fields, session, std.sys.Clock.now())
     if in_tunnel {
-        let tunnel_ok = scope_state.tunnel_session || hub_present
+        let tunnel_ok = scope_state.tunnel_session || hub_present || own_way || ws_allowed
         if req.route_id == 3 {
             if scope_state.tunnel_session {
                 return .Reply(json(200, r#"{"authenticated":true,"scope":"tunnel"}"#))
@@ -440,7 +447,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if (req.route_id == 9 || req.route_id == 442) &&
         (desktop_request(req.route_id) || desktop_chat(req.route_id, path)) &&
         (fields.get("origin") ?? "") == "openchamber-ui://app" && !authorized(fields, config.token) &&
-        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
+        !browser_authorized(fields, session, false) {
         // Chromium sockets use the window's short-lived URL grant. Browser
         // grants and mixed credentials cannot stand in for the owner or a device.
         if fields.get("authorization").is_some() ||
@@ -495,10 +502,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if authorized(fields, config.token) || browser_authorized(fields, session, false) { return .Proceed }
         // The handler refuses in its own words and ends the cookie.
-        if !in_tunnel { return .Proceed }
-        return .Reply(problem(401, "Authentication required"))
+        return .Proceed
     }
     if req.route_id == 47 { return .Proceed }
     if req.route_id == 1597 || req.route_id == 1598 {
@@ -522,7 +527,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     let local_valid = authorized(fields, config.token) || browser_authorized(fields, session, req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442) ||
         (websocket && ws_allowed && ws_route(req.route_id))
-    let valid = if in_tunnel { scope_state.tunnel_session || hub_present } else { local_valid }
+    let valid = if in_tunnel { scope_state.tunnel_session || hub_present || own_way || (websocket && ws_allowed && ws_route(req.route_id)) } else { local_valid }
     if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
     if SETTINGS_SAVE && req.route_id == 851 {
         if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||
@@ -941,7 +946,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if ((req.route_id >= 42 && req.route_id <= 45 && req.route_id != 43) || req.route_id == 167) && valid && !authorized(fields, config.token) {
         return .Reply(problem(403, "Owner access required"))
     }
-    if path == "/auth/session" {
+    if path == "/auth/session" && !writing {
         let auth_header = fields.get("authorization") ?? ""
         let has_bearer = std.text.ascii_lower_str(auth_header).starts_with("bearer ")
         if config.ui_password.is_empty() {
