@@ -50,7 +50,7 @@ priv fn checkout_requirement(kind: str, path: str, point: std.json.Value) -> ocg
 // never treat an existing directory as a fresh clone target.
 priv fn checkout_scan(root: str, remote: str, parent_url: str, head: str) -> Option<CheckoutScan>
     needs { std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs } {
-    if (std.sys.Fs.resolve(root) ?? return .None) != root || (std.sys.Fs.resolve("$root/.git") ?? "") != "$root/.git" ||
+    if ocdirlock.wire(std.sys.Fs.resolve(root) ?? return .None) != root || ocdirlock.wire(std.sys.Fs.resolve("$root/.git") ?? "") != "$root/.git" ||
         sb_command(root,"/usr/bin/git",["rev-parse","--show-toplevel"])?.trim() != root { return .None }
     let scan = CheckoutScan {}
     scan.visits.push(CheckoutVisit { path: ".", head: head.clone(), remote: remote.clone(), url: parent_url.clone() })
@@ -83,7 +83,7 @@ priv fn checkout_scan(root: str, remote: str, parent_url: str, head: str) -> Opt
                         link: CheckoutModule { path: link.path.clone(), oid: link.oid.clone(), url: url.clone() } })
                 }
                 code = "AUTHENTICATION_REQUIRED"
-            } else if (std.sys.Fs.resolve(child) ?? "") != child || (std.sys.Fs.resolve("$child/.git") ?? "") != "$child/.git" ||
+            } else if ocdirlock.wire(std.sys.Fs.resolve(child) ?? "") != child || ocdirlock.wire(std.sys.Fs.resolve("$child/.git") ?? "") != "$child/.git" ||
                 (sb_command(child,"/usr/bin/git",["rev-parse","--show-toplevel"]) ?? "").trim() != child ||
                 checkout_head(child) != .Some(link.oid.clone()) ||
                 (sb_command(child,"/usr/bin/git",["config","--local","--no-includes","--get-all","remote.origin.url"]) ?? "").trim() != url {

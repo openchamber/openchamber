@@ -191,15 +191,18 @@ priv fn tree_common(folder: str) -> Option<str> needs { std.sys.Fs } {
     for _ in 0..64 {
         let marker = std.path.join(place,".git")
         if (try std.sys.Fs.stat(marker)) is .Ok(info) {
-            if info.kind == .Dir { return try std.sys.Fs.resolve(marker) }
+            if info.kind == .Dir {
+                let real = std.sys.Fs.resolve(marker) ?? return .None
+                return .Some(ocdirlock.wire(real))
+            }
             let pointer = std.sys.Fs.read_text(marker) ?? return .None
             if !pointer.starts_with("gitdir: ") { return .None }
             let admin = pointer[8..pointer.len()].trim()
-            if !admin.starts_with("/") { admin = std.path.join(place,admin) }
-            let link = std.sys.Fs.read_text(std.path.join(admin,"commondir")) ?? return try std.sys.Fs.resolve(admin)
+            if !ocdirlock.rooted(admin) { admin = std.path.join(place,admin) }
+            let link = std.sys.Fs.read_text(std.path.join(admin,"commondir")) ?? return .Some(ocdirlock.wire(std.sys.Fs.resolve(admin) ?? return .None))
             let common = link.trim()
-            if !common.starts_with("/") { common = std.path.join(admin,common) }
-            return try std.sys.Fs.resolve(std.path.normalize(common))
+            if !ocdirlock.rooted(common) { common = std.path.join(admin,common) }
+            return .Some(ocdirlock.wire(std.sys.Fs.resolve(std.path.normalize(common)) ?? return .None))
         }
         let up = std.path.parent(place) ?? return .None
         if up == place || up.is_empty() { return .None }
