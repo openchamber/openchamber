@@ -15,6 +15,12 @@ It fails on a difference that is not in `cases/settings.accepted.tsv`, on an acc
 
 The test is `server/parity_tests.blood`. It calls `launch()`, the same start as `main()`, and replaces one service: `Front` in `server/front.blood` hands over requests where a socket would. Admission, routes, workers and files are the real ones. `/api/openchamber/settings/config-view` and `catalog/*` need OpenCode, so only the search compares them.
 
+## Signin daily check
+
+`daily.sh signin` plays `cases/signin.jsonl`: every signin address for each role of `fixtures.ts` with the plain frame, plus the `host ...` and `origin ...` frames on `/health`, `/auth/session`, `/api/version` and `/api/client-auth/clients` for `none` and `owner`. The refusing-only addresses (`shutdown`, `reset`, `update-install`, `tunnel/start`) are recorded only for roles that are refused; addresses that need OpenCode or a live machine measurement stay out. `record.ts` writes the request headers with the in-memory address `127.0.0.1:4321`, records the fixture bearer tokens, marks the login cookie and replaces clock and random values with the marks `parity_tests.blood` knows. The cases file carries its state files, old version, server id and password in its first line.
+
+The daily player differs from the stand in known setup ways only: `/health` compares its stable fields because the in-memory run has no OpenCode stand-in and no socket peer; `/connect` uses the no-ip rate-limit bucket because the in-memory front has no peer; the old stand's version, server id, password, `OPENCHAMBER_SKIP_ONBOARDING` and login attempt limit come from the recorded header and environment.
+
 ## Search
 
 Linux with `bwrap`, Node 24, Bun, a built old checkout at `ee5b826bb2` and a Blood server binary with its `libexec` folder. A stand takes about 1 GiB of memory and holds three servers.
