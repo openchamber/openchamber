@@ -165,7 +165,7 @@ pinned source with a pinned Zig and NASM, because the published x64 archive
 needs the static C runtime of Visual Studio and there is none for arm64. It
 needs the network once, `cmake`, `dpkg-deb` and `xz`, and takes a few minutes.
 `awslc-compat.c` stands in for the few functions that Zig's runtime would add.
-`awslc.sh` builds a cached one again when that file changed, and `link.sh` refuses
+`awslc.sh` builds a cached one again when that file or the script changed, and `link.sh` refuses
 an outdated cache with the command to run.
 
 Before sealing the archive, run this twice with different empty `WORK`
