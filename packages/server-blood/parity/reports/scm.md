@@ -14,6 +14,8 @@ GitHub, GitLab, Gitea, Forgejo, Gerrit, Git hosts and trackers of extensions, Li
 | A start with a saved watch and with accounts that have no Git profile | 2 scenes | 0 |
 | Followed merges, worktrees of pull requests, watches | 17, 32 and 26 scenes | 0 |
 | `daily.sh scm` at `8f0e2dfb38` | 6843 requests in 1613 scenes, 4 servers side by side, 6 minutes on a busy machine | 0, no accepted differences |
+| Attached files | 25 scenes | 0 |
+| The Source board after a turn | 9 scenes | 0 |
 | The scenes added and changed since | 953 requests in 131 scenes | 0 |
 
 Compared for every scene: status, headers and body, files on disk with their modes, requests to the service with their headers and bodies, calls to OpenCode and, where the scene says so, notifications. Roles: the owner's session, a phone, another machine and nobody.
@@ -27,6 +29,10 @@ Three things the scenes hid at first, and what was behind them:
 - The scenes of extensions compared two refusals, because neither server had taken the extension into use. With the permission given, Git hosts of extensions answered nothing in Blood. Now they do, and eight smaller differences are gone.
 - The log of requests was emptied when a scene changed the answers of the service, so a broken write was compared by its answer only. All scenes of the five services were played again with the whole log. That found a PUT which became a GET after a redirect.
 - The stand ran with a closed mask. With the usual one the records of Git work turned out to be readable for other users of the machine. They are closed now.
+
+Files attached in GitHub and GitLab pass through as they come, whole, in part or broken off. Six files of 100 MB at once take the server from 136 MB to 250 MB at most, and it is back at about 150 MB afterwards. Held in memory, as before, they took 6.4 GB and left 3.6 GB behind. The old scene of a GitHub attachment was refused by both servers and proved nothing; `scenes/scm-uploads.ts` replaces it.
+
+The Source board hears of a finished turn in a project and in a project kept for another computer alike. A turn without a folder is announced by neither server.
 
 GitHub Enterprise was compared last. Every question to GraphQL went to `/apigraphql` there, so its merges were refused and lists came without their details. It is `/api/graphql` now.
 
@@ -47,7 +53,6 @@ Deliberate faults (`mutants.tsv`, all in one build): a refused account that stay
 - A pull request number that is not a number asks the service for `pulls/0`, the old server for `pulls/x`. Both answers are errors.
 - `expectedHeadSha: null` is a 409 instead of the text of a crash.
 - A broken `tracker-accounts.json.v1.json` is emptied, not removed.
-- A file attached in GitLab is read into memory whole, 256 MB at most. The old server passed it on without a limit.
 
 ## Addresses
 
