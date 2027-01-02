@@ -4,7 +4,6 @@ import { frames, roles } from '../fixtures.ts';
 const lib = 'packages/web/server/lib';
 const frameCore = `${lib}/server-frame/core-routes.ts`;
 const uiAuth = `${lib}/ui-auth/ui-auth.ts`;
-const passkeys = `${lib}/ui-auth/ui-passkeys.ts`;
 const accountBrowser = `${lib}/ui-auth/account-browser.ts`;
 const accountLogin = `${lib}/ui-auth/account-login.ts`;
 const clientAuth = `${lib}/client-auth`;

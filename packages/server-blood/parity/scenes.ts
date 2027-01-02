@@ -101,7 +101,7 @@ const walk = (root: string, at = '', out: Record<string, string> = {}) => {
     const name = at ? `${at}/${entry.name}` : entry.name;
     if (quietFiles.some(([pattern]) => pattern.test(name))) continue;
     if (entry.isDirectory()) walk(root, name, out);
-    else try { const s = statSync(path.join(root, name)); out[name] = `${s.mtimeMs}:${s.size}:${s.ino}:${(s.mode & 0o777).toString(8)}`; } catch {}
+    else try { const s = statSync(path.join(root, name)); out[name] = `${s.mtimeMs}:${s.size}:${s.ino}:${(s.mode & 0o777).toString(8)}`; } catch { continue; }
   }
   return out;
 };
