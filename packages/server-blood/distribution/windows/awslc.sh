@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build the AWS-LC of domains/occrypt for Windows from its pinned source, on Linux.
 #
-#   awslc.sh PACKAGE-CACHE x64|arm64
+#   awslc.sh PACKAGE-CACHE x64|arm64 [--check]
+#
+# --check builds nothing. It fails and names the command when the cache has none or one with other additions.
 #
 # The published x64 archive needs the static CRT of Visual Studio, which a frozen
 # kit does not have, and there is none for arm64. Zig brings the headers and the
@@ -27,6 +29,10 @@ if [[ -s $pkgs/native/$hash/.archive-sha256 ]]; then
     exit 1
   fi
   [[ ! -s $pkgs/native/$hash/compat || $(<"$pkgs/native/$hash/compat") != "$compat" ]] || exit 0
+fi
+if [[ ${3:-} == --check ]]; then
+  printf 'The AWS-LC in this package cache is missing or out of date. Run once, with network:\n  bash %q %q %s\n' "$here/awslc.sh" "$pkgs" "$arch" >&2
+  exit 1
 fi
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/awslc
 mkdir -p "$cache" "$pkgs/native"
