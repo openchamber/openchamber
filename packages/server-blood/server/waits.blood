@@ -516,6 +516,7 @@ priv fn waits_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
     needs { PullReader, ocrepo.Native, occapabilities.Idna, std.sys.Process, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occrypt.Crypto, FetchNative, std.sys.Net } {
     loop {
+        turn_over()
         let _ = ready.recv() ?? break
         loop {
             let wall = machine_time()

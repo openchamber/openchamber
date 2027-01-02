@@ -266,3 +266,21 @@ test "the record of a server keeps its password where the old command reads it" 
         assert filed.code == .Some(0) && filed.stdout.contains("\"OPENCHAMBER_UI_PASSWORD_FILE\":") && !filed.stdout.contains("uiPassword\":")
     }
 }
+
+// `openchamber update` of 2.12.1 stops every server, then starts one after another. The first one removed the
+// settings of those that still waited, and they came back open to everybody.
+test "a start leaves the settings of a server that is stopped for an update" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-turn")?
+        defer temp.close_quiet()
+        let native = std.sys.Env.var("OCCLI_NATIVE") ?? ""
+        assert !native.is_empty()
+        let run = temp.join(".config/openchamber/run")?
+        std.sys.Fs.make_dir_all(run.clone())?
+        let waiting = "$run/openchamber-47461.json"
+        let settings = "{\"port\":47461,\"host\":\"0.0.0.0\",\"launchMode\":\"daemon\",\"uiPassword\":\"invented\",\"hasUiPassword\":true}"
+        oc_write_file(waiting.clone(), settings, 0o600)?
+        assert record_start(native, temp.path(), "OPENCHAMBER_UI_PASSWORD=other", "47462").code == .Some(0)
+        assert std.sys.Fs.read_text(waiting)? == settings
+    }
+}

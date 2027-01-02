@@ -108,6 +108,21 @@ pub fn idle(reg: Registry) -> bool {
     }
 }
 
+/// What wakes a reactor that sleeps: the terminals with a running process. .None when one of them
+/// has to be looked at all the time, because input still waits or the system has nothing to wait for.
+pub fn watched(reg: Registry) -> Option<Vec<i32>> needs { pty.PtySys, std.os.Libc } {
+    reg.inner.with_mutex { mut state =>
+        let out: Vec<i32> = []
+        for i in 0..state.terminals.len() {
+            if state.terminals[i].exited { continue }
+            if !state.terminals[i].input.is_empty() { return Option<Vec<i32>>.None }
+            let .Some(child) = state.terminals[i].child else { continue }
+            out.push(child.wait_handle().as_raw_fd() ?? return .None)
+        }
+        .Some(out)
+    }
+}
+
 pub fn tick(reg: Registry) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {
     let expired = reg.inner.with_mutex { mut state =>
         pump(mut state)

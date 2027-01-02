@@ -67,6 +67,12 @@ pub fn Book.take(mut b: Book, now_ms: u64) -> Option<Entry> {
     .None
 }
 
+/// Whether `take` would give something.
+pub fn Book.calls(b: Book, now_ms: u64) -> bool {
+    for entry in b.entries { if !entry.running && entry.due_ms <= now_ms { return true } }
+    false
+}
+
 pub fn Book.live(b: Book, id: u64) -> bool {
     for entry in b.entries { if entry.id == id { return true } }
     false

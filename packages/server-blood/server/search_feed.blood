@@ -5,6 +5,8 @@ namespace server
 priv struct SearchInbox {
     priv generation: u64 = 0,
     priv stream: u64 = 0,
+    // The stream the index last took in.
+    priv seen: u64 = std.u64.MAX,
     // Each with the folder it was named with.
     priv events: Vec<(str, std.json.Value)> = [],
 }
@@ -117,6 +119,7 @@ priv fn search_step(mut run: SearchRun, config: Access, mut owner: SearchOwner,
         }
         for (folder, event) in p.indexing.events { run.feed.event(folder, event, now) }
         p.indexing.events.clear()
+        p.indexing.seen = p.indexing.stream
         true
     }
     if !live { return .Idle }
@@ -250,7 +253,12 @@ priv fn search_loop(config: Access, search: std.sync.Shared<std.sync.Mutex<Searc
             if search_live(run, pages) && search_allowed(config) {
                 run.feed.reply(req, status, body, std.sys.Clock.now() / 1000000)
             } else { run.feed.reply(req, 0, "", std.sys.Clock.now() / 1000000) }
-        } else { bells_rest(bells,.Search,!pages.with_mutex({ mut p => search_calls(p) }),25000000) }
+        } else {
+            let now = std.sys.Clock.now() / 1000000
+            let due = if !awake { now + 1000 } else if search_live(run, pages) { run.feed.due() } else { std.u64.MAX }
+            let left = std.num.min(std.num.max(if due > now { due - now } else { 0 },25),BELL_NS / 1000000) * 1000000
+            bells_rest(bells,.Search,!pages.with_mutex({ mut p => search_calls(p) }),1000000,left)
+        }
     }
     run.feed.stop()
 }

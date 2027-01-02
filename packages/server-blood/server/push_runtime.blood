@@ -468,7 +468,7 @@ priv fn push_loop(config: Access, hub: SpaceHub, queue: std.sync.Shared<std.sync
                 checked = machine_time()
                 push_restore(config,queue)
             }
-            bells_rest(bells,.Push,queue.with_mutex({ mut q => q.push_jobs.is_empty() }),50000000)
+            bells_rest(bells,.Push,queue.with_mutex({ mut q => q.push_jobs.is_empty() }),50000000,30000000000)
         }
         push_finish(queue,line)
         senders.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }

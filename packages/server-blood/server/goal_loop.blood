@@ -94,11 +94,18 @@ priv fn goal_remember(mut owner: GoalOwner, id: str, goal: Option<ocgoals.Goal>)
     }
 }
 
+// Whether goals hear OpenCode now, and how often it was started.
+@derive(Copy, Eq)
+priv struct GoalFeed { on: bool = false, starts: u64 = 0 }
+priv fn goal_feed(p: Pages) -> GoalFeed { GoalFeed { on: p.connected && p.goal_watching && !p.dispatch_closed, starts: p.opencode.starts } }
+priv fn goal_line_moved(p: Pages) -> bool { p.goal_watching && p.goal_line != goal_feed(p) }
+
 // Always runs under the owner lock, so a signal is either still in pages or
 // already applied to the scheduler.
 priv fn goal_drain(mut owner: GoalOwner, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) {
     let (connected,generation,signals) = pages.with_mutex { mut p =>
-        (p.connected && p.goal_watching && !p.dispatch_closed,p.opencode.starts,std.mem.take(mut p.goal_signals))
+        p.goal_line = goal_feed(p)
+        (p.goal_line.on,p.goal_line.starts,std.mem.take(mut p.goal_signals))
     }
     if connected != owner.connected || generation != owner.generation {
         if connected { owner.scheduler.connect(now) } else { owner.scheduler.disconnect() }
@@ -612,6 +619,7 @@ priv fn goal_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, ready: std.sync.Channel<ocgoals.Ticket>, bells: std.sync.Shared<Bells>)
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     loop {
+        turn_over()
         let ticket = ready.recv() ?? break
         if queue.with_mutex({ mut q => q.stopped }) { break }
         while !owner.with_mutex({ mut o => o.sessions.insert(ticket.id.clone()) }) {
@@ -668,7 +676,7 @@ priv fn goal_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
                 p.goal_signals.is_empty()
             }
             let now = machine_time()
-            let left = if next is .Some(at) { if at > now { (at - now) * 1000000 } else { 50000000 } } else { BELL_NS }
+            let left = if next is .Some(at) { if at > now { std.num.min((at - now) * 1000000,BELL_LOOK_NS) } else { 50000000 } } else { BELL_NS }
             bells_rest(bells,.Goals,quiet,10000000,left)
         }
         // From here no worker may save or send.

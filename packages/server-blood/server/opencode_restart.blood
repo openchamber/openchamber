@@ -668,7 +668,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
                 opencode_external_tick(pages, up)
                 next = std.sys.Clock.now() + (if up { 15000000000 } else { 2000000000 })
             }
-            bells_rest(bells,.Opencode,true,0)
+            bells_rest(bells,.Opencode,true,0,bell_left(next,std.sys.Clock.now()))
         }
         return
     }
@@ -716,6 +716,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             step = if down { step + 1 } else { 0 }
         }
         resume_tick(config, pages)
-        bells_rest(bells,.Opencode,due == 0 && !pages.with_mutex({ mut p => p.opencode.wanted }),25000000)
+        let now = std.sys.Clock.now()
+        bells_rest(bells,.Opencode,!pages.with_mutex({ mut p => p.opencode.wanted }),25000000,std.num.min(bell_left(due,now),bell_left(pulse.due,now)))
     }
 }

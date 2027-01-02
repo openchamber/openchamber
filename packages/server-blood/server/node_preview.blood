@@ -771,7 +771,10 @@ priv fn node_preview_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         for ask in asks { node_poll_row(mut rows,ask.fd,true,false) }
         for reply in replies { node_poll_row(mut rows,reply.fd,reply.done,!reply.wire.out.is_empty()) }
         let size = rows.len()
-        if PreviewIO.poll(mut rows.slice_mut(0,size),250) < 0 { std.sys.Clock.sleep(std.time.Duration { ns:10000000 }) }
+        // Nothing is open, so only the bell ends the wait. Everything else has deadlines of its own.
+        let idle = bindings.is_empty() && links.is_empty() && asks.is_empty() && replies.is_empty()
+        turn_over()
+        if PreviewIO.poll(mut rows.slice_mut(0,size),if idle { 60000 } else { 250 }) < 0 { std.sys.Clock.sleep(std.time.Duration { ns:10000000 }) }
         while PreviewIO.recv(bell,mut buf.slice_mut(0,65536)) > 0 {}
     }
     let left = pages.with_mutex { mut p =>

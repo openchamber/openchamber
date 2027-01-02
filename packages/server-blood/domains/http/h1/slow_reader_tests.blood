@@ -1,0 +1,32 @@
+namespace http
+
+priv struct LongAnswer { bytes: u64 }
+
+impl Handler for LongAnswer {
+    fn check_head(mut _h: LongAnswer, _head: RequestHead, _rx: [u8], _date: [u8], mut _tx: std.bytes.Bytes) -> bool { true }
+    fn handle(mut h: LongAnswer, _req: WireRequest, _rx: [u8], _date: [u8], _close: bool, mut tx: std.bytes.Bytes) {
+        tx.push_bytes(std.bytes.Bytes.zeroed(h.bytes).view_of())
+    }
+}
+
+priv fn slow_at(ms: u64) -> Now { Now { ms, date: [0; 37] } }
+
+// 60 MB over a slow network, or to a busy computer, take longer than the 30 seconds of `write_ms`.
+test "a long answer goes on while it is read and ends when nobody reads it" {
+    let config = Config {}
+    let conn = Conn.open(config, 0)
+    conn.rx.push_bytes(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+    let answer = LongAnswer { bytes: 1000 }
+    received_with(mut conn, mut answer, config, slow_at(0))
+    assert conn.tx.len() == 1000
+    for turn in 1..10 {
+        // The reactor first writes what the socket takes, then looks at the clock.
+        wrote(mut conn, 10, config, turn * 20000)
+        tick(mut conn, config, slow_at(turn * 20000))
+        assert conn.phase() is .Writing { .. }
+    }
+    tick(mut conn, config, slow_at(180000 + 29999))
+    assert conn.phase() is .Writing { .. }
+    tick(mut conn, config, slow_at(180000 + 30000))
+    assert conn.phase() is .Closed
+}

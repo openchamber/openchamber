@@ -115,6 +115,7 @@ priv fn draft_confirm(config: Access, book: MachineBook, candidate: ocnodes.Cand
 priv fn draft_checks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, checks: std.sync.Channel<DraftCheck>)
     needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     loop {
+        turn_over()
         let item = checks.recv() ?? break
         let until = item.job.start + 1500000000
         if std.sys.Clock.now() >= until || !call_live(pages,item.job.meta) { continue }
@@ -135,6 +136,7 @@ priv fn draft_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let reader = settings_reader(config)
     defer { let _ = reader.into_inner() }
     loop {
+        turn_over()
         let job = drafts.recv() ?? break
         if std.sys.Clock.now() >= job.start + 1550000000 || !call_live(pages,job.meta) { continue }
         pages.with_mutex { mut p => p.machine_live.checking = job.id }

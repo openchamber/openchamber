@@ -284,8 +284,10 @@ test "parity opencode agent ask stays alive while its call is in the map" {
                 directory: config.root.clone(), session: "ses_a", message: "msg_1", call_id: "call_1", tool: "openchamber_secret" }
             let meta = parity_opencode_meta(181, 11)
             let _ = pages.with_mutex { mut p => p.agent_asks.insert(11u64, AgentAsk { call: call.clone(), meta, stage: .Asked }) }
+            let bells = bells_new()
+            defer bells_release(move bells)
             scope {
-                let asked = fork { ask_loop(config.clone(), pages, answers, drawings, jobs, runs) }
+                let asked = fork { ask_loop(config.clone(), pages, answers, drawings, jobs, runs, bells) }
                 let started = false
                 for _ in 0..200 {
                     let count = answers.with { mut owner => owner.secrets.calls.len() }
@@ -295,6 +297,7 @@ test "parity opencode agent ask stays alive while its call is in the map" {
                 for _ in 0..30 { parity_opencode_pause(10000000) }
                 let kept = answers.with { mut owner => owner.secrets.calls.len() }
                 pages.with_mutex { mut p => p.opencode.stopped = true }
+                bells_close(bells)
                 std.tasks.Task.join_ok<()>(move asked)
                 assert(started)
                 assert(kept == 1)

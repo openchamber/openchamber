@@ -22,6 +22,30 @@ priv struct MachineBook {
     hidden: Vec<std.json.Value> = [],
 }
 
+// What a loop that follows machines saw in their file. While nothing is linked and the file
+// stays the same, the loop has nothing to read.
+priv struct MachineLook { stamp: str = "", none: bool = false }
+
+fn MachineLook.still(mut look: MachineLook, config: Access) -> bool needs { std.os.Libc } {
+    let stamp = match (try std.os.lstat("${config.profile.path}/nodes/nodes.json")) {
+        .Ok(st) => {
+            let time = std.sys.stat_mtime(st)
+            "${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}"
+        }
+        .Err(reason) => if reason.code == std.os.ENOENT { "none" } else { "" },
+    }
+    let same = look.none && !stamp.is_empty() && stamp == look.stamp
+    look.stamp = stamp
+    look.none = false
+    if same { look.none = true }
+    same
+}
+
+fn MachineLook.settle(mut look: MachineLook, book: Option<MachineBook>) {
+    // Without a book the file may still name machines that the policy hides for now.
+    look.none = match book { .Some(found) => found.rows.is_empty() && found.hidden.is_empty(), .None => look.stamp == "none" }
+}
+
 priv fn machine_book(config: Access) -> Option<MachineBook>
     needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     let store = node_store(config)?
@@ -557,7 +581,7 @@ priv fn machine_spread(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 }
 
 priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let seeded = false
     let icon = ""
@@ -587,11 +611,10 @@ priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             for key in expired { let _ = p.machine_live.started.remove(key) }
         }
         // A machine that told of a change is read at once.
-        for _ in 0..25 {
-            match move ready.recv_timeout(200000000) {
-                .Err(.Timeout) => (),
-                _ => return,
-            }
+        let round = std.sys.Clock.now() + 5000000000
+        while std.sys.Clock.now() < round {
+            bells_rest(bells, .Machines, pages.with_mutex({ mut p => p.node_events.hurry.is_empty() }), 1000000, bell_left(round, std.sys.Clock.now()))
+            if bells_over(bells) { return }
             let hurry = pages.with_mutex { mut p => std.mem.replace(mut p.node_events.hurry,Set.new<str>()).items_view().to_vec() }
             if hurry.is_empty() { continue }
             let book = machine_book(config) ?? continue
