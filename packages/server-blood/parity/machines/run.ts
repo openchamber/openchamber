@@ -125,7 +125,8 @@ for (const [pair, found] of results) {
 if (accepted) {
   const known = new Set(existsSync(accepted) ? readFileSync(accepted, 'utf8').split('\n').filter(Boolean) : []);
   const news = lines.filter((line) => !known.has(line));
-  const gone = [...known].filter((line) => !lines.includes(line));
+  // An accepted line of a scene this run left out is not gone.
+  const gone = [...known].filter((line) => !lines.includes(line) && mine(line.split(' | ')[1] ?? ''));
   for (const line of gone) console.log(`GONE ${line}`);
   lines.splice(0, lines.length, ...news);
   total = news.length + gone.length;
