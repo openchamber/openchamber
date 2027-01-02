@@ -100,7 +100,7 @@ priv fn icon_exclusive(dir: std.os.DirFd, name: str) -> std.os.Fd needs { std.os
 priv fn icon_settings_lock(dir: std.os.DirFd) -> std.os.Fd needs { std.os.Libc, std.sys.Clock } fails { std.os.Errno } {
     let until = std.sys.Clock.now() + 2000000000
     loop {
-        let fd = icon_exclusive(dir, "settings.json.lock") catch {
+        let fd = ocdirlock.owner_take(dir, "settings.json.lock") catch {
             std.os.Errno { code } => {
                 if code != std.os.EEXIST || std.sys.Clock.now() >= until { fail std.os.Errno { code } }
                 std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })

@@ -20,6 +20,15 @@ pub enum StatusKind {
     Info,
 }
 
+// Old Windows consoles miss some of these signs, and only the terminals below are known to have them.
+pub fn draws_unicode(term: str) -> bool needs { std.sys.Env } {
+    if !on_windows() { return term != "linux" }
+    for name in ["CI", "WT_SESSION", "TERMINUS_SUBLIME"] { if !(std.sys.Env.var(name) ?? "").is_empty() { return true } }
+    if std.sys.Env.var("ConEmuTask") == .Some("{cmd::Cmder}") || std.sys.Env.var("TERMINAL_EMULATOR") == .Some("JetBrains-JediTerm") { return true }
+    let program = std.sys.Env.var("TERM_PROGRAM") ?? ""
+    program == "Terminus-Sublime" || program == "vscode" || term == "xterm-256color" || term == "alacritty"
+}
+
 pub fn Output.init(json: bool, quiet: bool, plain_flag: bool) -> Output needs { std.sys.Env, std.sys.Stdio } {
     let tty = std.sys.Stdio.is_tty(1)
     let force = std.sys.Env.var("FORCE_COLOR")
@@ -32,14 +41,14 @@ pub fn Output.init(json: bool, quiet: bool, plain_flag: bool) -> Output needs { 
                 .Some(value) => !value.is_empty(),
                 .None => false,
             }
-            tty && !term.is_empty() && term != "dumb" && !no_color_off
+            tty && (on_windows() || !term.is_empty()) && term != "dumb" && !no_color_off
         }
     }
     let bold = tty && match no_color {
         .Some(value) => value != "1",
         .None => true,
     } && !plain_flag
-    let unicode = term != "linux"
+    let unicode = draws_unicode(term)
     Output {
         json,
         quiet,

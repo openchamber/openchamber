@@ -567,14 +567,14 @@ pub fn hub_upload(session: Session, context: Context, project: std.json.Value, s
         if !range.is_empty() && !raw { headers.push(("range", range.clone())) }
         let own = headers.clone()
         if !h.token.is_empty() { own.push(("authorization", "Bearer ${h.token}")) }
-        let heard = media_heard(Host.send(Ask { url: urls[i].clone(), headers: own, ms: 20000, redirect: "manual" }))?
+        let heard = media_heard(Host.send(Ask { url: urls[i].clone(), headers: own, ms: 20000, redirect: "manual", stream: true }))?
         if heard.status >= 300 && heard.status < 400 {
             let strange = bad_target("GitHub redirected the file to an address it may not be read from")
             let from = parse_url(urls[i]) ?? fail strange
             let to = resolve_url(from, heard.header("location")) ?? fail strange
             if heard.header("location").is_empty() || to.protocol != "https:" { fail strange }
             let now = Host.now()
-            heard = media_heard(Host.send(Ask { url: to.href(), headers, ms: if end > now { end - now } else { 1 }, redirect: "error" }))?
+            heard = media_heard(Host.send(Ask { url: to.href(), headers, ms: if end > now { end - now } else { 1 }, redirect: "error", stream: true }))?
         }
         if heard.status == 404 && i + 1 < urls.len() { continue }
         if !heard.ok() || !one_of(lower(trim(heard.header("content-type").split(";")[0])), ["", "application/octet-stream", "application/vnd.github.raw", "binary/octet-stream"]) { return heard }
@@ -582,7 +582,7 @@ pub fn hub_upload(session: Session, context: Context, project: std.json.Value, s
         if kind.is_empty() { return Heard { status: 415 } }
         let kept = heard.headers.filter { x => !one_of(lower(x.0), ["content-type", "content-encoding", "content-length", "content-range", "accept-ranges"]) }
         kept.push(("content-type", kind))
-        return Heard { status: 200, headers: kept, body: heard.body.clone(), url: heard.url.clone() }
+        return Heard { status: 200, headers: kept, body: heard.body.clone(), stream: heard.stream, url: heard.url.clone() }
     }
     fail bad_target()
 }

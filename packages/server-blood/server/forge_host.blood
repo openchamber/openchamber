@@ -9,6 +9,10 @@ priv const FORGE_TICK: std.time.Duration = std.time.Duration { ns: 5000000 }
 priv struct ForgeTurn {
     priv locks: Map<str, Profile> = Map.new(),
     priv end: u64 = 0,
+    // Files that came as streams. The answer takes one, the rest are closed.
+    priv streams: Vec<u64> = [],
+    // The request that waits for a file. Without it nobody can leave.
+    priv caller: Option<http.RequestMeta> = .None,
 }
 
 // Process memory of the source control routes.
@@ -88,7 +92,7 @@ priv fn forge_ask(ask: ocforge.Ask, ms: u64, proxy: str) -> std.json.Value {
     for (name, value) in ask.headers { headers.push(ocforge.texts([name.clone(), value.clone()])) }
     let body: std.json.Value = if ask.body is .Some(raw) { .Str(std.enc.base64_str(raw, .Standard)) } else { .Null }
     ocforge.obj([forge_text("url", ask.url), forge_text("method", ask.method), ("headers", ocforge.list(headers)), ("body", body),
-        ("ms", ocforge.n(ms)), forge_text("redirect", ask.redirect), ("max", ocforge.n(ask.max)), forge_text("proxy", proxy)])
+        ("ms", ocforge.n(ms)), forge_text("redirect", ask.redirect), ("max", ocforge.n(ask.max)), ("stream", .Bool(ask.stream)), forge_text("proxy", proxy)])
 }
 
 priv fn forge_heard(row: std.json.Value) -> ocforge.Heard {
@@ -100,7 +104,7 @@ priv fn forge_heard(row: std.json.Value) -> ocforge.Heard {
     }
     let text = field_text(row, "body")
     let body: Vec<u8> = if text.is_empty() { [] } else { std.enc.base64_decode_vec(text, .Standard) ?? [] }
-    ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, error: field_text(row, "error"), why: field_text(row, "why"), url: field_text(row, "url") }
+    ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, stream: (row.get("stream") ?? .Null).as_u64() ?? 0, error: field_text(row, "error"), why: field_text(row, "why"), url: field_text(row, "url") }
 }
 
 // Git services know the proxy of the launch environment only, never the one of the settings.
@@ -108,7 +112,7 @@ priv fn forge_proxy(config: Access, url: str) -> str needs { occapabilities.Idna
     match outbound_proxy_decide(config.proxy_env, "", url, false) { .Direct => "", .Proxy(raw) => raw }
 }
 
-priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocforge.Heard>
+priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64, here: () -> bool) -> Vec<ocforge.Heard>
     needs { FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
     let rows: Vec<std.json.Value> = []
     let now = diagnostic_clock()
@@ -123,7 +127,9 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
     let failed: Vec<ocforge.Heard> = [ocforge.Heard { error: "network" } for _ask in asks]
     let id = FetchNative.forge(std.bytes.of_str(ocforge.list(rows).encode()))
     let state = FetchNative.models_state(id)
+    let left = !(asks.any { x => x.stream })
     while state == 0 {
+        if !left && !here() { left = true; FetchNative.forge_leave(id) }
         std.sys.Clock.sleep(FORGE_TICK)
         state = FetchNative.models_state(id)
     }
@@ -341,12 +347,15 @@ priv fn forge_contributor(config: Access, directory: str) -> std.json.Value need
 priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Shared<std.sync.Mutex<ForgeTurn>>, whole: std.sys.EnvMap): ocforge.Host
     needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     fn send(ask: ocforge.Ask) -> ocforge.Heard {
-        let out = forge_send(config, [ask.clone()], turn.with_mutex { mut t => t.end })
+        let out = forge_send(config, [ask.clone()], turn.with_mutex({ mut t => t.end }), { =>
+            match turn.with_mutex({ mut t => t.caller }) { .Some(meta) => call_live(pages, meta), .None => true }
+        })
+        if out[0].stream != 0 { turn.with_mutex { mut t => t.streams.push(out[0].stream) } }
         out[0].clone()
     }
     fn send_all(asks: Vec<ocforge.Ask>) -> Vec<ocforge.Heard> {
         if asks.is_empty() { return [] }
-        forge_send(config, asks, turn.with_mutex { mut t => t.end })
+        forge_send(config, asks, turn.with_mutex({ mut t => t.end }), { => true })
     }
     fn now() -> u64 { diagnostic_clock() }
     fn sleep(ms: u64) {

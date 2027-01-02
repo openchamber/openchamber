@@ -92,7 +92,7 @@ priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     }
     defer handle.release()
     pages.with_mutex { mut p => p.extensions.services.callback = handle.port() }
-    provide { http.DnsLookup, ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }), ExtCallTicks(pages) } {
+    provide { http.DnsLookup, ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: opencode_connections() }), ExtCallTicks(pages) } {
         // The hub belongs to the main listener, and a hub serves one.
         provide { http.SseHub.None } { scope {
             let workers = fork { jobs.with { budget => pool.run_within(budget, KEPT_JOBS) } }
