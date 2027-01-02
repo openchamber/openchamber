@@ -1,20 +1,17 @@
-// A lead hands work to an agent on another computer, hears of its end, answers it and stops it, also over restarts of both servers.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode } from '../chat/opencode.ts';
 import { doorTo } from '../chat/play.ts';
 import { AT, BRIEF, chat } from '../chat/leads/kit.ts';
+import { fields, parsedFile, text } from './fields.ts';
 import { ready, stubs } from './agents.ts';
 import type { Play } from './play.ts';
-import type { Scene } from './scenes.ts';
 import type { Server } from './world.ts';
 
 const BINARY = 'bin/opencode-server/serve.mjs';
-// Each scene has a lead of its own.
 const leadOf = (n: number) => `ses_scene000${n}`;
-/** Options of a server that starts the stand-in itself, so that agents get their key. Leads live on the hub. */
 export const steeredLead = (name: string) => {
   const stub = startOpenCode(['/p/project']);
   stubs.set(name, stub);
@@ -27,13 +24,20 @@ export const steeredLead = (name: string) => {
     if (name.endsWith('hub')) for (let n = 1; n <= 9; n += 1) writeFileSync(path.join(data, 'leads', `${leadOf(n)}.md`), BRIEF, { mode: 0o600 });
   } };
 };
-const chats = (server: Server) => stubs.get(server.name) as ReturnType<typeof startOpenCode>;
+const chats = (server: Server) => {
+  const stub = stubs.get(server.name);
+  if (!stub) throw new Error(`No chats for ${server.name}`);
+  return stub;
+};
+const agentToken = (server: Server) => {
+  const env = fields(fields(parsedFile(path.join(server.dir, 'tmp/opencode-env.json'))).env);
+  return text(env.OPENCHAMBER_AGENT_TOOL_TOKEN ?? 'missing');
+};
 
-// What the lead's server wrote down about those who work elsewhere.
 const teamOf = (server: Server, lead: string) => {
   for (const file of new Bun.Glob('**/*.{db,sqlite}').scanSync({ cwd: server.dir, absolute: true })) {
     const db = new Database(file, { readonly: true });
-    try { return db.query('SELECT title,settled,tokens,cost,born IS NOT NULL AS born FROM lead_workers WHERE owner=? ORDER BY title').all(lead) as Json; } catch { /* another database */ } finally { db.close(); }
+    try { return db.query<Json, [string]>('SELECT title,settled,tokens,cost,born IS NOT NULL AS born FROM lead_workers WHERE owner=? ORDER BY title').all(lead); } catch {} finally { db.close(); }
   }
   return 'no database';
 };
@@ -43,11 +47,9 @@ const setup = async (play: Play, n: number) => {
   const far = await ready(play, 'return 1');
   const lead = leadOf(n);
   let calls = 0;
-  // What an agent does with its tools, on the computer where it works.
   const tool = async (step: string, server: Server, sessionID: string, action: string, parameters: Record<string, Json> = {}) => {
     calls += 1;
-    const { env } = JSON.parse(readFileSync(path.join(server.dir, 'tmp/opencode-env.json'), 'utf8')) as { env: Record<string, string> };
-    const reply = await play.send(server, 'POST', '/api/openchamber/agent-tool', { who: env.OPENCHAMBER_AGENT_TOOL_TOKEN ?? 'missing', timeout: 60_000,
+    const reply = await play.send(server, 'POST', '/api/openchamber/agent-tool', { who: agentToken(server), timeout: 60_000,
       body: { tool: action === 'report.send' ? 'openchamber_report' : 'openchamber', input: { action, ...parameters }, sessionID, messageID: 'msg_scene0001', contextDirectory: '/p/project', callID: `call_${n}_${calls}` } });
     play.note(step, { status: reply.status, body: reply.body });
     return reply.body;
@@ -55,12 +57,10 @@ const setup = async (play: Play, n: number) => {
   const told = () => chats(play.hub).log.slice(far.hubFrom).filter((item) => item.method === 'POST' && item.path.startsWith(`/api/session/${lead}/synthetic`));
   return {
     lead, tool, far,
-    // The state of work elsewhere arrives a moment after the work or a new link, so the board waits for it.
     board: async (step: string, more: Record<string, Json> = {}) => {
       for (let wait = 0; wait < 60; wait += 1) {
         calls += 1;
-        const { env } = JSON.parse(readFileSync(path.join(play.hub.dir, 'tmp/opencode-env.json'), 'utf8')) as { env: Record<string, string> };
-        const seen = await play.send(play.hub, 'POST', '/api/openchamber/agent-tool', { who: env.OPENCHAMBER_AGENT_TOOL_TOKEN ?? 'missing', timeout: 60_000,
+        const seen = await play.send(play.hub, 'POST', '/api/openchamber/agent-tool', { who: agentToken(play.hub), timeout: 60_000,
           body: { tool: 'openchamber', input: { action: 'lead.board' }, sessionID: lead, messageID: 'msg_scene0001', contextDirectory: '/p/project', callID: `call_${n}_${calls}` } });
         if (!/not confirmed yet|between turns/.test(JSON.stringify(seen.body))) break;
         await Bun.sleep(500);
@@ -71,40 +71,36 @@ const setup = async (play: Play, n: number) => {
       const made = await tool(`hand out ${title}`, play.hub, lead, 'session.create', { title, ownWork: true, prompt: `Do ${title}`, outcome: `${title} works`, authority: 'You choose the library', target: { kind: 'node', node: far.name }, ...more });
       const id = String((made?.data ?? made?.result ?? made)?.sessionId ?? 'ses_none');
       await Bun.sleep(2000);
-      // Said again, as the link may be younger than the agent and the old server believes only what it hears.
       chats(play.peer).control({ do: 'emit', type: 'session.execution.started', directory: '/p/project', data: { sessionID: id } });
       await Bun.sleep(500);
       return id;
     },
     report: (id: string, state: string, more: Record<string, Json> = {}) => tool(`report ${state}`, play.peer, id, 'report.send', { state, summary: `Summary of ${state}`, ...more }),
     end: (id: string, text: string, outcome: 'succeeded' | 'failed' | 'interrupted' = 'succeeded') => chats(play.peer).control({ do: 'end', id, text, outcome }),
-    // The lead has heard this many results. Another second shows one too many.
     heard: async (step: string, count: number, seconds = 100) => {
       for (let wait = 0; wait < seconds * 5 && told().length < count; wait += 1) await Bun.sleep(200);
       await Bun.sleep(1500);
       play.note(step, told().slice(Math.max(0, count - 1)).map((item) => item.body));
-      // The lead read it.
       chats(play.hub).control({ do: 'end', id: lead, text: 'Read' });
       await Bun.sleep(700);
     },
     finish: async () => {
       play.note('results in all', told().length);
       const asked = (server: Server, from: number) => chats(server).log.slice(from).filter((item) => item.method === 'POST' && item.path.startsWith('/api/session')).map((item) => ({ path: item.path, body: item.body }));
-      play.note('asked there', asked(play.peer, far.peerFrom) as Json);
+      play.note('asked there', asked(play.peer, far.peerFrom));
       play.file('at the end', play.hub, 'nodes/delegations.json');
       await play.send(play.hub, 'DELETE', `/api/openchamber/nodes/${far.id}`);
     },
   };
 };
 
-export const leadScenes: { [name: string]: Scene } = {
+export const leadScenes = {
   'work is done there': async (play) => {
     const at = await setup(play, 1);
     await at.tool('machines', play.hub, at.lead, 'machines.list');
     const id = await at.give('Parser');
     await at.board('board at work');
     await at.tool('status', play.hub, at.lead, 'session.status', { sessionId: id });
-    // Only work of a lead on its own computer may send these.
     await at.report(id, 'done', { remaining: 'Docs' });
     await at.report(id, 'done');
     at.end(id, 'The parser works');

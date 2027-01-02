@@ -1,5 +1,3 @@
-// Two computers, the relay between them and the programs a server calls, all on this machine.
-// A hub asks another computer. Everything it sends passes a door that writes it down and can break.
 import { clockEnv, clockMount } from '../clock.ts';
 import { spawn, type Subprocess } from 'bun';
 import { execFileSync } from 'node:child_process';
@@ -8,30 +6,36 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readd
 import net from 'node:net';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import type { Json } from '../model.ts';
 import { startStub } from '../stub.ts';
 import { IDENTITY, ordinaryFolders, PASSWORD, seedFiles } from '../fixtures.ts';
+import { count, fields, parsedFile, text } from './fields.ts';
 
 process.umask(0o077);
 const here = path.dirname(import.meta.dir);
 export const freePort = () => new Promise<number>((done) => {
   const probe = net.createServer().listen(0, '127.0.0.1', () => {
-    const { port } = probe.address() as net.AddressInfo;
-    probe.close(() => done(port));
+    const address = fields(probe.address());
+    probe.close(() => done(count(address.port)));
   });
 });
 
 type Jwk = { kty: string; crv: string; x: string; y: string; d?: string };
 type Identity = { signingKey: { privateJwk: Jwk; publicJwk: Jwk }; encryptionKey: { privateJwk: Jwk; publicJwk: Jwk } };
+const jwkOf = (value: { kty?: string; crv?: string; x?: string; y?: string; d?: string }): Jwk => {
+  const jwk: Jwk = { kty: text(value.kty), x: text(value.x), y: text(value.y), crv: text(value.crv) };
+  if (value.d !== undefined) jwk.d = text(value.d);
+  return jwk;
+};
 const pair = () => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  return { privateJwk: privateKey.export({ format: 'jwk' }) as Jwk, publicJwk: publicKey.export({ format: 'jwk' }) as Jwk };
+  return { privateJwk: jwkOf(privateKey.export({ format: 'jwk' })), publicJwk: jwkOf(publicKey.export({ format: 'jwk' })) };
 };
 export const serverIdOf = (identity: Identity) => {
   const { crv, kty, x, y } = identity.signingKey.publicJwk;
   return createHash('sha256').update(JSON.stringify({ crv, kty, x, y })).digest('base64url');
 };
-export const hubIdentity = IDENTITY as Identity;
-// The same second computer in every pair, so its name and keys say nothing.
+export const hubIdentity: Identity = IDENTITY;
 export const peerIdentity: Identity = { signingKey: pair(), encryptionKey: pair() };
 
 export type Passed = { method: string; path: string; headers: Record<string, string>; body: string; status: number };
@@ -40,11 +44,8 @@ export async function startDoor(target: () => number) {
   const log: Passed[] = [];
   const sockets = new Set<net.Socket>();
   let mode: DoorMode = 'open';
-  // From the n-th request with this path on, the line is dead.
   let broken = { part: '', left: 0 };
-  // What this computer says instead of the one behind the door, by path.
   const answers = new Map<string, { status: number; type: string; body: string }>();
-  // One request per connection and bytes as they come, so nothing here can hold an answer back.
   const server = net.createServer((socket) => {
     if (mode === 'closed') { socket.destroy(); return; }
     sockets.add(socket);
@@ -96,10 +97,9 @@ export async function startDoor(target: () => number) {
     socket.on('data', read);
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  const { port } = server.address() as net.AddressInfo;
+  const port = count(fields(server.address()).port);
   return {
     port, url: `http://127.0.0.1:${port}`, log, answers,
-    // A change of mode also cuts what is open, as a lost connection does.
     cut(part: string, left: number) { broken = { part, left }; },
     set(next: DoorMode) { mode = next; for (const socket of sockets) socket.destroy(); },
     stop() { for (const socket of sockets) socket.destroy(); server.close(); },
@@ -107,7 +107,6 @@ export async function startDoor(target: () => number) {
 }
 export type Door = Awaited<ReturnType<typeof startDoor>>;
 
-// The relay pairs each client with a connection of its one host, and sees only sealed bytes.
 type Leg = { role: string; server: string; id: string };
 export async function startRelay() {
   const port = await freePort();
@@ -172,7 +171,6 @@ export async function startRelay() {
 }
 export type Relay = Awaited<ReturnType<typeof startRelay>>;
 
-// One repository over HTTP, for clones. Plain files are enough for Git.
 let gitUrl = '';
 export function startGit() {
   if (gitUrl) return gitUrl;
@@ -195,23 +193,22 @@ export function startGit() {
   return gitUrl;
 }
 
-export type Server = { name: string; kind: string; url: string; port: number; cookie: string; serverId: string; dir: string; stub: ReturnType<typeof startStub>; child: Subprocess; env: Record<string, string>;
-  /** Ends the server and starts it on the same port with what it left behind. `down` runs in between. */
+export type Server = { name: string; kind: 'old' | 'blood'; url: string; port: number; cookie: string; serverId: string; dir: string; stub: ReturnType<typeof startStub>; child: Subprocess; env: Record<string, string>;
   again: (signal: NodeJS.Signals, down?: () => Promise<void>) => Promise<void> };
 const children: Subprocess[] = [];
 const started = new Map<string, Options>();
-// A third computer of the same kind whose profile never had an identity.
-export const startNew = (like: Server) => startServer(`${like.name}-new`, like.kind as 'old' | 'blood',
-  { ...started.get(like.name) as Options, seed: (data) => rmSync(path.join(data, 'relay-identity.json')) });
+export const startNew = (like: Server) => {
+  const options = started.get(like.name);
+  if (!options) throw new Error(`No options for ${like.name}`);
+  return startServer(`${like.name}-new`, like.kind,
+    { ...options, seed: (data) => rmSync(path.join(data, 'relay-identity.json')) });
+};
 const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
-// A run that only starts others never opens a server, so nothing else removes its folder.
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));
-// A stopped run ends the same way, so its folder goes too.
 for (const [signal, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => process.exit(code));
 export const standRoot = root;
 
-// Programs the server starts. Each writes down its arguments and input, then answers from a table.
 const tool = (name: string) => `#!/bin/bash
 line=$(printf '%s\\037' "$@")
 input=
@@ -223,9 +220,9 @@ echo "${name}: not available in this stand" >&2
 exit 1
 `;
 
-type Options = { old: string; blood: string; identity: Identity; real?: boolean; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown>; keep?: boolean; binds?: string[]; at?: number };
-// An OpenCode the server started outlives a killed server.
-const endOpenCode = (dir: string) => { try { process.kill((JSON.parse(readFileSync(path.join(dir, 'tmp/opencode-env.json'), 'utf8')) as { pid: number }).pid, 'SIGKILL'); } catch { /* none */ } };
+type StubAnswer = Json | ((method: string, path: string, body: string) => Response | undefined);
+type Options = { old: string; blood: string; identity: Identity; real?: boolean; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, StubAnswer>; keep?: boolean; binds?: string[]; at?: number };
+const endOpenCode = (dir: string) => { try { process.kill(count(fields(parsedFile(path.join(dir, 'tmp/opencode-env.json'))).pid), 'SIGKILL'); } catch {} };
 export async function startServer(name: string, kind: 'old' | 'blood', options: Options): Promise<Server> {
   const { old, blood, identity, extra = {}, real = false, seed, password = PASSWORD, tools = {}, answers = {}, keep = false, binds = [], at } = options;
   started.set(name, options);
@@ -236,29 +233,26 @@ export async function startServer(name: string, kind: 'old' | 'blood', options: 
   const files = { ...seedFiles(password), 'relay-identity.json': JSON.stringify(identity, null, 2),
     'settings.json': JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }),
     'remote-clients.json': JSON.stringify({ version: 1, clients: [] }), 'client-pairing-sessions.json': JSON.stringify({ version: 1, sessions: [] }) };
-  // `keep` starts a server again on what the one before it left behind.
   if (!keep) for (const [file, text] of Object.entries(files)) writeFileSync(path.join(dir, 'data', file), text, { mode: 0o600 });
   for (const program of ['docker', 'ssh']) writeFileSync(path.join(dir, 'tools', program), tool(program), { mode: 0o755 });
   for (const [program, text] of Object.entries(tools)) writeFileSync(path.join(dir, 'answers', program), text, { mode: 0o755 });
   seed?.(path.join(dir, 'data'));
   const checkout = realpathSync(old);
-  const version = (JSON.parse(readFileSync(path.join(checkout, 'package.json'), 'utf8')) as { version: string }).version;
-  // An empty plugin list means that OpenCode is still starting, and a status would wait for it.
+  const version = text(fields(parsedFile(path.join(checkout, 'package.json'))).version);
   const stub = startStub({ '/api/plugin': { location: { directory: '/p/project' }, data: [{ id: 'parity' }] }, ...answers });
   const pulse = setInterval(stub.beat, 8_000);
   stops.push(() => { clearInterval(pulse); stub.stop(); });
   const port = at ?? await freePort();
   const serverId = serverIdOf(identity);
-  const env: Record<string, string> = { ...clockEnv(),
+  const env: { [key: string]: string } = {};
+  Object.assign(env, { ...clockEnv(),
     PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
     XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...extra,
-  };
-  // A real OpenCode that this server starts itself. It has no provider, so nothing it gets is sent anywhere.
+  });
   const program = (process.env.PARITY_OPENCODE || path.join(homedir(), '.opencode/bin/opencode'));
   if (real) { delete env.OPENCODE_SKIP_START; delete env.OPENCODE_PORT; env.OPENCODE_BINARY = '/oc/opencode'; }
-  // A stand-in the server starts as its own OpenCode, so agents get their key.
   if (extra.OPENCODE_BINARY) { delete env.OPENCODE_SKIP_START; delete env.OPENCODE_PORT; }
   const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
   let command: string[];
@@ -272,9 +266,19 @@ export async function startServer(name: string, kind: 'old' | 'blood', options: 
     }
     mkdirSync(path.join(dir, 'data/logs'), { recursive: true });
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
-    Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
-      OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'),
-      OPENCHAMBER_LOCAL_DIST: `${place}/dist`, ...(real ? { OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1' } : {}), OPENCHAMBER_LOCAL_UI_PASSWORD: password, ...(extra.OPENCODE_BINARY ? { OPENCHAMBER_LOCAL_OPENCODE_BINARY: extra.OPENCODE_BINARY } : {}) });
+    const local: { [key: string]: string } = {};
+    local.LD_LIBRARY_PATH = `${place}/libexec/lib:${kit}`;
+    local.OPENCHAMBER_LOCAL_PERSISTENT = '1';
+    local.OPENCHAMBER_LOCAL_CLI_UI = '1';
+    local.OPENCHAMBER_LOCAL_DICTATION = 'native';
+    local.OPENCHAMBER_VERSION = version;
+    local.OPENCHAMBER_LOCAL_DIRECTORY = '/p/project';
+    local.OPENCHAMBER_LOCAL_TOKEN = randomBytes(32).toString('hex');
+    local.OPENCHAMBER_LOCAL_DIST = `${place}/dist`;
+    if (real) local.OPENCHAMBER_LOCAL_OPENCODE_DISCOVER = '1';
+    local.OPENCHAMBER_LOCAL_UI_PASSWORD = password;
+    if (extra.OPENCODE_BINARY) local.OPENCHAMBER_LOCAL_OPENCODE_BINARY = extra.OPENCODE_BINARY;
+    Object.assign(env, local);
   } else {
     command = ['/usr/bin/node', path.join(checkout, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
     env.OPENCHAMBER_UI_PASSWORD = password;
@@ -314,7 +318,6 @@ export const callsOf = (server: Server, program: string): { args: string[]; inpu
 export const allow = (server: Server, program: string, text: string) => { const file = path.join(server.dir, 'answers', program); writeFileSync(file, text); chmodSync(file, 0o755); };
 export async function stopAll() {
   for (const child of children) child.kill('SIGTERM');
-  // Logs and files of a run that went wrong.
   if (process.env.PARITY_KEEP) cpSync(root, process.env.PARITY_KEEP, { recursive: true, filter: (from) => !lstatSync(from).isSocket() && !from.includes('/opencode/worktree') && !from.startsWith(`${root}/package`) });
   await Promise.race([Promise.all(children.map((child) => child.exited)), Bun.sleep(8000)]);
   for (const child of children) child.kill('SIGKILL');

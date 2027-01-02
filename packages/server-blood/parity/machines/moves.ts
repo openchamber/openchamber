@@ -1,21 +1,24 @@
-// Moving a chat between two computers, each with a real OpenCode of its own.
 import { execFileSync, spawn as start } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
+import { fields, isFields, parsed, parsedFile } from './fields.ts';
 import type { Play } from './play.ts';
 import { password } from './play.ts';
-import type { Scene } from './scenes.ts';
 import type { Server } from './world.ts';
 
 const NODES = '/api/openchamber/nodes';
 const who = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b', GIT_AUTHOR_DATE: '2024-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2024-01-01T00:00:00Z' };
-// The forge lives in this process, so a command that holds it up goes to its files instead.
 const direct: string[] = [];
 const run = (cwd: string, ...args: string[]) => execFileSync('git', [...direct, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_GLOBAL: '/dev/null', ...who } });
-const said = (cwd: string, ...args: string[]) => { try { return run(cwd, ...args).trim(); } catch (error) { return `failed ${(error as { status?: number }).status}`; } };
+const said = (cwd: string, ...args: string[]) => {
+  try { return run(cwd, ...args).trim(); }
+  catch (error) {
+    const status = error instanceof Error && 'status' in error ? error.status : undefined;
+    return `failed ${String(status)}`;
+  }
+};
 
-// A forge that also takes pushes, through the program git has for that.
 const startForge = (folder: string) => {
   const files = path.join(folder, 'forge');
   const work = path.join(folder, 'work');
@@ -34,10 +37,11 @@ const startForge = (folder: string) => {
       GIT_PROTOCOL: request.headers.get('git-protocol') ?? '' } });
     child.stdin.end(Buffer.from(await request.arrayBuffer()));
     const parts: Buffer[] = [];
-    for await (const part of child.stdout) parts.push(part as Buffer);
+    for await (const part of child.stdout) parts.push(Buffer.isBuffer(part) ? part : Buffer.from(part));
     const reply = Buffer.concat(parts);
     const cut = reply.indexOf('\r\n\r\n');
-    const rows = reply.subarray(0, cut).toString().split('\r\n').map((row) => [row.slice(0, row.indexOf(':')), row.slice(row.indexOf(':') + 1).trim()] as [string, string]);
+    const rows: [string, string][] = [];
+    for (const row of reply.subarray(0, cut).toString().split('\r\n')) rows.push([row.slice(0, row.indexOf(':')), row.slice(row.indexOf(':') + 1).trim()]);
     const status = Number(rows.find(([name]) => name === 'Status')?.[1]?.slice(0, 3) ?? 200);
     return new Response(reply.subarray(cut + 4), { status, headers: rows.filter(([name]) => name !== 'Status') });
   } });
@@ -63,9 +67,8 @@ const tree = (server: Server, folder: string): Json => (existsSync(at(server, fo
 const journal = (play: Play, step: string) => { for (const server of [play.hub, play.peer]) play.file(`${step} ${server === play.hub ? 'hub' : 'machine'}`, server, 'machine-work/session-moves.json'); };
 
 const ID = 'ses_7d1e1f2d66ffeaaaaaaaaaaaa';
-// The history names folders of this computer, files of the project and a file outside of it.
 const message = (id: string, which: string) => `msg_7d1e0${{ one: 'd355001', two: 'd637001', three: 'db49001' }[which]}${id.slice(-14)}`;
-const history = (id: string, directory: string, top = directory): Json => ({
+const history = (id: string, directory: string, top = directory) => ({
   info: { id, projectID: 'global', title: 'Moved chat', cost: 0.5, tokens: { input: 5, output: 3, reasoning: 0, cache: { read: 1, write: 0 } }, time: { created: 1790000000000, updated: 1790000009000, busy: 1790000003000, idle: 1790000009000 }, location: { directory },
     metadata: { other: { kept: [1, 1.5, 'é "\\ \u0007', null] }, openchamber: { movedTo: { old: true }, turnSigns: { waits_reader: true, forMessageID: message(id, 'one'), at: 1790000001000 }, pinned: true } } },
   messages: [
@@ -80,12 +83,11 @@ const history = (id: string, directory: string, top = directory): Json => ({
     { id: message(id, 'three'), time: { created: 1790000009000 }, type: 'idle', outcome: 'succeeded' }],
 });
 const bring = async (play: Play, step: string, server: Server, id: string, directory: string, top = directory) => {
-  const done = await play.send(server, 'POST', '/api/experimental/session/import', { body: { ...(history(id, directory, top) as { [name: string]: Json }), location: { directory } } });
+  const done = await play.send(server, 'POST', '/api/experimental/session/import', { body: { ...history(id, directory, top), location: { directory } } });
   play.note(step, { status: done.status, body: done.status === 200 ? 'imported' : done.body });
 };
 const moveOf = (node: string, id: string, source = '') => `${NODES}/${node}/sessions/${id}/move${source ? `?source=${source}` : ''}`;
 const chats = async (play: Play, step: string, server: Server) => {
-  // The list of another machine is read again behind an answer that is two seconds old.
   await play.send(server, 'GET', '/api/session?limit=50');
   await Bun.sleep(2500);
   await play.send(server, 'GET', '/api/session?limit=50');
@@ -94,9 +96,8 @@ const chats = async (play: Play, step: string, server: Server) => {
   play.note(step, { status: list.status, chats: (list.body?.data ?? []).sort((a: any, b: any) => String(a.metadata?.openchamber?.movedFrom?.sessionId ?? a.id).localeCompare(String(b.metadata?.openchamber?.movedFrom?.sessionId ?? b.id))).map((row: any) => ({ id: row.id, title: row.title, location: row.location, metadata: row.metadata ?? null })) });
 };
 const exported = (play: Play, step: string, server: Server, id: string) => play.ask(step, server, 'GET', `/api/experimental/session/${id}/export`);
-// What one computer asked of the other on the way. The bodies are sealed or signed, so only their frame is shown.
 const steps = (play: Play, step: string, from: number) => play.note(step, play.door.log.slice(from).filter((item) => item.path.includes('session-move')).map((item) => ({ path: item.path, status: item.status, headers: Object.keys(item.headers).filter((name) => !['host', 'connection', 'content-length', 'accept-encoding', 'user-agent', 'accept-language', 'sec-fetch-mode', 'accept', 'x-openchamber-bridge-check'].includes(name)).sort(),
-  action: ((): Json => { try { const frame = JSON.parse(item.body) as { [name: string]: unknown }; const body = frame.body as { [name: string]: Json }; return { frame: Object.keys(frame).sort(), action: body.action ?? null, fields: Object.keys(body).sort() }; } catch { return 'unreadable'; } })() })));
+  action: ((): Json => { try { const frame = fields(parsed(item.body)); const body = fields(frame.body); return { frame: Object.keys(frame).sort(), action: body.action ?? null, fields: Object.keys(body).sort() }; } catch { return 'unreadable'; } })() })));
 
 const ready = async (play: Play, folders: { hub: string[]; peer: string[] }) => {
   for (const server of [play.hub, play.peer]) for (let turn = 0; turn < 200 && (await play.send(server, 'GET', '/api/session?limit=1')).status !== 200; turn += 1) await Bun.sleep(200);
@@ -107,7 +108,7 @@ const ready = async (play: Play, folders: { hub: string[]; peer: string[] }) => 
   await register(play, play.hub, folders.hub);
   await register(play, play.peer, folders.peer);
   const added = await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
-  const id = (added.body?.node?.id ?? 'aaaaaaaaaaaa') as string;
+  const id = String(added.body?.node?.id ?? 'aaaaaaaaaaaa');
   await play.until('machine', play.hub, NODES, (body) => body?.nodes?.[0]?.reach === 'online' && body.nodes[0].projects !== null, 60);
   play.records.pop();
   return { forge, id, end: async () => { await play.send(play.hub, 'DELETE', `${NODES}/${id}`); forge.stop(); } };
@@ -124,7 +125,7 @@ const changes = (server: Server, folder: string) => {
   writeFileSync(path.join(top, '.env'), 'SECRET=1\n');
 };
 
-export const moveScenes: { [name: string]: Scene } = {
+export const moveScenes = {
   'a chat moves to another computer': async (play) => {
     const { id, end, forge } = await ready(play, { hub: ['app'], peer: ['there'] });
     changes(play.hub, 'app');
@@ -135,7 +136,7 @@ export const moveScenes: { [name: string]: Scene } = {
     play.note('still clean there', tree(play.peer, 'there'));
     journal(play, 'after a refusal');
     const moved = await play.ask('move', play.hub, 'POST', moveOf(id, ID), { body: { projectDirectory: '/p/there', push: true } });
-    const copy = (moved.body?.sessionId ?? 'ses_none00000000') as string;
+    const copy = String(moved.body?.sessionId ?? 'ses_none00000000');
     steps(play, 'asked', from);
     journal(play, 'moved');
     play.note('here', tree(play.hub, 'app'));
@@ -148,18 +149,16 @@ export const moveScenes: { [name: string]: Scene } = {
     await play.ask('where it went, other chat', play.hub, 'GET', `${NODES}/session-moves/ses_7d1e1f2d66ffebbbbbbbbbbbbb`);
     for (const [method, target] of [['POST', `/api/session/${ID}/prompt`], ['PATCH', `/api/session/${ID}`], ['DELETE', `/api/session/${ID}`], ['GET', `/api/session/${ID}`], ['POST', `/api/openchamber/sessions/${ID}/view`], ['GET', `/api/session/${ID}/message`]] as const) {
       const step = `old chat: ${method} ${target.replace(ID, 'it')}`;
-      // What a chat that is gone answers to a reader belongs to the group of sessions.
       if (method === 'GET') { const { status, body } = await play.send(play.hub, method, target); play.note(step, { status, body }); } else await play.ask(step, play.hub, method, target, { body: { text: 'x' } });
     }
     await play.ask('again', play.hub, 'GET', moveOf(id, ID));
-    // And back, asked from the same window.
     await play.ask('plan back', play.hub, 'GET', moveOf('local', copy, id));
     const back = await play.ask('move back', play.hub, 'POST', moveOf('local', copy, id), { body: { projectDirectory: '/p/app', push: false } });
     play.note('there after', tree(play.peer, 'there'));
     play.note('here after', tree(play.hub, 'app'));
     await chats(play, 'chats here after', play.hub);
     await chats(play, 'chats there after', play.peer);
-    await exported(play, 'copy back', play.hub, (back.body?.sessionId ?? 'ses_none00000000') as string);
+    await exported(play, 'copy back', play.hub, String(back.body?.sessionId ?? 'ses_none00000000'));
     journal(play, 'back');
     await play.ask('where the copy went', play.peer, 'GET', `${NODES}/session-moves/${copy}`);
     await end();
@@ -176,7 +175,7 @@ export const moveScenes: { [name: string]: Scene } = {
     const folder = String(moved.body?.directory ?? '/p/none').slice(3);
     play.note('its worktree', tree(play.peer, folder));
     journal(play, 'moved');
-    await exported(play, 'copy', play.peer, (moved.body?.sessionId ?? 'ses_none00000000') as string);
+    await exported(play, 'copy', play.peer, String(moved.body?.sessionId ?? 'ses_none00000000'));
     await end();
   },
   'a chat that may not move': async (play) => {
@@ -185,7 +184,7 @@ export const moveScenes: { [name: string]: Scene } = {
     await bring(play, 'chat', play.hub, chat, '/p/no');
     const body = { projectDirectory: '/p/no-there', push: false };
     for (const [name, sent] of Object.entries({ 'no folder': {}, 'no push': { projectDirectory: '/p/no-there' }, 'odd destination': { ...body, destination: 'else' }, 'unknown folder': { ...body, projectDirectory: '/p/none' } })) {
-      await play.ask(name, play.hub, 'POST', moveOf(id, chat), { body: sent as Json });
+      await play.ask(name, play.hub, 'POST', moveOf(id, chat), { body: sent });
     }
     await play.ask('broken body', play.hub, 'POST', moveOf(id, chat), { raw: '{' });
     await play.ask('unknown machine', play.hub, 'GET', moveOf('aaaaaaaaaaaa', chat));
@@ -194,7 +193,6 @@ export const moveScenes: { [name: string]: Scene } = {
     await play.ask('same machine', play.hub, 'GET', moveOf(id, chat, id));
     await play.ask('odd chat', play.hub, 'GET', moveOf(id, 'nothing'));
     await play.ask('unknown chat', play.hub, 'GET', moveOf(id, 'ses_7d1e1f2d66ffeeeeeeeeeeeeee'));
-    // The branch is in use there, with changes of its own.
     writeFileSync(at(play.peer, 'no-there/src/a.txt'), 'theirs\n');
     await play.ask('plan, changed there', play.hub, 'GET', moveOf(id, chat));
     await play.ask('same commit, changed there', play.hub, 'POST', moveOf(id, chat), { body });
@@ -227,7 +225,6 @@ export const moveScenes: { [name: string]: Scene } = {
     const { id, end } = await ready(play, { hub: ['cut'], peer: ['cut-there'] });
     changes(play.hub, 'cut');
     run(at(play.hub, 'cut'), 'push', '-q', '-u', 'origin', 'feature/one');
-    // The steps the machine hears: plan-target, prepare, stage, publish-target.
     for (const [n, letter] of [[2, 'h'], [3, 'i'], [4, 'j']] as const) {
       const chat = `ses_7d1e1f2d66ffe${letter.repeat(12)}`;
       await bring(play, `chat ${n}`, play.hub, chat, '/p/cut');
@@ -237,10 +234,14 @@ export const moveScenes: { [name: string]: Scene } = {
       await play.ask(`prompt while cut at ${n}`, play.hub, 'POST', `/api/session/${chat}/prompt`, { body: { text: 'x' } });
       await play.ask(`again while cut at ${n}`, play.hub, 'POST', moveOf(id, chat), { body: { projectDirectory: '/p/cut-there', push: false } });
       play.door.cut('', 0);
-      const settled = () => { const file = at(play.hub, 'data/machine-work/session-moves.json'); return !existsSync(file) || Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { jobs?: object }).jobs ?? {}).length === 0; };
+      const settled = () => {
+        const file = at(play.hub, 'data/machine-work/session-moves.json');
+        if (!existsSync(file)) return true;
+        const { jobs } = fields(parsedFile(file));
+        return Object.keys(isFields(jobs) || Array.isArray(jobs) ? jobs : {}).length === 0;
+      };
       for (let turn = 0; turn < 240 && !settled(); turn += 1) await Bun.sleep(250);
       journal(play, `recovered after ${n}`);
-      // A machine that could not be asked is asked again ten seconds later.
       await Bun.sleep(11_000);
       play.note(`there after ${n}`, tree(play.peer, 'cut-there'));
       await chats(play, `chats here after ${n}`, play.hub);

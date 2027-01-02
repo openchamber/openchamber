@@ -1,4 +1,3 @@
-// What a Docker daemon keeps and answers, in memory. It is the fake the old server tested its spaces with.
 type CommandResult = { code: number; stdout: string; stderr: string };
 type CommandOptions = { stdin?: string | undefined };
 const GATEKEEPER_PROGRAM_PATH = '/tmp/openchamber-gatekeeper/gatekeeper.cjs';
