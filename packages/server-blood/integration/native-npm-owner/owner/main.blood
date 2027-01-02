@@ -24,6 +24,8 @@ priv extern service Linux {
     fn probe(port:u64, mut out:[u8]) -> u64 = "npmio_probe"
     fn address(mut out:[u8]) -> u64 = "npmio_address"
     fn stop() -> i32 = "npmio_stop"
+    fn last_code() -> i32 = "npmio_last_code"
+    fn crash() -> i32 = "npmio_crash"
     fn next(mut out:[u8]) -> u64 = "npmio_next"
     fn answer(accept:i32) -> i32 = "npmio_answer"
     fn live() -> i32 = "npmio_live"
@@ -195,7 +197,23 @@ priv fn run() -> u8 needs { Linux, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let buf = std.bytes.Bytes.zeroed(128)
     while Linux.live() == 1 {
         let n = Linux.next(mut buf.slice_mut(0,128))
-        if n == 0 { break }
+        if n == 0 {
+            if Linux.live() != 1 { return 0 }
+            Linux.stop()
+            let code = Linux.last_code()
+            let decision = Linux.crash()
+            if decision == 0 {
+                if code < 0 || code > 255 { return 1 }
+                return code.to_u8()
+            }
+            if decision == 2 { return 1 }
+            o.port = launch(o,o.prefix,o.version)
+            if o.port == 0 {
+                std.sys.Stdio.eprintln("OpenChamber server could not restart")
+                return 1
+            }
+            continue
+        }
         let request = std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? ""
         if mode != 3 && owns(o) && Linux.live() == 1 {
             if releases.lookup(request) is .Some(pin) {
