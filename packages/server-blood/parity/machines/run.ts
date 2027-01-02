@@ -32,7 +32,8 @@ const scenes = leads ? leadScenes : agents ? agentScenes : moves ? moveScenes : 
 const SECOND = new Set(['the life of a space', 'the work of a space comes back', 'requests, chats and events of a space']);
 // What these scenes look at was left by scenes before them, so a filter plays those too.
 const NEEDS: { [name: string]: string[] } = {
-  'files and work of another computer': ['a machine asks for a third one', 'pair through the relay only'],
+  'a machine asks for a third one': ['status of this computer'],
+  'files and work of another computer': ['status of this computer', 'a machine asks for a third one', 'pair through the relay only'],
   'events of another computer': ['add with a password'],
 };
 const chosen = Object.keys(scenes).filter((name) => only.test(name));

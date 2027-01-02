@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { PASSWORD } from '../fixtures.ts';
+import { clockShift } from '../clock.ts';
 import type { Json } from '../model.ts';
 import { isFields, parsed } from './fields.ts';
 import { callsOf, startGit, type Door, type Passed, type Relay, type Server } from './world.ts';
@@ -26,7 +27,8 @@ export class Play {
     return found;
   }
   calm(value: Json, key = ''): Json {
-    if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 || Math.abs(value * 1000 - Date.now()) < 86_400_000 ? '<now>'
+    // The clock of a run stands on a fixed day, while the kernel dates files by the real one.
+    if (typeof value === 'number') return [Date.now(), Date.now() - clockShift()].some((now) => Math.abs(value - now) < 86_400_000 || Math.abs(value * 1000 - now) < 86_400_000) ? '<now>'
       : ['ownerPid', 'cpuLoad', 'memoryAvailable', 'memoryTotal', 'diskFree', 'diskTotal', 'uptime', 'rttMs', 'connectedClients'].includes(key) ? '<measured>' : value;
     if (typeof value === 'string') {
       if (key === 'kind' && value === 'busy') return 'idle';
