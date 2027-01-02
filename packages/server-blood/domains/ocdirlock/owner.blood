@@ -5,24 +5,37 @@ namespace ocdirlock
 // keep the others out for ever. The server reads the records of the old one when it starts, see lock_settle there.
 priv const OWNER_HELD: str = "held"
 
-// Nobody holds it any more. A file without this record may be half-written or of the old server.
-priv fn owner_left(fd: std.os.Fd) -> bool needs { std.os.Libc } {
-    let bytes = std.bytes.Bytes.zeroed(4096)
-    let n = fd.read(mut bytes.slice_mut(0, 4096)) ?? return false
-    let owner = std.json.Value.parse(std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? "") ?? return false
+// Without this record a file may be half-written or of the old server. The record is there only after the flock, so
+// looking at it never disturbs the one who is making the file.
+priv fn owner_marked(text: str) -> bool {
+    let owner = std.json.Value.parse(text) ?? return false
     (owner.get(OWNER_HELD) ?? .Null) == .Bool(true)
 }
 
-/// Removes the lock file `name` that its owner left behind. True when it is gone. The lock stays taken until the file
-/// is removed, and the open descriptor keeps its inode, so nobody removes the file another one has just made.
-pub fn owner_settle(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } {
+priv fn owner_remove(dir: std.os.DirFd, name: str, left: (str, i64) -> bool) -> bool needs { std.os.Libc } {
     let flags = std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
     let fd = dir.open_at_bytes(std.bytes.of_str(name), flags, 0) catch { std.os.Errno { code } => return code == std.os.ENOENT }
     defer release(move fd)
     let st = fd.fstat() ?? return false
-    if std.sys.stat_meta(st).kind != .File || (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() || !owner_left(fd) ||
+    if std.sys.stat_meta(st).kind != .File { return false }
+    let bytes = std.bytes.Bytes.zeroed(4096)
+    let n = fd.read(mut bytes.slice_mut(0, 4096)) ?? return false
+    if !left(std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? "", std.sys.stat_meta(st).modified.ns) { return false }
+    // The lock stays taken until the file is removed, and the open descriptor keeps its inode, so nobody removes the
+    // file another one has just made.
+    if (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() ||
         !same(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false, st) { return false }
     (try dir.unlink_at(name, 0)).is_ok()
+}
+
+/// Removes the lock file `name` that its owner left behind. True when it is gone.
+pub fn owner_settle(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } {
+    owner_remove(dir, name, { text, _ => owner_marked(text) })
+}
+
+/// The same for a file of the old server that the caller read as `text` of `modified` and found left behind.
+pub fn owner_drop(dir: std.os.DirFd, name: str, text: str, modified: i64) needs { std.os.Libc } {
+    let _ = owner_remove(dir, name, { now, at => now == text && at == modified })
 }
 
 /// Makes the lock file `name`. EEXIST while another one holds it. End with owner_release.

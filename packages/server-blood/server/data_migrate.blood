@@ -65,19 +65,28 @@ priv fn data_present(path: str) -> bool needs { std.sys.Fs } {
 // Locks of the old server are files that name their owner. One whose owner is dead stays when that server was
 // killed, and nothing of this one would be saved. The rules are those of its file-lock.ts.
 priv fn lock_settle(profile: str, now: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
-    let paths: Vec<str> = ["nodes/registry.lock"]
-    for entry in std.sys.Fs.list(profile) ?? [] { if entry.name.ends_with(".json.lock") || entry.name.ends_with(".renew.lock") { paths.push(entry.name.clone()) } }
-    for name in paths {
-        let path = "$profile/$name"
+    lock_settle_in("$profile/nodes", now)
+    lock_settle_in(profile, now)
+}
+
+priv fn lock_settle_in(folder: str, now: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(folder) ?? return
+    defer dir.close_quiet()
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        let name = entry.name
+        let plain = name == "settings.json.lock" || name == "registry.lock"
+        if !plain && !name.ends_with(".json.lock") && !name.ends_with(".renew.lock") { continue }
+        let path = "$folder/$name"
         let info = std.sys.Fs.lstat(path) ?? continue
-        if info.kind != .File || info.len > 4096 { continue }
-        let owner = std.json.Value.parse(std.sys.Fs.read_text(path) ?? continue) ?? .Null
+        if info.kind != .File || info.len > 4096 || ocdirlock.owner_settle(dir, name) { continue }
+        let text = std.sys.Fs.read_text(path) ?? continue
+        let owner = std.json.Value.parse(text) ?? .Null
         let old = now > 300000 && (info.modified.ns / 1000000).to_u64() < now - 300000
         let pid = (owner.get("pid") ?? .Null).as_u64() ?? 0
         let gone = if (owner.get("released") ?? .Null) == .Bool(true) { true }
             else if pid != 0 && field_text(owner, "host") == tree_host() { !task_alive(pid) }
-            else { old && (pid != 0 || name == "settings.json.lock" || name == "nodes/registry.lock") }
-        if gone { std.sys.Fs.remove(path) ?? () }
+            else { old && (pid != 0 || plain) }
+        if gone { ocdirlock.owner_drop(dir, name, text, info.modified.ns) }
     }
 }
 

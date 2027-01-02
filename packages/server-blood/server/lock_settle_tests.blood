@@ -18,6 +18,15 @@ test "a starting server removes the locks of a dead server and no others" {
         for name in gone { assert !std.sys.Fs.exists("$root/$name")? }
         assert !std.sys.Fs.exists("$root/github-auth.json.lock")?
         for (name, text) in kept { assert std.sys.Fs.read_text("$root/$name")? == text }
+        // The record of this server names no computer. Its flock tells, however old the file is.
+        let dir = std.os.DirFd.open_dir(root)?
+        defer dir.close_quiet()
+        let held = ocdirlock.owner_take(dir, "held.json.lock")?
+        std.sys.write_text("$root/killed.json.lock", "{\"pid\":1,\"held\":true}\n") ?? ()
+        lock_settle(root, now + 301000)
+        let survives = std.sys.Fs.exists("$root/held.json.lock") ?? false
+        ocdirlock.owner_release(dir, "held.json.lock", move held)
+        assert survives && !std.sys.Fs.exists("$root/killed.json.lock")?
         // Half-written. Nobody keeps this lock for five minutes.
         std.sys.write_text("$root/settings.json.lock", "")?
         lock_settle(root, now)
