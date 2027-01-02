@@ -5,6 +5,7 @@
 - `http-remote.ts` serves the bare repositories of the fixtures over smart HTTP on `127.0.0.1`. `/s/<fixture>/<repo>.git` is a repository of a fixture, a path starting with `/p/` is a path of the sandbox.
 - Below `/auth/` it wants `parity:secret` or the token of the GitLab stand-in, and `/closed/` refuses every login. `/api/v4/user` answers like a GitLab that knows that one token.
 - A fixture may ask for a delay, so that a scene can cancel a transfer while it still waits.
+- Git may refuse a push before it has read all of it. The server answers with what Git said and keeps running.
 
 `git-*.ts` name what is played, in alphabetical order, and the ids of derived requests count in that order. Their parts live in `git/`, where a new file changes nothing until one of them joins it.
 
