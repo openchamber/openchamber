@@ -397,15 +397,16 @@ export const scenes: { [name: string]: Scene } = {
     play.note('the same again', first === await ask('asked again'));
     const hub = await key({ label: 'Hub', clientKind: 'hub', hubServerId: play.hub.serverId });
     for (const body of [{}, { sealed: 'AAAA' }] as Json[]) await play.ask(`sealed files ${JSON.stringify(body)}`, fresh, 'POST', '/api/openchamber/node/projects/files/sealed-copy', { who: hub, body });
+    const gone = async (id: string) => { await play.ask('remove', play.hub, 'DELETE', `${NODES}/${id}`); play.file('removed on it', fresh, 'remote-clients.json'); };
     const added = await play.ask('added', play.hub, 'POST', NODES, { body: { method: 'password', url: fresh.url, password } });
-    await remove(play, nodeOf(added));
+    await gone(nodeOf(added));
     await play.send(fresh, 'POST', '/api/openchamber/relay/reset-identity', { body: {} });
     const next = await ask('asked after a new identity');
     play.note('another key', next !== 'null' && next !== first);
     // A computer added now is known by the new identity, and a chat can move to it.
     const again = await play.ask('added again', play.hub, 'POST', NODES, { body: { method: 'password', url: fresh.url, password } });
     await play.ask('files it may get', play.hub, 'GET', `${NODES}/${nodeOf(again)}/projects/match?directory=${encodeURIComponent('/p/project')}`);
-    await remove(play, nodeOf(again));
+    await gone(nodeOf(again));
     fresh.child.kill('SIGTERM');
   },
   // Last, because these requests also give the computer a new identity.

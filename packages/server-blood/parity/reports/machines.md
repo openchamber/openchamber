@@ -1,13 +1,13 @@
 # other machines, relay and isolated spaces: old server at ee5b826bb2 against Blood
 
-Two computers in a network of their own, a relay and a stand-in Docker between them, all over real connections (`parity/machines`). The recorded case holds 1978 steps in 28 scenes: 1843 of machines and spaces, 29 of a preview on a domain, 106 of chats that move, the last with a real OpenCode 2.7.0.
+Two computers in a network of their own, a relay and a stand-in Docker between them, all over real connections (`parity/machines`). The recorded case holds 1974 steps in 28 scenes: 1839 of machines and spaces, 29 of a preview on a domain, 106 of chats that move, the last with a real OpenCode 2.7.0.
 
 | Pair | Scenes | Steps | Differences |
 |---|---|---|---|
-| old against old | all | 1978 | 0 after the noise below |
-| Blood against Blood | all | 1978 | 0 |
-| Blood with an old machine | of two computers, and moves | 511 | 0 |
-| old with a Blood machine | of two computers, and moves | 511 | 0 |
+| old against old | all | 1974 | 0 after the noise below |
+| Blood against Blood | all | 1974 | 0 |
+| Blood with an old machine | of two computers, and moves | 507 | 0 |
+| old with a Blood machine | of two computers, and moves | 507 | 0 |
 | desktop app, `desktop-host.ts` | updates, SSH port, live updates behind a proxy | 116 | 0 |
 
 Bringing a computer into the account of its person is played by the account stand, chain `brought`: 96 steps, old against old, Blood against Blood and both mixed pairs, 0 differences.
