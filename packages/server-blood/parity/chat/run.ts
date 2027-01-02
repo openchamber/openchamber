@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { openWorld } from '../world.ts';
+import { startNetGuards } from '../netguard.ts';
 import { play, show, type Ask, type Scene, type Transcript } from './play.ts';
 
 const args = process.argv.slice(2);
@@ -174,15 +175,17 @@ const row = (ask: Ask): Row => {
 const todo = [...chosen];
 let played = 0;
 const world = chosen.some((scene) => scene.world) && (mode !== 'check' || binary) ? await openWorld(Math.min(jobs, chosen.length)) : undefined;
+const guards = process.env.PARITY_NET ? undefined : startNetGuards(Math.min(jobs, chosen.length));
 await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_, worker) => {
   const outside = world && { world, number: worker };
+  const deny = guards?.at(worker);
   for (let scene = todo.shift(); scene; scene = todo.shift()) {
     try {
-      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '', outside);
+      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '', outside, deny);
       if (!first) { wrong.push(`${scene.id}\tnot recorded`); continue; }
       played += 1;
       if (mode === 'record') { recorded.set(scene.id, first); continue; }
-      const second = before.get(scene.id) ?? await play(scene, old, mode === 'check' ? binary : '', outside);
+      const second = before.get(scene.id) ?? await play(scene, old, mode === 'check' ? binary : '', outside, deny);
       if (seenPath) seen.push(second);
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);
@@ -194,6 +197,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_
     } catch (error) { wrong.push(`${scene.id}\tbroke: ${String((error as Error).message).slice(0, 1200)}`); }
   }
 }));
+guards?.stop();
 world?.stop();
 if (mode === 'record') writeFileSync(casesPath, `${[...recorded.values()].filter((item) => scenes.some((scene) => scene.id === item.scene)).sort((a, b) => (a.scene < b.scene ? -1 : 1)).map((item) => JSON.stringify(item)).join('\n')}\n`);
 wrong.sort();

@@ -260,14 +260,22 @@ function leave() {
   }
 }
 
-export async function play(scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }): Promise<Transcript> {
+export type Deny = { address: string; reset(): void; read(): string[] };
+
+export async function play(scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }, deny?: Deny): Promise<Transcript> {
   const root = folder('parity-chat-');
-  try { return await playIn(root, scene, old, binary, outside); } finally {
+  deny?.reset();
+  try {
+    const result = await playIn(root, scene, old, binary, outside, deny);
+    const unknown = [...new Set(deny?.read() ?? [])];
+    if (unknown.length > 0) throw new Error(`unknown address ${unknown.join(', ')} is not in the stand world`);
+    return result;
+  } finally {
     if (process.env.PARITY_KEEP) { folders.delete(root); console.error(`kept ${root}`); } else gone(root);
   }
 }
 
-async function playIn(root: string, scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }): Promise<Transcript> {
+async function playIn(root: string, scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }, deny?: Deny): Promise<Transcript> {
   const clock = [Date.now()];
   let made = 0;
   for (const part of ['home', 'data', 'project', 'other', 'tmp']) mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
@@ -303,10 +311,16 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
     OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...scene.env,
   };
   const offline: string[] = [];
+  if (!process.env.PARITY_NET) {
+    const resolver = deny?.address ?? '127.53.0.1';
+    for (const [name, text] of [['resolv.conf', `nameserver ${resolver}\noptions timeout:1 attempts:1\n`], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files dns\n']] as const) {
+      writeFileSync(path.join(root, name), text, { mode: 0o644 });
+      offline.push('--ro-bind', path.join(root, name), `/etc/${name}`);
+    }
+  }
   if (timeline) {
     cpSync(clockLibrary(), path.join(root, 'clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/clock.so', PARITY_CLOCK: '/p/clock' });
-    for (const [name, text] of [['resolv.conf', ''], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files\n']] as const) { writeFileSync(path.join(root, name), text, { mode: 0o644 }); offline.push('--ro-bind', path.join(root, name), `/etc/${name}`); }
   }
   const clockFile = path.join(root, 'tmp/clock');
   let ahead = 0;

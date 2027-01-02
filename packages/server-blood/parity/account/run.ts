@@ -36,7 +36,7 @@ const queue = again ? [] : [...work];
 await Promise.all(Array.from({ length: atOnce }, async () => {
   for (let job = queue.shift(); job; job = queue.shift()) {
     const [pairName = ''] = job.pair.split('#');
-    const child = spawn(['unshare', '-rn', 'sh', '-c', 'ip link set lo up; exec "$@"', 'sh', process.execPath, path.join(import.meta.dir, 'play.ts'), job.chain, pairName, old, blood || '-', job.file, only], { stdout: 'inherit', stderr: 'inherit' });
+    const child = spawn(['bash', path.join(import.meta.dir, '..', 'netns.sh'), process.execPath, path.join(import.meta.dir, 'play.ts'), job.chain, pairName, old, blood || '-', job.file, only], { stdout: 'inherit', stderr: 'inherit' });
     if (await child.exited !== 0) console.error(`${job.pair} ${job.chain} did not finish`);
   }
 }));
