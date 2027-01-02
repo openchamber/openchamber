@@ -31,6 +31,9 @@ priv struct UpdateRuntime {
     channel: str = ""
     permission_dir: str = ""
     permission_message: str = ""
+    // Why a restart would hurt right now, code and words.
+    busy: str = ""
+    busy_message: str = ""
 }
 
 priv fn update_reason(host: UpdateRuntime) -> str {

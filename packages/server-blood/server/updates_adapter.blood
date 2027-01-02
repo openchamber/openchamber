@@ -21,10 +21,28 @@ priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
     .Reply(problem(401,"Authentication required"))
 }
 
-priv layer StandaloneUpdates: UpdateInstaller needs { LaunchImage } {
+// The command of the package this server came with, or nothing.
+priv fn update_program() -> str needs { LaunchImage } {
+    let path = std.bytes.Bytes.zeroed(4096)
+    let size = LaunchImage.update_program(mut path.slice_mut(0,4096))
+    std.text.from_utf8_slice(path.slice_mut(0,size)) ?? ""
+}
+
+priv fn update_package_manager(program: str) -> str {
+    let path = std.text.lower(program)
+    if path.contains("/.pnpm/") || path.contains("/pnpm/") || path.contains("/pnpm-store/") { return "pnpm" }
+    if path.contains("/.yarn/") || path.contains("/yarn/") { return "yarn" }
+    if path.contains("/.bun/") || path.contains("/bun/install/") { return "bun" }
+    "npm"
+}
+
+priv layer StandaloneUpdates(profile: str, port: u16): UpdateInstaller needs { LaunchImage } {
     fn run(args: Vec<str>) -> str {
+        if args.len() > 0 && args[args.len() - 1].starts_with("@openchamber/web@") {
+            return if LaunchImage.update_run(std.bytes.of_str(profile), port.to_i32()) == 1 { "" } else { "Failed to install update" }
+        }
         if args.len() != 4 || args[0] != "npm" || args[1] != "install" || args[2] != "-g" ||
-            !(args[3].starts_with("@openchamber/native@") || args[3].starts_with("@openchamber/web@")) { return "Installation unavailable" }
+            !args[3].starts_with("@openchamber/native@") { return "Installation unavailable" }
         if LaunchImage.update_submit(std.bytes.of_str(args[3])) == 1 { return "" }
         "Failed to install update"
     }
@@ -544,9 +562,33 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
         pinned: policy.opencodeBinary.is_some() || policy.policyError.is_some(),
         desktop: config.token.starts_with("oc_client_desktop_"),
     }
-    let npm = config.update_manager == "npm" && config.cli_ui
+    let npm = (config.update_manager == "npm" || ((config.update_manager == "foreground" || config.update_manager == "contained") && !update_program().is_empty())) && config.cli_ui
+    let program = if npm { update_program() } else { "" }
+    if !program.is_empty() {
+        host.pm = update_package_manager(program)
+        if host.pm == "npm" && std.os.current_euid() != .Some(0) {
+            let at = program.find("/lib/node_modules/@openchamber/") ?? 0
+            for dir in ["${program[0..at]}/bin", "${program[0..at]}/lib/node_modules/@openchamber"] {
+                if at != 0 && host.permission_dir.is_empty() && LaunchImage.update_denied(std.bytes.of_str(dir)) == 1 {
+                    host.permission_dir = dir.clone()
+                    host.permission_message = "Can't write to $dir.\nRun the update as root: sudo openchamber update"
+                }
+            }
+        }
+    }
     if !host.desktop && !host.enterprise_hub && policy.policyError.is_none() && (!config.managed || npm) && config.supervised.is_none() {
         host.manager = config.update_manager.clone()
+    }
+    // The startup service keeps its OpenCode, so the restart of the update would end a running command.
+    if route == 803 && !program.is_empty() && host.manager == "npm" && LaunchImage.update_watched() == 1 {
+        let shells = update_shells_state(config,pages)
+        if shells == "busy" {
+            host.busy = "UPDATE_SHELL_BUSY"
+            host.busy_message = "A shell command is running. Let it finish or stop it, then retry the update."
+        } else if shells != "idle" {
+            host.busy = "UPDATE_SHELL_UNKNOWN"
+            host.busy_message = "Could not check for running shell commands. Check the OpenCode connection and retry the update."
+        }
     }
     let profile = config.profile.path
     let feed: std.json.Value = .Null
@@ -559,7 +601,7 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
     let electron = (host.desktop || config.embedded_updates) && (web || route == 803)
     let told = route == 801 && host.failed && update_text(query,"updateStatus") == "true"
     // A company registry is often on the private network and without TLS.
-    provide { StandaloneUpdates, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { StandaloneUpdates(config.profile.path.clone(), config.port), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if (route == 801 || route == 803) && !host.enterprise_hub && !electron && !told {
             let usage_allowed = !hub(req, config).is_some() && !policy.enterpriseMode && !policy.doNotTrack
             feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, usage_allowed)
@@ -593,7 +635,7 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
         }
     }
     if !valid_profile(config) { return problem(503,"Private profile unavailable") }
-    provide { StandaloneUpdates } {
+    provide { StandaloneUpdates(config.profile.path.clone(), config.port) } {
         let reply = update_dispatch(host,feed,route,query)
         json(reply.status,move reply.body)
     }

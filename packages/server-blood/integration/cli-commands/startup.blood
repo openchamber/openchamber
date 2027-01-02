@@ -8,6 +8,8 @@ pub struct StartupOptions {
     pub api_only: bool = false
     pub ui_password: Option<str> = .None
     pub env_snapshot: bool = true
+    // The password of the service that this one replaces, as its setting and value.
+    pub kept: Option<(str, str)> = .None
 }
 
 pub struct StartupStatus {
@@ -321,6 +323,7 @@ pub fn collect_startup_env(options: StartupOptions, linux: bool) -> Vec<(str, st
         }
         .None => {}
     }
+    if options.kept is .Some((key, value)) { set_env(mut env, key, value) }
     if options.api_only { set_env(mut env, "OPENCHAMBER_API_ONLY", "true") }
     match std.sys.Env.var("OPENCHAMBER_DATA_DIR") {
         .Some(value) => {
@@ -515,6 +518,133 @@ pub fn write_startup_env_file(options: StartupOptions, data_dir: str, linux: boo
     ensure_dir(data_dir)?
     write_file(path, text, 0o600)?
     true
+}
+
+priv fn saved_value(text: str, key: str, plist: bool) -> str {
+    if plist {
+        let start = text.find("<key>$key</key>") ?? return ""
+        let rest = text[start..text.len()]
+        let from = (rest.find("<string>") ?? return "") + 8
+        let to = rest.find("</string>") ?? return ""
+        if to < from { return "" }
+        let raw = rest[from..to].clone()
+        for (code, plain) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")] { raw = raw.replace(code, plain) }
+        return raw
+    }
+    for line in text.split("\n") {
+        if !line.starts_with("$key=") { continue }
+        let raw = line[key.len() + 1..line.len()]
+        if raw.len() < 2 || !raw.starts_with("\"") || !raw.ends_with("\"") { return raw.clone() }
+        let inner = raw[1..raw.len() - 1]
+        let out = ""
+        let start: u64 = 0
+        let i: u64 = 0
+        while i < inner.len() {
+            if inner.byte(i) == '\\' && i + 1 < inner.len() {
+                out.push(inner[start..i].clone())
+                start = i + 1
+                i += 1
+            }
+            i += 1
+        }
+        out.push(inner[start..inner.len()].clone())
+        return out
+    }
+    ""
+}
+
+// `startup enable` over a service with a password, as `openchamber update` advises it, must not open the server to
+// everybody. After `startup disable` nothing is kept, and `--ui-password ""` takes the password away.
+pub fn service_password(text: str, plist: bool) -> Option<(str, str)> {
+    // The file wins at a start as well.
+    for key in ["OPENCHAMBER_UI_PASSWORD_FILE", "OPENCHAMBER_UI_PASSWORD"] {
+        let value = saved_value(text, key, plist)
+        if !value.trim().is_empty() { return .Some((key.clone(), value)) }
+    }
+    .None
+}
+
+priv fn kept_password(options: Options) -> Option<(str, str)> needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+    if options.explicit_ui_password || on_windows() { return .None }
+    if !(options.ui_password ?? "").trim().is_empty() { return .None }
+    // Without the snapshot of the shell its password file does not reach the service.
+    if options.env_snapshot && !(std.sys.Env.var("OPENCHAMBER_UI_PASSWORD_FILE") ?? "").trim().is_empty() { return .None }
+    let macos = platform_name() == "macos"
+    let service = if macos { macos_service_path(current_home()) } else { linux_service_path(current_home()) }
+    if !path_exists(service) { return .None }
+    let text = oc_read_text(service) ?? return fail unread_password(service)
+    if macos { return service_password(text, true) }
+    for line in text.split("\n") {
+        if !line.starts_with("EnvironmentFile=") { continue }
+        let file = systemd_path_plain(line["EnvironmentFile=".len()..line.len()].clone())
+        if !path_exists(file) { return .None }
+        return service_password(oc_read_text(file) ?? return fail unread_password(file), false)
+    }
+    .None
+}
+
+priv fn unread_password(path: str) -> CliError {
+    CliError { message: "Could not read the password of the startup service from '$path'. Nothing was changed. Run `openchamber startup enable --ui-password <password>`.", exit_code: 1 }
+}
+
+// The other way of systemd_escape_arg, for the file of the settings in a unit.
+pub fn systemd_path_plain(value: str) -> str {
+    let raw = if value.starts_with("-") { value[1..value.len()].clone() } else { value.clone() }
+    raw.replace("%%", "%").replace("\\\"", "\"").replace("\\\\", "\\")
+}
+
+// pnpm 10 keeps every version in a folder of its own name, and the file of the service names that folder.
+pub fn service_text_for(text: str, version: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let rest = text.clone()
+    let mark = "/.pnpm/@openchamber+web"
+    while true {
+        let at = rest.find(mark) ?? break
+        let after = rest[at + mark.len()..rest.len()]
+        let from = (after.find("@") ?? break) + 1
+        let to = after.find("/") ?? break
+        if to <= from { break }
+        out.push(rest[0..at + mark.len() + from].clone())
+        out.push(version)
+        rest = after[to..after.len()].clone()
+    }
+    out.push(rest)
+    if out == text { return text.clone() }
+    // Only an install that is there: every program the new text names.
+    for word in out.replace("'", "\"").split("\"") {
+        if word.contains(mark) && !path_exists(word) { return text.clone() }
+    }
+    out
+}
+
+// Before a restart of the service by an update. Returns the text that was there, when it changed.
+pub fn repoint_startup_service(version: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    if version.is_empty() || on_windows() { return .None }
+    let text = oc_read_text(startup_program_file()) ?? return .None
+    let next = service_text_for(text, version)
+    if next == text { return .None }
+    write_startup_program_file(next)?
+    .Some(text)
+}
+
+priv fn startup_program_file() -> str needs { std.sys.Env, std.sys.Fs } {
+    if platform_name() == "macos" { macos_wrapper_path(current_data_dir()) } else { linux_service_path(current_home()) }
+}
+
+pub fn write_startup_program_file(text: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let macos = platform_name() == "macos"
+    write_file(startup_program_file(), text, if macos { 0o700 } else { 0o600 })?
+    if !macos { let _ = run_startup_command("systemctl", ["--user", "daemon-reload"], false)? }
+}
+
+// The version in the path of this command, when pnpm 10 installed it.
+pub fn pnpm_version_of(program: str) -> str {
+    let mark = "/.pnpm/@openchamber+web"
+    let at = program.find(mark) ?? return ""
+    let after = program[at + mark.len()..program.len()]
+    let from = (after.find("@") ?? return "") + 1
+    let to = after.find("/") ?? return ""
+    if to <= from { "" } else { after[from..to].clone() }
 }
 
 pub fn remove_startup_env_file(data_dir: str) needs { std.sys.Fs } {
@@ -794,6 +924,7 @@ pub fn startup_command(options: Options, action: str, out: Output) -> u8 needs {
         }
     }
     let startup_options = StartupOptions.from_cli(options)
+    if normalized == "enable" { startup_options.kept = kept_password(options)? }
     let status = if normalized == "enable" {
         enable_startup_service(startup_options, installed_program())?
     } else if normalized == "disable" {
