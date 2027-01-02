@@ -1,6 +1,6 @@
 import type { Json } from '../../model.ts';
 import type { Scene } from '../play.ts';
-import { RELAY, RELAY_WS, base, PIN, KEY, KEY2, sha, get, post, raw, head, scene, W } from './kit.ts';
+import { RELAY, base, PIN, KEY, KEY2, sha, get, post, raw, head, scene, W } from './kit.ts';
 
 export const scenes: Scene[] = [];
 
@@ -55,11 +55,18 @@ scenes.push(
 const woScope = 'other:scope';
 const woKey = sha(woScope);
 const woId = 'o'.repeat(22);
+const SHUT = '127.0.0.1:9';
 const wOtherFiles = {
   ...wFiles,
   'data/share-pages/walkthroughs.json': {
     ...wEntries,
     [woKey]: { id: woId, access: 'pin', expiresAt: 2000000000000, url: `https://other.example.com/w/${woId}`, base: 'https://other.example.com', key: KEY, pin: PIN, title: 'Other' },
+  },
+};
+const wShutFiles = {
+  'data/share-pages/walkthroughs.json': {
+    ...wOtherFiles['data/share-pages/walkthroughs.json'],
+    [wKey]: { ...wEntries[wKey], url: `https://${SHUT}/w/${wId}`, base: `https://${SHUT}` },
   },
 };
 scenes.push(
@@ -98,5 +105,5 @@ scenes.push(
     post(W, { action: 'create', ...validCreate, scope: 'new:scope6' }),
     post(W, { scope: 'new:scope7', action: 'read' }),
     get(W),
-  ], { files: wOtherFiles, env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_RELAY_URL: RELAY_WS } }),
+  ], { files: wShutFiles, env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_RELAY_URL: `wss://${SHUT}/ws` } }),
 );
