@@ -1,9 +1,7 @@
-// GitHub Enterprise on a server of its own: the sign-in, a list, a pull request, a comment and a merge.
 import { account, look, query, read, repository, scene, signedIn, write, type Scene, type Step, type World } from '../scm/build.ts';
 import { done, head, world } from './scm-github.ts';
 
 const host = 'ghe.example.com';
-// The same answers as github.com gives, at the addresses of this server.
 const moved = (from: World): World => JSON.parse(JSON.stringify(from).replaceAll('https://api.github.com/graphql', `https://${host}/api/graphql`).replaceAll('https://api.github.com', `https://${host}/api/v3`).replaceAll('https://github.com', `https://${host}`)) as World;
 const all = moved({ ...world, ...done });
 const out: Scene[] = [];

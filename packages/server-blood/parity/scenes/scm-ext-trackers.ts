@@ -1,4 +1,3 @@
-// Trackers that an extension brings: descriptors, sign-in, reads, writes and what stays after it is gone.
 import { ok, scene, type Json, type Scene, type Step, type World } from '../scm/build.ts';
 import { dropped, granted, installed, type Guest, type Rule } from '../scm/guest.ts';
 
@@ -40,7 +39,6 @@ const list = get('/api/tracker/providers?patterns=full');
 const views = ['/auth/status', '/items/list', '/items/get?id=ACME-5', '/states?containerId=c-1', '/filters', '/mapping', '/preferences'].map((path) => get(`${T}${path}`));
 
 add('offered', [list, get('/api/tracker/providers'), ...views]);
-// The old server lists the addresses of a new account a moment after the sign-in.
 add('signed in', [{ ...login(), settle: 500 }, list, ...views, login(), get(`${T}/auth/status`)]);
 add('sign-in refused', [login({ token: '' }), login({ token: 'x'.repeat(4097) }), login({ instance: '' }), login({ instance: 'nonsense' }), login({ instance: 'http://tracker.example.com' }), login({ instance: 'tracker.example.com/path' }), login({ accountId: 'nobody' }), login(), get(`${T}/auth/status`)],
   guest({}, { 'auth.verify': { error: { message: 'Bad token', code: 'NO', status: 401 } } }));
@@ -53,7 +51,6 @@ add('writes', [login(), send('POST', `${T}/items/update`, { id: 'i-5', stateId: 
   send('POST', `${T}/comments`, { identifier: 'ACME-5', body: 'Words', account: 'nobody' }), send('PUT', `${T}/mapping`, { defaultProjectPath: '/p/one', containerProjectPaths: { 'c-1': '/p/two', 'c-9': '/p/nine' } }), get(`${T}/mapping`), send('PUT', `${T}/mapping`, { containerProjectPaths: { 'c-1': 5 } }), send('PUT', `${T}/preferences`, { sessionComments: true }), get(`${T}/preferences`)]);
 add('comments of a chat', [login(), send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5' }), send('PUT', `${T}/preferences`, { sessionComments: true }), send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5', sessionOrigin: 'https://chat.example.com' }),
   send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5' }), send('POST', `${T}/session-status`, { kind: 'completed', sessionId: 'ses_a' }), send('POST', `${T}/session-status`, { kind: 'failure', sessionId: 'ses_a' }), send('POST', `${T}/session-status`, { kind: 'completed', sessionId: 'ses_none' }), send('POST', `${T}/session-status`, { kind: 'odd', sessionId: 'ses_a' })]);
-// The chat itself tells its item when it ends.
 {
   const run = process.env.RUN ?? (Math.floor(Date.now() / 1000) % 1e7).toString(36), location = { directory: '/p/project' };
   const post = (kind: string, sessionId: string) => send('POST', `${T}/session-status`, { kind, sessionId, identifier: 'ACME-5', sessionOrigin: 'https://chat.example.com' });

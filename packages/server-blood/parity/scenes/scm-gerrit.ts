@@ -1,4 +1,3 @@
-// Gerrit: every read and write it offers, what it refuses, and what happens when it answers badly.
 import { home, account, signedIn, repository, url, context, look, tip, type Answer, type Json, type Scene, type World } from '../scm/build.ts';
 import { sweep, type Read, type Write } from '../scm/sweep.ts';
 
@@ -21,7 +20,6 @@ const exact = (method: string, path: string, params: Query = {}) => `${method} $
 const wild = (method: string, path: string) => `${method} ${srv}${path}?*`;
 const only = (...keys: string[]) => new RegExp(`^(?:${keys.map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`);
 
-// Gerrit answers JSON behind its XSSI line; some endpoints answer plain base64 text.
 const gerrit = (value: Json, status = 200, headers: Record<string, string> = {}): Answer => ({
   status, text: ")]}'\n" + JSON.stringify(value), headers: { 'content-type': 'application/json', ...headers },
 });
@@ -294,7 +292,6 @@ const writes: Write[] = [
 const first = 11000;
 const out: Scene[] = sweep({ provider: 'gerrit', first, world, reads, writes });
 
-// Routes Gerrit turns off answer 501; the retired account user route answers 410.
 const base = '/api/source-control/gerrit';
 const unsupported: Scene['steps'] = [
   ...['/issues/list', '/issues/get', '/issues/comments', '/references/labels', '/references', '/references/detail', '/references/status', `/uploads/${'0'.repeat(32)}/a.png`, '/me']

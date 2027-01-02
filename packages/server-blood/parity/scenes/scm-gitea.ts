@@ -1,4 +1,3 @@
-// Gitea and Forgejo: every read and write, and what happens when the service answers badly.
 import { home, ok, query, scene, account, signedIn, repository, url, context, look, type Json, type Provider, type Scene, type World } from '../scm/build.ts';
 import { sweep, type Read, type Write } from '../scm/sweep.ts';
 
@@ -101,9 +100,7 @@ function stand(provider: Provider) {
 
 const out: Scene[] = [];
 for (const [provider, first] of [['gitea', 3000], ['forgejo', 4500]] as [Provider, number][]) {
-  // Both speak one language, so the broken answers are tried on one of them.
   out.push(...sweep({ provider, first, calm: provider === 'forgejo', ...stand(provider) }));
-  // Lists across folders.
   const one = account(provider, first + 1400), { world } = stand(provider);
   const mine = context(provider, one) as Record<string, Json>;
   const ask = (body: Json) => ({ method: 'POST', target: `/api/source-control/${provider}/references/across`, body });

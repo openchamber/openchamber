@@ -1,5 +1,3 @@
-// A working copy from a pull request: where its branch comes from, what Git fetches and what stays in
-// the repository. The stand-in serves the branch the old way of Git over HTTP, file by file.
 import { account, commit, look, ok, repository, scene, signedIn, url, home, type Account, type Json, type Provider, type Scene, type Step, type World } from '../scm/build.ts';
 import { api, at, fork, main, pull, world } from './scm-github.ts';
 import { labApi, labFork, labMain, labWorld, mr } from './scm-gitlab.ts';

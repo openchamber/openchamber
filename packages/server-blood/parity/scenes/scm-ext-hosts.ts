@@ -1,4 +1,3 @@
-// Git hosts that an extension brings: descriptors, sign-in, reads, writes and what stays after it is gone.
 import { account, look, ok, query, repository, scene, signedIn, type Json, type Provider, type Scene, type Step, type World } from '../scm/build.ts';
 import { dropped, granted, installed, type Guest, type Rule } from '../scm/guest.ts';
 
@@ -65,7 +64,6 @@ const rules: Record<string, Rule> = {
   'mutation.reconcile': { data: { state: 'succeeded', result: {} } },
 };
 
-// Same table as guest.ts, with the placeholder for the repository the request itself names filled in.
 const serviceProgram = `
 import http from 'node:http';
 import fs from 'node:fs';
@@ -175,14 +173,12 @@ const out: Scene[] = [];
 const add = (name: string, steps: Step[], one: Guest = guest(), more: { world?: World; files?: NonNullable<Scene['files']> } = {}) => {
   const files = installed(one);
   files[`ext/${one.id}/service/main.mjs`] = serviceProgram;
-  // An empty list of secrets says the same as no file.
   out.push(scene(`extension git hosts: ${name}`, [granted(one), ...steps, dropped(one)], { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, files: { ...repository({ origin: repoUrl }), ...files, ...more.files } }));
 };
 const views = [capsUrl(), statusUrl(), accountsUrl()].map((path) => get(path));
 const allStill = Object.fromEntries(Object.entries(rules).map(([method, rule]) => [method, { ...rule, still: true }])) as Record<string, Rule>;
 const serviceLogin = { login: { kind: 'service', hint: 'Run acme auth login on the server' } };
 
-// What an extension is and who it says is signed in.
 add('offered', [get('/api/source-control/providers'), get('/api/source-control/instances'), get(capsUrl()), get(statusUrl()), get(accountsUrl())]);
 add('signed in', [look, login(), takeAccount, get('/api/source-control/providers'), ...views, read('/pr/status', { branch: 'feature', force: 1 }), read('/pulls/list'), login(), get(statusUrl())]);
 add('sign-in refused', [login(site, { token: '' }), login(site, { token: '   ' }), login(site, { token: 7 }), send('POST', `${T}/auth/token?${instanceQ()}`, {}), login(), get(statusUrl()), get(accountsUrl())],
@@ -223,7 +219,6 @@ add('saved sign-in', [look, get(statusUrl()), get(accountsUrl()), read('/pulls/l
   guest(), { files: signedIn([['ext-acmegit' as unknown as Provider, saved]]) });
 add('a broken account file', [look, login(), get(statusUrl()), get(accountsUrl())], guest(), { files: { 'data/source-control-auth.json': { raw: 1 } } });
 
-// Every read address, then the questions it refuses and the answers a service should not give.
 add('reads', [...enter(), get('/api/source-control/providers'), get('/api/source-control/instances'), ...views,
   read('/pr/status', { branch: 'feature', force: 1 }), read('/pr/status', { branch: 'nothing' }),
   read('/pulls/list'), read('/pulls/list', { linked: '1' }), read('/pulls/list', { page: 2, state: 'closed', people: 'assigned', query: 'word', label: 'bug' }), read('/pulls/list', { state: 'weird', people: 'weird' }),
@@ -265,7 +260,6 @@ fault('a status in another shape', { suffix: '/pr/status', ask: { branch: 'featu
 fault('a status for another provider', { suffix: '/pr/status', ask: { branch: 'feature', force: 1 }, rule: { data: { identity: { provider: 'gitea', instance: site }, project: null, branch: 'feature', changeRequest: null } } });
 fault('a review state in another shape', { suffix: '/pr/review/state', ask: { number: 3, owner: 'acme', repo: 'widget' }, rule: { data: { connected: true } } });
 
-// Every write kind, the questions refused before a request goes out, and the ways one fails.
 const crWrites: Step[] = [
   write('/pr/create', 'key-create', { head: 'feature', base: 'main' }, { title: 'Change 9', body: 'What it does' }),
   write('/pr/create', 'key-create', { head: 'feature', base: 'main' }, { title: 'Change 9', body: 'What it does' }),
@@ -327,7 +321,6 @@ add('write fails before any request', [...enter(), write('/pr/comment', 'key-sti
 add('write outcome unknown and the same key again', [...enter(), write('/pr/comment', 'key-unknown', { number: 3 }, { body: 'Words' }), write('/pr/comment', 'key-unknown', { number: 3 }, { body: 'Words' })],
   guest({}, { 'mutation.perform': { verb: 'POST', error: { message: 'Lost answer', code: 'LOST', status: 500 } } }));
 
-// Votes and revisions where the contribution declares them, and what happens where it does not.
 add('votes and revisions', [...enter(), read('/pulls/context', { number: 3, owner: 'acme', repo: 'widget', revision: head }), read('/pulls/context', { number: 3, owner: 'acme', repo: 'widget', revision: 'HEAD' }),
   walk('/api/walkthrough/pr-diff', { kind: 'pr', number: 3, revision: head }),
   write('/pr/review', 'key-vote', { number: 3, headSha: head }, { votes: { 'Code-Review': 2, Verified: 1 }, body: 'Ship it' }),
@@ -353,7 +346,6 @@ add('addresses not served', [...enter(),
   send('POST', `${T}/pr/thread/start`, { directory: '/p/project', repositoryId: '{{repository}}', provider: 'ext-acmegit', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', idempotencyKey: 'key-thread-start', target: { project: { owner: 'acme', name: 'widget' }, number: 3 }, body: 'x' }),
   send('POST', `${T}/discussions/comment`, { directory: '/p/project', repositoryId: '{{repository}}', provider: 'ext-acmegit', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', idempotencyKey: 'key-discussion', target: { project: { owner: 'acme', name: 'widget' }, number: 3 }, body: 'x' })]);
 
-// People of this host are known by a name, not by a number.
 add('reviewers by name', [...enter(), ...[['ann', 'bob'], ['5'], ['a\nb'], ['x'.repeat(257)], []].map((reviewers, i) => write('/pr/reviewers', `key-by-name-${i}`, { number: 3 }, { reviewers }))],
   guest({}, {}, { limits: { commentMaxLength: 1000, reviewerId: 'login', labelsMax: 10, reviewersMax: 5 } }));
 export default out;

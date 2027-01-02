@@ -1,4 +1,3 @@
-// GitHub: every read and write, and what happens when it answers badly.
 import { home, ok, scene, account, signedIn, repository, url, context, look, type Json, type Scene, type World } from '../scm/build.ts';
 import { sweep, type Read, type Write } from '../scm/sweep.ts';
 
@@ -17,7 +16,6 @@ const issue = (number: number, more: Record<string, Json> = {}): Record<string, 
 const comment = (id: number, user: Json, more: Record<string, Json> = {}): Record<string, Json> => ({ id, body: `Note ${id}`, user, html_url: `${site}/acme/widget/issues/7#issuecomment-${id}`, issue_url: `${at}/issues/7`, created_at: '2026-01-03T00:00:00Z', updated_at: '2026-01-04T00:00:00Z', ...more });
 const run = (id: number, name: string, status: string, conclusion: Json, more: Record<string, Json> = {}): Record<string, Json> => ({ id, name, status, conclusion, app: { id: 15, name: 'Actions', slug: 'github-actions' }, details_url: `${site}/acme/widget/actions/runs/900/job/${id}`, html_url: `${site}/acme/widget/actions/runs/900/job/${id}`, started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:01:00Z', output: { title: 'Result', summary: 'Sum', text: null, annotations_count: 1 }, ...more });
 
-// Answers of GraphQL, picked by the words of the question.
 const many = (...nodes: Json[]) => ({ nodes });
 const checkRun = (databaseId: number, name: string, status: string, conclusion: Json, more: Record<string, Json> = {}) => ({ __typename: 'CheckRun', databaseId, name, status, conclusion, startedAt: '2026-01-01T00:00:00Z', checkSuite: { app: { databaseId: 15 } }, ...more });
 const checks = (more: Record<string, Json> = {}) => [checkRun(1, 'build', 'COMPLETED', 'SUCCESS', more), checkRun(2, 'test', 'COMPLETED', 'FAILURE', more), checkRun(3, 'lint', 'IN_PROGRESS', null, more), { __typename: 'StatusContext', context: 'ci/old', state: 'PENDING', ...more }];
@@ -66,7 +64,6 @@ const answers: Record<string, Json> = {
   'label(name:': inRepo({ l0: { id: 'L_2', name: 'docs' } }), 'addLabelsToLabelable(': { data: { addLabelsToLabelable: { clientMutationId: null } } }, 'removeLabelsFromLabelable(': { data: { removeLabelsFromLabelable: { clientMutationId: null } } },
   'a0:': { data: { a0: { pullRequest: summary, queueRemoval: { timelineItems: many() } } } }, 'a0 ': { data: { a0: { pullRequest: summary } } },
 };
-// The answers of GraphQL with some of them changed.
 const graphql = (more: Record<string, Json> = {}): World => ({ [graph]: { cases: Object.entries({ ...more, ...Object.fromEntries(Object.entries(answers).filter(([has]) => !(has in more))) }).map(([has, json]) => ({ has, json })) } });
 
 const world: World = {
@@ -145,6 +142,5 @@ const ask = (body: Json) => ({ method: 'POST', target: '/api/source-control/gith
 out.push(scene('github: lists across folders', [look, ...['issue', 'pull', 'discussion', 'odd'].map((kind) => ask({ contexts: [mine], kind })), ask({ contexts: [], kind: 'issue' }), ask({ contexts: [mine, { ...mine, directory: '/p/nothing' }, { ...mine, repositoryId: 'x' }], kind: 'issue', query: 'word', people: 'created' }),
   ask({ contexts: [mine], kind: 'pull', state: 'merged' }), ask({ contexts: [mine], kind: 'pull', people: 'reviewRequested' }), ask({ contexts: [mine], kind: 'pull', cursor: 'x' }), ask({ contexts: [mine], kind: 'pull', labels: ['a', 'b c'] }), ask({ contexts: [mine], kind: 'issue', else: 1 }), ask({}), ask([])], { files: { ...repository({ origin: url('github'), fork: url('github', 'worker/widget') }), ...signedIn([['github', one]]) }, world }));
 void home;
-// A merge is followed for a while in the background, and the old server goes on with it in later scenes. scm-follow.ts asks about that alone.
 export { api, at, done, fork, graphql, main, pull, head, summary, waiting, world };
 export default out.map((item) => ({ ...item, skip: [item.skip, 'tracked-items|github-merge-follow|lock\\.guard'].filter(Boolean).join('|'), ...(/states in lists/.test(item.name) ? {} : { hush: 'fragment PrSummary' }) }));

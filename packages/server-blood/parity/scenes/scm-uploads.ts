@@ -1,5 +1,3 @@
-// Files attached to a pull request go through the server as they come: whole, in part, asked for their size only,
-// broken off on the way, and larger than the server wants to hold.
 import type { Answer, Scene, Step, World } from '../scm/build.ts';
 import github from './scm-github.ts';
 import gitlab from './scm-gitlab.ts';

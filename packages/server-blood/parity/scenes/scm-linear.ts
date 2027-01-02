@@ -1,4 +1,3 @@
-// Linear: its own routes, the same account as a tracker, and the pull request watch.
 import { ok, scene, type Answer, type Json, type Scene, type Step, type World } from '../scm/build.ts';
 
 const api = 'POST https://api.linear.app/graphql', token = 'POST https://api.linear.app/oauth/token', revoke = 'POST https://api.linear.app/oauth/revoke', broker = 'POST https://api.openchamber.dev/v1/oauth/linear';
@@ -34,7 +33,6 @@ const send = (method: string, path: string, body?: Json): Step => ({ method, tar
 const L = '/api/linear', T = '/api/tracker/linear';
 const both = (path: string, generic = path) => [get(`${L}${path}`), get(`${T}${generic}`)];
 const out: Scene[] = [];
-// Every scene has its own workspace: an answer one scene left in a cache must not reach the next.
 let n = 10;
 const add = (name: string, steps: Step[], more: { rows?: Json[]; world?: World; files?: NonNullable<Scene['files']> } = {}) => {
   out.push(scene(`linear: ${name}`, steps, { world: more.world ?? well, files: files(more.rows ?? [row(1)], more.files) }));
@@ -83,12 +81,10 @@ const asked: Record<string, Step[]> = {
   'TeamWorkflowStates(': [get(views[4]!), get(views[5]!)], 'IssueUpdate(': [send('POST', `${L}/issues/update`, { id: 'i-5', stateId: 's' }), send('POST', `${T}/items/update`, { id: 'i-5', stateId: 's' })], 'ListLinearTeams(': [get(views[6]!), get(views[7]!), send('PUT', `${L}/mapping`, { defaultProjectPath: '/p' }), send('PUT', `${T}/mapping`, { defaultProjectPath: '/p' })],
   'CommentCreate(': [on, send('POST', `${L}/session-status`, { kind: 'started', sessionId: 'ses_a', issueIdentifier: 'ENG-5', sessionOrigin: origin }), send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_b', identifier: 'ENG-5', sessionOrigin: origin }), off] };
 for (const [has, steps] of Object.entries(asked)) for (const [fault, answer] of Object.entries(bad)) {
-  // One account is lost at 401, so each request has a file of its own.
   for (const [i, step] of (has === 'CommentCreate(' ? [null] : steps).entries()) add(`${has.replace(/[({ ]+$/, '')} ${i}: ${fault}`, [fresh(), ...(step === null ? steps : [step])], { world: { ...well, [api]: cases({ [has]: answer }) } });
 }
 add('teams on pages', [fresh(), get(`${L}/mapping`)], { world: { ...well, [api]: [cases({ 'ListLinearTeams(': ok({ data: { teams: { nodes: [team], pageInfo: page() } } }) }), cases()] } });
 
-// Signing in.
 const state = { take: { where: 'authorizationUrl' } };
 add('sign in', [send('POST', `${L}/auth/start`, { origin: 'desktop' }), get(`${L}/auth/status`), send('POST', `${T}/auth/start`, {}), get(`${T}/auth/status`), get('/linear/oauth/callback'), get('/linear/oauth/callback?error=access_denied&error_description=No%20%3Cb%3E'), get('/linear/oauth/callback?error=server_error'), get('/linear/oauth/callback?code=x&state=unknown'), get(`${T}/oauth/callback?code=x&state=y`)], { rows: [] });
 const done = (answer: Answer): World => ({ ...well, [`${broker}/poll`]: [answer, { status: 404, json: { error: 'gone' } }] });

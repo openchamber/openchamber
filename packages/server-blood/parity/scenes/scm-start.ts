@@ -1,5 +1,3 @@
-// What a server does with what the one before it left: a pull request a chat waits on, and accounts of Git hosts
-// that have no Git profile yet. Start the stand with --managed --seed=scenes/scm-start.ts.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { account, repository, scene, signedIn, url, type Json, type Scene, type Step } from '../scm/build.ts';
@@ -30,7 +28,6 @@ const said = (more: Record<string, Json>) => { const a0 = { pullRequest: { ...su
 const row = { data: { id, title: 'Tidy the shed', agent: 'build', model: { id: 'm', providerID: 'p' }, location: { directory: '/p/project' }, time: { created: 1, updated: 2, idle: 3 }, cost: 0, tokens: {} } };
 const core: NonNullable<Scene['core']> = { [`GET /api/session/${id}`]: { json: row }, [`GET /api/session/${id}/message`]: { json: { data: [], cursor: {} } }, 'GET /api/session/active': { json: { data: {} } }, [`POST /api/session/${id}/prompt`]: { json: { data: {} } }, 'GET /api/experimental/job': { json: { data: [] } } };
 const list: Step = { target: '/api/pr-watch' };
-// The order matters: each follows from what the one before it left.
 export default [
   scene('start: profiles for accounts that had none', [{ ...granted(ext), settle: 1500 }, { target: '/api/source-control/providers' }, { target: '/api/git/identities' }, { target: '/api/git/identities' }], { world, files: {}, skip: 'pr-watch|tracked-items', hush: 'PrSummary' }),
   { ...scene('start: a saved watch goes on', [list, { ...list, settle: 36_000 }, list], { world: { ...world, ...said({ state: 'MERGED' }) }, mine: id, skip: 'tracked-items|lock\\.guard|^GET /api/session/', files: {} }), core },

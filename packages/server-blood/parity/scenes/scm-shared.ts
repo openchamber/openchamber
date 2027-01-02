@@ -1,4 +1,3 @@
-// What all five services share: the lists, the accounts, the binding of a repository and the doors.
 import { account, clean, context, home, look, ok, providers, query, read, repository, scene, signedIn, url, write, type Json, type Provider, type Scene, type Step, type World } from '../scm/build.ts';
 
 const out: Scene[] = [];
@@ -7,7 +6,6 @@ const on = (provider: Provider, instance = home[provider].instance) => `instance
 let n = 0;
 const next = () => (n += 1);
 
-// Who the service says the token belongs to.
 const person = (provider: Provider, id: number, login: string, more: Record<string, Json> = {}): Json => ({
   github: { id, login, name: 'Worker', email: 'worker@example.com', avatar_url: 'https://example.com/a.png', ...more },
   gitlab: { id, username: login, name: 'Worker', email: 'worker@example.com', avatar_url: 'https://example.com/a.png', ...more },
@@ -53,7 +51,6 @@ for (const provider of providers) {
   out.push(scene(`${provider}: device sign-in`, [{ method: 'POST', target: `${at}/auth/start?${here}`, body: {}, take: { flow: 'flowId' } }, ...['{{flow}}', '', 'nothing', '{{flow}}'].map((flowId) => ({ method: 'POST', target: `${at}/auth/complete?${here}`, body: { flowId } }))], {
     world: { ...good(provider), 'POST https://github.com/login/device/code': ok({ device_code: 'dev1', user_code: 'AB-12', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 }), 'POST https://github.com/login/oauth/access_token': [ok({ error: 'authorization_pending' }), ok({ access_token: 'invented-device', scope: 'repo', token_type: 'bearer' })],
       'POST https://gitlab.com/oauth/token': [{ status: 400, json: { error: 'authorization_pending' } }, ok({ access_token: 'invented-device', refresh_token: 'invented-refresh', expires_in: 7200, scope: 'api' })] } }));
-  // Addresses of an own server.
   for (const instance of ['', 'x y', 'http://plain.example', 'http://127.0.0.1:9', 'http://192.168.1.9', 'https://UPPER.example/', 'https://a.example/path', 'https://u:p@a.example', 'ghe.example.com', 'ftp://a.example'])
     out.push(scene(`${provider}: address ${JSON.stringify(instance)}`, [{ target: `${at}/auth/status?${on(provider, instance)}` }, { target: `${at}/auth/accounts?${on(provider, instance)}` }, { target: `${at}/capabilities?${on(provider, instance)}` }, { method: 'POST', target: `${at}/auth/token?${on(provider, instance)}`, body: { token: 'x', username: 'worker' } }], { files, world: { 'GET https://upper.example/*': { status: 404 } } }));
   const alias = (body: Json): Step => ({ method: 'POST', target: `${base}/instances/aliases`, body });
@@ -61,7 +58,6 @@ for (const provider of providers) {
   out.push(scene(`${provider}: other names of a server`, [alias({ provider, instance: mine, aliases: ['https://alias.example'] }), { target: `${base}/instances` }, alias({ provider, instance: mine, aliases: ['a.example', 'a.example', 'B.example'] }), alias({ provider, instance: mine, aliases: ['x y'] }), alias({ provider, instance: mine, aliases: 'x' }), alias({ provider, instance: mine, aliases: Array(9).fill('x.example') }),
     alias({ provider, instance: mine, aliases: [home[provider].host] }), alias({ provider, instance: home[provider].instance, aliases: ['z.example'] }), alias({ provider, instance: 'https://unknown.example', aliases: [] }), alias({ provider: 'nobody' }), alias([]), alias({ provider, instance: '' }), alias({ provider, instance: mine, aliases: [] }), { target: `${base}/instances` }], { files }));
 
-  // The binding of a repository.
   const repo = repository({ origin: url(provider), fork: url(provider, 'worker/widget'), local: '/somewhere/else' });
   const all = { ...files, ...repo };
   const binding: Step = { target: `${base}/binding?directory=%2Fp%2Fproject`, take: { repository: 'repository.repositoryId', config: 'repository.configRevision' } };
@@ -77,7 +73,6 @@ for (const provider of providers) {
   out.push(scene(`${provider}: how Git signs in`, [binding, { ...binding, ...fetchPrint }, transport('', { expectedRevision: 0, transport: 'https', credentialAccount: { provider, instance: home[provider].instance, accountId: one.id } }), binding, transport('', { expectedRevision: 1, transport: 'system' }), transport('', { expectedRevision: 1, transport: 'system', unverifiedConfirmed: true }), binding, transport('', { expectedRevision: 2, transport: 'anonymous' }), transport('', { expectedRevision: 3, transport: 'ssh', sshCredentialId: 'x' }), transport('', { expectedRevision: 3, transport: 'https', credentialAccount: { provider, instance: home[provider].instance, accountId: 'nobody' } }),
     transport('', { expectedRevision: 3, transport: 'https', credentialAccount: { provider, instance: 'https://else.example', accountId: one.id } }), transport('/remove', { expectedRevision: 3 }), transport('/remove', { expectedRevision: 4 }), transport('/remove', {}), binding], { files: all, look: ['project/.git/config'] }));
 
-  // The context every read and write names.
   const list = (more: Record<string, unknown>, step: Partial<Step> = {}) => read(provider, one, '/pulls/list', more, step);
   const say = (body: Json): Step => ({ method: 'POST', target: `${at}/pr/comment`, body });
   const full = context(provider, one) as unknown as Record<string, Json>;
@@ -85,7 +80,6 @@ for (const provider of providers) {
     ...Object.keys(full).map((key) => say({ ...full, [key]: 'wrong' })), ...Object.keys(full).map((key) => say({ ...full, [key]: null })), say(full), say({ ...full, idempotencyKey: 'k' }), say({ ...full, idempotencyKey: 'k', target: {} }), say({ ...full, idempotencyKey: 'k', target: { project: { owner: 'acme', name: 'widget' }, number: 0 } }), say({ ...full, idempotencyKey: 'k', target: { project: { owner: 'acme', name: 'widget' }, number: 1 } }), say([]), say(null)], { files: all }));
   out.push(scene(`${provider}: a folder without Git`, [look, { target: `${base}/binding?directory=%2Fp%2Fhome` }, { target: `${base}/binding` }, { target: `${base}/binding?directory=` }, { target: `${base}/repository-context?directory=%2Fp%2Fnothing` }, list({ directory: '/p/home' }), list({ directory: '/p/home', linked: '1', primaryRemote: undefined, repositoryId: undefined })], { files: all }));
 }
-// What a service does not have, and the sign-in of Git for a submodule.
 for (const provider of ['gitlab', 'gitea', 'forgejo'] as const) {
   const one = account(provider, next());
   const paths = ['/discussions/answer', '/discussions/comment/delete', '/discussions/comment/update', '/discussions/comment', '/discussions/labels', '/discussions/state', '/discussions/update', '/pr/thread/reply', '/pr/thread/resolve'];
@@ -99,7 +93,6 @@ for (const provider of ['gitlab', 'gitea', 'forgejo'] as const) {
   out.push(scene('sign-in of a submodule', [look, say({}), say({ operation: 'remove' }), say({ kind: 'odd' }), say({ path: '../x' }), say({ path: '/x' }), say({ expectedRevision: 0 }), say({ unverifiedConfirmed: false }), say({ transport: 'https' }), say({ transport: 'anonymous' }), { method: 'POST', target: `${base}/binding/auxiliary`, body: [] }, { method: 'POST', target: `${base}/binding/auxiliary`, auth: 'none', body: wish }, { ...say({}), auth: 'device' }],
     { files: { ...repository({ origin: url('github') }), ...signedIn([['github', one]]) }, world: good('github', one.user, one.login) }));
 }
-// Addresses from before the five services had one API.
 const old = ['/pr/status', '/repo/upstream', '/repo/branches', '/issues/list', '/issues/get', '/issues/comments', '/pulls/list', '/pulls/context', '/me', '/auth/status', '/auth/accounts'];
 const hub = account('github', next());
 out.push(scene('github: the old addresses', [...old.map((path) => ({ target: `/api/github${path}` })), ...['/pr/create', '/pr/update', '/pr/merge', '/pr/ready', '/auth/start', '/auth/complete', '/auth/token', '/auth/ssh-url', '/auth/activate', '/auth/cli', '/auth/gh-cli'].flatMap((path) => [{ method: 'POST', target: `/api/github${path}`, body: {} }, { method: 'POST', target: `/api/github${path}`, body: { accountId: hub.id, token: 'invented-old', disabled: true } }]), { method: 'POST', target: `${base}/github/auth/gh-cli`, body: { disabled: false } }, { method: 'DELETE', target: `/api/github/auth?accountId=${encodeURIComponent(hub.id)}` }],

@@ -1,10 +1,7 @@
-// The Source board reads again when a turn ended in a folder: what the windows hear, also on a machine that keeps
-// projects for other computers.
 import { scene, type Json, type Scene } from '../scm/build.ts';
 
 const out: Scene[] = [];
 let n = 0;
-// Long ago, so that a recording and a later run name the same moment.
 const then = Date.UTC(2025, 0, 1);
 const clones = { 'github.com/acme/widget': '/p/kept/widget' };
 const keeps = { 'kept/widget/README.md': 'kept', 'data/satellites.json': { version: 1, hubs: { hub_one: [{ identity: 'github.com/acme/widget', cloneUrl: 'https://github.com/acme/widget.git' }] }, clones } };
@@ -12,7 +9,6 @@ const ev = (type: string, id: string, directory: string | null, data: Record<str
   id: `evt_act${n += 1}`, type, created: then, ...(directory === null ? {} : { location: { directory } }), data: { sessionID: id, ...data } });
 const add = (name: string, events: (id: string) => Json[], files: Scene['files'] = {}, folder = '/p/project') => {
   const id = `ses_dailyk9${n += 1}`;
-  // The announcement comes three seconds after the turn.
   out.push(scene(`source board: ${name}`, [{ target: '', events: events(id), settle: 4500 }], { listen: { stream: '/api/openchamber/events', only: 'source-control' }, files,
     skip: '^push-open-tags|^tracked-items', core: Object.fromEntries([id, `${id}b`].map((one) => [`GET /api/session/${one}`, row(one, folder)])) as Scene['core'] }));
 };

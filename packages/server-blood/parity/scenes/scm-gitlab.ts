@@ -1,4 +1,3 @@
-// GitLab: every read and write, and what happens when it answers badly.
 import { home, ok, type Json, type Scene, type World } from '../scm/build.ts';
 import { sweep, type Read, type Write } from '../scm/sweep.ts';
 
@@ -77,7 +76,6 @@ const graphAnswers: Record<string, Json> = {
   ] } } } } },
   mergeRequestRequestChanges: { data: { mergeRequestRequestChanges: { mergeRequest: { iid: '3' }, errors: [] } } },
 };
-// The answers of GraphQL with some of them changed.
 const graphql = (more: Record<string, Json> = {}): World => ({
   [`POST ${graph}`]: { cases: Object.entries({ ...more, ...Object.fromEntries(Object.entries(graphAnswers).filter(([has]) => !(has in more))) }).map(([has, json]) => ({ has, json })) },
 });
