@@ -174,7 +174,7 @@ priv layer LimitLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 priv fn limit_active(config: Access, id: str) -> Option<str> needs { http.Client } {
     let url = "http://127.0.0.1:${config.upstream}/api/credential"
     let ask = http.ClientRequest.get(url).with_max_response_bytes(16777216)
-    let headers = [("accept", "*/*"), ("accept-encoding", "gzip, deflate"), ("accept-language", "*"), ("sec-fetch-mode", "cors")]
+    let headers = [("accept", "*/*"), ("accept-encoding", "identity"), ("accept-language", "*"), ("sec-fetch-mode", "cors")]
     let call = ask
     for (name, value) in headers { call = call.with_header(name, value) ?? return .None }
     if !config.upstream_auth.is_empty() { call = call.with_header("Authorization", config.upstream_auth) ?? return .None }
