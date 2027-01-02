@@ -29,19 +29,19 @@ pub fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
         }
         .None => {}
     }
-    std.path.normalize(std.path.join(std.path.join(current_home(), ".config"), "openchamber"))
+    path_clean(path_join(path_join(current_home(), ".config"), "openchamber"))
 }
 
 pub fn tunnel_profiles_path() -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.join(data_dir(), "tunnel-profiles.json")
+    path_join(data_dir(), "tunnel-profiles.json")
 }
 
 pub fn legacy_cloudflare_path() -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.join(data_dir(), "cloudflare-managed-remote-tunnels.json")
+    path_join(data_dir(), "cloudflare-managed-remote-tunnels.json")
 }
 
 priv fn tunnel_cli_state_path() -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.join(data_dir(), "tunnel-cli-state.json")
+    path_join(data_dir(), "tunnel-cli-state.json")
 }
 
 pub fn normalize_profile_provider(value: Option<str>) -> str {
@@ -555,6 +555,7 @@ pub fn read_tunnel_profiles_disk(should_warn: bool) -> TunnelProfilesStore needs
 }
 
 pub fn warn_if_unsafe_file_permissions(file_path: str) -> () needs { std.sys.Fs, std.sys.Stdio } {
+    if on_windows() { return }
     let st = stat_optional(file_path.clone()) ?? return
     let perms = st.mode.to_u32() & 0o777
     if (perms & 0o077) != 0 {

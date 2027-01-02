@@ -87,3 +87,12 @@ test "tunnel doctor asks the provider API and keeps fetch failed for a failed co
         assert result.reachable && result.status == 200 && result.error == ""
     }
 }
+
+test "the install advice for a tunnel program names the command of this system" {
+    let site = "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/"
+    assert tunnel_install("cloudflare","win32",site) == "winget install --id Cloudflare.cloudflared"
+    assert tunnel_install("cloudflare","darwin",site) == "brew install cloudflared"
+    assert tunnel_install("cloudflare","linux",site) == "Download cloudflared from $site"
+    assert tunnel_install("ngrok","win32","") == "winget install ngrok -s msstore"
+    assert tunnel_install("tailscale","win32","") == "Download Tailscale from https://tailscale.com/download/windows"
+}

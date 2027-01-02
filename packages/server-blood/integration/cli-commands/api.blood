@@ -67,19 +67,19 @@ pub fn openchamber_data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
         .Some(value) => value,
         .None => "",
     }
-    std.path.normalize(std.path.join(std.path.join(home, ".config"), "openchamber"))
+    path_clean(path_join(path_join(home, ".config"), "openchamber"))
 }
 
 pub fn run_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.normalize(std.path.join(openchamber_data_dir(), "run"))
+    path_clean(path_join(openchamber_data_dir(), "run"))
 }
 
 pub fn instance_file_path(port: u64) -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.normalize(std.path.join(run_dir(), "openchamber-${port}.json"))
+    path_clean(path_join(run_dir(), "openchamber-${port}.json"))
 }
 
 pub fn settings_file_path() -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.normalize(std.path.join(openchamber_data_dir(), "settings.json"))
+    path_clean(path_join(openchamber_data_dir(), "settings.json"))
 }
 
 pub fn read_json_file(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {

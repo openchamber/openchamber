@@ -81,15 +81,30 @@ priv fn tunnel_dependency(provider: str) -> TunnelDependency needs { TunnelIO, s
         "ngrok" => "https://ngrok.com/download",
         _ => "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/",
     }
-    let command = if provider == "tailscale" { "curl -fsSL https://tailscale.com/install.sh | sh" } else { "Download $binary from $url" }
-    let detail = if provider == "tailscale" { "Install it with: $command" } else { command.clone() }
+    let platform = if std.os.target() is .MacOs { "darwin" } else if std.os.target() is .Windows { "win32" } else { "linux" }
+    let command = tunnel_install(provider,platform,url)
+    let detail = if command.starts_with("Download ") { command.clone() } else { "Install it with: $command" }
     let result = tunnel_probe([binary.clone(),if cf { "--version" } else { "version" }])
     let available = result.is_some()
     let version = result ?? ""
     if provider == "tailscale" { version = version.split("\n")[0].trim() }
     TunnelDependency { available, provider: provider.clone(), dependency: binary.clone(),
         version: tunnel_optional(version), installCommand: command, installUrl: url, message: "$binary is not installed. $detail",
-        platform: if std.os.target() is .MacOs { "darwin" } else { "linux" } }
+        platform }
+}
+
+priv fn tunnel_install(provider: str, platform: str, url: str) -> str {
+    match (provider,platform) {
+        ("tailscale","darwin") => "Download Tailscale from https://tailscale.com/download/mac",
+        ("tailscale","win32") => "Download Tailscale from https://tailscale.com/download/windows",
+        ("tailscale",_) => "curl -fsSL https://tailscale.com/install.sh | sh",
+        ("ngrok","darwin") => "brew install ngrok",
+        ("ngrok","win32") => "winget install ngrok -s msstore",
+        ("ngrok",_) => "Download ngrok from $url",
+        (_,"darwin") => "brew install cloudflared",
+        (_,"win32") => "winget install --id Cloudflare.cloudflared",
+        _ => "Download cloudflared from $url",
+    }
 }
 
 priv fn tunnel_optional(value: str) -> Option<str> {

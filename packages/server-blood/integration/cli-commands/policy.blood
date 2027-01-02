@@ -28,7 +28,19 @@ priv fn env_string(name: str) -> Option<str> needs { std.sys.Env } {
     }
 }
 
-priv fn policy_path() -> str {
+// Windows also reads the folder ProgramData names, after the fixed one.
+priv fn policy_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let fixed = fixed_policy_path()
+    if !on_windows() { return fixed }
+    let folder = (std.sys.Env.var("ProgramData") ?? "").trim().clone()
+    if folder.is_empty() { return fixed }
+    let named = path_join(folder, "OpenChamber\\policy.json")
+    let missing = try std.sys.Fs.lstat(fixed)
+    if missing is .Err(error) { if error.kind is .NotFound { return named } }
+    fixed
+}
+
+priv fn fixed_policy_path() -> str {
     match std.os.target() {
         .MacOs => "/Library/Application Support/OpenChamber/policy.json",
         .Windows => "C:\\ProgramData\\OpenChamber\\policy.json",
