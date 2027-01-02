@@ -1,0 +1,36 @@
+namespace server
+
+priv fn room_session(count: u64) -> BrowserSession {
+    let session = BrowserSession {}
+    for i in 1..count + 1 { session.active.push(BrowserGrant { id: i, cookie: "c=$i", until: std.u64.MAX, seen: 100 + i }) }
+    session.sequence = count
+    session
+}
+
+test "one more sign-in ends the session nobody used for the longest" {
+    let session = room_session(BROWSERS_KEPT)
+    // The oldest is a page in use, and a device key is no browser.
+    session.active[0].seen = 999999
+    session.active.push(BrowserGrant { id: 9000, cookie: "", until: std.u64.MAX, client: "phone", key: "k" })
+    browser_room(mut session, 1000)
+    assert browser_count(session) == BROWSERS_KEPT - 1
+    assert grant_live(session, 1, 1000) && !grant_live(session, 2, 1000) && grant_live(session, 3, 1000) && grant_live(session, 9000, 1000)
+    assert session.revoked == [2]
+}
+
+test "nobody gives way while there is room" {
+    let session = room_session(BROWSERS_KEPT - 1)
+    browser_room(mut session, 1000)
+    assert browser_count(session) == BROWSERS_KEPT - 1 && session.revoked.is_empty()
+}
+
+test "a second connect in a row keeps those who wait for the first" {
+    let owner = children_init(Access {})
+    children_connected(mut owner)
+    let first = owner.stream
+    children_connected(mut owner)
+    assert owner.stream == first && owner.live
+    children_disconnected(mut owner)
+    children_connected(mut owner)
+    assert owner.stream == first + 1
+}

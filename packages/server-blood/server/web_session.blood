@@ -16,7 +16,7 @@ priv fn remember_browser(mut current: BrowserSession, cookie: str, value: ocuise
     current.sequence += 1
     current.active.push(BrowserGrant {
         id: current.sequence, cookie: cookie.clone(), generation: value.generation.clone(),
-        exp: value.exp, until: now + (value.exp * 1000 - wall) * 1000000, claim: value.claim.clone(), checked: now,
+        exp: value.exp, until: now + (value.exp * 1000 - wall) * 1000000, claim: value.claim.clone(), checked: now, seen: now,
     })
 }
 
@@ -63,6 +63,7 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
     let now = std.sys.Clock.now()
     expire_browsers(mut current, now)
     let old = browser_grant(fields, current, websocket, now)
+    if old is .Some(grant) { for i in 0..current.active.len() { if current.active[i].id == grant.id { current.active[i].seen = now } } }
     if old is .Some(grant) && grant.checked != 0 && now >= grant.checked && now - grant.checked < 2 * SESSION_CHECK_NS && grant.claim.is_none() {
         return true
     }
@@ -84,7 +85,7 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
             return true
         }
         for grant in current.active { if grant.cookie == cookie { return true } }
-        if browser_count(current) >= 128 { return false }
+        browser_room(mut current, now)
         remember_browser(mut current, cookie, verified, wall, now)
     } else if old is .Some(grant) {
         expire_browsers(mut current, now, grant.id)

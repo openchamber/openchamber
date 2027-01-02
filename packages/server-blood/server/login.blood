@@ -51,6 +51,8 @@ priv struct BrowserGrant {
     generation: str = "",
     // When the profile and its secret last confirmed the cookie.
     checked: u64 = 0,
+    // The last request that came with the cookie.
+    seen: u64 = 0,
     // Set for a device key instead of the cookie: its client and the digest of
     // its header. The id then closes the device's streams like a browser's.
     client: str = "",
@@ -252,6 +254,19 @@ priv fn browser_count(session: BrowserSession) -> u64 {
     count
 }
 
+// The old server kept no list and so had no limit. Here the session nobody used for the longest gives way.
+// Its signed cookie stays good: the next request brings the session back, and a page reopens its streams.
+priv fn browser_room(mut current: BrowserSession, now: u64) {
+    while browser_count(current) >= BROWSERS_KEPT {
+        let oldest: u64 = 0
+        let seen = std.u64.MAX
+        for grant in current.active { if grant.client.is_empty() && grant.seen < seen { oldest = grant.id; seen = grant.seen } }
+        expire_browsers(mut current, now, oldest)
+    }
+}
+
+priv const BROWSERS_KEPT: u64 = 1024
+
 // Runs for each request before admission, like restore_browser.
 // Pages, sign-in itself and passkeys never looked at a client key.
 priv fn key_read(route: u32, path: str) -> bool {
@@ -421,13 +436,14 @@ priv fn issue_session(req: http.Request, config: Access, mut current: BrowserSes
     let fields = request_headers(req) ?? return problem(400, "Invalid headers")
     let now = std.sys.Clock.now()
     expire_browsers(mut current, now)
-    if current.blocked || browser_count(current) >= 128 { return problem(503, "Session unavailable") }
+    if current.blocked { return problem(503, "Session unavailable") }
+    browser_room(mut current, now)
     if config.web_session && !config.open_ui { return issue_web(req, fields, config, mut current, expected) }
     let random = std.sys.Random.bytes(32) ?? return problem(503, "Session unavailable")
     if browser_grant(fields, current, false, now) is .Some(old) && old.client.is_empty() { expire_browsers(mut current, now, old.id) }
     current.sequence += 1
     let cookie = "oc_local_${config.port}=${std.enc.hex_str(random)}"
-    current.active.push(BrowserGrant { id: current.sequence, cookie: cookie.clone(), until: now + 1800000000000 })
+    current.active.push(BrowserGrant { id: current.sequence, cookie: cookie.clone(), until: now + 1800000000000, seen: now })
     let body = if config.open_ui { r#"{"authenticated":true,"disabled":true}"# } else { r#"{"authenticated":true}"# }
     json(200, body).with_header("Set-Cookie", "$cookie; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800")
 }
