@@ -1,6 +1,3 @@
-// Pull requests that wait for their merge: one merges, one fails its checks, one stops waiting.
-// Both servers start from the same checkout binding and hear about the outcome over the notification
-// stream, web push and APNs.
 import { createHash } from 'node:crypto';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -35,9 +32,6 @@ const GIT_CONFIG = `[core]
 \tfetch = +refs/heads/*:refs/remotes/origin/*
 `;
 
-// The repository identity is stored with the inode and birth time of each server's own .git folder.
-// Both servers name the same repository, so the request bodies below can carry a fixed repositoryId.
-// Start the stand with --seed=scenes/pulls.ts: a server looks for the repository only when it starts.
 export const seed = (dir: string) => {
   const gitDir = path.join(dir, 'project', '.git');
   mkdirSync(path.join(gitDir, 'refs', 'heads'), { recursive: true });
@@ -94,13 +88,13 @@ const preferences = (more: Record<string, Json> = {}): Json => ({
     key, { value, updatedAt: 1700000000000 },
   ])),
 });
-const gitFiles: Record<string, Json> = {
+const gitFiles = {
   'project/.git/HEAD': 'ref: refs/heads/main\n',
   'project/.git/config': GIT_CONFIG,
   'project/.git/objects/info/packs': '',
 };
 
-const pushWorld: Record<string, Answer> = {
+const pushWorld = {
   'POST https://push.example.com/one': { status: 201, text: '' },
   'POST https://push2.example.com/two': { status: 201, text: '' },
   'POST https://fcm.googleapis.com/fcm/send/three': { status: 201, text: '' },
@@ -195,7 +189,7 @@ const enableAutoMerge: Answer = {
     },
   },
 };
-const githubWorld = (number: number, graphql: Answer | Answer[]): Record<string, Answer | Answer[]> => ({
+const githubWorld = (number: number, graphql: Answer | Answer[]) => ({
   ...pushWorld,
   [`GET https://api.github.com/repos/${OWNER}/${REPO}`]: { json: repoMeta },
   [`GET https://api.github.com/repos/${OWNER}/${REPO}/pulls/${number}`]: { json: restPull(number) },
@@ -218,7 +212,6 @@ const mergeBody = (number: number, key: string): Json => ({
   },
   method: 'squash',
 });
-// How the merge itself is asked for and kept belongs to source control. Here only the notice counts.
 const skip = '^\\w+ https://api.github.com/|^(session-|unread|relay-identity|settings|preferences|remote-clients|source-control-|scm-github-|github-merge-|tracked-items)';
 
 const scene = (name: string, number: number, terminal: 'merged' | 'checks-failed' | 'removed'): Scene => {
@@ -235,7 +228,6 @@ const scene = (name: string, number: number, terminal: 'merged' | 'checks-failed
     { target: '', world: githubWorld(number, followAnswer(final)), settle: 66000 },
   ];
   if (terminal !== 'merged') {
-    // Stop following after the notice, so the next scene starts with no waiting merge.
     steps.push({
       method: 'POST', target: '/api/source-control/github/pr/merge', body: mergeBody(number, `parity-pull-${number}-done`),
       world: {
@@ -253,7 +245,7 @@ const scene = (name: string, number: number, terminal: 'merged' | 'checks-failed
     files: {
       'data/settings.json': settings(),
       'data/preferences.json': preferences(),
-      'data/relay-identity.json': identity as unknown as Json,
+      'data/relay-identity.json': identity,
       'data/github-auth.json': authFile,
       'data/source-control-bindings.json': bindingFile,
       ...gitFiles,

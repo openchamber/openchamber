@@ -16,15 +16,11 @@ if [[ $group == files || $group == account || $group == opencode ]]; then unset 
 elif [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
   eval "$(env -u LD_PRELOAD -u PARITY_CLOCK bun clock.ts env)"
 fi
-# Each stand (and each share of source control) gets its own loopback, so one stand's
-# dev-server discovery cannot knock on another stand's ports.
-if [[ -z ${PARITY_NET_ISOLATED:-} ]]; then
-  isolate=
-  case $group in
-    quota|speech|opencode|extensions) isolate=1 ;;
-    scm) [[ -n ${PARITY_RECORD:-} || -n ${PARITY_PART:-} ]] && isolate=1 ;;
-  esac
-  if [[ -n $isolate ]]; then exec env PARITY_NET_ISOLATED=1 unshare -rn sh -c 'ip link set lo up; exec bash "$@"' sh "$0" "$@"; fi
+# Every stand runs in its own network with loopback and a DNS trap: there is no internet,
+# an unknown address fails at once, and its name reaches the log.
+if [[ -z ${PARITY_NET_ISOLATED:-} && -z ${PARITY_NET:-} ]]; then
+  [[ -n ${PARITY_DENY_LOG:-} ]] || export PARITY_DENY_LOG=$(mktemp "${TMPDIR:-/tmp}/parity-deny.XXXXXX")
+  exec "$PWD/netns.sh" bash "$0" "$@"
 fi
 accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
@@ -162,7 +158,7 @@ if [[ $group == machines ]]; then
     if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record "cases/$kind.jsonl" "$@"; else set -- blood-blood --replay "cases/$kind.jsonl" --accepted "cases/$([[ $kind == machines-leads ]] && echo machines-leads || echo machines).accepted.tsv" "$@"; fi
     # A server reports how much room its disk has, so the stand gets a memory disk of its own. On the shared one
     # the folders of other stands decide whether it is full.
-    unshare -rnm sh -c 'ip link set lo up; mount -t tmpfs -o size=16g,mode=1777 tmpfs /dev/shm; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+    unshare -m sh -c 'mount -t tmpfs -o size=16g,mode=1777 tmpfs /dev/shm; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
   }
   rc=0; machines machines || rc=$?
   machines machines-domain --domain || rc=$?
@@ -186,7 +182,6 @@ fi
 log=$(mktemp)
 own=
 gitwrap=
-trap 'rm -f "$log"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
 rc=0
 # The tests leave a copy of their program, and it runs again as long as no source
 # changed. One program holds the whole server and the checks of settings, signin,
@@ -198,7 +193,11 @@ mkdir -p "$kept"; chmod 700 "$kept"
 # Scenes of files and git mostly wait for the disk and small programs, so several shares of them run at once.
 parts=1
 if [[ $group == files || $group == git ]]; then parts=$(nproc); [[ $parts -le 8 ]] || parts=8; own=$(mktemp -d "$kept/.$group-root.XXXXXX"); server=$(cd .. && pwd -P); fi
-box=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin
+netconf=$(mktemp -d "$kept/.net.XXXXXX")
+trap 'rm -rf "$netconf"; rm -f "$log"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
+printf 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n' > "$netconf/resolv.conf"
+printf 'passwd: files\ngroup: files\nhosts: files dns\n' > "$netconf/nsswitch.conf"
+box=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind "$netconf/resolv.conf" /etc/resolv.conf --ro-bind "$netconf/nsswitch.conf" /etc/nsswitch.conf --symlink usr/bin /bin --symlink usr/sbin /sbin
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME")
 if [[ $group == files ]]; then
   # Names, links and modes on disk are compared too, so the server runs where /p is its own folder. A relative path of

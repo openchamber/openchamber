@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -34,13 +35,16 @@ type spaceFollower struct {
 	argv     []string
 	ctx      context.Context
 	cancel   context.CancelFunc
+	silent   atomic.Bool
 }
 
 const (
-	followEvents  = "/api/event"
-	followEvent   = 16 << 20
-	followQueued  = 32 << 20
-	followStall   = time.Minute
+	followEvents = "/api/event"
+	followEvent  = 16 << 20
+	followQueued = 32 << 20
+	// A line with no byte for this long is taken for dead and opened again.
+	followStall   = 20 * time.Second
+	controlStall  = time.Minute
 	followReading = 10 * time.Second
 	followStatus  = 4 << 20
 	followTitle   = 1024
@@ -88,7 +92,8 @@ func followStart(id, path string, argv []string) bool {
 	go func() {
 		defer spaceRegistry.running.Done()
 		why := f.run()
-		stopped := f.ctx.Err() != nil
+		// Nobody stopped a line that went silent: it was lost.
+		stopped := f.ctx.Err() != nil && !f.silent.Load()
 		f.cancel()
 		spaceFollow.Lock()
 		defer spaceFollow.Unlock()
@@ -190,9 +195,16 @@ func (f *spaceFollower) run() string {
 			f.read("title", "/api/openchamber/space-task-title", followTitle)
 		}
 	}()
-	stall := time.AfterFunc(followStall, f.cancel)
+	quiet := controlStall
+	if f.path == followEvents {
+		quiet = followStall
+	}
+	stall := time.AfterFunc(quiet, func() {
+		f.silent.Store(true)
+		f.cancel()
+	})
 	defer stall.Stop()
-	f.frames(bufio.NewReaderSize(res.Body, 65536), func() { stall.Reset(followStall) })
+	f.frames(bufio.NewReaderSize(res.Body, 65536), func() { stall.Reset(quiet) })
 	return ""
 }
 

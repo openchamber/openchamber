@@ -81,6 +81,8 @@ const calmText = (text: string, server: Server, exact = false) => {
   // A file stat carries the mtime of that server's own copy of the fixture.
   .replaceAll(/"mtime":\d+/g, '"mtime":<clock>')
   .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>')
+  // The name of a screenshot holds the moment it was taken.
+  .replaceAll(/\b\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}\b/g, '<moment>')
   // A frame grant is a random URL-safe token and its lifetime moves with the clock.
   .replaceAll(/"grant":"[A-Za-z0-9_-]{32}"/g, '"grant":"<grant>"')
   .replaceAll(/(\/api\/guest-files\/)[A-Za-z0-9_-]{32}/g, '$1<grant>')
@@ -98,12 +100,31 @@ const calmText = (text: string, server: Server, exact = false) => {
 const OWN_FILES = new Set(['data/skills-github-meta.json', 'data/opencode-trust.open', 'data/opencode-trust.open.lock']);
 // Empty files two servers of one profile lock, see server/shared_store.blood. The old one had no such locks.
 const ownFile = (name: string) => OWN_FILES.has(name) || name === 'data/turns/' || name === 'data/turns' || name.startsWith('data/turns/');
-type Seen = { status: number; headers: Record<string, string>; text: string; files: Record<string, string>; sent: string[]; world: Json[] };
+type Seen = { status: number; headers: Record<string, string>; text: string; files: Record<string, string>; sent: string[]; world: Json[]; heard?: string[] };
 const auth = (server: Server, who: Step['who'] = 'owner'): Record<string, string> => {
   const own = { origin: server.url, 'sec-fetch-site': 'same-origin' };
   if (who === 'owner') return { ...own, cookie: server.cookie };
   if (who === 'none') return own;
   return { authorization: `Bearer ${who === 'hub' ? tokens.hub : tokens.paired}`, ...own };
+};
+// What a window hears during a scene.
+const ears = new Map<string, { rows: string[]; end: () => void }>();
+const listenTo = async (server: Server, kinds: string) => {
+  const stop = new AbortController();
+  const ear = { rows: [] as string[], end: () => stop.abort() };
+  ears.set(server.name, ear);
+  const wanted = new RegExp(`"type":"${kinds}"`);
+  const stream = await fetch(`${server.url}/api/openchamber/events`, { headers: { ...auth(server), accept: 'text/event-stream' }, signal: stop.signal });
+  void (async () => {
+    let text = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) {
+      const parts = (text + decoder.decode(chunk, { stream: true })).split('\n\n');
+      text = parts.pop() ?? '';
+      for (const part of parts) if (wanted.test(part)) ear.rows.push(calmText(part.replace(/^data: /, ''), server));
+    }
+  })().catch(() => {});
+  await Bun.sleep(150);
 };
 const variables = new Map<string, Record<string, string>>();
 const variablesOf = (server: Server) => {
@@ -143,9 +164,11 @@ const pickFrom = (text: string, expression: string) => {
   return value;
 };
 const describe = (entry?: Entry) => (!entry ? '<removed>' : entry.link !== undefined ? `-> ${entry.link}` : `${entry.mode.toString(8)} ${entry.text ?? 'folder'}`);
+// A server adds the picture of the computer a moment after its start, so its place among the fields is chance.
+const sorted = (entry: Entry) => `${entry.mode.toString(8)} ${JSON.stringify(Object.entries(parse(entry.text ?? '') ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))}`;
 const parse = (text: string): Json | undefined => { try { return JSON.parse(text); } catch { return undefined; } };
 
-const rawRequest = (server: Server, step: Step, vars: Record<string, string>, before: Map<string, Entry>): Promise<{ seen: Seen; rawText: string }> => new Promise((resolve) => {
+const rawRequest = (server: Server, step: Step, vars: Record<string, string>, before: Map<string, Entry>, recorded?: Seen): Promise<{ seen: Seen; rawText: string }> => new Promise((resolve) => {
   const host = new URL(server.url);
   const socket = net.connect(Number(host.port), host.hostname);
   const stepHeaders = Object.fromEntries(Object.entries(step.headers ?? {}).map(([key, value]) => [key.toLowerCase(), substitute(value, vars)]));
@@ -210,8 +233,15 @@ const rawRequest = (server: Server, step: Step, vars: Record<string, string>, be
     if (listening) return;
     listening = true;
     void (async () => {
+      const said = () => wsText(buffer.subarray(split + 4)).split('\n');
+      const due = recorded?.text.split('\n') ?? [];
+      const picture = due.findIndex((row) => row.startsWith('binary '));
+      const reply = due.findIndex((row) => /"type":"(error|resized|clipboard)"/.test(row));
+      // The first picture comes once the service runs, and the old server had it before anything was said.
+      if (step.say?.length && picture >= 0 && (reply < 0 || picture < reply)) await patiently(`${step.target} first picture`, () => said().some((row) => row.startsWith('binary ')));
       for (const message of step.say ?? []) { await Bun.sleep(150); socket.write(wsFrame(typeof message === 'string' ? message : JSON.stringify(message))); }
       await Bun.sleep(step.listen ?? 0);
+      if (due.length > 1) await patiently(`${step.target} said everything`, () => said().length >= due.length);
       await finish(status, responseHeaders, wsText(buffer.subarray(split + 4)));
     })();
   });
@@ -269,7 +299,7 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>, recor
     }
     await Bun.sleep(2500);
   }
-  if (step.method === 'WS') return rawRequest(server, step, vars, before);
+  if (step.method === 'WS') return rawRequest(server, step, vars, before, recorded);
   const headers: Record<string, string> = { 'accept-encoding': 'identity', ...auth(server, step.who) };
   for (const [key, value] of Object.entries(step.headers ?? {})) headers[key] = substitute(value, vars);
   const init: RequestInit = { method: step.method, headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) };
@@ -317,12 +347,13 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>, recor
   const seen: Seen = { status: answer.status, headers: {}, text: '', files: {}, sent: [], world: [] };
   for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
   seen.text = rawText.startsWith('base64:') ? rawText : calmText(rawText, server, step.exact);
-  for (const [name, entry] of after) if (!ownFile(name) && !same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
+  for (const [name, entry] of after) if (!ownFile(name) && !same(before.get(name), entry)) seen.files[calmText(name, server)] = calmText(name === 'data/settings.json' ? sorted(entry) : describe(entry), server);
   for (const name of before.keys()) if (!after.has(name) && !ownFile(name)) seen.files[name] = '<removed>';
   for (const folder of step.left ?? []) seen.files[`${folder} holds`] = readdirSync(path.join(server.dir, folder)).filter((name) => /^(openchamber-update-check-|tmp_)|\.keep$/.test(name)).sort().join(' ');
   before.clear(); for (const [name, entry] of after) before.set(name, entry);
   seen.sent = await stubRequests(server, step.target);
   seen.world = await worldRequests(server);
+  if (step.heard) seen.heard = ears.get(server.name)?.rows.splice(0) ?? [];
   return { seen, rawText };
 };
 
@@ -343,6 +374,7 @@ const compareSeen = (a: Seen, b: Seen, add: (what: string, old: unknown, now: un
   for (const name of new Set([...Object.keys(a.headers), ...Object.keys(b.headers)])) if (a.headers[name] !== b.headers[name]) add(`header ${name}`, a.headers[name], b.headers[name]);
   for (const name of new Set([...Object.keys(a.files), ...Object.keys(b.files)])) if (a.files[name] !== b.files[name]) add(`file ${name}`, a.files[name], b.files[name]);
   if (a.sent.join('\n') !== b.sent.join('\n')) add('asked OpenCode', a.sent.join(' | '), b.sent.join(' | '));
+  if (JSON.stringify(a.heard) !== JSON.stringify(b.heard)) add('heard', a.heard?.join(' | ') ?? '', b.heard?.join(' | ') ?? '');
   if (JSON.stringify(a.world) !== JSON.stringify(b.world)) add('asked the world', JSON.stringify(a.world), JSON.stringify(b.world));
 };
 const pair = replay ? [other] : [old, other];
@@ -394,6 +426,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
     await takeWorldLog(server.world as string);
     return look(server.dir);
   }));
+  if (scene.hear) await Promise.all(pair.map((server) => listenTo(server, scene.hear as string)));
   const play: unknown[] = [];
   for (const [i, step] of scene.steps.entries()) {
     if (process.env.PARITY_DEBUG) console.error(`[debug] ${scene.id} step ${i} ${step.method} ${step.target}`);
@@ -422,6 +455,8 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
     } catch (error) { diffs.push({ scene: scene.id, step: i, request, what: 'no answer', old: '', now: String(error) }); }
   }
   for (const open of crowds.splice(0)) open.end();
+  for (const ear of ears.values()) ear.end();
+  ears.clear();
   recorded.push({ id: scene.id, steps: play });
 }
 await settle();

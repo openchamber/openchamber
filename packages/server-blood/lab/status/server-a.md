@@ -65,7 +65,7 @@
   - `POST /api/text/summarize`
   - `POST /api/voice/token`
   - `GET /api/zen/models`
-- Подій немає: `watch-changed`, `session-archived`, `source-control.activity`, `routing.decision`, `routing.safety-skipped`, `browser-provider-reset`, `guest-plugin-options-changed`, `guest-service-event`.
+- Подій немає: `watch-changed`, `session-archived`, `source-control.activity`, `routing.decision`, `routing.safety-skipped`, `guest-plugin-options-changed`, `guest-service-event`.
 - Набори віддаленого тунелю (`managedRemoteTunnelPresets`) і їхні токени через налаштування не зберігаються.
 
 ## Налаштування, які зберігаються, але сервер на них не реагує
