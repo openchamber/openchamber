@@ -1,10 +1,7 @@
-// The account service both servers of a stand talk to. Everything in it is invented and it never
-// leaves this machine. It keeps what a real one keeps: devices, sealed keys and sealed items.
 import { createHash, randomBytes } from 'node:crypto';
 
 export const PORT = 28705;
 export const ORIGIN = `http://127.0.0.1:${PORT}`;
-// What the servers are told. https://account.test is reached only through the proxy of outside.ts.
 export const API = process.env.ACCOUNT_API || ORIGIN;
 
 type Json = any;
@@ -21,13 +18,14 @@ const digest = (text: string) => createHash('sha256').update(Buffer.from(text, '
 const seconds = () => Math.floor(Date.now() / 1000);
 const json = (status: number, body: Json) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-export const people: { [id: string]: Json } = {
+type Person = { id: string; email: string; emailVerified: boolean; pendingEmail: string | null; firstName: string | null; lastName: string | null; avatarUrl: string | null; managed: { orgId: string; orgName: string } | null; createdAt: number };
+export const people = {
   acc_first: { id: 'acc_first', email: 'first@example.invalid', emailVerified: true, pendingEmail: null, firstName: 'First', lastName: 'Person', avatarUrl: null, managed: null, createdAt: 1700000000 },
   acc_second: { id: 'acc_second', email: 'second@example.invalid', emailVerified: false, pendingEmail: 'next@example.invalid', firstName: null, lastName: null, avatarUrl: null, managed: { orgId: 'org_one', orgName: 'Invented Org' }, createdAt: 1700000001 },
-};
+} satisfies { [id: string]: Person };
 
 export function startService(port = PORT) {
-  const accounts = structuredClone(people);
+  const accounts: { [id: string]: Person } = structuredClone(people);
   const devices: Device[] = [];
   const flows = new Map<string, Flow>();
   const keys = new Map<string, Keys>();
@@ -60,7 +58,7 @@ export function startService(port = PORT) {
     return last ? { seq: store.heads.length, digest: digest(last.bytes) } : null;
   };
   const append = (store: Keys, next: { bytes: string; signature: string }) => {
-    const data = JSON.parse(Buffer.from(next.bytes, 'base64url').toString()) as Json;
+    const data = JSON.parse(Buffer.from(next.bytes, 'base64url').toString());
     if (data.seq !== store.heads.length + 1 || data.prev !== (head(store)?.digest ?? null)) return false;
     store.incarnation = data.incarnation;
     store.generation = data.generation;
@@ -191,7 +189,7 @@ export function startService(port = PORT) {
       const entry = store.enrolments.find((item) => item.id === enrolment[1]);
       if (!entry) return json(404, { error: 'not_found' });
       const action = enrolment[2] ?? '';
-      if (method === 'GET' && !action) return json(200, { status: entry.status, challenge: entry.challenge, reveal: entry.reveal, ...(entry.wrap ? { wrap: entry.wrap } : {}) });
+      if (method === 'GET' && !action) return json(200, entry.wrap ? { status: entry.status, challenge: entry.challenge, reveal: entry.reveal, wrap: entry.wrap } : { status: entry.status, challenge: entry.challenge, reveal: entry.reveal });
       if (entry.status !== 'pending') return json(409, { error: 'enrolment_not_pending', status: entry.status });
       const done = (status: string) => { entry.status = status; notify(account, { t: 'enrolment' }, device.id); };
       if (method === 'DELETE' && !action) { done('cancelled'); return json(200, { status: 'cancelled' }); }
@@ -298,7 +296,7 @@ export function startService(port = PORT) {
 
   const server = Bun.serve<{ device: string }>({
     hostname: '127.0.0.1', port, idleTimeout: 0, maxRequestBodySize: 128 * 1024 * 1024,
-    async fetch(request, self) {
+    async fetch(request, self): Promise<Response | undefined> {
       const url = new URL(request.url);
       const offered = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map((item) => item.trim()).find((item) => item.startsWith('token.'))?.slice(6);
       const token = offered ?? (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
@@ -315,14 +313,13 @@ export function startService(port = PORT) {
         fault.times -= 1;
         entry.status = fault.status;
         if (fault.delay) await Bun.sleep(fault.delay);
-        // An answer that stops in the middle is what a broken network looks like.
         if (fault.cut) return new Response(new ReadableStream({ start(controller) { controller.error(new Error('cut')); } }), { status: 200 });
         if (fault.status) return fault.text === undefined ? json(fault.status, fault.body ?? { error: 'server_error' }) : new Response(fault.text, { status: fault.status });
       }
       if (offered !== undefined || request.headers.get('upgrade')) {
         if (!device || url.pathname !== '/v1/account/channel') { entry.status = 401; return json(401, { error: 'token_revoked' }); }
         entry.status = 101;
-        return self.upgrade(request, { data: { device: device.id }, headers: { 'Sec-WebSocket-Protocol': 'openchamber.channel' } }) ? undefined as unknown as Response : json(426, {});
+        return self.upgrade(request, { data: { device: device.id }, headers: { 'Sec-WebSocket-Protocol': 'openchamber.channel' } }) ? undefined : json(426, {});
       }
       const reply = await route(request, url, body, raw, device).catch((error) => { console.error('service:', entry.method, entry.path, error); return json(500, { error: 'server_error' }); });
       entry.status = reply.status;
@@ -337,10 +334,8 @@ export function startService(port = PORT) {
 
   return {
     log, devices, accounts, keysOf, notify,
-    // The person confirms or refuses a sign-in on the website.
     answer(userCode: string, state: string) { const flow = [...flows.values()].find((item) => item.userCode === userCode); if (!flow) throw new Error(`No sign-in ${userCode}`); flow.state = state; },
     addDevice,
-    // The person removes a device on the website.
     remove(id: string) { const device = devices.find((item) => item.id === id && item.live); if (!device) throw new Error(`No device ${id}`); remove(device); },
     fail(match: RegExp, fault: Partial<Omit<Fault, 'match'>> = {}) { faults.push({ times: 1, status: 503, ...fault, match }); },
     heal() { faults.length = 0; },

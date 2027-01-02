@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { openWorld } from '../world.ts';
+import { startNetGuards } from '../netguard.ts';
 import { play, show, type Scene, type Step, type Transcript } from './play.ts';
 import { isDoc, readTook, readTranscript } from './read.ts';
 
@@ -79,9 +80,11 @@ const inside = (name: string, value: Json | undefined): Json | undefined => {
   const sorted = [...rows].sort((x, y) => (masked(x) < masked(y) ? -1 : 1));
   return sorted.length === 0 ? undefined : sorted.map((row): Json => JSON.parse(fresh(JSON.stringify(row))));
 };
+const anyOwner = (t: Transcript): Transcript => ({ ...t, took: t.took.map((step) => readTook(JSON.stringify(step).replace(/"ownerPid":\d+/g, '"ownerPid":0'))) });
 export function compare(a: Transcript, b: Transcript): string[] {
   const found: string[] = [];
   const files = new Set<string>();
+  [a, b] = [anyOwner(a), anyOwner(b)];
   if (group === 'leads') [a, b] = [renumbered(a), renumbered(b)];
   for (const [i, first] of a.took.entries()) {
     const second = b.took[i];
@@ -119,7 +122,9 @@ export function compare(a: Transcript, b: Transcript): string[] {
     if (['leads-no-lead', 'leads-squad-messages', 'leads-squad-early-plan', 'leads-work-send-result', 'leads-job-at-work'].includes(a.scene)) [a, b] = [unordered(a), unordered(b)];
   }
   lines('event', a.events, b.events, found);
-  lines('queue event', a.queue, b.queue, found);
+  const chat = (line: string) => /"sessionID":"([^"]*)"/.exec(line)?.[1] ?? '';
+  const apart = (list: string[]) => (scenes.find((scene) => scene.id === a.scene)?.apart ? list.map((line, i) => ({ line, i })).sort((x, y) => (chat(x.line) < chat(y.line) ? -1 : chat(x.line) > chat(y.line) ? 1 : x.i - y.i)).map(({ line }) => line) : list);
+  lines('queue event', apart(a.queue), apart(b.queue), found);
   lines('aside', a.aside, b.aside, found);
   const named = / ((?:\{|.*,))"id":"<msg \d+>",?/;
   const bare = (line: string) => (/\/(?:prompt|synthetic)(\?\S*)? /.test(line) ? line.replace(named, ' $1') : line.startsWith('POST /api/session ') ? line.replace(/"id":"ses_stub\d+",/, '') : line);
@@ -158,15 +163,17 @@ const row = (ask: Asked): Row => {
 const todo = [...chosen];
 let played = 0;
 const world = chosen.some((scene) => scene.world) && (mode !== 'check' || binary) ? await openWorld(Math.min(jobs, chosen.length)) : undefined;
+const guards = process.env.PARITY_NET ? undefined : startNetGuards(Math.min(jobs, chosen.length));
 await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_, worker) => {
   const outside = world && { world, number: worker };
+  const deny = guards?.at(worker);
   for (let scene = todo.shift(); scene; scene = todo.shift()) {
     try {
-      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '', outside);
+      const first = mode === 'check' ? recorded.get(scene.id) : await play(scene, old, '', outside, deny);
       if (!first) { wrong.push(`${scene.id}\tnot recorded`); continue; }
       played += 1;
       if (mode === 'record') { recorded.set(scene.id, first); continue; }
-      const second = before.get(scene.id) ?? await play(scene, old, mode === 'check' ? binary : '', outside);
+      const second = before.get(scene.id) ?? await play(scene, old, mode === 'check' ? binary : '', outside, deny);
       if (seenPath) seen.push(second);
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);
@@ -177,6 +184,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_
     } catch (error) { wrong.push(`${scene.id}\tbroke: ${(error instanceof Error ? error.message : String(error)).slice(0, 1200)}`); }
   }
 }));
+guards?.stop();
 world?.stop();
 if (mode === 'record') writeFileSync(casesPath, `${[...recorded.values()].filter((item) => scenes.some((scene) => scene.id === item.scene)).sort((a, b) => (a.scene < b.scene ? -1 : 1)).map((item) => JSON.stringify(item)).join('\n')}\n`);
 wrong.sort();

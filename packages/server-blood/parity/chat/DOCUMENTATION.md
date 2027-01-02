@@ -16,6 +16,9 @@ Options: `--only <regexp>`, `--jobs <n>`, `--out <file with every difference>`, 
 
 - `keep` names values of an answer for later steps, which write them as `{{name}}`. The path looks like `session.items.0.id`.
 - `later` does not wait for the answer. A later `{ answer: name }` step collects it.
+- `till` asks again until the answer, as text, matches, because what it shows comes a moment after another request.
+- `runs: 'quiet'` waits until every workflow run is over or waits for an agent, a person or its turn to report. `say` is what their files say once the step is over.
+- `apart` is for things that go on side by side: the events of waits are compared chat by chat.
 - `patience` is how long to wait for an answer, in milliseconds. `aside` requests only prepare the scene; another group compares them.
 - `until` waits for a write to OpenCode or an event, as a regular expression over `METHOD path body` or the event. With `for` the scene goes on once all of it is true, so a busy machine only makes the wait longer, up to `within`.
 - `pass` moves the clock of the server and OpenCode at once. Timers keep their real pace. A `clock` step sets the wall clock of the server, as after sleep.
@@ -61,6 +64,7 @@ Blood runs a fixed number of tasks, and one more used to start never, without a 
 - A chat without a project lives in the folder of the day it began. This day counts, or the one before when midnight came meanwhile.
 - The page for a broken body quotes the parser and the source of Express, which only the old server has.
 - Newer versions of Git add advice, and how much SQLite keeps in its log depends on when it last folded it in.
+- The number of the server process hangs on how many processes its start took.
 - Heartbeats come whenever they like, and frames carry a clock and IDs of their own. Which fields a save changed is a set.
 - News of a workflow run is paced by a timer, so of a run that goes on only the fact counts. Background writers announce themselves when they are done, so their order against the turn is chance. The order of a queue against the events of OpenCode is chance too, the order of its own changes is not.
 - The new server names its prompts, its queued messages and the chats of squad workers itself, so that a repeated request or a crash cannot send one twice. An ID the scene gave has to arrive.
@@ -126,7 +130,8 @@ For leads also:
 
 ### `scenes/workflows/guests.ts`
 
-- `wait-ext-starts` and the other `wait-ext-*` scenes: the extension service answers from what `answers.json` tells it and writes down each request it is asked in `diary.txt`.
+- `wait-ext-starts` and the other `wait-ext-*` scenes: the extension service answers from what `answers.json` tells it and writes down each request it is asked in `diary.txt`. Row n of a check is for the build 7 + n, because which waits are checked together hangs on how quickly they started.
+- `wait-ext-fires`, `wait-ext-withdrawn` and `wait-ext-switched-off` skip the files of the waits: how far they are the moment an answer arrives is chance, and the events and the list after them tell how it went.
 
 ### `scenes/workflows/limits.ts`
 
@@ -137,6 +142,7 @@ For leads also:
 - `run-hook-github` and the other public-service hook scenes use the scene clock because the stand-in's certificates are dated today, and the `run-*` scenes ignore `source-control.activity` because activity of a folder belongs to the group of Git.
 - `run-by-the-clock`, `run-clock-and-a-changed-file`, `run-hook-github` and other `run-*` scenes that call `allow` send the saved fingerprint because the panel turns a file on in the version it showed.
 - `run-hook-gitlab`, `run-hook-sentry`, `run-hook-stripe`, `run-hook-standard`, `run-hook-linear` and `run-hook-generic`: each service scene sends its event signed as that service signs it, with a wrong key, without a signature, and with an old time.
+- `run-hook-*`: the relay is asked when the switch goes on, and what it said shows a moment later, so the address is read with `till`.
 - `run-hook-relay`: the letters carry events as the relay seals them for the key of this computer.
 - `run-schema-third-try`: an answer may miss its shape twice, and a third miss fails the agent.
 - `run-asks-without-a-chat`: no chat hears this run, so its question goes to the person as a notification.

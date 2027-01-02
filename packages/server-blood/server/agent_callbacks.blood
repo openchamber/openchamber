@@ -125,16 +125,14 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
 // The tools that work the same for an agent and for the window.
 priv fn callback_tool(config: Access, call: occaller.Call, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { ProjectFiles, ModelCollation, http.Client, http.SseHub, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, ProjectFiles, ModelCollation, http.Client, http.SseHub, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     if !valid_profile(config) { return call_error(call, 503, "Private profile unavailable") }
     if call.action.starts_with("knowledge.") { return control_knowledge(call, config, meta, pages) }
     if call.action == "notify.send" { return callback_finished(call, control_notify(call, config, meta, pages, queue)) }
     if call.action.starts_with("memory.") { return callback_finished(call, control_memory(call, config, meta, pages)) }
     let doc = service_settings(config)
     if call.action.starts_with("browser.") {
-        let provider = field_text(doc, "browserProvider").trim()
-        if !provider.is_empty() && provider != "builtin" { return call_error(call, 503, "Browser provider unavailable") }
-        return browser_call(call, meta, config, pages)
+        return browser_call(call, field_text(doc, "browserProvider"), meta, config, pages)
     }
     let reader = std.sync.Mutex.new(ocsettings.Reader.new(config.profile.path))
     defer { let _ = reader.into_inner() }

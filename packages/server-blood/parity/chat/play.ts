@@ -22,12 +22,13 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   later?: string;
   sign?: (given: { secret: (name: string) => string; body: string; now: number; hmac: (key: string | Buffer, text: string, as?: 'hex' | 'base64') => string }) => Record<string, string>;
   patience?: number;
+  till?: string;
   aside?: boolean };
 export type Fact = { sent: string; times?: number } | { sql: string } | { asked: string } | { file: string; like: string };
 export type Step = Ask
   | { opencode: Control; aside?: boolean }
   | { until: { sent?: string; event?: string; times?: number }; within?: number }
-  | { runs: 'quiet'; within?: number }
+  | { runs: 'quiet'; within?: number; say?: string }
   | { sleep: number; for?: Fact[]; within?: number }
   | { pass: number }
   | { answer: string }
@@ -48,6 +49,7 @@ export type Scene = { id: string; steps: Step[];
   files?: Record<string, Json>; settings?: Record<string, Json>; chats?: Control[]; env?: Record<string, string>;
   bundled?: boolean;
   racing?: boolean;
+  apart?: boolean;
   deaf?: boolean;
   repo?: string[][];
   clock?: string | true;
@@ -197,14 +199,22 @@ function leave() {
   }
 }
 
-export async function play(scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }): Promise<Transcript> {
+export type Deny = { address: string; reset(): void; read(): string[] };
+
+export async function play(scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }, deny?: Deny): Promise<Transcript> {
   const root = folder('parity-chat-');
-  try { return await playIn(root, scene, old, binary, outside); } finally {
+  deny?.reset();
+  try {
+    const result = await playIn(root, scene, old, binary, outside, deny);
+    const unknown = [...new Set(deny?.read() ?? [])];
+    if (unknown.length > 0) throw new Error(`unknown address ${unknown.join(', ')} is not in the stand world`);
+    return result;
+  } finally {
     if (process.env.PARITY_KEEP) { folders.delete(root); console.error(`kept ${root}`); } else gone(root);
   }
 }
 
-async function playIn(root: string, scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }): Promise<Transcript> {
+async function playIn(root: string, scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }, deny?: Deny): Promise<Transcript> {
   const born = Date.now();
   let readyAt = born;
   let made = 0;
@@ -239,10 +249,16 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
     OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...scene.env,
   }));
   const offline: string[] = [];
+  if (!process.env.PARITY_NET) {
+    const resolver = deny?.address ?? '127.53.0.1';
+    for (const [name, text] of [['resolv.conf', `nameserver ${resolver}\noptions timeout:1 attempts:1\n`], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files dns\n']] as const) {
+      writeFileSync(path.join(root, name), text, { mode: 0o644 });
+      offline.push('--ro-bind', path.join(root, name), `/etc/${name}`);
+    }
+  }
   if (timeline) {
     cpSync(clockLibrary(), path.join(root, 'clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/clock.so', PARITY_CLOCK: '/p/clock' });
-    for (const [name, text] of [['resolv.conf', ''], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files\n']] as const) { writeFileSync(path.join(root, name), text, { mode: 0o644 }); offline.push('--ro-bind', path.join(root, name), `/etc/${name}`); }
   }
   const clockFile = path.join(root, 'tmp/clock');
   let ahead = 0;
@@ -441,6 +457,9 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
     }
   };
   const ask = async (step: Ask): Promise<Took> => {
+    for (const end = Date.now() + 20_000; ;) { const took = await once(step); if (!step.till || Date.now() > end || new RegExp(step.till).test(JSON.stringify(took.body ?? null))) return took; await Bun.sleep(50); }
+  };
+  const once = async (step: Ask): Promise<Took> => {
     const role = step.as ?? 'owner';
     await mint(role);
     const method = step.method ?? show(step).split(' ')[0] ?? 'GET';
@@ -542,10 +561,10 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
             busy ||= !text || running && again || (running && !waits) || fieldOf(run, 'report.delivered') === false;
             all += text;
           }
-          return { busy, all };
+          return { busy: busy || !!step.say && !new RegExp(step.say).test(all), all };
         };
         let seen = look(), since = Date.now();
-        for (const until = Date.now() + (step.within ?? 8000); Date.now() < until && (seen.busy || Date.now() - since < 500);) {
+        for (const until = Date.now() + (step.within ?? (step.say ? 20_000 : 8000)); Date.now() < until && (seen.busy || Date.now() - since < 500);) {
           await Bun.sleep(50);
           const now = look();
           if (now.all !== seen.all) since = Date.now();
