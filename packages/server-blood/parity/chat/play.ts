@@ -32,13 +32,16 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   patience?: number;
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
+// So many writes to OpenCode since the start look like this, or this question to openchamber.sqlite gives something.
+export type Fact = { sent: string; times?: number } | { sql: string };
 export type Step = Ask
   | { opencode: Control; aside?: boolean }
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
   | { until: { sent?: string; event?: string; times?: number }; within?: number }
   // Waits until every workflow run is over or waits for an agent, a person or its turn to report.
   | { runs: 'quiet'; within?: number }
-  | { sleep: number }
+  // With `for` the scene goes on once all of it is true, so a busy machine only makes the wait longer. `within` is the limit.
+  | { sleep: number; for?: Fact[]; within?: number }
   // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
   | { pass: number }
   | { answer: string }
@@ -493,6 +496,23 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     return { ...(body === undefined ? {} : { body: news('answer', body) as Json }), ...(files ? { files: Object.fromEntries(Object.entries(files).map(([name, value]) => [name, news(name, value) as Json])) } : {}) };
   };
   const reads: string[] = [];
+  // Waits for facts and gives the first one that never came.
+  const until = async (facts: Fact[], within: number) => {
+    const holds = (fact: Fact) => {
+      if ('sent' in fact) { const like = new RegExp(fact.sent); return writes().filter((item) => like.test([...stub.given].reduce((line, [id, name]) => line.replaceAll(id, name), `${item.method} ${item.path} ${JSON.stringify(item.body)}`))).length >= (fact.times ?? 1); }
+      const file = path.join(root, 'data/openchamber.sqlite');
+      if (!existsSync(file)) return false;
+      const db = new Database(file, { readonly: true });
+      // The server may be writing or making the tables.
+      try { return db.query(fact.sql).get() !== null; } catch { return false; } finally { db.close(); }
+    };
+    for (const end = Date.now() + within; ;) {
+      const open = facts.find((fact) => !holds(fact));
+      if (!open) { await settle(300, 5000); return ''; }
+      if (Date.now() > end) return `${'sent' in open ? `${open.times ?? 1} x ${open.sent}` : open.sql} never came`;
+      await Bun.sleep(25);
+    }
+  };
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
   const answered = new Set<string>();
@@ -565,7 +585,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         // A run writes its file while the request goes out. The next step compares it.
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
-      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: Object.fromEntries(Object.entries({ ...begun, ...filesNow() }).filter(([, text]) => !scene.early || text !== '<removed>')) as never }); for (const name of Object.keys(begun)) delete begun[name]; }
+      else if ('sleep' in step) { await Bun.sleep(step.sleep); const late = step.for ? await until(step.for, step.within ?? 60_000) : ''; took.push({ at: `${step.sleep} ms later`, ...(late ? { missed: late } : {}), files: Object.fromEntries(Object.entries({ ...begun, ...filesNow() }).filter(([, text]) => !scene.early || text !== '<removed>')) as never }); for (const name of Object.keys(begun)) delete begun[name]; }
       else if ('pending' in step) took.push({ at: step.pending, body: answered.has(step.pending) ? 'has its answer' : 'still waits', files: {} });
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
