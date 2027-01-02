@@ -46,10 +46,6 @@ const toolSteps = (callId: string, items: Json[], session = S): Step[] => [
 
 const goalPath = (session = S) => `/api/goals/objective/${session}`;
 const goalPut = (body: Json, session = S): Ask => send('PUT', goalPath(session), body);
-const goalMeta = (id: string, status: string, objective = 'Ship it'): Json => ({
-  openchamber: { goal: { id, status, objective } },
-});
-
 const worked: Json = { id: 'msg_scene00000001', type: 'assistant', model: { providerID: 'stub', id: 'alpha' }, content: [{ type: 'text', text: 'I began.' }],
   tokens: { input: 500, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }, finish: 'stop', time: { created: 1700000001000, completed: 1700000002000 } };
 const setGoal = (more: Record<string, Json> = {}): Ask => send('POST', `/api/openchamber/sessions/${S}/metadata`,

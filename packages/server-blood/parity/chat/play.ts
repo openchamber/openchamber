@@ -67,7 +67,7 @@ export type Scene = { id: string; steps: Step[];
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
 export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
-type Cell = string | number | null;
+type Cell = string | number | null | Uint8Array;
 
 process.umask(0o077);
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
@@ -357,7 +357,7 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
     if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
     const made = await fetch(`${url}/api/client-auth/clients`, { method: 'POST', headers: { ...head('owner'), 'content-type': 'application/json' },
       body: JSON.stringify(role === 'hub' ? { label: 'parity-hub', clientKind: 'hub', hubServerId: 'parity-hub-server-01' } : { label: `parity-${role}`, clientKind: 'mobile', dedupeKey: `parity-${role}` }) });
-    const body: Json = await made.json();
+    const body: Json = parse(await made.text());
     const token = fieldOf(body, 'token');
     if (typeof token !== 'string' || !token) throw new Error(`No ${role} key: ${made.status}`);
     tokens.set(role, token);
@@ -372,7 +372,7 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
     const chat = stub.chats.get(id);
     return String((chat && fieldOf(parse(JSON.stringify(chat)), 'metadata.openchamber.poolFence')) ?? 'missing');
   };
-  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken()
+  const fill = (text: string): string => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken()
     : name.startsWith('fence_') ? fenceOf(fill(name.slice(6))) : kept.get(name) ?? `missing-${name}`).replace(/ses_stub\d{8}/g, (name) => [...stub.given].find(([, called]) => called === name)?.[0] ?? name);
   const marks = new Map<string, string>();
   let hushed = false;
