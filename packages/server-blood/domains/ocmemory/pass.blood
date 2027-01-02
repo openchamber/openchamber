@@ -208,4 +208,6 @@ priv fn Store.write(s: Store, text_of: str, away: bool) -> bool needs { std.sys.
 
 pub fn Pass.new() -> Pass { Pass {} }
 
+pub fn Pass.conflicted(p: Pass) -> bool { p.conflict }
+
 pub fn Passes.new() -> Passes { Passes {} }

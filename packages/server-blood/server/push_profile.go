@@ -45,7 +45,7 @@ func ocpush_lock(root *C.char, dev, ino C.ulonglong) C.int {
 		return -1
 	}
 	// A stalled profile owner must not block worker shutdown indefinitely.
-	deadline := time.Now().Add(6 * time.Second)
+	deadline := parityNow().Add(6 * time.Second)
 	for {
 		err = plat.TryLock(lock)
 		if err == nil {
@@ -57,7 +57,7 @@ func ocpush_lock(root *C.char, dev, ino C.ulonglong) C.int {
 			pushLocks.Store(fd, lock)
 			return C.int(fd)
 		}
-		if err != syscall.EWOULDBLOCK || time.Now().After(deadline) {
+		if err != syscall.EWOULDBLOCK || parityNow().After(deadline) {
 			plat.Close(lock)
 			plat.Close(fd)
 			return -1

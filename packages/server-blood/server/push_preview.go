@@ -87,7 +87,7 @@ func previewOpen(ask previewAsk) ([]byte, error) {
 		previews.server = &http.Server{Handler: http.HandlerFunc(previewServe), ReadHeaderTimeout: time.Minute}
 		go previews.server.Serve(listener)
 	}
-	now := time.Now()
+	now := parityNow()
 	for _, entries := range []map[string]previewGrant{previews.grants, previews.tickets} {
 		for key, grant := range entries {
 			if !now.Before(grant.expires) || grant.domain != host {
@@ -120,7 +120,7 @@ func previewKeep(ask previewAsk) ([]byte, error) {
 	keys := map[string]bool{}
 	for _, entries := range []map[string]previewGrant{previews.grants, previews.tickets} {
 		for key, grant := range entries {
-			if time.Now().Before(grant.expires) {
+			if parityNow().Before(grant.expires) {
 				keys[grant.key] = true
 			} else {
 				delete(entries, key)
@@ -155,7 +155,7 @@ func previewRefuse(w http.ResponseWriter, status int, text string) {
 
 // Held under the lock.
 func previewGranted(grant previewGrant, host string) bool {
-	return grant.host != "" && grant.host == host && time.Now().Before(grant.expires) && previews.domain == grant.domain
+	return grant.host != "" && grant.host == host && parityNow().Before(grant.expires) && previews.domain == grant.domain
 }
 
 func previewServe(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +181,7 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 		if open := previews.grants[secret]; previewGranted(open, r.Host) {
 			grant = open
 		}
-		grant.expires = time.Now().Add(8 * time.Hour)
+		grant.expires = parityNow().Add(8 * time.Hour)
 		previews.grants[grant.secret] = grant
 		previews.Unlock()
 		next := r.URL.Query().Get("to")
@@ -221,6 +221,8 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 	}
 	target := fmt.Sprintf("127.0.0.1:%d", local)
 	asked := previewPlain.Replace(r.Host + r.RequestURI)
+	// Go would guess a type for an answer that names none, and only when its body comes with the head.
+	w.Header()["Content-Type"] = nil
 	(&httputil.ReverseProxy{
 		Transport: previewTransport,
 		Rewrite: func(p *httputil.ProxyRequest) {
@@ -257,8 +259,6 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(err.Error(), "malformed") {
 				status = 502
 			}
-			// Without this Go would name a type the old server never named.
-			w.Header()["Content-Type"] = nil
 			w.WriteHeader(status)
 			io.WriteString(w, "Error occurred while trying to proxy: "+asked)
 		},

@@ -39,6 +39,9 @@ const old = realpathSync(checkout);
 const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
 const fixedGit = process.env.PARITY_FIXED_GIT === '1';
 // Memory, not disk: both servers sync every settings write.
+// A network of its own makes the stand root, and root's tar or ssh keep other rights than a person's. The servers get the person back.
+const outer = /^\s*0\s+(\d+)\s+1\s*$/.exec(readFileSync('/proc/self/uid_map', 'utf8'))?.[1];
+const person = process.env.PARITY_NET_ISOLATED && outer ? ['--unshare-user', '--uid', outer, '--gid', /^\s*0\s+(\d+)/.exec(readFileSync('/proc/self/gid_map', 'utf8'))?.[1] ?? outer] : [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 // No name resolves inside a stand: both servers look up public services on their own.
@@ -142,7 +145,7 @@ exec sleep 3600
   // A person's server is not root and has the usual mask: with PARITY_PERSON closed files and folders refuse it,
   // and new names show a mode that either server sets itself. PARITY_PERSON=mask only sets the mask.
   ordinaryFolders(dir);
-  const child = spawn(['bwrap', '--die-with-parent', ...(process.env.PARITY_PERSON === '1' ? ['--cap-drop', 'ALL'] : []), '--tmpfs', '/', '--ro-bind', '/usr', '/usr', ...(gitWrap ? ['--ro-bind', path.join(gitWrap, 'git'), '/usr/bin/git'] : []), '--ro-bind', '/etc', '/etc',
+  const child = spawn(['bwrap', '--die-with-parent', ...person, ...(process.env.PARITY_PERSON === '1' ? ['--cap-drop', 'ALL'] : []), '--tmpfs', '/', '--ro-bind', '/usr', '/usr', ...(gitWrap ? ['--ro-bind', path.join(gitWrap, 'git'), '/usr/bin/git'] : []), '--ro-bind', '/etc', '/etc',
     ...Object.keys(offline).flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(process.env.PARITY_MODELS ? ['--ro-bind', realpathSync(process.env.PARITY_MODELS), '/models'] : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),

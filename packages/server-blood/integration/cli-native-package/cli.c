@@ -238,7 +238,7 @@ static int launch(int port, const char *host, bool api_only, const LocalEnv *env
     ensure_empty(port);
     if (api_only ? setenv("OPENCHAMBER_API_ONLY", "true", 1) : own_api_only ? setenv("OPENCHAMBER_API_ONLY", own_api_only, 1)
         : unsetenv("OPENCHAMBER_API_ONLY")) fail("Cannot configure API-only mode");
-    if (setenv("OPENCHAMBER_FOREGROUND_BIND", host, 1)) fail("Cannot set the address to listen on");
+    if (unsetenv("OPENCHAMBER_CLI_FOREGROUND") || setenv("OPENCHAMBER_FOREGROUND_BIND", host, 1)) fail("Cannot set the address to listen on");
     int output = log_file(port, true), gate[2];
     int project = open(".", O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     struct timespec now;
@@ -702,7 +702,8 @@ int main(int argc, char **argv) {
             record_foreground(port, bind_host, selected.value != NULL, api_only);
             if (oc.quiet) quiet_foreground(port, bind_host, generated);
             // web kept no password that came from a file for the other commands.
-            if (setenv("OPENCHAMBER_FOREGROUND_BIND", bind_host, 1) ||
+            if (setenv("OPENCHAMBER_CLI_FOREGROUND", "1", 1) ||
+                setenv("OPENCHAMBER_FOREGROUND_BIND", bind_host, 1) ||
                 (file ? setenv("OPENCHAMBER_LOCAL_PASSWORD_FROM", "file", 1) : unsetenv("OPENCHAMBER_LOCAL_PASSWORD_FROM")) ||
                 (api_only && setenv("OPENCHAMBER_API_ONLY", "true", 1))) fail("Cannot configure the foreground server");
             // The supervisor owns this PID, its logs and restart policy. The

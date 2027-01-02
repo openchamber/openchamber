@@ -114,6 +114,18 @@ priv fn desktop_notify_enabled() -> bool needs { std.sys.Env, std.sys.Fs, std.os
     std.text.ascii_lower_str(exe).contains("openchamber-server")
 }
 
+priv fn ui_password_env() -> str needs { std.sys.Env } {
+    // An explicit local value, even blank, is the launch's choice (desktop and
+    // npm clear the password this way). Only an absent local value falls back.
+    match std.sys.Env.var("OPENCHAMBER_LOCAL_UI_PASSWORD") {
+        .Some(password) => return password,
+        .None => {}
+    }
+    let canonical = std.sys.Env.var("OPENCHAMBER_UI_PASSWORD") ?? ""
+    if !canonical.is_empty() { return canonical }
+    std.sys.Env.var("OPENCODE_UI_PASSWORD") ?? ""
+}
+
 priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idna, std.sys.Env, std.sys.Fs, std.os.Libc } {
     let token = std.sys.Env.var("OPENCHAMBER_LOCAL_TOKEN") ?? ""
     let raw = std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT") ?? ""
@@ -130,7 +142,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
     let options = if kept {
         durable_options(durable)
     } else { trust_options(root, temporary.path, managed) }
-    let password = std.sys.Env.var("OPENCHAMBER_LOCAL_UI_PASSWORD") ?? ""
+    let password = ui_password_env()
     let desktop = std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()
     let direct = kept && std.sys.Env.var("OPENCHAMBER_LOCAL_CLI_UI") == .Some("1") &&
         !dist.is_empty() && token.len() >= 32 && !token.starts_with("oc_client_desktop_")

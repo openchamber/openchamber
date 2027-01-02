@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"time"
 	"unicode/utf8"
 
 	"ocplace/plat"
@@ -742,7 +741,7 @@ func (k *knowledgeStore) folders(rows []any, order syncMap) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now().UnixMilli()
+	now := parityNow().UnixMilli()
 	ids := map[string]bool{}
 	names := map[string]bool{}
 	for _, row := range rows {

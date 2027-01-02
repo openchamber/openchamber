@@ -215,7 +215,11 @@ priv fn parity_judge(play: ParityPlay, step: std.json.Value, reply: http.TestRes
     let out: Vec<str> = []
     let status = (parity_field(step,"status").as_u64() ?? 0).to_u16()
     // The in-memory front has no socket peer, so /connect uses the 5-attempt no-ip bucket.
-    if field_text(step,"target") == "/connect" && status == 401 && reply.status == 429 && (reply.header("retry-after") ?? "") == "600" { return [] }
+    if field_text(step,"target") == "/connect" && status == 401 && reply.status == 429 {
+        // What is left of its ten minutes: less than all of them in a slow run.
+        let left = std.num.parse_u64(reply.header("retry-after") ?? "") ?? 0
+        if left > 0 && left <= 600 { return [] }
+    }
     // Another status explains everything after it.
     if reply.status != status { return ["status: $status -> ${reply.status}"] }
     // Recorded on a server whose folders were below /p.
@@ -253,10 +257,12 @@ priv layer ParityFront(shared: std.sync.Shared<std.sync.Mutex<ParityPlay>>): Fro
                 .header("sec-fetch-site","same-origin").body_json("{\"password\":\"${play.password}\"}")) }
             if play.at >= play.cases.len() { return .None }
             if play.step == 0 {
-                // Another writer replaces a file, it does not write into it.
+                // Another writer replaces a file, it does not write into it. Most requests change none,
+                // and saving all of them again waited for the disk thousands of times.
                 for (name,text) in play.state {
                     let file = "${play.data}/$name"
-                    std.sys.write_text("$file.parity.tmp",text) ?? return .None
+                    if (std.sys.Fs.read_text(file) ?? "") == text { continue }
+                    std.sys.Fs.write("$file.parity.tmp",std.bytes.of_str(text)) ?? return .None
                     std.sys.Fs.rename("$file.parity.tmp",file) ?? return .None
                 }
             }
@@ -373,7 +379,9 @@ test "parity settings" {
             ("OPENCHAMBER_LOCAL_TOKEN",PARITY_TOKEN),("OPENCHAMBER_LOCAL_DIST","$root/dist")] { env = env.set(name,value)? }
         let shared = std.sync.Shared.new_mutex(move play)
         defer shared.release_mutex()
-        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), octls.Sys, octls.Live, NoSockets, ParityFront(shared) } { launch() }
+        let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Quit, std.sys.Signal.Hup, std.sys.Signal.Usr2])?
+        defer { signals.close() ?? () }
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), octls.Sys, octls.Live, NoSockets, ParityFront(shared), ServerSignal } { launch("", signals) }
         shared.with_mutex { mut done =>
             for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
             std.sys.Stdio.eprintln("parity settings: ${done.asked} requests, ${done.same} same, ${done.known} accepted, ${done.wrong.len()} different, server code $code")
@@ -447,7 +455,9 @@ test "parity signin" {
         env = env.set("OPENCHAMBER_RATE_LIMIT_NO_IP_MAX_ATTEMPTS","10")?
         let shared = std.sync.Shared.new_mutex(move play)
         defer shared.release_mutex()
-        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), octls.Sys, octls.Live, NoSockets, ParityFront(shared) } { launch() }
+        let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Quit, std.sys.Signal.Hup, std.sys.Signal.Usr2])?
+        defer { signals.close() ?? () }
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), octls.Sys, octls.Live, NoSockets, ParityFront(shared), ServerSignal } { launch("", signals) }
         shared.with_mutex { mut done =>
             for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
             std.sys.Stdio.eprintln("parity signin: ${done.asked} requests, ${done.same} same, ${done.known} accepted, ${done.wrong.len()} different, server code $code")

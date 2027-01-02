@@ -75,7 +75,17 @@ A broken JSON body without a sign-in gets 401 at once. The old server looked at 
 - The background pass over agent memory with its real waiting times: both memories due, a failed run, a refused session, a busy server, a leftover session of an earlier start and the switch turned off. The switch, the model and its variant in Settings now work.
 - Records of walkthroughs for folders that are gone go away with the first request.
 
+## Projects beside the launch folder (2 January 2027)
+
+Eleven scenes `reach-*`, no differences:
+
+- Environment variables of every project are read, saved and reloaded, also of one that is not saved or whose folder is gone. An edit of one project leaves the command result of the others alone.
+- A list of projects without `projectAdditions` adds folders, under the ID of their path. A removed project comes back only with the mark. A new row whose folder is missing is left out, and a saved project whose folder is gone leaves the list with the next save of it.
+- `activeProjectId` is saved. Before, the server dropped it from every save, so the chosen project was lost.
+
 ## Differs
+
+- `openchamber:settings-changed` also goes to the general event socket. The old server sent it to `/api/openchamber/events` only. Seen in these scenes and left out of them.
 
 - The old server prints `[memory-dreaming]` lines to its console, the new one does not.
 - Creating a folder under `/proc/1/fd` made the old server hang in Node. The new one answers 500.

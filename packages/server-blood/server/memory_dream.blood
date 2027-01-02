@@ -39,6 +39,10 @@ priv struct DreamTurn {
 
 priv enum DreamStop { Failed(str), Over }
 
+priv fn dream_log(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("[memory-dreaming] $text\n")) ?? ()
+}
+
 priv fn dream_text(doc: std.json.Value, key: str) -> str { field_text(doc, key).trim() }
 
 priv fn dream_scope(config: Access, id: str) -> ocmemory.Context needs { std.sys.Fs, std.sys.Clock } {
@@ -293,7 +297,7 @@ priv fn dream_wait(turn: DreamTurn, id: str, stop: std.sync.Channel<u8>, end: u6
 
 priv fn dream_run(turn: DreamTurn, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     stop: std.sync.Channel<u8>, mut clean: bool) -> bool
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
     let pass = ocmemory.Pass.new()
     if turn.project && !pass.take(dream_scope(turn.config, turn.place.id)) { return true }
     if turn.global && !pass.take(dream_scope(turn.config, "")) { return true }
@@ -327,8 +331,17 @@ priv fn dream_run(turn: DreamTurn, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     // No write of the session can be half done while the memory is held.
     page_wait(pages, MEMORY_TURN)
     let over: Option<ocmemory.Pass> = if id.is_empty() { .None } else { pages.with_mutex { mut p => p.dreams.end(id) } }
+    let conflicted = match over {
+        .Some(held) => held.conflicted(),
+        .None => pass.conflicted(),
+    }
+    let said_failure = said.failure.clone()
     let (told, kept): (Vec<str>, bool) = if moved { ([], true) } else { (over ?? pass.clone()).record(said, machine_time()) }
     page_done(pages, MEMORY_TURN)
+    let failed = if moved || conflicted || !kept { "Memory target changed or is outside the dreaming pass" }
+        else { said_failure }
+    if failed.is_empty() { dream_log("pass in ${turn.place.folder} done") }
+    else { dream_log("pass in ${turn.place.folder} failed: $failed") }
     if !id.is_empty() && (try dream_call(turn.config, "DELETE", "/api/session/$id", "", .None)).is_err() { clean = false }
     pages.with_mutex { mut p =>
         for scope in told { if scope == "global" { p.global_memory_changed = true } else { project_memory_event(mut p, turn.place.id) } }
@@ -337,7 +350,7 @@ priv fn dream_run(turn: DreamTurn, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn dream_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
-    stop: std.sync.Channel<u8>) needs { http.Client, SyncIO, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    stop: std.sync.Channel<u8>) needs { http.Client, SyncIO, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Stdio } {
     let clean = false
     let rest: u64 = 300000
     while dream_pause(stop, rest) {
@@ -347,7 +360,11 @@ priv fn dream_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         if !clean { clean = dream_leftovers(here, pages, links) ?? false }
         let settings = limit_settings(here)
         if queue_value(settings, "agentMemoryToolEnabled") != .Bool(true) || queue_value(settings, "agentMemoryDreamingEnabled") != .Bool(true) { continue }
-        if !(dream_idle(here, pages) ?? false) || !dream_synced(here) { continue }
+        let idle = dream_idle(here, pages) catch {
+            DreamStop.Failed(text) => { dream_log("check failed: $text"); continue }
+            DreamStop.Over => continue,
+        }
+        if !idle || !dream_synced(here) { continue }
         let turn = dream_find(here, settings) ?? continue
         if dream_run(turn, pages, links, stop, mut clean) { rest = 60000 }
     }

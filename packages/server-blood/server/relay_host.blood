@@ -128,7 +128,7 @@ priv fn relay_start(config: Access, url: str, id: str, revision: str, port: u16)
     field_text(relay_call(dir,"host-start",input),"id") == id
 }
 
-priv fn relay_save(config: Access, state: ocsettings.Reader, enabled: bool, url: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn relay_save(config: Access, state: ocsettings.Reader, enabled: bool, url: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     valid_profile(config) && state.save_relay(config.profile.dev,config.profile.inode,enabled,url)
 }
 
@@ -140,7 +140,7 @@ priv fn relay_offer(config: Access, at: RelayPlace, id: str) -> Option<str> need
 // An invitation switches Relay on. It does not wait for the connection: the
 // host keeps trying, and the address and keys in the invitation stay the same.
 priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16) -> Option<str>
-    needs { occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    needs { std.sys.Clock, occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let state = ocsettings.Reader.new(config.profile.path)
     let at = relay_place(config,mut state)?
     let id = relay_prepare(config,at)?
@@ -294,7 +294,7 @@ priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Ra
 }
 
 priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>, port: u16 = 0) -> http.Response
-    needs { occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    needs { std.sys.Clock, occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let turn = relay_turn(config) ?? return problem(503,"Private profile unavailable")
     defer turn.close_quiet()
     let .Some(env) = config.policy else { return problem(503,"Policy unavailable") }

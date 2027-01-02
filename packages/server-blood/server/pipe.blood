@@ -89,6 +89,7 @@ priv struct Pages {
     priv action_chats: Vec<(str, bool)> = [],
     priv limits: Limits = Limits {},
     priv environment: EnvironmentRuns = EnvironmentRuns {},
+    priv stop_code: u8 = 0,
     // Results of /api/fs/exec, kept for a client that lost the answer.
     priv exec_jobs: Map<str, ExecJob> = Map.new(),
     priv browser_commands: BrowserCommands = BrowserCommands {},

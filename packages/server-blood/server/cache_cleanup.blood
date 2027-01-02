@@ -1,0 +1,25 @@
+namespace server
+
+// The old Node server kept compiled code only for the version it was running
+// and removed folders of other versions five seconds after it started. Blood
+// has no Node compile cache, but old folders must not stay behind forever.
+priv fn compile_cache_root() -> str needs { std.sys.Env } {
+    let base = (std.sys.Env.var("XDG_CACHE_HOME") ?? "").trim()
+    if !base.is_empty() { return "$base/openchamber/v8-compile-cache/server" }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if std.os.target() is .Windows {
+        let local = (std.sys.Env.var("LOCALAPPDATA") ?? "").trim()
+        let fallback = if local.is_empty() { "$home/AppData/Local" } else { local }
+        return "$fallback/openchamber/v8-compile-cache/server"
+    }
+    "$home/.cache/openchamber/v8-compile-cache/server"
+}
+
+priv fn compile_cache_clean(root: str, version: str) needs { std.sys.Fs } {
+    for row in std.sys.Fs.list(root) ?? [] {
+        if row.name == version { continue }
+        let path = "$root/${row.name}"
+        let st = std.sys.Fs.lstat(path) ?? continue
+        if st.kind is .Dir { let _ = try std.sys.Fs.remove_tree(path) }
+    }
+}

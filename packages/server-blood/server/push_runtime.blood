@@ -136,7 +136,7 @@ priv fn push_keys(config: Access, doc: std.json.Value) -> std.json.Value needs {
 }
 
 // The key browsers subscribe with. Both servers keep it in the settings.
-priv fn push_vapid(config: Access, dir: i32, doc: std.json.Value) -> std.json.Value needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc } {
+priv fn push_vapid(config: Access, dir: i32, doc: std.json.Value) -> std.json.Value needs { std.sys.Clock, occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc } {
     let known = push_get(doc,"vapidKeys")
     if push_get(known,"publicKey").is_str() && push_get(known,"privateKey").is_str() { return doc.clone() }
     let made = relay_call(dir,"vapid",.Null)
