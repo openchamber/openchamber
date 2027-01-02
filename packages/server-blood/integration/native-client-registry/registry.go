@@ -147,7 +147,7 @@ func registryRole(source accountSource, profile, client, target, sender string) 
 	var expires int64
 	if string(r.ExpiresAt) != "null" {
 		var t time.Time
-		if json.Unmarshal(r.ExpiresAt, &t) != nil || t.UnixMilli() <= time.Now().UnixMilli() {
+		if json.Unmarshal(r.ExpiresAt, &t) != nil || t.UnixMilli() <= parityNow().UnixMilli() {
 			return no, false
 		}
 		expires = t.UnixMilli()
@@ -184,7 +184,7 @@ func registryMessage(b accountBinding, req registryRequest, instance string) ([]
 // ECDSA hashes that digest again. WebCrypto uses a fixed-width r || s.
 func registryProof(b accountBinding, req registryRequest, pub []byte, instance string) bool {
 	p := req.Proof
-	now := time.Now()
+	now := parityNow()
 	if p.At < now.UnixMilli()-300000 || p.At > now.UnixMilli()+300000 || instance == "" {
 		return false
 	}
@@ -353,7 +353,7 @@ func senderPoll(l accountLease, req registryRequest) map[string]string {
 			if recover() != nil {
 				job.answer = nil
 			}
-			job.ended = time.Now()
+			job.ended = parityNow()
 			close(job.done)
 		}()
 		own, ok := accountAcquire()
@@ -390,7 +390,7 @@ func senderGrant(l accountLease, req registryRequest) map[string]string {
 	nonce := make([]byte, 16)
 	rand.Read(nonce)
 	proof := registryRequest{Op: "verify", Profile: req.Profile, Dev: req.Dev, Inode: req.Inode, Grant: issued.Grant}
-	proof.Proof.DeviceID, proof.Proof.Nonce, proof.Proof.At = b.Device, base64.RawURLEncoding.EncodeToString(nonce), time.Now().UnixMilli()
+	proof.Proof.DeviceID, proof.Proof.Nonce, proof.Proof.At = b.Device, base64.RawURLEncoding.EncodeToString(nonce), parityNow().UnixMilli()
 	digest, ok := registryMessage(b, proof, b.Machine)
 	if !ok {
 		return nil

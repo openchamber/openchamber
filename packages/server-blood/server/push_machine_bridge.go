@@ -143,7 +143,7 @@ func bridgeFor(route bridgeRoute, server, policy, version, token string) (*machi
 		}
 		bridges.open[string(named)] = b
 	}
-	b.asked = time.Now()
+	b.asked = parityNow()
 	if token != "" {
 		b.accept(token)
 	}

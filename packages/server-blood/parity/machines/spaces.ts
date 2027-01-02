@@ -1,6 +1,8 @@
 // What people do with isolated spaces. Docker is a stand-in, the commands inside a space and Git are real.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startDocker, dockerTool, type Docker } from './docker.ts';
 import type { Play } from './play.ts';
@@ -106,9 +108,11 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await play.ask('off again', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: false } });
     // The next scene starts without what this one could not finish.
     docker.down.all = false;
-    for (let left = 40; left > 0; left -= 1) {
-      const { spaces: rows = [], unknown } = (await play.send(play.hub, 'GET', SPACES)).body ?? {};
-      if (rows.length === 0 && !unknown) break;
+    for (let left = 200; left > 0; left -= 1) {
+      const { spaces: rows = [] } = (await play.send(play.hub, 'GET', SPACES)).body ?? {};
+      // A place that did not answer is left alone for 15 seconds and more. The list does not say so, the log does.
+      const answers = ['log.txt', 'err.txt'].some((file) => readFileSync(path.join(play.hub.dir, file), 'utf8').includes('[spaces] every place answers again'));
+      if (rows.length === 0 && answers) break;
       for (const row of rows) await play.send(play.hub, 'DELETE', `${SPACES}/${row.id}?unsavedChats=delete`);
       await Bun.sleep(500);
     }

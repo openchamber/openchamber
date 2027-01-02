@@ -176,7 +176,7 @@ func (o *loginOwner) call(token, method, path string, body []byte, target any) i
 		}
 	} else {
 		status, raw, err = loginHTTP(context.Background(), o.api, token, method, path, body)
-		o.answered = time.Now().UnixMilli()
+		o.answered = parityNow().UnixMilli()
 	}
 	defer clear(raw)
 	if !o.files.current() {
@@ -251,7 +251,7 @@ func (o *loginOwner) poll(now int64) int {
 	var account struct{ ID, Email string }
 	if v.Status != "approved" || !loginToken.MatchString(v.Token) || !pageDeviceID.MatchString(v.Device.ID) ||
 		json.Unmarshal(v.Account, &account) != nil || !pageAccountID.MatchString(account.ID) || account.Email == "" || len(account.Email) > 320 ||
-		time.Now().UnixMilli() >= f.Expires {
+		parityNow().UnixMilli() >= f.Expires {
 		return 0
 	}
 	row := loginRecord{API: o.api, Account: account.ID, Device: v.Device.ID, Site: f.Site, Token: v.Token, Profile: v.Account, Install: f.Install, Signed: now, Checked: now,
@@ -275,7 +275,7 @@ func (o *loginOwner) heartbeat(now int64) int {
 	if loginUnavailable(status) {
 		o.next = 0
 		o.state = 0
-		o.retry = time.Now().UnixMilli() + 60000
+		o.retry = parityNow().UnixMilli() + 60000
 		return status
 	}
 	o.lock()
@@ -291,7 +291,7 @@ func (o *loginOwner) heartbeat(now int64) int {
 	}
 	// The lease starts when the service answered, not when the answer is
 	// applied. A clock that went backwards fails closed.
-	if o.answered <= 0 || o.answered > time.Now().UnixMilli() || !o.applying && o.answered < now {
+	if o.answered <= 0 || o.answered > parityNow().UnixMilli() || !o.applying && o.answered < now {
 		return 0
 	}
 	now = o.answered
@@ -353,7 +353,7 @@ func (o *loginOwner) drain() bool {
 }
 func (o *loginOwner) publish(check string) int {
 	d := o.draft
-	if d == nil || time.Now().After(d.until) || d.keys.Device != o.row.Device {
+	if d == nil || parityNow().After(d.until) || d.keys.Device != o.row.Device {
 		return 410
 	}
 	normalized := strings.NewReplacer("-", "", " ", "", "I", "1", "L", "1", "O", "0").Replace(strings.ToUpper(check))
@@ -365,7 +365,7 @@ func (o *loginOwner) publish(check string) int {
 			return 409
 		}
 		o.lock()
-		if status := o.heartbeat(time.Now().UnixMilli()); status != 200 {
+		if status := o.heartbeat(parityNow().UnixMilli()); status != 200 {
 			return status
 		}
 		status := o.refreshForRotation(nil, nil, d, 1)
@@ -480,7 +480,7 @@ func (o *loginOwner) refreshDevice(candidate *loginKeys, prior *loginSpace) int 
 }
 
 func (o *loginOwner) refreshForRotation(candidate *loginKeys, prior *loginSpace, draft *loginDraft, attempts int) int {
-	if o.index < 0 || o.session != nil || o.revoke != nil || o.next <= time.Now().UnixMilli() ||
+	if o.index < 0 || o.session != nil || o.revoke != nil || o.next <= parityNow().UnixMilli() ||
 		o.beat.Owner.AccountID != o.row.Account || !slices.Contains(o.beat.LiveDeviceIDs, o.row.Device) {
 		return 0
 	}
@@ -594,7 +594,7 @@ func (o *loginOwner) refreshForRotation(candidate *loginKeys, prior *loginSpace,
 			if code == 409 && attempts > 1 {
 				return o.refreshForRotation(nil, nil, nil, attempts-1)
 			}
-			o.next = min(o.next, time.Now().UnixMilli()+5000)
+			o.next = min(o.next, parityNow().UnixMilli()+5000)
 			return code
 		}
 		if draft != nil {
@@ -645,7 +645,7 @@ func loginExchange(q loginWire) any {
 		return o.enrolWaiting()
 	}
 	if q.Op == "wake" {
-		now := time.Now().UnixMilli()
+		now := parityNow().UnixMilli()
 		if now < loginWake {
 			return map[string]bool{"due": false}
 		}
@@ -685,8 +685,8 @@ func loginExchange(q loginWire) any {
 	if q.API != o.api || q.Relay != o.relay || q.Path != o.files.path || q.Dev != o.files.dev || q.Inode != o.files.ino || !o.files.current() {
 		return nil
 	}
-	now := time.Now().UnixMilli()
-	if o.draft != nil && time.Now().After(o.draft.until) {
+	now := parityNow().UnixMilli()
+	if o.draft != nil && parityNow().After(o.draft.until) {
 		o.draft = nil
 	}
 	code := 200
@@ -796,7 +796,7 @@ func loginExchange(q loginWire) any {
 			}
 			kit, secret := loginNewCode()
 			clear(secret)
-			o.draft = &loginDraft{kit: kit, until: time.Now().Add(30 * time.Minute), replacement: true,
+			o.draft = &loginDraft{kit: kit, until: parityNow().Add(30 * time.Minute), replacement: true,
 				keys: loginKeys{Device: o.row.Device, Enc: enc, Sign: sign}}
 		}
 		return map[string]string{"kit": o.draft.kit}
@@ -852,7 +852,7 @@ func loginExchange(q loginWire) any {
 	if !o.files.current() {
 		return nil
 	}
-	reply := map[string]any{"code": code, "account": o.row.Account, "due": o.due(time.Now().UnixMilli()), "pending": len(o.store.Pending) > 0,
+	reply := map[string]any{"code": code, "account": o.row.Account, "due": o.due(parityNow().UnixMilli()), "pending": len(o.store.Pending) > 0,
 		"unavailable": loginUnavailable(code),
 		"state":       o.state, "draft": o.draft != nil, "ready": o.session != nil && o.session.Current()}
 	if o.flow != nil {
