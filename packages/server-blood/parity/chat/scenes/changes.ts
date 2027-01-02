@@ -47,5 +47,7 @@ export const scenes: Scene[] = [
     ask('POST', '/api/session-folders', { version: 1, foldersMap: { '/p/project': [{ id: 'f1', name: 'One', sessionIds: [S], createdAt: 1700000000000 }] }, collapsedFolderIds: [], updatedAt: 1700000000001 })]),
   scene('usage-login', [ask('PUT', '/api/quota/credentials/ollama-cloud', { credential: { cookie: 'session=invented' } }), ask('DELETE', '/api/quota/credentials/ollama-cloud')]),
   scene('extension', [over(granted(acme)), over({ method: 'PUT', target: '/api/guests/acme/enabled', body: { enabled: false } }), over({ method: 'PUT', target: '/api/guests/acme/enabled', body: { enabled: true } }), over(dropped(acme))], { files: installed(acme) as Record<string, Json> }),
+  scene('chat-in-a-worktree', [ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'Empty' }), { sleep: 1500 }, ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'In a tree', worktree: { name: 'task-one' } }), { sleep: 3000 }], { repo: [] }),
+  scene('todos-and-terminal', [ask('PUT', `/api/session/${S}/todos`, { todos: [{ content: 'One', status: 'pending' }] }), ask('POST', '/api/terminal/create', { cwd: '/p/project', cols: 80, rows: 24 }, { keep: { shell: 'sessionId' } }), ask('DELETE', '/api/terminal/{{shell}}')]),
   scene('context-and-goal', [ask('POST', `/api/openchamber/sessions/${S}/metadata`, { patch: { openchamber: { pinned: true } } }), { opencode: { do: 'start', id: S } }, { opencode: { do: 'end', id: S, text: 'Done.' } }, { sleep: 2200 }]),
 ];

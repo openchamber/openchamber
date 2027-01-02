@@ -827,15 +827,21 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         let socket: i32 = -1
         events.with { mut feeds =>
             if resume && !ensure_feed(mut feeds, config.root) { return }
-            let (live, foldered) = pages.with_mutex { mut p =>
+            let (live, foldered, far) = pages.with_mutex { mut p =>
                 let notices = std.mem.take(mut p.live_notices)
                 for event in p.activity.cooled(machine_time()) { notices.push(event.clone()) }
+                for event in node_remotes_cool(mut p, machine_time()) { notices.push(event.clone()) }
                 notice_share(mut p, notices)
-                (move notices, folder_events_take(mut p))
+                (move notices, folder_events_take(mut p), std.mem.take(mut p.far_news))
             }
             for feed in mut feeds {
                 if resume { feed.running = true }
                 show_notices(mut feed, live)
+                for item in far {
+                    let delivery = feed.hub.remote(item.owner, item.directory, item.payload)
+                    live_event(mut feed, delivery, item.payload, std.sys.Clock.now())
+                    show_notices(mut feed, item.notices)
+                }
                 for (folder, event) in foldered { publish_local(mut feed, [event.clone()], folder) }
                 for id in learned { feed.gate.hide(.Host, id); feed.hub.hide(.Host, id) }
                 publish_local(mut feed, changes)

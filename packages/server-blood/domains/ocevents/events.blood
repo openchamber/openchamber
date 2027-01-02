@@ -202,6 +202,17 @@ pub fn Hub.accept(mut h: Hub, owner: Owner, block: str, placement: str = "") -> 
     })
 }
 
+/// An event of another computer or a space. Who brought it in has already checked its folder and chat,
+/// so it needs no route here. It is kept apart from the events of this computer.
+pub fn Hub.remote(mut h: Hub, owner: Owner, directory: str, payload: std.json.Value) -> Delivery {
+    h.sequence += 1
+    let id = generated(h.prefix, h.sequence)
+    let ws = frame(payload, id, directory)
+    h.latest = id.clone()
+    retain(mut h, owner, ws, directory)
+    Delivery { sequence: h.sequence, event_id: id, directory: directory.clone(), ws, audience: directory.clone(), sse: "" }
+}
+
 pub fn Delivery.scoped(d: Delivery, payload: std.json.Value) -> str {
     frame(payload, d.event_id, d.audience)
 }

@@ -124,7 +124,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
       if (kind.includes('source-control')) continue; // The Git group compares it.
       if (after < before - 2) found.push(`last ${kind}: earlier than the last change`);
     }
-    [a, b] = [a, b].map((t) => ({ ...t, events: t.events.filter((line) => !signal.test(line)) })) as [Transcript, Transcript];
+    [a, b] = [a, b].map((t) => ({ ...t, events: t.events.filter((line) => !signal.test(line)), sockets: Object.fromEntries(Object.entries(t.sockets).map(([name, list]) => [name, list.filter((line) => !signal.test(line))])) })) as [Transcript, Transcript];
     // Here two agents start side by side, or a recap and an ended command race the next answer. What is said counts, its order is chance.
     if (['leads-no-lead', 'leads-squad-messages', 'leads-squad-early-plan', 'leads-work-send-result', 'leads-job-at-work'].includes(a.scene)) [a, b] = [a, b].map((t) => ({ ...t, events: t.events.map((line) => line.replace(/msg_stub\d+/g, 'msg_stub')).sort(), sent: [...t.sent].sort() })) as [Transcript, Transcript];
   }

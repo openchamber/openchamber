@@ -142,6 +142,8 @@ priv struct Pages {
     priv control_events: Vec<str> = [],
     // Status changes learned outside the event stream.
     priv live_notices: Vec<str> = [],
+    // What other computers and spaces said, for the sockets.
+    priv far_news: Vec<FarNews> = [],
     priv preview: PreviewState = PreviewState {},
     priv indexing: SearchInbox = SearchInbox {},
     priv warming: Warming = Warming {},

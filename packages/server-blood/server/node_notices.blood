@@ -116,12 +116,40 @@ priv fn node_remote(mut p: Pages, id: str, binding: str) -> NodeRemote {
     NodeRemote { binding:binding.clone(),activity }
 }
 
-priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.Value, at: u64) {
-    for session in event_ids(keyed) { if node_session_foreign(p,id,session,Set.new()) { return } }
+/// An event of another computer or a space on its way to the sockets, with what it says about its chat.
+priv struct FarNews {
+    owner: ocevents.Owner,
+    directory: str,
+    payload: std.json.Value,
+    notices: Vec<str> = [],
+}
+
+// Returns what windows hear about the chat of this event.
+priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.Value, at: u64) -> Vec<str> {
+    for session in event_ids(keyed) { if node_session_foreign(p,id,session,Set.new()) { return [] } }
     let remote = node_remote(mut p,id,binding)
     let stream = remote.activity.stream()
+    let before = remote.activity.live(field_text(keyed.get("data") ?? .Null,"sessionID"),at)
     let _ = remote.activity.wire(stream,keyed,at)
+    let heard = remote.activity.announce(keyed,before,at)
     p.node_events.remotes.insert(id.clone(),move remote)
+    notice_share(mut p,heard.changed)
+    let notices = heard.each.clone()
+    for notice in heard.changed { notices.push(notice.clone()) }
+    notices
+}
+
+// Two seconds after a turn elsewhere its chat is idle again.
+priv fn node_remotes_cool(mut p: Pages, now: u64) -> Vec<str> {
+    let waiting: Vec<str> = []
+    p.node_events.remotes.for_each { id, remote => if remote.activity.cools_any() { waiting.push(id.clone()) } }
+    let out: Vec<str> = []
+    for id in waiting {
+        let .Some(remote) = p.node_events.remotes.remove(id) else { continue }
+        for event in remote.activity.cooled(now) { out.push(event.clone()) }
+        p.node_events.remotes.insert(id.clone(),move remote)
+    }
+    out
 }
 
 priv fn node_cut(mut p: Pages, id: str) {
@@ -341,7 +369,9 @@ priv fn node_status_apply(mut p: Pages, node: str, binding: str, held: ocsync.Re
         if foreign.contains(row.id) { continue }
         let data = squad_fields([("sessionID",std.json.Value.Str(row.id.clone())),
             ("status",squad_fields([("type",.Str(if row.status is .Busy { "busy" } else { "idle" }))]))])
-        node_event_window(mut p,"data: ${squad_fields([("type",.Str("session.status")),("data",data)]).encode()}\n\n")
+        let event = squad_fields([("type",.Str("session.status")),("data",data)])
+        let heard = node_remote_event(mut p,node,binding,event,now)
+        node_event_window(mut p,.Node(node.clone()),"",event,heard)
     }
     if change.pending { node_window_notice(mut p,node_signal(node,"session-statuses-ready")) }
 }

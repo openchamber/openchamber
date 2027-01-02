@@ -172,6 +172,15 @@ export class Play {
     return { status: reply.status, events, ended: () => ended, close: () => abort.abort(),
       wait: async (fits: (event: any) => boolean, seconds = 20) => { const end = Date.now() + seconds * 1000; while (Date.now() < end) { const found = events.find(fits); if (found) return found; await Bun.sleep(100); } return null; } };
   }
+  // The socket every window keeps open. Some news goes only there, some only to the event stream.
+  async socket(server: Server, target = '/api/global/event/ws') {
+    const events: Json[] = [];
+    const ws = new WebSocket(server.url.replace('http', 'ws') + target, { headers: { origin: server.url, cookie: server.cookie } } as never);
+    this.closers.push(() => ws.close());
+    ws.onmessage = (event) => { const frame = JSON.parse(String(event.data)) as { payload?: Json }; if (frame.payload) events.push(frame.payload); };
+    await new Promise<void>((done) => { ws.onopen = () => done(); ws.onerror = () => { events.push('refused'); done(); }; });
+    return { events };
+  }
   async end() { for (const close of this.closers) close(); }
 }
 export const password = PASSWORD;

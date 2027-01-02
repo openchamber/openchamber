@@ -132,12 +132,18 @@ export const scenes: { [name: string]: Scene } = {
     await settle();
     const stream = await play.listen(play.hub, '/api/openchamber/events');
     play.note('stream', stream.status);
+    const socket = await play.socket(play.hub);
     await play.send(play.peer, 'PUT', '/api/config/settings', { body: { nodeIcon: 'laptop' } });
     await Bun.sleep(3000);
     play.note('events after an icon', [...new Set(stream.events.map((event: any) => String(event?.type)))].sort());
     await play.until('list after an icon', play.hub, NODES, (body) => body?.nodes?.find((node: any) => node.id === id)?.icon === 'laptop');
     await play.send(play.peer, 'PUT', '/api/config/settings', { body: { nodeIcon: 'server' } });
     play.passed('events', (item) => /event/.test(item.path));
+    const shell = await play.send(play.peer, 'POST', '/api/terminal/create', { body: { cwd: '/p/project', cols: 80, rows: 24 } });
+    await play.send(play.peer, 'PUT', '/api/projects/path_L3AvcHJvamVjdA/notes', { body: { notes: 'Seen from the other computer' } });
+    await Bun.sleep(2500);
+    const named = (list: Json[]) => [...new Set(list.map((event: any) => `${event?.type}`).filter((type) => type.startsWith('openchamber:') && !/heartbeat|ready$/.test(type)))].sort();
+    play.note('news of the other computer', { shell: shell.status, stream: named(stream.events), socket: named(socket.events) });
     // This computer's own list of projects changes the rows of every machine, a label alone does not.
     const all = await play.listen(play.hub, '/api/global/event');
     await Bun.sleep(1500);
