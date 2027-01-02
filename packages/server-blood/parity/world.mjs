@@ -23,7 +23,9 @@ const serve = (world) => async (req, res) => {
   const url = `https://${host}${req.url}`;
   const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith(':') && !quiet.has(name)).sort(([a], [b]) => (a < b ? -1 : 1)));
   const text = body.toString('utf8');
-  world.log.push({ method: req.method, url, headers, body: text.includes('\ufffd') ? `base64:${body.toString('base64')}` : text, http: req.httpVersionMajor,
+  // npm looks for a newer npm by itself when the old server runs `npm ls`, only on a machine that has npm.
+  const own = req.url === '/npm' && host === 'registry.npmjs.org' && headers['npm-command'] === 'ls';
+  if (!own) world.log.push({ method: req.method, url, headers, body: text.includes('\ufffd') ? `base64:${body.toString('base64')}` : text, http: req.httpVersionMajor,
     ...(tunnels.has(`${world.address}:${(req.stream?.session?.socket ?? req.socket).remotePort}`) ? { proxy: true } : {}) });
   // The exact address first, then the one without its query. A list answers one request after another.
   const key = [`${req.method} ${url}`, `${req.method} ${url.split('?')[0]}?*`, `${req.method} https://${host}/*`].find((name) => Object.hasOwn(world.answers, name));
