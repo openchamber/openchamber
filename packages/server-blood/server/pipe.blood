@@ -185,6 +185,8 @@ priv struct Pages {
     priv global_memory_changed: bool = false,
     priv guests_changed: bool = false,
     priv usage_guests: UsageGuests = UsageGuests {},
+    // OpenCode answered once since this server started.
+    priv opencode_met: bool = false,
     priv extensions: ExtState = ExtState {},
     // For the replayed global stream, see space_events.blood.
     // Isolated spaces are turned on, so a request can belong to one.

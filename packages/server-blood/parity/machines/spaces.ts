@@ -183,7 +183,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     // The server starts to listen to a space as soon as it is ready, so a window opened after that may come too late for the first news.
     const windows = await play.listen(play.hub, '/api/openchamber/events');
     const events = await play.listen(play.hub, '/api/event');
-    const socket = await play.socket(play.hub);
+    const window = await play.socket(play.hub);
     const made = await make(play, toolsOf(play));
     const { docker, id, folder } = made;
     docker.calls.splice(0); docker.inside.splice(0);
@@ -224,7 +224,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     const order = (item: any) => `${item.type} ${item.properties?.tag ?? ''}`;
     play.note('window events', (mine(windows.events) as Json[]).sort((one, two) => order(one).localeCompare(order(two))));
     play.note('chat events', mine(events.events));
-    play.note('socket events', (mine(socket.events) as Json[]).sort((one, two) => order(one).localeCompare(order(two))));
+    play.note('socket events', (mine(window.events) as Json[]).sort((one, two) => order(one).localeCompare(order(two))));
     for (const [name, target, more] of [['terminal', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, {}], ['signed out', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { cookie: '' }], ['unknown', `/api/echo/socket?directory=${encodeURIComponent(folder)}`, {}],
       ['other page', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { origin: 'https://example.com' }], ['no such space', '/api/terminal/ws?directory=%2Fspaces%2Fbbbbbbbbbbbb%2Fapp', {}], ['by path', `/api/spaces/${id}/terminal/ws`, {}]] as const) play.note(`socket ${name}`, await socket(play, target, more));
     docker.down.server = true; await docker.cut();

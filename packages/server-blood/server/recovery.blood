@@ -36,6 +36,8 @@ priv fn refresh_feed(mut p: Pages, read: ocsync.Read, data: [u8], done: bool, no
         for event in adopted { p.live_notices.push(event.clone()) }
         // Windows still show what they knew before the connection was lost.
         if committed { p.routing_events.push(r#"{"type":"openchamber:session-statuses-ready","properties":{}}"#) }
+        // What extensions can do depends on OpenCode, so open windows read them again at its first answer.
+        if committed && !std.mem.replace(mut p.opencode_met, true) { p.routing_events.push(GUESTS_FOR_ALL.clone()) }
     }
     (progress is .More, committed)
 }
