@@ -457,7 +457,7 @@ priv fn machine_same_last(a: std.json.Value, b: std.json.Value) -> bool {
 
 priv fn machine_stamp() -> str needs { std.sys.Clock } {
     let ms = machine_time()
-    let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(ms, 9223372036854u64).to_i64() * 1000000 })
     "${stamp[0..19]}.${"${1000 + ms % 1000}"[1..4]}Z"
 }
 

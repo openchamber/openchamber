@@ -297,7 +297,7 @@ priv fn remember_device(auth: str, move verified: Option<ocpairing.Device>, mut 
     }
     if old != 0 { return }
     let wall = machine_time().to_i64()
-    let until = if device.until == 0 { std.u64.MAX } else { now + std.num.max(device.until - wall, 0).to_u64() * 1000000 }
+    let until = if device.until == 0 { std.u64.MAX } else { std.u64.saturating_add(now, std.u64.saturating_mul(std.num.max(std.i64.saturating_sub(device.until, wall), 0).to_u64(), 1000000)) }
     current.sequence += 1
     current.active.push(BrowserGrant { id: current.sequence, cookie: "", until, client: device.client_id, key })
 }

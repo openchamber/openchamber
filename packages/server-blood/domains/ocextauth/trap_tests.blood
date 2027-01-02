@@ -1,0 +1,7 @@
+namespace ocextauth
+
+test "tool link ids skip a multi-byte template without slicing" {
+    let tools = std.json.Value.parse(r#"[{"card":{"link":{"url":"{a🔥🔥"}}},{"card":{"link":{"url":"/x/{settings.kind}"}}}]"#) ?? fail std.NotFound {}
+    let ids = tool_link_ids(tools)
+    assert ids == ["kind"]
+}

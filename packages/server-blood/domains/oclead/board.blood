@@ -159,7 +159,7 @@ priv fn judge(db: ocorchestrator.Db, s: Scope, b: Board, names: Vec<str>) -> Vec
             let fresh: u64 = 0
             for w in list_of(b.items,given) {
                 if !can_judge(w) { continue }
-                if s.now > w.resultAt + 300000 { accepted.insert(w.id.clone(),w.resultAt); seen += 1 } else { fresh += 1 }
+                if s.now > std.u64.saturating_add(w.resultAt, 300000) { accepted.insert(w.id.clone(),w.resultAt); seen += 1 } else { fresh += 1 }
             }
             if seen > 0 && fresh > 0 { refused.push("$fresh finished within the last 5 minutes") }
             if seen == 0 { refused.push("nothing finished more than 5 minutes ago is left to mark") }

@@ -61,7 +61,7 @@ pub fn clear_scratch(place: Place, now: i64, abandoned: (u64, str) -> bool) need
         let .Some(owner) = scratch_owner(entry.name) else { continue }
         let path = "${place.temp}/${entry.name}"
         let .Ok(stat) = try std.sys.Fs.stat(path) else { continue }
-        if stat.kind == .Dir && now - stat.modified.ns >= LEFT_NS && abandoned(owner, path) { std.sys.Fs.remove_tree(path) ?? () }
+        if stat.kind == .Dir && std.i64.saturating_sub(now, stat.modified.ns) >= LEFT_NS && abandoned(owner, path) { std.sys.Fs.remove_tree(path) ?? () }
     }
 }
 
@@ -80,7 +80,7 @@ pub fn clear_fetch(place: Place, guest: std.json.Value, now: i64) needs { std.sy
     for name in names {
         let file = "$packs/$name"
         let .Ok(stat) = try std.sys.Fs.stat(file) else { continue }
-        if now - stat.modified.ns < LEFT_NS { continue }
+        if std.i64.saturating_sub(now, stat.modified.ns) < LEFT_NS { continue }
         if name.starts_with("tmp_") { std.sys.Fs.remove(file) ?? (); continue }
         let .Ok(content) = try std.sys.Fs.read(file) else { continue }
         if !std.text.from_utf8_lossy(content.view_of()).starts_with("fetch-pack ") { continue }

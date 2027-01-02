@@ -612,7 +612,8 @@ priv fn ext_page_policy(source: str, origins: Vec<str>) -> str {
 priv fn ext_doctype_end(html: str) -> u64 {
     let at: u64 = 0
     while at < html.len() && (html.byte(at) == ' ' || html.byte(at) >= 9 && html.byte(at) <= 13) { at += 1 }
-    if !std.text.ascii_lower_str(html[at..std.num.min(html.len(), at + 9)].clone()).starts_with("<!doctype") { return 0 }
+    if at + 9 > html.len() || !html.is_char_boundary(at + 9) ||
+        !std.text.ascii_lower_str(html[at..at + 9].clone()).starts_with("<!doctype") { return 0 }
     (html.find_from(">", at) ?? return 0) + 1
 }
 

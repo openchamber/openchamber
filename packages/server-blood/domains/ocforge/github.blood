@@ -166,7 +166,7 @@ priv fn hub_found(h: Hub, repos: Vec<std.json.Value>, words: str, page: u64, kin
         if is_undef(repo) { fail hub_bad(if issues { "GitHub issue search returned an invalid repository URL" } else { "GitHub returned pull request outside the bound repository network" }) }
         out.push((count(x, "number"), repo))
     }
-    (out, (page - 1) * 50 + rows.len() < std.num.min(count(data, "total_count"), 1000))
+    (out, std.u64.saturating_add(std.u64.saturating_mul(std.u64.saturating_sub(page, 1), 50), rows.len()) < std.num.min(count(data, "total_count"), 1000))
 }
 priv fn hub_listed(rows: Vec<std.json.Value>, page: u64, more: bool, failed: Vec<std.json.Value>) -> std.json.Value {
     let out = paged(rows, page, more)

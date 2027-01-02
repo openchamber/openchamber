@@ -115,7 +115,7 @@ priv fn task_lock(file: str) -> str
             } else {
                 let pid = queue_value(doc, "pid").as_u64() ?? 0
                 let at = queue_value(doc, "at").as_u64() ?? machine_time()
-                if pid == 0 || !task_alive(pid) || at + 60000 < machine_time() {
+                if pid == 0 || !task_alive(pid) || std.u64.saturating_add(at, 60000) < machine_time() {
                     task_lock_break(lock, seen)
                     std.sys.Clock.sleep(std.time.Duration { ns: 1000000 })
                     continue

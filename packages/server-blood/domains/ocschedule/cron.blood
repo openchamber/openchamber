@@ -50,8 +50,9 @@ priv fn cron_named(raw: str, names: Vec<str>, start: u64) -> Option<str> {
     while i < text.len() {
         let c = text.byte(i)
         if !(i + 3 <= text.len() && cron_letter(c) && cron_letter(text.byte(i + 1)) && cron_letter(text.byte(i + 2))) {
-            out.push(raw[i..i + 1])
-            i += 1
+            let next = std.text.decode_char(raw, i)
+            out.push(raw[i..i + next.len].clone())
+            i += next.len
             continue
         }
         let found: Option<u64> = .None
