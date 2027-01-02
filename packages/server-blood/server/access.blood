@@ -31,6 +31,15 @@ priv fn path_env(name: str) -> Option<str> needs { std.sys.Env } {
     .Some(ocdirlock.admitted(value))
 }
 
+// The old web server let OPENCHAMBER_DIST_DIR replace its bundled pages. Keep
+// that choice ahead of the launcher's local dist, resolving relative names
+// from the working folder as Node's path.resolve did.
+priv fn configured_dist() -> str needs { std.sys.Env, std.sys.Fs } {
+    let override = (std.sys.Env.var("OPENCHAMBER_DIST_DIR") ?? "").trim()
+    if !override.is_empty() { return ocdirlock.asked(override) }
+    path_env("OPENCHAMBER_LOCAL_DIST") ?? ""
+}
+
 priv fn host_environment() -> Vec<occapabilities.Variable> needs { std.sys.Env } {
     let out: Vec<occapabilities.Variable> = []
     for (name, value) in octerminal.host_env() { occapabilities.put(mut out, name, value) }
@@ -134,7 +143,8 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
     let root = directory(path_env("OPENCHAMBER_LOCAL_DIRECTORY") ?? "")
     let kept = !durable.profile.path.is_empty()
     let temporary = if durable_requested() { durable.profile.clone() } else { profile(path_env("OPENCHAMBER_LOCAL_PROFILE") ?? "", root) }
-    let dist = directory(path_env("OPENCHAMBER_LOCAL_DIST") ?? "")
+    let dist = directory(configured_dist())
+    let explicit_dist = !(std.sys.Env.var("OPENCHAMBER_DIST_DIR") ?? "").trim().is_empty()
     let classifier = std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_LOCAL_CLASSIFIER_PORT") ?? "") ?? 0
     let binary = path_env("OPENCHAMBER_LOCAL_OPENCODE_BINARY") ?? ""
     let discover = binary.is_empty() && raw.is_empty() && std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_DISCOVER") == .Some("1")
@@ -214,8 +224,11 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         port,
         options,
         // An installation inside the project, as npx makes it, serves its own pages too.
-        dist: if !root.is_empty() && (kept || separate(dist, root)) && separate(dist, temporary.path) &&
-            (if kept { durable_dist(dist) } else { dist.starts_with(temporary_prefix()) }) { dist } else { "" },
+        // An explicit OPENCHAMBER_DIST_DIR is the old package's override and names a folder directly.
+        dist: if !dist.is_empty() && (if explicit_dist { true } else {
+            !root.is_empty() && (kept || separate(dist, root)) && separate(dist, temporary.path) &&
+            (if kept { durable_dist(dist) } else { dist.starts_with(temporary_prefix()) })
+        }) { dist } else { "" },
         classifier: if classifier <= 65535 && classifier != n && classifier != port.to_u64() { classifier.to_u16() } else { 0 },
         limit_token: std.sys.Env.var("OPENCHAMBER_AGENT_TOOL_TOKEN") ?? "",
         token: if token.len() >= 32 { token } else { "" },
