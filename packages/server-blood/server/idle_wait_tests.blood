@@ -108,12 +108,14 @@ test "the reactor may sleep only while nothing waits for it or falls due" {
         bells.with { b => b.view.with { mut list => std.mem.swap(mut list,mut views) } }
         views.drain_with { move one => bell_view_drop(move one) }
 
-        // The first tick after a start takes what the start left.
-        let first = bells_calm(bells,0)
+        // What a start leaves for loops that do not run here keeps nobody awake.
+        assert bells_calm(bells,0)
         pages.with_mutex { mut p => p.guests_changed = true }
         assert !bells_calm(bells,0)
         pages.with_mutex { mut p => p.guests_changed = false }
-        assert bells_calm(bells,0) == first && first
+        assert bells_calm(bells,0)
+
+        bells_rest(bells,.Apps,true,0,1000000)
 
         // What a loop starts in half a second keeps a second of sleep away, and rings when its time comes.
         pages.with_mutex { mut p => p.mcp_apps.due = std.sys.Clock.now() + 500000000 }

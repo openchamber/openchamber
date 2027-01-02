@@ -73,6 +73,9 @@ priv struct Bells {
     priv rings: Vec<std.sync.Channel<u8>>
     // One bit for each loop that was rung and has not come back to rest.
     priv busy: std.sync.Atomic<u64>
+    // One bit for each loop that has come to rest here. A space and some settings leave loops out,
+    // and work nobody will take must not keep the reactor awake.
+    priv seen: std.sync.Atomic<u64>
     // One each while the listener runs, see bells_open.
     priv server: std.sync.Mutex<Vec<http.ServerHandle>>
     priv view: std.sync.Mutex<Vec<BellView>>
@@ -82,7 +85,7 @@ priv struct Bells {
 priv fn bells_new() -> std.sync.Shared<Bells> {
     let rings = Vec.new_linear<std.sync.Channel<u8>>()
     for _ in 0..BELL_COUNT { rings.push_linear(std.sync.Channel.new<u8>(1)) }
-    std.sync.Shared.new(Bells { rings: move rings, busy: std.sync.Atomic.new(0),
+    std.sync.Shared.new(Bells { rings: move rings, busy: std.sync.Atomic.new(0), seen: std.sync.Atomic.new(0),
         server: std.sync.Mutex.new(Vec.new_linear<http.ServerHandle>()), view: std.sync.Mutex.new(Vec.new_linear<BellView>()), closed: std.sync.Atomic.new(0) })
 }
 
@@ -112,7 +115,8 @@ priv fn bells_leave(bells: std.sync.Shared<Bells>) {
 priv fn bells_release(move bells: std.sync.Shared<Bells>) {
     bells_leave(bells)
     bells.release_with { move own =>
-        let Bells { rings, busy, server, view, closed } = move own
+        let Bells { rings, busy, seen, server, view, closed } = move own
+        let _ = std.sync.Atomic.into_inner(move seen)
         let _ = std.sync.Atomic.into_inner(move closed)
         std.sync.Mutex.into_inner(move server).drain_with { move handle => handle.release() }
         std.sync.Mutex.into_inner(move view).drain_with { move one => bell_view_drop(move one) }
@@ -154,6 +158,7 @@ priv fn bells_working(bells: std.sync.Shared<Bells>) -> bool { bells.with { b =>
 // Coming back after work wakes the reactor, which passes on what the loop left.
 priv fn bells_rest(bells: std.sync.Shared<Bells>, at: Bell, quiet: bool, step: u64, limit: u64 = BELL_NS) needs { std.sys.Clock } {
     let bit: u64 = 1 << bell_index(at)
+    bells.with { b => if (b.seen.load(.Acquire) & bit) == 0 { let _ = b.seen.fetch_or(bit,.AcqRel) } }
     // The index keeps its own pace for as long as search is on, and nothing it
     // does goes through the reactor. Neither does a look at the folders.
     let counted = (bell_index(at) < 64 && (bells_own_pace() & bit) == 0)
@@ -413,6 +418,9 @@ priv fn pages_due(p: Pages, config: Access, ahead: u64) -> u64 needs { std.sys.C
 // These loops keep their own pace once rung, and nothing they do waits for the reactor.
 priv fn bells_own_pace() -> u64 { (1 << bell_index(.Search)) | (1 << bell_index(.Usage)) | (1 << bell_index(.Spaces)) | (1 << bell_index(.Satellites)) | (1 << bell_index(.Roots)) }
 
+// The loops whose work the reactor looks after.
+priv fn bells_heeded(b: Bells) -> u64 { b.seen.load(.Acquire) & ~bells_own_pace() }
+
 // Rings the loops that have work. True while one of them should be looked after soon.
 priv fn bells_tick(bells: std.sync.Shared<Bells>) -> bool needs { std.sys.Clock } {
     bells.with { b => b.view.with { mut views =>
@@ -420,7 +428,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>) -> bool needs { std.sys.Clock 
         for view in views {
             let due = bells_due(view,0)
             for i in 0..BELL_COUNT { if (due & (1 << i)) != 0 { let _ = b.rings[i].try_send(1) } }
-            soon = (due & ~bells_own_pace()) != 0
+            soon = (due & bells_heeded(b)) != 0
         }
         soon
     } }
@@ -431,7 +439,7 @@ priv fn bells_calm(bells: std.sync.Shared<Bells>, ahead: u64) -> bool needs { st
     bells.with { b => b.view.with { mut views =>
         for view in views {
             if view.queue.with_mutex({ mut q => queue_told(q) }) || view.pages.with_mutex({ mut p => pages_told(p) }) ||
-                view.links.with_mutex({ mut owner => !owner.learned.is_empty() }) || (bells_due(view,ahead) & ~bells_own_pace()) != 0 { return false }
+                view.links.with_mutex({ mut owner => !owner.learned.is_empty() }) || (bells_due(view,ahead) & bells_heeded(b)) != 0 { return false }
         }
         true
     } }
@@ -465,11 +473,11 @@ priv fn queue_told(q: QueueOwner) -> bool {
 priv fn bells_told(bells: std.sync.Shared<Bells>) needs { std.sys.Clock } {
     let calm = bells.with { b => b.view.try_with { mut views =>
         for view in views {
-            let others = ~bells_own_pace()
+            let others = bells_heeded(b)
             if (view.queue.try_with_mutex({ mut q => queue_told(q) || (queue_due(q,view.config,0) & others) != 0 }) ?? true) ||
                 (view.pages.try_with_mutex({ mut p => pages_told(p) || (pages_due(p,view.config,0) & others) != 0 }) ?? true) ||
-                (view.links.try_with_mutex({ mut owner => !owner.learned.is_empty() || links_due(owner,0) != 0 }) ?? true) ||
-                bells_due_beside(view) != 0 { return false }
+                (view.links.try_with_mutex({ mut owner => !owner.learned.is_empty() || (links_due(owner,0) & others) != 0 }) ?? true) ||
+                (bells_due_beside(view) & others) != 0 { return false }
         }
         true
     } ?? false }

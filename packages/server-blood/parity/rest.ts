@@ -65,7 +65,8 @@ const show = (name: string, server: Server, times: number[]) => {
 };
 
 // An ordinary quiet OpenCode: it says which chats run, and its stream has a heartbeat.
-for (const server of servers) await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/session/active': { body: { data: {} } } }) });
+for (const server of servers) await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/session/active': { body: { data: {} } },
+  [`GET /api/session/${S}`]: { body: { data: { id: S, projectID: 'project-one', title: 'Rest', agent: 'build', location: { directory: '/p/project' }, time: { created: 1, updated: 2 } } } } }) });
 const beat = setInterval(() => { for (const server of servers) void fetch(`${server.stub}/beat`, { method: 'POST', body: '[]' }); }, 10_000);
 
 if (only.includes('empty')) await measure('no clients');
