@@ -381,8 +381,8 @@ static int name_path(const char *root,const char *prefix,const char *name) {
 
 #ifndef _WIN32
 // libgit2 creates an empty config.lock with 0666 less the process umask.
-// Restrict only the new lock, before writing settings or committing refs.
-// Never repair the existing config or a lock held by another writer.
+// The new config keeps the mode of the one it replaces, as Git does: a shared
+// repository stays writable for its group. A lock held by another writer stays.
 static int name_lock_mode(const char *config,const struct stat *before,struct stat *locked) {
     char path[4102];
     snprintf(path,sizeof path,"%s.lock",config);
@@ -391,7 +391,7 @@ static int name_lock_mode(const char *config,const struct stat *before,struct st
     struct stat st;
     int ok=!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_nlink==1 && !st.st_size;
     // A disk without modes, such as exFAT, refuses this.
-    if (ok) (void)!fchmod(fd,st.st_mode&before->st_mode&0666);
+    if (ok) (void)!fchmod(fd,before->st_mode&0777);
     ok=ok && !lstat(path,locked) && locked->st_dev==st.st_dev && locked->st_ino==st.st_ino;
     close(fd);
     return ok;
