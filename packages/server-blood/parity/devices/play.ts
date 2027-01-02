@@ -18,6 +18,7 @@ import './enterprise.ts';
 import './device.ts';
 import './relay.ts';
 import './access.ts';
+import './slow.ts';
 
 process.umask(0o077);
 const [kind = '', place = '', wanted = '', out = ''] = process.argv.slice(2);
@@ -26,6 +27,9 @@ if (!scene || !out) throw new Error('Usage: play.ts <old|blood> <place> <scene> 
 const here = path.dirname(import.meta.dir);
 const installed = realpathSync(place);
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-devices-'));
+// A stopped run removes its folder too.
+process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+for (const [signal, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => process.exit(code));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 const at = (...parts: string[]) => path.join(root, ...parts);
 const notes: [string, unknown][] = [];

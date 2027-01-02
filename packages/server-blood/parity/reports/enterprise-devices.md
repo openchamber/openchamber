@@ -1,6 +1,6 @@
 # Enterprise mode and connected devices: old server at ee5b826bb2 against Blood
 
-Run: `parity/daily.sh devices`. It plays 114 scenes against the recorded answers of the old server (`cases/devices.json.gz`). Both servers start from their own command. Differences somebody decided about are in `cases/devices.accepted.tsv`, one reason a line. Anything else fails the check.
+Run: `parity/daily.sh devices`. It plays 115 scenes against the recorded answers of the old server (`cases/devices.json.gz`). Both servers start from their own command. Differences somebody decided about are in `cases/devices.accepted.tsv`, one reason a line. Anything else fails the check.
 
 Results: *same*, *differs* (named here), *not compared*.
 
@@ -21,6 +21,7 @@ The policy came from a file, from variables, from both, from a file changed whil
 | Pages for people, usage reports | same | |
 | Updates | differs | Blood asks npm about OpenCode only when it could install it. A real update was not compared |
 | Webhooks | same | |
+| What the server can do, with a slow OpenCode | same | The first answer comes within a second. Blood learns the rest about a second later than the old server |
 | Words of a policy fault | same | File content is never quoted |
 
 ## Connected devices

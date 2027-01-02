@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import fsSync from 'node:fs';
+import fsp from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { GUEST_CAPABILITIES, type GuestCapability } from '@openchamber/sdk';
 import { z } from 'zod';
@@ -74,7 +74,7 @@ export const extensionsPersistPath = (dataDir: string) => {
 };
 export const guestCopiesDir = (file: string) => join(dirname(file), 'extensions');
 function canonical(file: string) {
-  try { return realpathSync(file); } catch { return resolve(file); }
+  try { return fsSync.realpathSync(file); } catch { return resolve(file); }
 }
 export const isCopiedGuestRoot = (root: string, file: string) => {
   const dir = canonical(guestCopiesDir(file));
@@ -83,7 +83,7 @@ export const isCopiedGuestRoot = (root: string, file: string) => {
 };
 export async function readExtensionStore(file: string): Promise<ExtensionStore> {
   let raw: string;
-  try { raw = await readFile(file, 'utf8'); } catch (error) {
+  try { raw = await fsp.readFile(file, 'utf8'); } catch (error) {
     if (!(error instanceof Error && hasErrorCode(error) && error.code === 'ENOENT')) throw error;
     raw = '{"paths":[]}';
   }
@@ -138,13 +138,13 @@ let serial = 0;
 async function save(file: string, store: StoreWrite, by?: 'user') {
   const data = payload(store, validators);
   for (const listener of writers) listener(file);
-  await mkdir(dirname(file), { recursive: true });
+  await fsp.mkdir(dirname(file), { recursive: true });
   const temp = `${file}.tmp-${process.pid}-${Date.now()}-${++serial}`;
   try {
-    await writeFile(temp, `${JSON.stringify(data, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
-    await rename(temp, file);
+    await fsp.writeFile(temp, `${JSON.stringify(data, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    await fsp.rename(temp, file);
   } catch (error) {
-    await rm(temp, { force: true }).catch(() => undefined);
+    await fsp.rm(temp, { force: true }).catch(() => undefined);
     throw error;
   }
   for (const listener of writers) listener(file);

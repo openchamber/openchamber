@@ -1,8 +1,7 @@
-// Walkthrough generation, cache, model refusals, progress, cancel and PR refusals.
 import { createHash } from 'node:crypto';
 import type { Json } from '../../model.ts';
 import type { Control } from '../opencode.ts';
-import type { Ask, Scene, Step } from '../play.ts';
+import type { Ask, Role, Scene, Step } from '../play.ts';
 
 const dir = '/p/project';
 const other = '/p/other';
@@ -13,11 +12,19 @@ const WALK = '/api/walkthrough';
 const GEN = `${WALK}/generate`;
 const PROGRESS = `${WALK}/progress`;
 const CANCEL = `${WALK}/cancel`;
-const q = (value: Json) => encodeURIComponent(typeof value === 'string' ? value : JSON.stringify(value));
+const q = (value: Json) => encodeURIComponent(value instanceof Object ? JSON.stringify(value) : String(value));
 const get = (path: string, more: Partial<Ask> = {}): Ask => ({ path, ...more });
-const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({ method, path, ...(body === undefined ? {} : { body }), ...more });
+const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method, path };
+  if (body !== undefined) ask.body = body;
+  return { ...ask, ...more };
+};
 const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => send('POST', path, body, more);
-const raw = (method: string, path: string, text: string, type?: string, more: Partial<Ask> = {}): Ask => ({ method, path, raw: text, ...(type === undefined ? {} : { type }), ...more });
+const raw = (method: string, path: string, text: string, type?: string, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method, path, raw: text };
+  if (type !== undefined) ask.type = type;
+  return { ...ask, ...more };
+};
 const walkGet = (more: Record<string, string> = {}): string => `${WALK}?${new URLSearchParams({ directory: dir, source: JSON.stringify(WT), ...more })}`;
 const progressGet = (more: Record<string, string> = {}, directory = dir): string => `${PROGRESS}?directory=${encodeURIComponent(directory)}&source=${q(WT)}${Object.keys(more).length ? `&${new URLSearchParams(more)}` : ''}`;
 const genBody = (more: Record<string, Json> = {}): Json => ({ directory: dir, source: WT, ...more });
@@ -36,7 +43,7 @@ const simpleRepo = (file = 'src/app.ts', before = ['const a = 1;'], after = ['co
 const pointerName = (sourceKey: string, repoRoot = dir) => createHash('sha256').update(`${repoRoot}\0${sourceKey}`).digest('hex');
 const entry = (walkthrough: Json, more: Record<string, Json> = {}): Json => ({ walkthroughVersion: 1, cacheKey: 'hand-edited', generatedAt: '2025-01-01T00:00:00.000Z', repoRoot: dir, sourceKey: 'working-tree:all', model: { providerID: 'stub', modelID: 'alpha', source: 'config' }, language: 'en', walkthrough, ...more });
 const walked = { title: 'Hand edited', focus: 'Hand edited focus', chapters: [{ id: 'chapter-1', title: 'Part', icon: 'doc', blurb: '', stops: [{ id: 'stop-1-1', title: 'Step', hunkIds: ['unstaged:src/app.ts:00000000'], importance: 'normal', prose: 'Hand written.', observations: [] }] }], routine: [], droppedAnchors: 0 };
-const roles = ['none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'] as const;
+const roles: Role[] = ['none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'];
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id, steps, ...more });
 const newPatch = 'diff --git a/scratch.tmp b/scratch.tmp\nnew file mode 100644\n--- /dev/null\n+++ b/scratch.tmp\n@@ -0,0 +1,2 @@\n+untracked text\n+second line\n';
 const richPatch = patch('src/deleted.ts', ['gone one', 'gone two'], []);
@@ -50,6 +57,7 @@ const richFiles = {
   'project/working.patch': workingPatch, 'project/staged.patch': stagedPatch, 'project/rename.patch': renamePatch, 'project/delete.patch': richPatch, 'project/lock.patch': lockPatch, 'project/new.patch': newPatch,
 };
 const richRepo = [['mv', 'src/old-name.ts', 'src/fresh.ts'], ['apply', 'rename.patch'], ['add', 'src/fresh.ts'], ['rm', '-q', 'src/deleted.ts'], ['apply', 'staged.patch'], ['add', 'src/staged.ts'], ['apply', 'working.patch'], ['apply', 'lock.patch'], ['add', 'bun.lock'], ['apply', 'new.patch']];
+const gonePointers: [string, Json][] = [['a', '/p/gone'], ['b', dir], ['c', 7], ['d', '/p/project/a.txt/inside'], ['e', '']];
 
 export const scenes: Scene[] = [
   scene('walk-good-cache-force', [
@@ -136,7 +144,6 @@ export const scenes: Scene[] = [
   ], { ...simpleRepo(), watch: ['^walkthroughs/'] }),
   scene('walk-progress-and-cancel', [
     get(progressGet()),
-    // The model never answers: only the cancel ends this generation.
     { opencode: { do: 'answer', match: 'POST /api/experimental/generate/text', hang: true } },
     post(GEN, genBody(), { later: 'gen' }),
     { until: { sent: '/api/experimental/generate/text' }, within: 30_000 },
@@ -177,10 +184,9 @@ export const scenes: Scene[] = [
   scene('walk-store-malformed-pointer', [
     get(walkGet()),
   ], { ...simpleRepo(), files: { [`data/walkthroughs/pointers/${pointerName('working-tree:all')}.json`]: '{' }, watch: ['^walkthroughs/'] }),
-  // The first request clears what is kept for folders that are gone.
   scene('walk-store-folder-gone', [
     { look: 'start' }, get('/api/walkthrough?directory=/p/project'), { sleep: 1500 }, { look: 'refused' }, get(progressGet()), { sleep: 1500 }, { look: 'after' },
-  ], { ...simpleRepo(), files: Object.fromEntries(([['a', '/p/gone'], ['b', dir], ['c', 7], ['d', '/p/project/a.txt/inside'], ['e', '']] as [string, Json][]).map(([name, repoRoot]) => [`data/walkthroughs/pointers/${name}.json`, { repoRoot, cacheKey: 'x', sourceKey: 'working-tree:all' }])), watch: ['^walkthroughs/'] }),
+  ], { ...simpleRepo(), files: Object.fromEntries(gonePointers.map(([name, repoRoot]) => [`data/walkthroughs/pointers/${name}.json`, { repoRoot, cacheKey: 'x', sourceKey: 'working-tree:all' }])), watch: ['^walkthroughs/'] }),
   scene('walk-store-pointer-bad-shape', [
     get(walkGet()),
   ], { ...simpleRepo(), files: { [`data/walkthroughs/pointers/${pointerName('working-tree:all')}.json`]: { cacheKey: 7 }, [`data/walkthroughs/entries/7.json`]: entry(walked) }, watch: ['^walkthroughs/'] }),
@@ -199,14 +205,13 @@ const queryGet = (base: string, params: Record<string, string>): string => `${ba
 const prDiffGet = (params: Record<string, string>): string => queryGet(`${WALK}/pr-diff`, params);
 const prFileGet = (params: Record<string, string>): string => queryGet(`${WALK}/pr-file`, params);
 const ctx = { provider: 'github', instance: 'github.com', accountId: 'github.com#7', repositoryId: 'repo-1', bindingRevision: '3', primaryRemote: 'origin' };
-const withCtx = (base: Record<string, string>, over: Record<string, string | undefined> = {}): Record<string, string> => {
-  const out: Record<string, string> = { ...base };
+const withCtx = (base: Record<string, string>, over: Record<string, string | undefined> = {}) => {
+  const out = { ...base };
   for (const [key, value] of Object.entries({ ...ctx, ...over })) if (value !== undefined) out[key] = value;
   return out;
 };
-const noCtx = (base: Record<string, string>, remove: string[]): Record<string, string> => {
-  const out: Record<string, string> = { ...base, ...ctx };
-  for (const key of remove) delete out[key];
+const noCtx = (base: Record<string, string>, remove: string[]) => {
+  const out = Object.fromEntries(Object.entries({ ...base, ...ctx }).filter(([key]) => !remove.includes(key)));
   return out;
 };
 const prSrc = JSON.stringify({ kind: 'pr', number: 22 });

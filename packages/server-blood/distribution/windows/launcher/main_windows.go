@@ -5,12 +5,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -81,12 +81,15 @@ func (e exitCodeError) Error() string { return fmt.Sprintf("exit code %d", int(e
 // line (busy port, unavailable profile) is not restarted. The port on the
 // line is kept so a restart listens on the address the first one was given.
 type readyDetector struct {
+	mu   sync.Mutex
 	seen bool
 	port int
 	line []byte
 }
 
 func (d *readyDetector) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.seen {
 		return len(p), nil
 	}
@@ -126,6 +129,18 @@ func (d *readyDetector) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func (d *readyDetector) Seen() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.seen
+}
+
+func (d *readyDetector) Port() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.port
+}
+
 func boundArgs(args []string, port int) []string {
 	next := append([]string(nil), args...)
 	value := strconv.Itoa(port)
@@ -136,48 +151,6 @@ func boundArgs(args []string, port int) []string {
 		}
 	}
 	return append(next, "--port", value)
-}
-
-// What the server started (OpenCode, terminals) outlives a crash and holds its stderr open, so
-// Wait would never return. The job would end these processes only together with the launcher.
-func endTreeAfter(pid int) (<-chan struct{}, error) {
-	server, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		return nil, err
-	}
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		defer windows.CloseHandle(server)
-		windows.WaitForSingleObject(server, windows.INFINITE)
-		for endOthers() {
-			time.Sleep(20 * time.Millisecond)
-		}
-	}()
-	return ended, nil
-}
-
-// Ends every other process of the launcher's own job and says whether there was one.
-func endOthers() bool {
-	var list struct {
-		Assigned, Listed uint32
-		PIDs             [4096]uintptr
-	}
-	if windows.QueryInformationJobObject(tree, windows.JobObjectBasicProcessIdList,
-		uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil) != nil {
-		return false
-	}
-	found := false
-	for _, pid := range list.PIDs[:list.Listed] {
-		if int(pid) == os.Getpid() {
-			continue
-		}
-		if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid)); err == nil {
-			found = windows.TerminateProcess(h, 1) == nil || found
-			windows.CloseHandle(h)
-		}
-	}
-	return found
 }
 
 func serverText(code int) string {
@@ -191,22 +164,50 @@ func superviseServer(server string, args []string) error {
 	var crashes []time.Time
 	listened := false
 	for {
+		// Our own pipe around stderr keeps cmd.Wait independent of descendants.
+		// Go's copy goroutine would wait for every writer, and killing the job's
+		// other processes to make it finish would also kill OpenCode. This pipe
+		// stays open while the surviving OpenCode writes; the server process
+		// exit alone ends Wait, and the job still ends descendants when the
+		// launcher itself exits.
+		readPipe, writePipe, err := os.Pipe()
+		if err != nil {
+			return err
+		}
 		cmd := exec.Command(server, args...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 		detector := &readyDetector{}
 		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
-		cmd.Stderr = io.MultiWriter(os.Stderr, detector)
-		err := cmd.Start()
+		cmd.Stderr = writePipe
+		err = cmd.Start()
 		if err != nil {
+			readPipe.Close()
+			writePipe.Close()
 			return err
 		}
-		ended, err := endTreeAfter(cmd.Process.Pid)
-		if err != nil {
-			return err
-		}
+		writePipe.Close()
+		go func() {
+			defer readPipe.Close()
+			buf := make([]byte, 4096)
+			for {
+				n, err := readPipe.Read(buf)
+				if n > 0 {
+					_, _ = os.Stderr.Write(buf[:n])
+					_, _ = detector.Write(buf[:n])
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
 		err = cmd.Wait()
-		// The next server must not start while the processes of this one are still being ended.
-		<-ended
+		if !detector.Seen() {
+			// Let the copier consume the last bytes written before exit.
+			deadline := time.Now().Add(300 * time.Millisecond)
+			for !detector.Seen() && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 		code := 0
 		if err != nil {
 			var exited *exec.ExitError
@@ -215,9 +216,9 @@ func superviseServer(server string, args []string) error {
 			}
 			code = exited.ExitCode()
 		}
-		if detector.seen {
+		if detector.Seen() {
 			listened = true
-			args = boundArgs(args, detector.port)
+			args = boundArgs(args, detector.Port())
 		}
 		if code == 0 {
 			return nil

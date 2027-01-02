@@ -13,10 +13,15 @@ priv fn place_lives(profile: str, place: str) -> bool needs { std.sys.Fs, std.sy
     let raw = std.sys.Fs.read_text("$profile/${place}server.json") ?? return false
     let doc = std.json.Value.parse(raw) ?? return false
     let instance = field_text(doc, "instance")
-    match task_process(durable_number(doc, "pid")) {
+    place_signer_lives(task_process(durable_number(doc, "pid")), instance)
+}
+
+priv fn place_signer_lives(signer: TaskOwner, instance: str) -> bool {
+    match signer {
         .Alive(now) => instance.is_empty() || now == instance,
-        // Windows names no process, there the number has to do.
-        .Unknown => instance.is_empty(),
+        // The process runs, but PowerShell did not say in time when it started. The number has to do: the next
+        // server would otherwise take a live one for a build from before places and refuse to start.
+        .Unknown => true,
         .Gone => false,
     }
 }
