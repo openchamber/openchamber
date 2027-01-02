@@ -99,7 +99,7 @@ printf 'static const unsigned char automation_digest[32] = {%s};\n' "$bytes" > "
 blood build server.main --target "$target" --dev -o "$tmp/bin/server.exe"
 grep -aq '>UTF-8</activeCodePage>' "$tmp/bin/server.exe"
 # JS modules of the npm package call the Blood code through this file.
-node "$here/../npm/build-native.mjs" "$tmp/bin/openchamber.node" --target "win32-$3"
+node "$here/../npm/build-native.mjs" "$tmp/bin/openchamber.node" --target "win32-$3" --std "$stage/std"
 for file in "$tmp"/bin/*.{exe,node}; do
   llvm-readobj-18 --file-headers "$file" | grep -Fx "Format: $machine"
 done
