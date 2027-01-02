@@ -275,6 +275,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const mounts: string[] = [];
   const launch = (binary: string): string[] => {
     if (!binary) {
+      for (const name of Object.keys(env)) if (name === 'LD_LIBRARY_PATH' || name.startsWith('OPENCHAMBER_LOCAL_')) delete env[name];
       env.OPENCHAMBER_UI_PASSWORD = password;
       return ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
     }
@@ -286,7 +287,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     return [path.join(place, 'libexec/server'), '--port', String(port)];
   };
   // With PARITY_MOVED the old server works until the first restart, and the new one goes on with what it left.
-  let command = launch(process.env.PARITY_MOVED ? '' : binary);
+  // PARITY_MOVED=back is the way back: the new server works first and the old one goes on.
+  const moved = binary ? process.env.PARITY_MOVED : undefined;
+  let command = launch(moved && moved !== 'back' ? '' : binary);
   const world = scene.world ? outside : undefined;
   if (scene.world && !world) throw new Error('This scene needs the stand-in for public services');
   const setWorld = async (answers: World) => { if (world) await fetch(world.world.control(world.number), { method: 'PUT', body: JSON.stringify(answers) }); };
@@ -584,7 +587,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         await settle();
       } else if ('restart' in step) {
         await halt(step.restart === 'kill' ? 'SIGKILL' : 'SIGTERM');
-        command = launch(binary);
+        command = launch(moved === 'back' ? '' : binary);
         if (step.clock) timeline?.set(step.clock);
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();
