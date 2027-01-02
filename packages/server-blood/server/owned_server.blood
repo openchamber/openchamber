@@ -479,7 +479,7 @@ priv fn managed_voice_current(config:Access) -> bool needs { ochandoff.Channel, 
         ochandoff.has_managed_host() && ochandoff.has_binding() && LaunchImage.check(0) == 1 && valid_profile(config)
 }
 
-priv fn supervised_serve(mut config: Access, pins: SupervisedPaths)
+priv fn supervised_serve(mut config: Access, pins: SupervisedPaths, signals: std.sys.SignalWatcher)
     needs { occlassify.Resolver, occrypt.Crypto, Sherpa, KokoroPcm, VoiceProcs, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, GuestFiles }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
@@ -487,8 +487,6 @@ priv fn supervised_serve(mut config: Access, pins: SupervisedPaths)
     config.supervised = .Some(pins.clone())
     config.options = octrust.Options { home: pins.home.path.clone(), global_dirs: ["${pins.base.path}/opencode"] }
     configure_owned_access(mut config,pins)
-    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
-    defer { signals.close() ?? () }
     let gate = std.sync.Shared.new_mutex(HostAdmission {})
     defer gate.release_mutex()
     let queue = std.sync.Shared.new_mutex(queue_init(config))

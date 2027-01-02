@@ -32,9 +32,15 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
         if ocsettings.save_failure(update, options) { return problem(500, "Failed to save settings") }
         update = ocsettings.usable_update(update, occomposer.profile_key)
         if !owned && ocsettings.project_change(update) && project_confirms(config) {
-            update = project_resolved(update)
-            let stored = reader.with { mut state => state.read(options).json.clone() }
-            opened = project_opened(config, std.json.Value.parse(stored) ?? .Null, update)
+            let stored = std.json.Value.parse(reader.with { mut state => state.read(options).json.clone() }) ?? .Null
+            update = project_resolved(project_marked(stored, update))
+            // As in web, sending the list also drops saved projects whose folder is gone.
+            let saved = stored.get("projects") ?? .Null
+            for i in 0..saved.len() {
+                let path = field_text(saved.at(i) ?? .Null, "path")
+                if path != config.root && project_absent(path) { options.missing.push(path) }
+            }
+            opened = project_opened(config, stored, update)
             options.opened = project_paths(config)
             for path in opened {
                 if !separate(path, config.profile.path) { return project_unopened(.Private) ?? problem(403, "Directory not authorized") }

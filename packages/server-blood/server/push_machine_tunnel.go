@@ -196,7 +196,7 @@ func (t *machineTunnel) attempt(done chan struct{}, wait time.Duration) {
 		t.failures = 0
 	} else {
 		t.failures++
-		t.failedAt = time.Now()
+		t.failedAt = parityNow()
 	}
 	t.mu.Unlock()
 	close(done)
@@ -295,7 +295,7 @@ func (t *machineTunnel) open() (*tunnelLink, int, error) {
 				return fail(0, ctx.Err())
 			}
 			return &tunnelLink{tunnel: t, socket: socket, reader: reader, ch: ch, batch: answer.Batch == true, flow: answer.FlowControl == true,
-				streams: make(map[uint32]*machineStream), done: make(chan struct{}), wake: make(chan struct{}, 1), heard: time.Now(), sent: time.Now()}, 0, nil
+				streams: make(map[uint32]*machineStream), done: make(chan struct{}), wake: make(chan struct{}, 1), heard: parityNow(), sent: parityNow()}, 0, nil
 		case 8:
 			return fail(closeCode(frameCode(frame.body)))
 		case 9:
@@ -373,7 +373,7 @@ func (l *tunnelLink) send(kind byte, stream uint32, payload []byte) bool {
 		return false
 	default:
 	}
-	l.sent = time.Now()
+	l.sent = parityNow()
 	if !writeControlFrame(l.socket, 2, l.ch.seal(frame)) {
 		l.end(errors.New("relay encrypt/send failed"), 0)
 		return false
@@ -394,7 +394,7 @@ func (l *tunnelLink) end(err error, code int) {
 	t := l.tunnel
 	t.mu.Lock()
 	if t.link == l {
-		t.link, t.failure, t.code, t.failedAt = nil, err, code, time.Now()
+		t.link, t.failure, t.code, t.failedAt = nil, err, code, parityNow()
 		if code != 0 {
 			t.failures = 1
 		}
@@ -477,7 +477,7 @@ func (l *tunnelLink) handle(frame []byte) error {
 		return errRelayFrame
 	}
 	l.mu.Lock()
-	l.heard = time.Now()
+	l.heard = parityNow()
 	if l.flow && stream != 0 {
 		l.received += uint64(len(frame))
 	}
@@ -527,7 +527,7 @@ func (l *tunnelLink) keep() {
 		}
 		busy := len(l.streams) > 0
 		if busy || free.IsZero() {
-			l.free = time.Now()
+			l.free = parityNow()
 		}
 		l.mu.Unlock()
 		if pong {
@@ -550,7 +550,7 @@ func (l *tunnelLink) keep() {
 		case heard.After(asked):
 			asked = time.Time{}
 			if time.Since(heard) >= tunnelSilence {
-				asked = time.Now()
+				asked = parityNow()
 				l.send(eventPing, 0, nil)
 			}
 		case time.Since(asked) > tunnelPongWait:
@@ -582,7 +582,7 @@ func (l *tunnelLink) drop(id uint32) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.streams, id)
-	l.free = time.Now()
+	l.free = parityNow()
 }
 
 type tunnelHead struct {

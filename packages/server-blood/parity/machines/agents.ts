@@ -43,7 +43,10 @@ export const ready = async (play: Play, script: string): Promise<Far> => {
   // A computer that was just added takes no agents until its person allows it.
   await play.send(play.hub, 'PATCH', `${NODES}/${id}`, { body: { agents: true } });
   writeFileSync(path.join(play.hub.dir, 'project/.openchamber/workflows/far.js'), code(script.replaceAll('NAME', JSON.stringify(name)).replaceAll('NODE', JSON.stringify(id))));
-  return { at: Date.now(), id, name, run: '', hubFrom: chats(play.hub).log.length, peerFrom: chats(play.peer).log.length };
+  // Files carry the time of the disk, not the fixed day of the stand.
+  const mark = path.join(play.peer.dir, 'tmp/scene-starts');
+  writeFileSync(mark, '');
+  return { at: statSync(mark).mtimeMs, id, name, run: '', hubFrom: chats(play.hub).log.length, peerFrom: chats(play.peer).log.length };
 };
 const start = async (play: Play, far: Far) => {
   const begun = await play.send(play.hub, 'POST', `${FLOWS}/start`, { body: { directory: '/p/project', name: 'far' } });

@@ -1,5 +1,6 @@
 // Opens what a server sends to phones and browsers, so two servers can be compared although every
 // send has its own key, nonce, time and signature. A signature that does not fit is shown as such.
+import { clockShift } from './clock.ts';
 import { createDecipheriv, createECDH, createHash, createHmac, createPrivateKey, createPublicKey, verify, type JsonWebKey } from 'node:crypto';
 import type { Json } from './model.ts';
 
@@ -43,9 +44,11 @@ const near = (value: Json | undefined, want: number, room: number) => (typeof va
 function token(text: string, jwk?: JsonWebKey): Json {
   const [head = '', claims = '', signature = ''] = text.split('.');
   const body = json(Buffer.from(claims, 'base64url').toString()) as Record<string, Json>;
-  const now = Date.now() / 1000;
-  if ('exp' in body) body.exp = near(body.exp, now + 43_200, 120);
-  if ('iat' in body) body.iat = near(body.iat, now, 4000);
+  // Blood signs these in Go, which asks the kernel for the time and does not see the fixed clock of the stand.
+  const now = Date.now() / 1000, real = now - clockShift() / 1000;
+  const due = (value: Json | undefined, after: number, room: number) => (near(value, real + after, room) === '<in time>' ? '<in time>' : near(value, now + after, room));
+  if ('exp' in body) body.exp = due(body.exp, 43_200, 120);
+  if ('iat' in body) body.iat = due(body.iat, 0, 4000);
   return { head: json(Buffer.from(head, 'base64url').toString()), body, ...(jwk ? { signed: signed(jwk, `${head}.${claims}`, signature) } : {}) };
 }
 const sealedText = (text: string): Json => { try { const raw = Buffer.from(text.slice(3), 'base64'); return json(open(Buffer.from(pushKey, 'base64'), raw.subarray(0, 12), raw.subarray(12)).toString()); } catch { return 'cannot be opened'; } };

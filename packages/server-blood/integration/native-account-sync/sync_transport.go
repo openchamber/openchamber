@@ -351,7 +351,7 @@ func (p *syncBatch) push(next syncListing, retired bool) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		h := syncHeader{key, 1, p.cursor.Seen[key].Q + 1, time.Now().UnixMilli(), p.binding.Device, item == nil, syncFileType, json.RawMessage(`{}`)}
+		h := syncHeader{key, 1, p.cursor.Seen[key].Q + 1, parityNow().UnixMilli(), p.binding.Device, item == nil, syncFileType, json.RawMessage(`{}`)}
 		var plain []byte
 		if item != nil {
 			h.Type = item.ContentType
