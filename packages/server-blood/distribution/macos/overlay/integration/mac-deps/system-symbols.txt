@@ -71,6 +71,7 @@ __ZNSt3__15ctypeIcE2idE
 __ZNSt3__15mutex4lockEv
 __ZNSt3__15mutex6unlockEv
 __ZNSt3__15mutexD1Ev
+__ZNSt3__16localeC1Ev
 __ZNSt3__16localeD1Ev
 __ZNSt3__18ios_base4initEPv
 __ZNSt3__18ios_base5clearEj
@@ -88,6 +89,7 @@ __ZTTNSt3__114basic_ifstreamIcNS_11char_traitsIcEEEE
 __ZTTNSt3__119basic_istringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE
 __ZTVN10__cxxabiv120__si_class_type_infoE
 __ZTVNSt3__114basic_ifstreamIcNS_11char_traitsIcEEEE
+__ZTVNSt3__115basic_streambufIcNS_11char_traitsIcEEEE
 __ZTVNSt3__115basic_stringbufIcNS_11char_traitsIcEENS_9allocatorIcEEEE
 __ZTVNSt3__119basic_istringstreamIcNS_11char_traitsIcEENS_9allocatorIcEEEE
 __ZTVSt12length_error
@@ -122,6 +124,7 @@ ___stderrp
 ___stdoutp
 ___strcat_chk
 ___strcpy_chk
+___strlcat_chk
 ___tolower
 ___udivti3
 ___ulock_wait2
@@ -168,9 +171,11 @@ _dlsym
 _dprintf
 _dup
 _dup2
+_environ
 _execl
 _execv
 _execve
+_execvp
 _exit
 _exp
 _exp2
@@ -497,6 +502,7 @@ _wcslen
 _wcsncmp
 _wcsncpy
 _wcstod
+_wmemchr
 _write
 _xpc_date_create_from_current
 dyld_stub_binder
