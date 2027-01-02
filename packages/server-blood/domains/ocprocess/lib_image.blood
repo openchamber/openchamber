@@ -361,7 +361,7 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
         let env = windows_managed(windows_directory()?, user, plugin, config_file.replace("/", "\\"), secret)
         if direct { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
         cmd.env = .Some(move env)
-        let child = spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+        let child = spawn(cmd, secret, .Some(open_profile(profile)?), launch, "", proof)?
         child.hostname = plugin.hostname.clone()
         return move child
     }
@@ -373,7 +373,7 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
     }
     if direct { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
     cmd.env = .Some(move env)
-    let child = spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+    let child = spawn(cmd, secret, .Some(open_profile(profile)?), launch, "", proof)?
     child.hostname = plugin.hostname.clone()
     move child
 }

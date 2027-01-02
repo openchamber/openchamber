@@ -172,7 +172,7 @@ priv fn health_response(version: str, config: Access, pages: std.sync.Shared<std
     let last_managed: std.json.Value = if last_process.is_empty() { .Null } else {
         std.json.Value.parse(last_process) ?? .Null
     }
-    let given = config.external_password || !config.opencode_password.is_empty()
+    let given = config.external_password || (!shared && !config.opencode_password.is_empty())
     let health = Health {
         serverId: config.server_id.clone(),
         timestamp: std.time.format_rfc3339(std.sys.Clock.wall()),

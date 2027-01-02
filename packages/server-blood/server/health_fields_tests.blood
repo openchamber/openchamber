@@ -99,6 +99,14 @@ test "health reports managed readiness, launch, last process, errors and desktop
         pages.with_mutex { mut p => p.opencode.error = "OpenCode is restarting" }
         let restarting = health_body(health_response("1.2.3", config.clone(), pages))
         assert (restarting.get("lastOpenCodeError") ?? .Str("")).is_null()
+        // A password of the person is ours, but not the one of a shared service without any.
+        let chosen = config.clone()
+        chosen.opencode_password = "x"
+        assert field_text(health_body(health_response("1.2.3", chosen.clone(), pages)), "openCodeAuthSource") == "user-env"
+        pages.with_mutex { mut p => p.opencode.shared = true; p.opencode.open = true }
+        let open = health_body(health_response("1.2.3", chosen, pages))
+        assert (open.get("openCodeAuthSource") ?? .Str("")).is_null() && (open.get("openCodeSecureConnection") ?? .Null) == .Bool(false)
+        pages.with_mutex { mut p => p.opencode.shared = false; p.opencode.open = false }
         // External mode keeps its source and readiness without invented launch fields.
         let external = config.clone()
         external.managed = false
