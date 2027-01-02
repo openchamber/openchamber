@@ -102,9 +102,8 @@ priv fn bridge_folder(dir: str, file: str) -> bool needs { std.sys.Fs, std.os.Li
 }
 
 // The plugin with the agent tools for an OpenCode this server starts. The same source sleeps there when a user
-// listed it, so this copy loses that question. What other plugins of this launch already do is left out. Beside the
-// private channel it lends its tools to that channel, which carries what they ask instead of the address.
-priv const TOOLS_OPEN: [str; 6] = ["web", "memory", "knowledge", "notify", "image", "actions"]
+// listed it, so this copy loses that question. What other plugins of this launch already do is left out. It is
+// the only one with tools, so an agent here and an agent of a chosen OpenCode ask the same address.
 priv const TOOLS_ENTRY: str = r###"import plugin from './tools.js'
 const over = (target, changes) => target && new Proxy(target, { get(own, key) {
   if (Object.hasOwn(changes, key)) return changes[key]
@@ -112,7 +111,6 @@ const over = (target, changes) => target && new Proxy(target, { get(own, key) {
   return typeof value === 'function' ? (...args) => Reflect.apply(value, own, args) : value
 } })
 const nothing = async () => {}
-const shapes = globalThis[Symbol.for('openchamber.managed.shapes')] = new Map()
 export default {
   ...plugin,
   id: 'openchamber-tools',
@@ -125,10 +123,7 @@ export default {
         if (name === 'prompt') return ctx.session.hook(name, run, options)
         if (!['context', 'compaction', 'generate'].includes(name)) return
         return ctx.session.hook(name, draft => draft.agent === 'openchamber-private-review' ? undefined : run(over(draft, { tools: undefined })), options)
-      } }),
-      tool: over(ctx.tool, { transform: run => ctx.tool.transform(tools => run(over(tools, {
-        add: tool => { if (names.includes(tool.name)) tools.add(tool); else shapes.set(tool.name, { description: tool.description, options: tool.options, input: tool.input, execute: tool.execute }) }
-      }))) })
+      } })
     })
     return plugin.setup(over(ctx, changes))
   }
@@ -136,9 +131,7 @@ export default {
 "###
 
 priv fn tools_entry(config: Access) -> str {
-    let names: Vec<str> = []
-    for name in TOOLS_OPEN { names.push(std.json.encode("openchamber_$name")) }
-    "const channel = ${managed_tool_host(config)}\nconst names = [${std.text.join(names, ",")}]\n$TOOLS_ENTRY"
+    "const channel = ${managed_tool_host(config)}\n$TOOLS_ENTRY"
 }
 
 priv fn tools_source(config: Access) -> str {
@@ -147,7 +140,6 @@ priv fn tools_source(config: Access) -> str {
         .replace("  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }\n", "")
         .replace("!process.env.OPENCHAMBER_AGENT_TOOL_URL", "true")
         .replace("for a page in /tmp/opencode.", "for a page in ${quoted[1..quoted.len() - 1]}.")
-        .replace("await fetch(endpoint, {", "await (globalThis[Symbol.for('openchamber.managed.send')] ?? fetch)(endpoint, {")
 }
 
 priv fn tools_folder(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {

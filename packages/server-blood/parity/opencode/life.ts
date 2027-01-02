@@ -147,6 +147,31 @@ const loaded = async (run: Run) => {
     run.note(`${at} ${tool} ${JSON.stringify(input)}`, JSON.parse(told));
   }
 };
+const WORK = "export const meta = { name: 'lab', description: 'One sentence', phases: ['Work'] }\nreturn step('add', () => 1 + 1)";
+// What an agent starts through the tools, and what the person sees of it then. The ids in the answers are new each time.
+const STARTS: [string, Record<string, unknown>][] = [
+  ['openchamber_workflow', { action: 'workflow.check', parameters: { script: 'broken' } }], ['openchamber_workflow', { action: 'workflow.run', parameters: { script: WORK } }],
+  ['openchamber_workflow', { action: 'workflow.status', parameters: { runId: '<run>' } }], ['openchamber_workflow', { action: 'workflow.result', parameters: { runId: '<run>' } }], ['openchamber_workflow', { action: 'workflow.list' }],
+  ['openchamber_workflow', { action: 'workflow.save', parameters: { script: WORK } }], ['openchamber_workflow', { action: 'workflow.advance', parameters: { runId: '<run>', args: {} } }], ['openchamber_workflow', { action: 'workflow.stop', parameters: { runId: '<run>' } }],
+  ['openchamber_workflow', { action: 'workflow.resume', parameters: { runId: '<run>' } }],
+  ['openchamber_schedule', { action: 'create', parameters: { name: 'Lab task', prompt: 'Look', daily: '18:00', timezone: 'UTC', model: 'stub/alpha' } }], ['openchamber_schedule', { action: 'schedule.list' }],
+  ['openchamber', { action: 'squad.create', parameters: { squad: { goal: 'x' } } }], ['openchamber', { action: 'squad.list' }],
+  ['openchamber_render', { html: '<p>Later</p>', title: 'Later', answerLater: true }],
+];
+const starting = async (run: Run) => {
+  await run.until(run.up);
+  await run.until(() => run.seen('loaded.json') !== '');
+  let id = '';
+  const same = (value: unknown) => JSON.parse(JSON.stringify(value ?? null).replaceAll(/wf_[\w-]{16}/g, '<run>').replaceAll(/[\da-f]{8}-[\da-f-]{27}/g, '<id>').replaceAll(/"(\w*At|at|now)":\d{13}/g, '"$1":"<when>"')) as unknown;
+  for (const [at, [tool, input]] of STARTS.entries()) {
+    run.file('call.json', JSON.stringify({ id: at, tool, input }).replaceAll('<run>', id));
+    await run.until(() => run.seen('answer.json').startsWith(`{"id":${at},`), 20);
+    const { answer } = JSON.parse(run.seen('answer.json') || '{}') as { answer?: { content?: string } };
+    id ||= /wf_[\w-]{16}/.exec(answer?.content ?? '')?.[0] ?? '';
+    run.note(`${at} ${tool} ${JSON.stringify(input)}`, same({ ...answer, ...(typeof answer?.content === 'string' ? { content: JSON.parse(answer.content) as unknown } : {}) }));
+    if (input.action === 'workflow.run') for (const from of ['?sessionId=ses_one', '?directory=/p/project', `/${id}`]) run.note(`${at} the person asks ${from.replace(id, '<run>')}`, same(await run.get(`/api/openchamber/workflows${from}`)));
+  }
+};
 // Calls that last for minutes, with the client the plugin uses: it gives up after five minutes without an answer.
 const patient = async (run: Run) => {
   await run.until(run.up);
@@ -459,6 +484,8 @@ const lives: Life[] = [
   { name: 'password is set and a host is named', keeper: true, env: { OPENCODE_SERVER_PASSWORD: 'word', OPENCODE_HOST: 'http://127.0.0.1:45639' }, steps: chosen },
   { name: 'plugins of a chosen program', ...mine, plan: { load: true }, steps: loaded },
   { name: 'plugins of the bundled program', ...mine, plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: loaded },
+  { name: 'agent of a chosen program starts work', ...mine, plan: { load: true }, settings: { agentWorkflowToolEnabled: true }, steps: starting },
+  { name: 'agent of the bundled program starts work', ...mine, plan: { load: true }, settings: { agentWorkflowToolEnabled: true, opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: starting },
   { name: 'plugins wait for minutes', ...mine, plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: patient },
   { name: 'events fall silent', plan: { chatty: true, hush: true }, steps: silent },
   { name: 'restart cuts chats short', plan: { chatty: true }, steps: cut },
