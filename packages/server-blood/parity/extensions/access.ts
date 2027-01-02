@@ -1,13 +1,13 @@
-// The role table of every extension address, unknown and disabled extensions, and broken bodies.
-import { full, seedFiles, withFiles, pluginKeyFile } from './fixtures.ts';
+import type { Json } from '../model.ts';
+import { full, seedFiles, withFiles, pluginKeyFile, type SeedExtra } from './fixtures.ts';
 import { everyone, get, post, put, patch, del, send, transferFrame, type Scene, type Step } from './scenes.ts';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 export const GRANTS = ['prompt', 'sessions', 'files', 'model', 'workflows', 'microphone', 'notify', 'service', 'network', 'filesystem', 'origins', 'urlSchemes', 'transcript', 'opencodePlugin', 'inlineWidgets', 'marks'];
 const widgetRaw = '{"name":"RunCard","args":{"id":"7"},"installation":{"storageId":"' + ID + '","version":"1.0.0","revision":{{rev}}}}';
 
-type Address = { method: string; target: string; body?: Record<string, unknown>; bytes?: string; raw?: string; headers?: Record<string, string>; extra?: Step[]; noApprove?: boolean };
-const addressList = (): Record<string, Address> => {
+type Address = { method: string; target: string; body?: Record<string, Json>; bytes?: string; raw?: string; headers?: Record<string, string>; extra?: Step[]; noApprove?: boolean };
+const addressList = () => {
   const keepRev: Step = get('/api/guests', { keep: { rev: 'guests.0.revision|0' } });
   return {
   'GET /api/guest-files/{}/{}': { method: 'GET', target: '/api/guest-files/{{grant}}/index.html', extra: [post('/api/guests/full/frame-grant', undefined, { keep: { grant: 'grant' } })] },
@@ -56,7 +56,7 @@ const addressList = (): Record<string, Address> => {
   };
 };
 
-const seededFull = (more: Record<string, unknown> = {}) => withFiles(
+const seededFull = (more: SeedExtra = {}) => withFiles(
   seedFiles('full', {
     name: 'Full', capabilities: ['prompt', 'sessions', 'files', 'model', 'workflows', 'microphone', 'notify'],
     service: true, surface: true, marks: true, mentions: true, inlineWidgets: true, opencodePlugin: true, sessionEvents: true,
@@ -69,10 +69,14 @@ const seededFull = (more: Record<string, unknown> = {}) => withFiles(
 export const access = (): Scene[] => {
   const approval: Step = put('/api/guests/full/capabilities', { granted: GRANTS, urlSchemes: ['slack'] });
   const addresses = addressList();
-  const idAddresses = Object.keys(addresses).filter((key) => key.includes('{}'));
+  const idAddresses = Object.entries<Address>(addresses).filter(([key]) => key.includes('{}'));
   return [
-  ...Object.entries(addresses).map(([name, address]): Scene => {
-    const step: Step = { method: address.method, target: address.target, ...(address.body !== undefined ? { body: address.body } : {}), ...(address.bytes !== undefined ? { bytes: address.bytes } : {}), ...(address.raw !== undefined ? { raw: address.raw } : {}), ...(address.headers ? { headers: address.headers } : {}) };
+  ...Object.entries<Address>(addresses).map(([name, address]): Scene => {
+    const step: Step = { method: address.method, target: address.target };
+    if (address.body !== undefined) step.body = address.body;
+    if (address.bytes !== undefined) step.bytes = address.bytes;
+    if (address.raw !== undefined) step.raw = address.raw;
+    if (address.headers) step.headers = address.headers;
     return {
       id: `access roles ${name}`,
       files: seededFull(),
@@ -82,10 +86,12 @@ export const access = (): Scene[] => {
   {
     id: 'access unknown extensions',
     files: withFiles(full(), pluginKeyFile()),
-    steps: idAddresses.map((name) => {
-      const address = addresses[name] as Address;
+    steps: idAddresses.map(([, address]) => {
       const target = address.target.replace('full', 'ghost').replace('{{grant}}', 'a'.repeat(32));
-      return { method: address.method, target, ...(address.body !== undefined ? { body: address.body } : {}), ...(address.bytes !== undefined ? { bytes: address.bytes } : {}) } as Step;
+      const step: Step = { method: address.method, target };
+      if (address.body !== undefined) step.body = address.body;
+      if (address.bytes !== undefined) step.bytes = address.bytes;
+      return step;
     }),
   },
   {
@@ -102,12 +108,14 @@ export const access = (): Scene[] => {
     steps: [
       post('/api/guests/full/frame-grant', undefined, { keep: { grant: 'grant' } }),
       get('/api/guest-files/{{grant}}/index.html'),
-      ...idAddresses.flatMap((name) => {
-        const address = addresses[name] as Address;
+      ...idAddresses.flatMap(([, address]) => {
         if (!address.target.includes('/api/guests/')) return [];
         if (address.target.endsWith('/capabilities')) return [];
         const target = address.target;
-        return [{ method: address.method, target, ...(address.body !== undefined ? { body: address.body } : {}), ...(address.bytes !== undefined ? { bytes: address.bytes } : {}) } as Step];
+        const step: Step = { method: address.method, target };
+        if (address.body !== undefined) step.body = address.body;
+        if (address.bytes !== undefined) step.bytes = address.bytes;
+        return [step];
       }),
       get('/api/guests'),
     ],

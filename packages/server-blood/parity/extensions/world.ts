@@ -1,16 +1,16 @@
-// The local stand-in for everything outside: the world.mjs answers of a stand (OAuth, an API,
-// zip downloads) and a Git smart-HTTP server whose HTTPS address is rewritten by the scene's gitconfig.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import type { Json } from '../model.ts';
+import { fieldsOf, listOf, parse, textOf } from './read.ts';
 
-export type Answer = { status?: number; text?: string; json?: unknown; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean } | Answer[];
+export type Answer = { status?: number; text?: string; json?: Json | { [key: string]: Json | undefined }; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean } | Answer[];
 export type Answers = Record<string, Answer>;
 
-export const defaultWorldAnswers = (zip64: string): Answers => ({
+export const defaultWorldAnswers = (zip64: string) => ({
   'GET https://github.com/oauth/authorize?*': { status: 200, text: '<html>authorize</html>', headers: { 'content-type': 'text/html' } },
   'POST https://github.com/oauth/token': [
     { status: 200, json: { access_token: 'access-one', refresh_token: 'refresh-one', token_type: 'bearer', expires_in: 3600 } },
@@ -43,17 +43,19 @@ export const defaultWorldAnswers = (zip64: string): Answers => ({
   'GET https://github.com/acme/guest/archive/broken.zip': { status: 200, base64: Buffer.from('not a zip').toString('base64'), headers: { 'content-type': 'application/zip' } },
   'GET https://github.com/acme/guest/archive/slow.zip': { status: 200, base64: zip64, wait: 200, headers: { 'content-type': 'application/zip' } },
   'GET https://github.com/*': { status: 404, text: 'not found' },
-});
+}) satisfies Answers;
 
 export const putWorld = async (control: string, answers: Answers) => {
   const response = await fetch(control, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(answers) });
   if (!response.ok) throw new Error(`world refused answers: ${response.status}`);
 };
-export const takeWorldLog = async (control: string) => (await fetch(control)).json() as Promise<Array<{ method: string; url: string; headers: Record<string, string>; body: string; http: number }>>;
+export const takeWorldLog = async (control: string) => listOf(parse(await (await fetch(control)).text())).map((item) => {
+  const row = fieldsOf(item);
+  return { method: textOf(row.method), url: textOf(row.url), headers: fieldsOf(row.headers), body: row.body };
+});
 
 export type RepoFiles = Record<string, string>;
 
-// A real sshd of this machine with a key made for this run. It only gives the repositories of the scene.
 async function startSsh(root: string, serve: string) {
   const dir = path.join(root, 'ssh');
   mkdirSync(dir, { mode: 0o700 });
@@ -63,12 +65,11 @@ async function startSsh(root: string, serve: string) {
   const port = await new Promise<number>((done) => { const probe = net.createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); }); });
   const config = path.join(dir, 'sshd_config');
   writeFileSync(config, `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${dir}/host\nAuthorizedKeysFile ${dir}/person.pub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile none\nForceCommand ${give}\n`);
-  // A stand with a network of its own runs as root there, and sshd of root wants a system set up for it.
   const person = process.getuid?.() === 0 ? readFileSync('/proc/self/uid_map', 'utf8').trim().split(/\s+/)[1] ?? '0' : String(process.getuid?.());
   const user = spawnSync('id', ['-un', person]).stdout.toString().trim();
-  const command = ['/usr/sbin/sshd', '-D', '-e', '-f', config];
-  if (process.getuid?.() === 0) command.unshift('unshare', '-U', `--map-user=${person}`);
-  const child = spawn(command[0] as string, command.slice(1), { stdio: ['ignore', 'ignore', process.env.PARITY_DEBUG ? 'inherit' : 'ignore'] });
+  const sshd = ['-D', '-e', '-f', config];
+  const [program, args] = process.getuid?.() === 0 ? ['unshare', ['-U', `--map-user=${person}`, '/usr/sbin/sshd', ...sshd]] as const : ['/usr/sbin/sshd', sshd] as const;
+  const child = spawn(program, [...args], { stdio: ['ignore', 'ignore', process.env.PARITY_DEBUG ? 'inherit' : 'ignore'] });
   return { port, user, key: readFileSync(path.join(dir, 'person'), 'utf8'), stop() { child.kill(); } };
 }
 

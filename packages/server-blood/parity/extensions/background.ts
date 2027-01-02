@@ -1,5 +1,3 @@
-// Work a service does without a request: services that always run, schedules, session events, changed files,
-// notification channels, and what a service reads from OpenCode itself. The service keeps a diary in its data folder.
 import type { Json } from '../model.ts';
 import { diaryProgram, seedFiles } from './fixtures.ts';
 import { del, get, post, put, send, type Scene, type Step } from './scenes.ts';
@@ -52,7 +50,6 @@ export const background = (): Scene[] => [
       on('kept', ['service'], { settle: 1500 }),
       get('/api/guests/kept/service/status'),
       call('kept', '/crash', { settle: 400 }),
-      // Both servers look every 15 seconds whether it still runs, and the diary gets its second start.
       get('/api/guests/kept/service/status', { settle: 17_000 }),
       get('/api/guests/kept/service/status'),
       put('/api/guests/kept/enabled', { enabled: false }, { settle: 800 }),
@@ -136,7 +133,6 @@ export const background = (): Scene[] => [
   {
     id: 'a panel speaks with its service',
     ownOnly: true,
-    // Other scenes leave sockets and a still picture there.
     files: { ...seedFiles('onlysvc', { name: 'Only service', service: true, surface: true }), 'tmp/still': null, 'tmp/linux.sock': null, 'tmp/acme.sock': null },
     steps: [
       send('WS', '/api/guests/onlysvc/surface/ws?viewer=a', { listen: 300, say: [] }),

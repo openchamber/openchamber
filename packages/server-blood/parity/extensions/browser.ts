@@ -1,4 +1,4 @@
-// The browser an extension offers to agents: who answers an action, and when OpenChamber's own one is back.
+import type { Json } from '../model.ts';
 import { seeds, withFiles, type Files } from './fixtures.ts';
 import { del, get, post, put, type Scene, type Step } from './scenes.ts';
 
@@ -36,7 +36,7 @@ const surf = (more: Parameters<typeof seeds>[0] = []): Files => withFiles(
   seeds([{ id: 'surf', options: { name: 'Surf', service: true, provides: ['browser'] } }, ...more]),
   { 'ext/surf/service/main.mjs': program },
 );
-const act = (action: string, input: Record<string, unknown> = {}, more: Partial<Step> = {}) => post('/api/openchamber/control', { action, input }, more);
+const act = (action: string, input: Record<string, Json> = {}, more: Partial<Step> = {}) => post('/api/openchamber/control', { action, input }, more);
 const open = (way: string, more: Partial<Step> = {}) => act('browser.open', { url: `https://example.com/${way}` }, more);
 const allow = (id: string, granted: string[] = ['service'], more: Partial<Step> = {}) => put(`/api/guests/${id}/capabilities`, { granted }, more);
 const choose = (browserProvider: string) => put('/api/config/settings', { browserProvider }, { settle: 300 });
