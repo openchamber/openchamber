@@ -198,8 +198,8 @@ priv fn Runtime.finish(mut r: Runtime, dir: std.os.DirFd, mut store: Store, ctx:
     if register {
         let key = registration(p, credential, ctx.now_ms)?
         for existing in store.passkeys { if existing.id == key.id { fail .Invalid } }
-        store.passkeys.push(move key)
-        save(dir, store)?
+        store.passkeys.push(key.clone())
+        save_added(dir, store, key)?
         return ok("{\"verified\":true,\"passkeyCount\":${count(store, rp)}}")
     }
     let next = assertion(p, credential, store.passkeys[index])?
