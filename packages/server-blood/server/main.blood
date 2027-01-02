@@ -31,7 +31,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer transfers.release()
     let repositories = git_pool(8)?
     defer repositories.release()
-    let checkouts = git_pool(16)?
+    let checkouts = git_pool(CHECKOUT_WORKERS)?
     defer checkouts.release()
     let cancels = git_pool(4)?
     defer cancels.release()

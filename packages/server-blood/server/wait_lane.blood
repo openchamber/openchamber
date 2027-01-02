@@ -233,9 +233,10 @@ priv fn wait_drop(move item: WaitItem) {
     rx.zeroize()
 }
 
-// The first request of the group, if it may no longer start.
+// The first request of the group, if it may no longer start. A change of a repository
+// waits as long as it has to: web never refuses one because others take long.
 priv fn wait_late(mut line: WaitLine, group: u64, stopped: bool, now: u64) -> Option<WaitItem> {
-    let due = if line.groups[group].front() is .Some(item) { stopped || (group != WAIT_TURN && now >= item.until) } else { false }
+    let due = if line.groups[group].front() is .Some(item) { stopped || (group != WAIT_TURN && group != WAIT_WORKTREE && now >= item.until) } else { false }
     if due { wait_take(mut line, group) } else { .None }
 }
 
