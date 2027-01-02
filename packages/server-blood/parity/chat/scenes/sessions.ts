@@ -563,7 +563,8 @@ export const scenes: Scene[] = [
     ],
   },
   {
-    id: 'review-holds-the-queue',
+    // Without the recap, which is written while the review begins.
+    id: 'review-holds-the-queue', settings: { sessionRecapEnabled: false, sessionSuggestionEnabled: false },
     chats: [chat(S), chat(T)],
     steps: [
       post('/api/auto-review/runs', runBody(S, T, { handoff: { text: 'Handoff', instructions: 'Instr' } }), { aside: true }), { sleep: 1200 }, get('/api/auto-review'),
