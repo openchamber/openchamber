@@ -164,8 +164,10 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): SpaceScenes => ({
       const at = `${SPACES}/${id}`;
       while ((await play.send(play.hub, 'GET', SPACES)).body?.spaces?.some((one: any) => one.history === 'pending')) await Bun.sleep(100);
       told(play, docker, `${as}: create`);
-      const edit = await play.ask(`${as}: edit inside`, play.hub, 'POST', `${at}/setup`, { body: { commands: ['sleep 2; echo two > src/a.txt', 'echo made > made.txt', 'rm src/b.txt'] } });
-      void edit;
+      let begin = () => {};
+      docker.setup.first = new Promise<void>((done) => { begin = done; });
+      await play.ask(`${as}: edit inside`, play.hub, 'POST', `${at}/setup`, { body: { commands: ['sleep 2; echo two > src/a.txt', 'echo made > made.txt', 'rm src/b.txt'] } });
+      begin();
       await play.until(`${as}: edited`, play.hub, `${at}/setup`, (body) => !JSON.stringify(body).includes('running'), 30);
       await play.ask(`${as}: preview`, play.hub, 'GET', `${at}/apply`);
       await play.ask(`${as}: apply`, play.hub, 'POST', `${at}/apply`, { body: as === 'branch' ? { as, branch: 'from-space' } : { as } });

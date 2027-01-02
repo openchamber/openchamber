@@ -14,6 +14,8 @@ const args = process.argv.slice(2);
 const take = (name: string) => { const at = args.indexOf(name); return at < 0 ? '' : args.splice(at, 2)[1] ?? ''; };
 const only = new RegExp(take('--only') || '.');
 const out = take('--out');
+// One of several shares of the scenes, each on servers of its own.
+const [share, shares] = (take('--share') || '1/1').split('/').map(Number) as [number, number];
 const record = take('--record');
 const replay = take('--replay');
 const accepted = take('--accepted');
@@ -26,6 +28,9 @@ if (alone) args.splice(args.indexOf('--domain'), 1);
 const leads = args.includes('--leads');
 if (leads) args.splice(args.indexOf('--leads'), 1);
 const scenes = leads ? leadScenes : agents ? agentScenes : moves ? moveScenes : alone ? domainScenes : allScenes;
+// These three take as long as all the others together.
+const SECOND = new Set(['the life of a space', 'the work of a space comes back', 'requests, chats and events of a space']);
+const mine = (name: string) => only.test(name) && (shares === 1 || SECOND.has(name) === (share === 2));
 const [old = '', blood = '', wanted = 'old-old,blood-old,old-blood,blood-blood'] = args;
 if (!old || !blood) throw new Error('Usage: run.ts <old checkout> <blood binary> [pairs] [--only regexp] [--out file]');
 const pairs = replay ? ['blood-blood'] : ['old-old', ...wanted.split(',')];
@@ -40,6 +45,7 @@ const parsePair = (pair: string): [Kind, Kind] => {
 const began = performance.now();
 const results = new Map<string, Map<string, Record[]>>();
 let failed = 0;
+const seconds: [string, number][] = [];
 try {
   let turn: Promise<unknown> = Promise.resolve();
   await Promise.all(pairs.map(async (pair, i) => {
@@ -64,10 +70,12 @@ try {
     const peer = await startServer(`${i}-peer`, peerKind, { ...peerOptions, identity: peerIdentity });
     const door = await startDoor(() => peer.port);
     for (const [name, scene] of Object.entries(scenes)) {
-      if (!only.test(name)) continue;
+      if (!mine(name)) continue;
+      const start = performance.now();
       const play = new Play(hub, peer, door, relay);
       try { await scene(play); } catch (error) { play.records.push({ step: 'scene broke', value: String(error).slice(0, 300) }); if (i === 0 && !replay) failed += 1; }
       await play.end();
+      seconds.push([name, Math.round((performance.now() - start) / 1000)]);
       found.set(name, play.records);
     }
     door.stop();
@@ -82,7 +90,7 @@ if (replay) for (const raw of readFileSync(replay, 'utf8').split('\n').filter(Bo
   const scene = fieldText(row.scene);
   const step = fieldText(row.step);
   const value = row.value;
-  if (only.test(scene)) written.set(scene, [...(written.get(scene) ?? []), { step, value }]);
+  if (mine(scene)) written.set(scene, [...(written.get(scene) ?? []), { step, value }]);
 }
 const measure = replay ? written : results.get('0:old-old');
 if (!measure) throw new Error('The old pair was not played');
@@ -118,5 +126,6 @@ if (accepted) {
 }
 for (const line of lines) console.log(line);
 if (out) writeFileSync(out, JSON.stringify(Object.fromEntries([...results].map(([pair, found]) => [pair, Object.fromEntries(found)])), null, 1));
+console.log(`slowest: ${seconds.sort((a, b) => b[1] - a[1]).slice(0, 30).map(([name, took]) => `${name} ${took} s`).join(', ')}`);
 console.log(`${measure.size} scenes, ${pairs.length} pairs, ${Math.round((performance.now() - began) / 1000)} s`);
 process.exit((measure.size === 0 && only.source === '.') || failed > 0 ? 2 : total > 0 ? 1 : 0);

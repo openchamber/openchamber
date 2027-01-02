@@ -414,6 +414,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     if !warming_tick(config, pages) { bells_rest(bells,.Warming,!pages.with_mutex({ mut p => warming_calls(p,machine_time()) }),25000000) }
                 }
             }
+            let opened = fork { folder_warm(config, queue) }
             let switches = fork {
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     mcp_apps_tick(config, pages)
@@ -523,6 +524,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move returns)
                 std.tasks.Task.join_ok<()>(move sleeper)
                 std.tasks.Task.join_ok<()>(move warmer)
+                std.tasks.Task.join_ok<()>(move opened)
                 std.tasks.Task.join_ok<()>(move switches)
                 std.tasks.Task.join_ok<()>(move shells)
                 std.tasks.Task.join_ok<()>(move folders)

@@ -9,7 +9,7 @@ type Result = { code: number; stdout: string; stderr: string };
 type Mount = { Name: string; Destination: string; RW: boolean };
 type InspectEntry = { State: { Running: boolean }; Mounts: Mount[]; Config: { Labels: { [name: string]: string } } };
 export type Inside = { space: string; method: string; path: string; headers: { [name: string]: string }; body: string };
-export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean; silent: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
+export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; setup: { first: Promise<unknown> | null }; down: { all: boolean; server: boolean; silent: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
 
 export const dockerTool = (port: number) => `#!/usr/bin/node
 const http = require('node:http'); const net = require('node:net'); const { spawn } = require('node:child_process');
@@ -53,6 +53,7 @@ export async function startDocker(): Promise<Docker> {
   const inside: Inside[] = [];
   const chats: Docker['chats'] = new Map();
   const down = { all: false, server: false, silent: false };
+  const setup: Docker['setup'] = { first: null };
   const servers = new Map<string, BunServer<unknown>>();
   const listeners = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>();
   let dir = '';
@@ -107,6 +108,8 @@ export async function startDocker(): Promise<Docker> {
     if (argv[0] === '/usr/bin/curl') return {};
     if (argv.join(' ').includes('.openchamber-space/token')) return {};
     const binds = own.Mounts.flatMap((mount) => { const folder = path.join(dir, 'volumes', mount.Name); mkdirSync(folder, { recursive: true }); return [mount.RW ? '--bind' : '--ro-bind', `/p/volumes/${mount.Name}`, mount.Destination]; });
+    // The first setup command starts when the scene lets it, so its answer never races a busy machine.
+    if (argv.at(-1)?.startsWith('sleep 2;')) await setup.first;
     return { run: ['--unshare-user', '--uid', '1000', '--gid', '1000', '--ro-bind', '/usr', '/usr', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]),
       '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', ...binds, '--clearenv', '--setenv', 'HOME', '/home/space', '--setenv', 'PATH', '/usr/local/bin:/usr/bin:/bin', ...argv] };
   };
@@ -151,7 +154,7 @@ export async function startDocker(): Promise<Docker> {
     },
   });
   const cut = async () => { const all = [...servers.values()]; servers.clear(); listeners.clear(); for (const one of all) await one.stop(true); };
-  return { port: host.port ?? 0, cut, calls, inside, chats, down, bind(value) { dir = value; },
+  return { port: host.port ?? 0, cut, calls, inside, chats, setup, down, bind(value) { dir = value; },
     say(id, stream, event) { for (const one of listeners.get(`${id} ${stream}`) ?? []) one.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); },
     stop() { void host.stop(true); for (const one of servers.values()) void one.stop(true); } };
 }

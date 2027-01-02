@@ -170,6 +170,19 @@ priv fn settings_last(config: Access) -> SettingsFolder needs { std.sys.Fs, std.
     settings_scope(config, folder_checked(config, chosen)?)
 }
 
+// The first folder OpenCode opens takes seconds to load its plugins, and until then its models are missing. As on the
+// old server the last folder is opened right after the start, before anyone asks.
+priv fn folder_warm(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let until = std.sys.Clock.now() + 120000000000
+    while std.sys.Clock.now() < until && !queue.with_mutex({ mut q => q.stopped }) {
+        let found: Option<SettingsFolder> = try settings_last(config)
+        let .Some(folder) = found else { return }
+        if refusal(folder.config, folder.config.root, false).is_some() { return }
+        if execute(folder.config, "/api/location", .None) is .Some(_) { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+    }
+}
+
 // Whether the request names a folder at all, usable or not.
 priv fn folder_asked(req: http.Request) -> bool {
     if request_headers(req) is .Some(fields) && !(fields.get("x-opencode-directory") ?? "").is_empty() { return true }

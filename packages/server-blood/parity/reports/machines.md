@@ -105,9 +105,7 @@ Sockets and uploads of another machine, `WS /api/terminal/ws` and `POST /api/fs/
 
 ## Not compared with the old server
 
-- A plan that an agent shows to a window of another computer (`tool-plan`): only the agent itself can open it, so a Blood test proves the success and the scenes its refusals.
 - Installing Docker on this computer (`POST places/local/setup`): it needs Homebrew on a Mac. Its refusals and its empty state are compared.
-- A real Docker: containers, networks and grants are compared by the exact commands. The image and its health check were not built or run here.
 - Agents of a workflow on another machine are compared in `cases/machines-agents.jsonl`, which the workflows group keeps.
 - macOS and Windows.
 
@@ -117,5 +115,5 @@ Sockets and uploads of another machine, `WS /api/terminal/ws` and `POST /api/fs/
 - Answers from a space close the connection and are not compressed.
 - Which of the two ends of a cut stream is noticed first decides the wording of the error.
 - Until a machine was asked for the first time after a start, the socket of a terminal there gets 503, as on the old server. Any other request has the machine looked for and waits.
-- A terminal that is open while the same machine is paired again stays open on both servers. Other streams end.
+- When the same machine is paired again, its old key stops working. Both servers end event streams opened with it. The old server left an open terminal socket, Blood closes that too. The terminal itself goes on and the window connects again.
 - While another program holds `settings.json.lock` for longer than ten seconds, every save that waits is refused. The old server refused the first and let those queued behind it wait on.

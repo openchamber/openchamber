@@ -162,11 +162,24 @@ if [[ $group == machines ]]; then
     # the folders of other stands decide whether it is full.
     unshare -m sh -c 'mount -t tmpfs -o size=16g,mode=1777 tmpfs /dev/shm; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
   }
-  rc=0; machines machines || rc=$?
-  machines machines-domain --domain || rc=$?
-  machines machines-agents --agents || rc=$?
-  machines machines-leads --leads || rc=$?
-  if [[ -x ${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode} ]]; then machines machines-moves --moves || rc=$?; else echo 'No OpenCode here, moves of chats not played'; fi
+  # Every part has servers, a relay and a disk of its own, so all of them play at once. A part that ends without its
+  # last line did not finish, whatever its code says.
+  said=$(mktemp -d "${TMPDIR:-/tmp}/parity-machines.XXXXXX")
+  trap 'rm -rf "$said"' EXIT
+  parts=(); pids=()
+  part() { parts+=("$1"); machines "${@:2}" > "$said/$1" 2>&1 & pids+=($!); }
+  if [[ -n ${PARITY_RECORD:-} ]]; then part main machines; else part main-1 machines --share 1/2; part main-2 machines --share 2/2; fi
+  part domain machines-domain --domain
+  part agents machines-agents --agents
+  part leads machines-leads --leads
+  if [[ -x ${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode} ]]; then part moves machines-moves --moves; else echo 'No OpenCode here, moves of chats not played'; fi
+  rc=0
+  for i in "${!parts[@]}"; do
+    code=0; wait "${pids[$i]}" || code=$?
+    echo "== ${parts[$i]}"; cat "$said/${parts[$i]}"
+    if ! tail -1 "$said/${parts[$i]}" | grep -qE '^[0-9]+ scenes, '; then echo "${parts[$i]} did not finish"; (( code )) || code=2; fi
+    (( code == 0 )) || rc=$code
+  done
   exit "$rc"
 fi
 if [[ $group == account ]]; then

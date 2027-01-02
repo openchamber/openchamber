@@ -784,7 +784,7 @@ priv fn machine_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     // What the machine just said stands as its first sample.
     let book = machine_book(config) ?? return .Err(fault)
     machine_trust(config,made.route,made.server,made.token)
-    // Terminals of before go on over the old pairing, as on the old server.
+    // Open terminals are left to the machine, as on the old server.
     let seen = machine_seen(kept)
     seen.server_id = made.server.clone()
     seen.client_id = made.client.clone()
