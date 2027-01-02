@@ -114,7 +114,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     }
     defer handle.release()
     let version = settings.version.clone()
-    let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_read_chunk_bytes(65536)
+    let client = opencode_connections().with_read_chunk_bytes(65536)
     let config = settings.clone()
     if foreground && !embedded && address != "127.0.0.1" { config.foreground_host = address.clone() }
     // Host validation, cookies and callbacks use the embedding server's TCP port.
