@@ -108,7 +108,7 @@ Sockets and uploads of another machine, `WS /api/terminal/ws` and `POST /api/fs/
 - A plan that an agent shows to a window of another computer (`tool-plan`): only the agent itself can open it, so a Blood test proves the success and the scenes its refusals.
 - Installing Docker on this computer (`POST places/local/setup`): it needs Homebrew on a Mac. Its refusals and its empty state are compared.
 - A real Docker: containers, networks and grants are compared by the exact commands. The image and its health check were not built or run here.
-- Agents of a workflow on another machine: Blood tests only.
+- Agents of a workflow on another machine are compared in `cases/machines-agents.jsonl`, which the workflows group keeps.
 - macOS and Windows.
 
 ## Not differences
