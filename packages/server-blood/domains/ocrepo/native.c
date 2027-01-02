@@ -258,7 +258,7 @@ static int name_config(request *r,git_config **cfg) {
     struct stat st;
     if (!r->repo || !git_repository_is_worktree(r->repo) ||
         !config_path(r,path,sizeof path) || lstat(path,&st) || st.st_nlink!=1 ||
-        st.st_uid!=geteuid() || (st.st_mode&0022) || git_config_open_ondisk(cfg,path)) return 0;
+        git_config_open_ondisk(cfg,path)) return 0;
     int enabled=0;
     int rc=git_config_get_bool(&enabled,*cfg,"extensions.worktreeconfig");
     return rc==GIT_ENOTFOUND || (!rc && !enabled);
@@ -373,7 +373,6 @@ static int name_path(const char *root,const char *prefix,const char *name) {
         *p=0;
         struct stat st;
         if (lstat(path,&st)) return errno==ENOENT;
-        if (st.st_uid!=geteuid() || (st.st_mode&0022)) return 0;
         if (last) return S_ISREG(st.st_mode) && st.st_nlink==1;
         if (!S_ISDIR(st.st_mode)) return 0;
         *p='/';
@@ -390,10 +389,10 @@ static int name_lock_mode(const char *config,const struct stat *before,struct st
     int fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if (fd<0) return 0;
     struct stat st;
-    int ok=!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid==geteuid() &&
-        st.st_nlink==1 && !st.st_size && !fchmod(fd,st.st_mode&before->st_mode&0644) &&
-        !lstat(path,locked) && locked->st_dev==st.st_dev && locked->st_ino==st.st_ino &&
-        !(locked->st_mode&0022);
+    int ok=!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_nlink==1 && !st.st_size;
+    // A disk without modes, such as exFAT, refuses this.
+    if (ok) (void)!fchmod(fd,st.st_mode&before->st_mode&0666);
+    ok=ok && !lstat(path,locked) && locked->st_dev==st.st_dev && locked->st_ino==st.st_ino;
     close(fd);
     return ok;
 }
@@ -469,7 +468,7 @@ int ocrepo_name_commit(request *r,const char *root,const char *name,const char *
     if (result) goto done;
 #ifndef _WIN32
     if (lstat(config,&after) || after.st_dev!=locked.st_dev ||
-        after.st_ino!=locked.st_ino || (after.st_mode&0022)) goto done;
+        after.st_ino!=locked.st_ino) goto done;
 #endif
     status=200;
 done:

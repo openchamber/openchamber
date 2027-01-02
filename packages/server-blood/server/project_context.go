@@ -149,7 +149,7 @@ func pcNumber(f float64) json.Number {
 	return json.Number(strings.NewReplacer("e-0", "e-", "e+0", "e+").Replace(text))
 }
 
-func pcNow() json.Number { return json.Number(strconv.FormatInt(parityNow().UnixMilli(), 10)) }
+func pcNow() json.Number { return json.Number(strconv.FormatInt(time.Now().UnixMilli(), 10)) }
 
 // JSON.parse, with the words of its errors.
 func pcParse(raw []byte) (any, error) {
@@ -676,7 +676,7 @@ func pcReplace(path string, raw []byte, follow bool) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0777); err != nil {
 		return pcNode(err, "mkdir", filepath.Dir(target))
 	}
-	temp := fmt.Sprintf("%s.tmp-%d-%d-%s", target, os.Getpid(), parityNow().UnixMilli(), pcRandom())
+	temp := fmt.Sprintf("%s.tmp-%d-%d-%s", target, os.Getpid(), time.Now().UnixMilli(), pcRandom())
 	f, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return pcNode(err, "open", temp)
@@ -707,10 +707,10 @@ func pcHold(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0777); err != nil {
 		return nil, pcNode(err, "mkdir", filepath.Dir(path))
 	}
-	for until := parityNow().Add(10 * time.Second); parityNow().Before(until); time.Sleep(20 * time.Millisecond) {
+	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
 		f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 		if err == nil {
-			fmt.Fprintf(f, `{"pid":%d,"at":%d}`, os.Getpid(), parityNow().UnixMilli())
+			fmt.Fprintf(f, `{"pid":%d,"at":%d}`, os.Getpid(), time.Now().UnixMilli())
 			f.Close()
 			return func() { os.Remove(lock) }, nil
 		}
@@ -721,7 +721,7 @@ func pcHold(path string) (func(), error) {
 		var owner struct{ Pid, At int64 }
 		if json.Unmarshal(raw, &owner) == nil {
 			gone := owner.Pid <= 0 || !pcAlive(int(owner.Pid))
-			if gone || parityNow().UnixMilli()-owner.At > 60000 {
+			if gone || time.Now().UnixMilli()-owner.At > 60000 {
 				os.Remove(lock)
 			}
 		} else if info, err := os.Stat(lock); err == nil && time.Since(info.ModTime()) > time.Minute {
@@ -928,7 +928,7 @@ type pcStore struct {
 	changed bool
 	// Both files of a list changed, and each change is told.
 	again bool
-	bad   error // what is wrong with the project's id
+	bad     error // what is wrong with the project's id
 }
 
 func pcFind(rows []any, id string) int {
@@ -1927,7 +1927,7 @@ func (s *pcStore) savePlan(b pcObject) (pcObject, error) {
 			return nil, err
 		}
 		before, _ := pcOr(row["updatedAt"], "0").Float64()
-		row["title"], row["updatedAt"] = title, pcNumber(max(float64(parityNow().UnixMilli()), before+1))
+		row["title"], row["updatedAt"] = title, pcNumber(max(float64(time.Now().UnixMilli()), before+1))
 		if err = s.write(pcWith(doc, "plans", pcSwap(rows, i, row))); err != nil {
 			return nil, err
 		}

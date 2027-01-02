@@ -76,7 +76,7 @@ func (c *acctChannel) once(parent context.Context, api string) (lasted time.Dura
 		return 0, status == 401 || status == 403
 	}
 	defer line.stop()
-	began := parityNow()
+	began := time.Now()
 	peer, ok := line.res.Body.(io.Writer)
 	if !ok {
 		return 0, false

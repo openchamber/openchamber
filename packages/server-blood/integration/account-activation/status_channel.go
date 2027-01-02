@@ -114,7 +114,7 @@ func (o *statusBorrow) ReadOAuthStatus(ctx context.Context) ([]byte, error) {
 	send := func(op string) bool {
 		return w.socket.send([]byte(op + " " + ticket))
 	}
-	if !w.socket.deadline(parityNow().Add(5*time.Second)) || !send("read") ||
+	if !w.socket.deadline(time.Now().Add(5*time.Second)) || !send("read") ||
 		!bytes.Equal(o.receive(), []byte("before "+ticket)) {
 		return nil, accountUnavailable
 	}

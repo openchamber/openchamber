@@ -221,7 +221,7 @@ func ocfetch_ssh_start(input *C.char, n C.uint64_t) {
 
 func (owner *sshOwner) serve(lifetime context.Context, conn net.Conn) {
 	defer conn.Close()
-	conn.SetDeadline(parityNow().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	reader := bufio.NewReaderSize(conn, 16384)
 	line, err := reader.ReadSlice('\n')
 	var input []string
@@ -265,7 +265,7 @@ func (owner *sshOwner) serve(lifetime context.Context, conn net.Conn) {
 	if err != nil {
 		return
 	}
-	conn.SetDeadline(parityNow().Add(5 * time.Minute))
+	conn.SetDeadline(time.Now().Add(5 * time.Minute))
 	cmd.Stdout = conn
 	in, err := cmd.StdinPipe()
 	if err != nil || cmd.Start() != nil {

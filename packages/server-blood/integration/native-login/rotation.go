@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"ocplace/plat"
 	"os"
 	"slices"
 	"strconv"
+	"time"
+
+	"ocplace/plat"
 )
 
 // Rotation runs after retiring the old lease and before activating another.
@@ -74,7 +76,7 @@ func (s *loginSession) cutovers(next []byte) ([]syncMap, error) {
 		if err != nil {
 			return nil, err
 		}
-		h := syncHeader{"$cutover", 1, batch.cursor.Seen["$cutover"].Q + 1, parityNow().UnixMilli(), s.b.Device, false,
+		h := syncHeader{"$cutover", 1, batch.cursor.Seen["$cutover"].Q + 1, time.Now().UnixMilli(), s.b.Device, false,
 			"application/vnd.openchamber.cutover+json", json.RawMessage(`{}`)}
 		manifest := syncJSON(struct {
 			V          int     `json:"v"`
@@ -114,7 +116,7 @@ func (o *loginOwner) rotate(s *loginSession, keys loginKeys, revoked []string, d
 	h.Prev = &s.b.Digest
 	h.Seq++
 	h.Generation++
-	h.At = uint64(parityNow().UnixMilli())
+	h.At = uint64(time.Now().UnixMilli())
 	h.Signer.Type, h.Signer.ID = "device", keys.Device
 	for i, member := range h.Devices {
 		if member.Revoked == nil && slices.Contains(revoked, member.ID) {
@@ -123,7 +125,7 @@ func (o *loginOwner) rotate(s *loginSession, keys loginKeys, revoked []string, d
 	}
 	body := syncMap{"prevHead": s.b.Digest}
 	if draft != nil {
-		if !draft.replacement || draft.keys.Device != keys.Device || parityNow().After(draft.until) {
+		if !draft.replacement || draft.keys.Device != keys.Device || time.Now().After(draft.until) {
 			return 410
 		}
 		secret := loginParseKit(draft.kit)
@@ -191,7 +193,7 @@ func (o *loginOwner) rotate(s *loginSession, keys loginKeys, revoked []string, d
 	}
 	body["wraps"], body["recoveryWrap"] = wraps, recovery
 	commits, err := s.cutovers(adk)
-	if err != nil || !s.Current() || o.next <= parityNow().UnixMilli() {
+	if err != nil || !s.Current() || o.next <= time.Now().UnixMilli() {
 		return 503
 	}
 	body["namespaces"] = commits

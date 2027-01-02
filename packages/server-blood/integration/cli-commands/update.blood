@@ -229,8 +229,8 @@ priv fn comparable_paths(path: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 priv fn evaluate_current_package_root() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let exe = std.sys.Process.self_path() ?? ""
-    if exe.is_empty() { return "" }
+    let exe = native_program()
+    if !exe.starts_with("/") { return "" }
     let dir = oc_dirname(exe)
     loop {
         let manifest = std.path.join(dir.clone(), "package.json")
@@ -246,8 +246,7 @@ priv fn evaluate_current_package_root() -> str needs { std.sys.Env, std.sys.Fs, 
         if parent == dir || dir == "/" { break }
         dir = parent
     }
-    let parent_of_libexec = oc_dirname(oc_dirname(exe))
-    std.path.normalize(parent_of_libexec)
+    std.path.normalize(oc_dirname(oc_dirname(exe)))
 }
 
 priv fn package_root_from_binary(binary_path: str) -> Option<str> needs { std.sys.Fs } {
@@ -1180,12 +1179,26 @@ priv fn get_startup_service_pid() -> Option<i64> needs { std.sys.Process, std.sy
     .None
 }
 
-priv fn find_startup_service_instance(instances: [Instance]) -> Option<Instance> needs { std.sys.Process, std.sys.Env } {
+// In an npm install the service manager starts npm-owner, and the server is its child.
+priv fn parent_pid(pid: i64) -> Option<i64> needs { std.sys.Fs, std.sys.Process } {
+    if platform_name() == "linux" {
+        let text = oc_read_text("/proc/$pid/stat") ?? return .None
+        // The name in parentheses may hold spaces. The state and the parent follow it.
+        let at = text.rfind(")") ?? return .None
+        return parse_pid_text(text[at + 4..text.len()])
+    }
+    let cmd = std.sys.command("/bin/ps")
+    cmd.args = ["-o", "ppid=", "-p", "$pid"]
+    let output = std.sys.Process.run_status(cmd) ?? return .None
+    parse_pid_text(output.stdout)
+}
+
+priv fn find_startup_service_instance(instances: [Instance]) -> Option<Instance> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     if platform_name() == "windows" { return .None }
     let pid = get_startup_service_pid() ?? return .None
     for instance in instances {
         match instance.pid {
-            .Some(value) => if value == pid { return .Some(instance.clone()) },
+            .Some(value) => if value == pid || parent_pid(value) == .Some(pid) { return .Some(instance.clone()) },
             .None => {}
         }
     }
@@ -1322,60 +1335,11 @@ priv fn stop_cli_instance(instance: Instance) needs { http.Client, std.sys.Env, 
     std.sys.Fs.remove(instance.instance_file_path.clone()) ?? ()
 }
 
-priv fn start_stopped_instance(instance: Instance) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
-    let stored = read_instance_record(instance.port)
-    let mut_port = instance.port
-    let mut_host: Option<str> = instance.host.clone()
-    let mut_password: Option<str> = .None
-    let mut_api_only = false
-    match stored {
-        .Some(record) => {
-            match json_f64(record.clone(), "port") {
-                .Some(value) => if value > 0.0 { mut_port = value.to_u64() },
-                .None => {}
-            }
-            match record.get_view("host") {
-                .Some(field) => {
-                    let text = field.as_str() ?? ""
-                    let trimmed = text.trim()
-                    if !trimmed.is_empty() { mut_host = .Some(trimmed.clone()) }
-                }
-                .None => {}
-            }
-            match record.get_view("uiPassword") {
-                .Some(field) => if field.is_str() {
-                    let value = field.as_str() ?? ""
-                    if !value.is_empty() { mut_password = .Some(value.clone()) }
-                },
-                .None => {}
-            }
-            match record.get_view("apiOnly") {
-                .Some(field) => mut_api_only = field.as_bool() ?? false,
-                .None => {}
-            }
-        }
-        .None => {}
-    }
-    let explicit_password = mut_password.is_some()
-    let result = native_serve(ServeNativeOptions {
-        port: mut_port,
-        explicit_port: true,
-        host: mut_host,
-        ui_password: mut_password,
-        explicit_ui_password: explicit_password,
-        api_only: mut_api_only,
-        foreground: false,
-        json: false,
-        quiet: true,
-        plain: false,
-    })
-    match result.code {
-        .Some(0) => {
-            if !result.stdout.is_empty() { write_out(result.stdout.clone()) }
-            true
-        }
-        _ => fail CliError { message: native_serve_failure(result), exit_code: 1 },
-    }
+priv fn start_stopped_instance(instance: Instance) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let result = native_serve_kept(instance)
+    if result.code != .Some(0) { fail CliError { message: native_serve_failure(result), exit_code: 1 } }
+    if !result.stdout.is_empty() { write_out(result.stdout.clone()) }
+    true
 }
 
 priv fn restart_startup_service(instance: Instance) -> bool needs { std.sys.Process, std.sys.Env } fails { CliError } {
@@ -1495,7 +1459,7 @@ priv fn prepare_update_release(running: [Instance], pm: str, options: Options, t
     let release_ready = false
     if platform_name() == "linux" {
         let installed = open_retained_release(evaluate_current_package_root(), pm)
-        if !release_lock_acquire(mut installed.lock) {
+        if !release_lock_acquire(mut installed.lock)? {
             return fail CliError { message: "An update is already running.", exit_code: 1 }
         }
         if service_instance.is_some() {
@@ -1707,6 +1671,16 @@ pub fn update_command(options: Options, out: Output) -> u8 needs { http.Client, 
         log_status(out, .Info, "updating ${from_version} -> ${to_version}", .None)
     }
     let target_version = info.version.clone()
+    let kept: Vec<Instance> = []
+    for instance in running {
+        kept.push(keep_launch(instance) catch {
+            CliError { message, exit_code } => {
+                outro_failed(show_output, out)
+                return fail CliError { message, exit_code }
+            }
+        })
+    }
+    running = kept
     let prepared = prepare_update_release(running.clone(), pm.clone(), options.clone(), target_version) catch {
         CliError { message, exit_code } => {
             outro_failed(show_output, out)
