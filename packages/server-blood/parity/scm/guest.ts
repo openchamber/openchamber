@@ -1,5 +1,3 @@
-// An extension whose service answers from a table, so that both servers hear the same. It asks its
-// host for one request first and puts there what it was asked itself: the stand-in writes that down.
 import type { Json, Scene } from './build.ts';
 
 const program = `
@@ -32,12 +30,11 @@ http.createServer(async (req, res) => {
 `;
 export type Rule = { data?: Json; error?: Json; raw?: Json; status?: number; still?: boolean; verb?: string; path?: string; more?: Json; health?: Json };
 export type Guest = { id: string; name?: string; provides: string[]; contributes: Record<string, Json>; rules: Record<string, Rule>; off?: boolean; grants?: string[] };
-// The old server takes the service of an extension into use when its permission is given, not when a file says so.
 export const granted = (one: Guest) => ({ method: 'PUT', target: `/api/guests/${one.id}/capabilities`, body: { granted: one.grants ?? ['service'], urlSchemes: [] } });
-// Ends the service too, so the next scene starts one with its own answers.
 export const dropped = (one: Guest) => ({ method: 'PUT', target: `/api/guests/${one.id}/enabled`, body: { enabled: false } });
+type Store = { paths: string[]; installedIds: Record<string, string>; sources: Record<string, string>; capabilityGrants: Record<string, string[]>; storageIds: Record<string, string>; disabledGuests?: Record<string, boolean> };
 export const installed = (...guests: Guest[]): NonNullable<Scene['files']> => {
-  const store: Record<string, any> = { paths: [], installedIds: {}, sources: {}, capabilityGrants: {}, storageIds: {} };
+  const store: Store = { paths: [], installedIds: {}, sources: {}, capabilityGrants: {}, storageIds: {} };
   const out: NonNullable<Scene['files']> = {};
   for (const one of guests) {
     const root = `ext/${one.id}`, at = `/p/${root}`;
@@ -51,5 +48,5 @@ export const installed = (...guests: Guest[]): NonNullable<Scene['files']> => {
     out[`${root}/service/main.mjs`] = program;
     out[`${root}/service/answers.json`] = JSON.stringify(one.rules);
   }
-  return { ...out, 'data/extensions.json': store as Json, 'data/tracker-accounts.json': null, 'data/tracker-account-health.json': null, 'data/tracker-accounts.json.v1.json': null };
+  return { ...out, 'data/extensions.json': { ...store }, 'data/tracker-accounts.json': null, 'data/tracker-account-health.json': null, 'data/tracker-accounts.json.v1.json': null };
 };

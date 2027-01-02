@@ -66,3 +66,11 @@ A listener who leaves while others wait for the same engine gives up the place (
 - Qwen TTS with its real engine. Its download, refusals and program are compared. The program is the old one byte for byte.
 - Qwen3 ASR, Whisper turbo and large, Parakeet v3, Ultra and Ukrainian with real models. They share the code of the two that were run.
 - Real providers and keys.
+
+## How the scenes are made
+
+- `daily.sh speech` starts the stand with `OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS=true` and `INVENTED_KEY`, because some scenes type a remote address and some name a key from the environment. Everything outside is the stand-in, so no scene needs a real key or model.
+- The server remembers the words of a dictation by its name, so every scene gives its dictations names of its own.
+- The odd requests to speech addresses end with a second on the dictation socket: a request without a voice starts a fetch, and that fetch has to stay in its scene.
+- A scene that starts a download waits until the status names no running download, because a download is refused or done whenever the machine gets to it.
+- Without a model the local dictation starts to fetch it and tells a failure once, so each of those scenes begins with an empty model folder.
