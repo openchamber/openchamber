@@ -43,6 +43,20 @@ test "command launch validates the command and purpose and replays gzip only on 
     }
 }
 
+test "the last words of a command that ends at once are kept" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let lost: u64 = 0
+        for _ in 0..400 {
+            let reg = test_registry()
+            assert(made(reg, r#"{"cwd":"/tmp","sessionId":"run","mode":"command","command":"printf first; sleep 0.002; printf last-words"}"#).status == 200)
+            while !sessions(reg).body.contains("\"exited\"") { tick(reg) }
+            if !agent_read(reg,"run",0.0).body.contains("last-words") { lost += 1 }
+            release(move reg)
+        }
+        assert lost == 0
+    }
+}
+
 test "an attached client receives the exit frame of a finished command" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
         let reg = test_registry()
