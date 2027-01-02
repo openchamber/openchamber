@@ -673,7 +673,7 @@ try {
 } finally { rmSync(root, { recursive: true, force: true }); }
 writeFileSync(out, JSON.stringify(found, null, 1));
 if (record) writeFileSync(record, `{\n${lives.filter((life) => saved[life.name]).map((life) => `${JSON.stringify(life.name)}: ${JSON.stringify(saved[life.name])}`).join(',\n')}\n}\n`);
-console.log(`${notes} observations, ${found.length} differ`);
+console.log(`${notes} observations, ${found.length} differ, ${Math.round(performance.now())} ms`);
 const leaves = (value: unknown, at = ''): [string, string][] => (value && typeof value === 'object' ? Object.entries(value).flatMap(([key, item]) => leaves(item, `${at}.${key}`)) : [[at, calm(value) ?? '']]);
 for (const row of found) {
   const [before, now] = [new Map(leaves(row.old)), new Map(leaves(row.now))];

@@ -99,8 +99,13 @@ if [[ $group == opencode ]]; then
   export PARITY_VERSION=2.12.1
   out=$(mktemp -d); stand= routes= life=
   trap 'for one in $routes $life $stand; do kill "$one" 2>/dev/null || :; done; for one in $routes $life $stand; do wait "$one" 2>/dev/null || :; done; rm -rf -- "${out:?}"' EXIT
-  # A signal ends `wait` at once, so both halves go with this script.
-  trap 'exit 143' TERM; trap 'exit 130' INT
+  # A signal ends `wait` at once, so both halves go with this script. What was not finished is named.
+  stopped() {
+    for one in requests:$routes life:$life; do ! kill -0 "${one#*:}" 2>/dev/null || echo "stopped, still playing: ${one%:*}"; done
+    cat "$out/life.log" 2>/dev/null || :
+    exit "$1"
+  }
+  trap 'stopped 143' TERM; trap 'stopped 130' INT
   place=$(cd ../../.. && pwd -P); servers=(--alone); mode=--replay
   server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
   [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
