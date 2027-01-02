@@ -57,12 +57,22 @@ priv fn space_rows_json(rows: Vec<str>) -> std.json.Value {
     out.finish()
 }
 
-priv fn space_catalog_now(config: Access, directory: str) -> Result<std.json.Value, SpaceFault> needs { http.Client } {
+priv fn space_catalog_now(config: Access, directory: str) -> Result<std.json.Value, SpaceFault> needs { http.Client, std.sys.Clock } {
     if config.upstream == 0 { return .Err(space_fault("opencode_unreachable", "OpenCode on this computer is not running")) }
     let query = ""
     if !directory.trim().is_empty() {
         query = "?location%5Bdirectory%5D="
         std.url.encode_component(mut query, directory.trim())
+    }
+    // A folder nobody has opened yet answers with an empty list until its plugins have loaded.
+    let until = std.sys.Clock.now() / 1000000 + 5000
+    loop {
+        let now = std.sys.Clock.now() / 1000000
+        let (status, doc) = if now < until { model_wire(config, "/api/plugin$query", .None, until - now) } else { (503u16, std.json.Value.Null) }
+        let rows = space_at(doc, "data")
+        if status != 200 || !rows.is_array() { return .Err(space_fault("opencode_unreachable", "Location plugins did not finish activating")) }
+        if rows.len() != 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
     }
     let out = std.json.object()
     for (name, path) in [("providers", "/api/provider"), ("models", "/api/model")] {

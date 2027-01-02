@@ -140,6 +140,7 @@ export const scenes: SceneMap = {
     await play.send(play.peer, 'PUT', '/api/projects/path_L3AvcHJvamVjdA/notes', { body: { notes: 'Seen from the other computer' } });
     await Bun.sleep(2500);
     const named = (list: Json[]) => [...new Set(list.map((event: any) => `${event?.type}`).filter((type) => type.startsWith('openchamber:') && !/heartbeat|ready$/.test(type)))].sort();
+    await play.send(play.peer, 'POST', '/api/terminal/force-kill', { body: { sessionId: shell.body?.sessionId } });
     play.note('news of the other computer', { shell: shell.status, stream: named(stream.events), socket: named(socket.events) });
     const all = await play.listen(play.hub, '/api/global/event');
     await Bun.sleep(1500);

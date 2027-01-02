@@ -95,8 +95,8 @@ test "a connected external OpenCode keeps tasks and waits, and other callers sta
                     assert app.call(http.TestReq.get(url).host("localhost:4321")).status == 401
                     assert app.call(http.TestReq.get(url).host("localhost:4321").bearer("owner")).status == 200
                 }
-                // Tool views come from the plugin of a managed OpenCode.
-                assert timer_call(http.TestReq.get("/api/openchamber/sessions/ses_one/tool-events"))?.0 == 404
+                // A tool view is for a paired hub, whoever started OpenCode.
+                assert timer_call(http.TestReq.get("/api/openchamber/sessions/ses_one/tool-events"))?.0 == 403
             }
             // Without a connected OpenCode the tasks are still listed, as they always were.
             let bare = config.clone()

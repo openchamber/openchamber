@@ -788,7 +788,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     // Scheduled tasks ask only for a sign-in. Their handlers answer the rest.
     if task_route(req.route_id) || (req.route_id == 289 || req.route_id == 310 || req.route_id == 311 || pull_watch_route(req.route_id)) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
     if local_timer_route(req.route_id) {
-        if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
+        if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id) || req.route_id == 410))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {
             return .Reply(problem(404, "Not found"))
         }
