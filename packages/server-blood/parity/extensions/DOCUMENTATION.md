@@ -46,6 +46,8 @@ With `old` it compares the old server with its second copy and must find nothing
 - Whole seconds left of a minute in `Retry-After`.
 - Texts over 100,000 characters are compared as they are, apart from the address of the server.
 
+The player sets the usual mask 022 itself, so files it writes have the recorded modes no matter which shell or service starts it.
+
 ## Waits
 
 A busy machine needs longer to start a service than any planned pause. A replay therefore waits up to 20 seconds for what was recorded: the end of `starting`, the lines of a diary, the first picture of a socket and the number of its answers. What is compared stays the same. The log names every such wait.
