@@ -7,8 +7,6 @@ priv struct SquadHost {
     pid: u64,
     config: Access,
     heard: Map<str,u64> = Map.new(),
-    // Only looks at who works and starts no new task.
-    look: bool = false,
 }
 
 priv fn squad_error(status: u16, text: str) -> ocsquad.Response {

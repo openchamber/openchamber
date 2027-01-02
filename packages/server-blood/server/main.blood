@@ -347,7 +347,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     let _ = squad_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
                     if leads(config) { local_squad_tick(config,pages,queue,mut squads) }
-                    else if queue.with_mutex({ mut q => q.squad_look = std.u64.MAX; std.mem.replace(mut q.squad_due, std.u64.MAX) != std.u64.MAX }) { leader_poke(config) }
+                    else if queue.with_mutex({ mut q => std.mem.replace(mut q.squad_due, std.u64.MAX) != std.u64.MAX }) { leader_poke(config) }
                 }
             }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
@@ -380,7 +380,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                         lead_clock_tick(config,pages,queue)
                         local_team_tick(config,pages,queue)
-                        if queue.with_mutex({ mut q => std.num.min(q.squad_due,q.squad_look) <= machine_time() }) {
+                        if queue.with_mutex({ mut q => q.squad_due <= machine_time() }) {
                             let _ = squad_ready.try_send(1)
                         }
                         next = machine_time() + 1000

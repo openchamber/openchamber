@@ -16,7 +16,7 @@ const option = (name: string) => { const at = args.indexOf(`--${name}`); return 
 const only = new RegExp(option('only') ?? '');
 const group = option('group') ?? 'sessions';
 // A folder of scenes and the number of its group in lab/routes/old-server.tsv.
-const [folder, number] = ({ load: ['load', '00 '], sessions: ['scenes', '06 '], knowledge: ['knowledge', '07 '], workflows: ['scenes/workflows', '09 '], leads: ['leads', '06 '] } as Record<string, [string, string]>)[group] ?? [];
+const [folder, number] = ({ load: ['load', '00 '], sessions: ['scenes', '06 '], knowledge: ['knowledge', '07 '], workflows: ['scenes/workflows', '09 '], fields: ['settings', '03 '], leads: ['leads', '06 '] } as Record<string, [string, string]>)[group] ?? [];
 if (!folder || !number) throw new Error(`No scenes for ${group}`);
 const jobs = Number(option('jobs') ?? 6);
 const out = option('out');

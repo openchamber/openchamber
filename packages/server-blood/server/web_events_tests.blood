@@ -199,8 +199,8 @@ test "settings written elsewhere are announced once and a request's own save is 
         std.sys.write_text("$path/preferences.json",r#"{"version":1,"fields":{"themeId":{"value":"dark"}}}"#)?
         for _ in 0..3 { settings_look(mut watch,config,pages) }
         let told = pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }
-        assert told == [r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"]}}"#,
-            r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"]}}"#]
+        assert told == [r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"],"origin":"external"}}"#,
+            r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"],"origin":"external"}}"#]
         std.sys.write_text("$path/preferences.json",r#"{"version":1,"fields":{"themeId":{"value":"light mode"}}}"#)?
         // The look can fall between the write and the request's own notice.
         settings_look(mut watch,config,pages)

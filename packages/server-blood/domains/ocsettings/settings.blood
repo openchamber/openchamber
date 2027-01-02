@@ -31,6 +31,8 @@ pub struct Reader {
     instance: std.json.Value = .Null
     profile: std.json.Value = .Null
     orphan_done: bool = false
+    // Old values are replaced once. Later only a read does it again, as on web.
+    pub migrated: bool = false
 }
 
 pub fn Reader.new(data_dir: str) -> Reader {

@@ -419,3 +419,28 @@ test "desktop password is saved trimmed, hidden in responses, and notifications 
 }
 
 priv fn any_key(_key: str) -> bool { true }
+
+test "a saved field keeps the shape web writes" {
+    // A mode web cannot read hides the old switch beside it.
+    assert usable_text(r#"{"savePastedImagesAsFiles":false,"attachmentSaveMode":"odd"}"#) == "{}"
+    provide { std.sys.MemFs } {
+        let folders = std.json.Value.parse(r#"{"lastDirectory":"","homeDirectory":"~","pinnedDirectories":["~/x",3,"~/x"," "]}"#)?
+        assert canonical_update(folders, "/home/me").encode() == r#"{"lastDirectory":"","homeDirectory":"/home/me","pinnedDirectories":["/home/me/x"]}"#
+    }
+    let first = std.json.Value.parse(r#"{"sidebarSections":[{"kind":"builtin","id":"chats"},{"kind":"custom","id":"mine","name":"Mine"},{"kind":"builtin","id":"work"}]}"#)?
+    let (saved, prefs) = merge_settings("{}", "", first, Options {}, 7, any_key)?
+    let second = std.json.Value.parse(r#"{"sidebarSections":[{"kind":"custom","id":"mine","name":"Mine"}]}"#)?
+    let (_, kept) = merge_settings(saved, prefs, second, Options {}, 8, any_key)?
+    let rows = field(field(field(std.json.Value.parse(kept)?, "fields"), "sidebarSections"), "value")
+    let ids: Vec<str> = []
+    for i in 0..rows.len() { ids.push(text(rows.at(i) ?? .Null, "id")) }
+    assert ids == ["chats", "mine", "work"]
+    // A value that is saved again keeps its time.
+    let (_, again) = merge_settings(saved, std.json.format_pretty(prefs)?, first, Options {}, 9, any_key)?
+    assert std.json.Value.parse(again)?.encode() == std.json.Value.parse(prefs)?.encode()
+    // The next start finds the row as it would write it.
+    let row = project_ordered(members(r#"{"id":"a","path":"/a","addedAt":1,"more":12345678901234567890,"color":"red","label":"A"}"#)?)
+    assert row == r#"{"id":"a","path":"/a","label":"A","color":"red","addedAt":1,"more":12345678901234567890}"#
+    let bare = project_ordered(members(r#"{"id":"a","path":"/a","iconBackground":null,"sidebarCollapsed":true,"addedAt":1}"#)?)
+    assert bare == r#"{"id":"a","path":"/a","addedAt":1,"iconBackground":null,"sidebarCollapsed":true}"#
+}
