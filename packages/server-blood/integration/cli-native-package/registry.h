@@ -322,8 +322,11 @@ static bool signs_place(int pid) {
         const char *field = strstr(text, "\"pid\":");
         int signer = field ? atoi(field + 6) : 0;
         if (signer == pid) return true;
-#ifndef __APPLE__
-        // A global npm install registers its supervisor, and the server is its child.
+        // A direct server or global npm install registers its supervisor, and the server is its child.
+#ifdef __APPLE__
+        struct proc_bsdinfo info;
+        if (signer > 1 && oc_process(signer, &info) && info.pbi_ppid == (uint32_t)pid) return true;
+#else
         char line[4096];
         snprintf(name, sizeof name, "/proc/%d/stat", signer);
         fd = signer > 1 ? open(name, O_RDONLY|O_CLOEXEC) : -1;
