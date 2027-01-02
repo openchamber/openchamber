@@ -63,7 +63,7 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
     let rate_now = machine_time()
     let decision = RateDecision {}
     if limited {
-        rate_key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "rate-limit:no-ip", !config.embedded_dir.is_empty())
+        rate_key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "rate-limit:no-ip")
         decision = sc_login_admit(mut current.login_rate, rate_key.clone(), rate_now, config.rate_max, config.rate_no_ip_max)
         if !decision.allowed {
             let answer = json(429, "{\"error\":\"Too many login attempts, please try again later\",\"retryAfter\":${decision.retry}}")

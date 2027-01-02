@@ -31,7 +31,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer transfers.release()
     let repositories = git_pool(8)?
     defer repositories.release()
-    let checkouts = git_pool(16)?
+    let checkouts = git_pool(CHECKOUT_WORKERS)?
     defer checkouts.release()
     let cancels = git_pool(4)?
     defer cancels.release()
@@ -149,7 +149,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     }
     if config.upstream == config.port { config.upstream = 0 }
     pages.with_mutex { mut p => p.preview.port = config.port; p.node_previews.network = network && !embedded }
-    let reg = octerminal.init(environment_pairs(environment_sealed(config.shell_env)))
+    let reg = octerminal.init(environment_pairs(environment_sealed(config.shell_env)), std.sys.Env.var("OPENCHAMBER_DOCKER") == .Some("1"))
     let blocked = !config.ui_password.is_empty() && valid_profile(config) &&
         !ocpasskey.recover(config.profile.path, config.ui_password)
     let line = wait_line()

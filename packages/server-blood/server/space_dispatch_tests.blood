@@ -4,7 +4,7 @@ priv const SPACE_ONE: str = "a1b2c3d4e5f6"
 
 test "a request to a space loses this computer's credentials and only a socket upgrades" {
     let fields = http.ClientHeaders.new()
-    for key in ["Cookie","Authorization","X-Forwarded-Host","Origin","Forwarded","Referer"] { fields.set(key,"host-only") ?? () }
+    for key in ["Cookie","Authorization","X-Forwarded-Host","Origin","Forwarded","Referer","X-OpenChamber-Embedded-Peer"] { fields.set(key,"host-only") ?? () }
     fields.set("Sec-WebSocket-Protocol","example") ?? ()
     fields.set("X-OpenCode-Directory","/spaces/demo") ?? ()
     for socket in [false,true] {

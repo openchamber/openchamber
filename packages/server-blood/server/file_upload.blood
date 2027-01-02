@@ -134,7 +134,7 @@ priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.Clie
             if lower == "authorization" || lower == "cookie" || lower == "host" || lower == "connection" ||
                 lower == "content-length" || lower == "transfer-encoding" || lower == "keep-alive" ||
                 lower == "te" || lower == "trailer" || lower == "upgrade" || lower == "accept-encoding" ||
-                lower.starts_with("sec-fetch-") || lower == "content-type" ||
+                lower.starts_with("sec-fetch-") || lower.starts_with("x-openchamber-embedded-") || lower == "content-type" ||
                 lower == "x-opencode-directory" || lower == "x-opencode-directory-encoding" { continue }
             let value = std.text.from_utf8_slice(entry.value.view_of()) ?? continue
             head.extra_headers.push((entry.name.clone(), value))

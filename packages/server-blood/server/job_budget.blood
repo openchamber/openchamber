@@ -19,6 +19,8 @@ priv const LEAST_JOBS: u64 = 8
 priv const FORWARD_WORKERS: u64 = 37
 priv const CALL_WORKERS: u64 = 37
 priv const HELPER_WORKERS: u64 = 32
+// Each may wait for a hook of Git for minutes. Web has no such limit. A change beyond it waits for a place.
+priv const CHECKOUT_WORKERS: u64 = 32
 
 priv fn shared_jobs(limit: u64) -> u64 {
     let taken = LASTING_TASKS + POOLS * KEPT_JOBS + INNER_TASKS

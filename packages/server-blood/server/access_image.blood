@@ -266,6 +266,7 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str,
             if fields.get("authorization").is_some() || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597 { return false }
             continue
         }
+        if !config.embedded_dir.is_empty() && name == EMBEDDED_PEER && fields.get_all(name).len() == 1 { continue }
         if !config.embedded_dir.is_empty() && route >= 16 && route <= 18 &&
             name == "x-openchamber-embedded-file" && fields.get_all(name).len() == 1 { continue }
         let settings_read = ((workspace_route(route) || route == 1665) && (path == "/api/project" || machine_catalog(path))) ||

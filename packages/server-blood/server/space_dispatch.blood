@@ -118,6 +118,7 @@ priv fn space_wire_headers(fields: http.ClientHeaders, ws: bool) -> Option<str> 
     for h in fields.entries() {
         let name = std.text.ascii_lower_str(h.name)
         if drop.contains(name) || name == RELAY_PROOF || name == RELAY_MARKER || name.starts_with("x-forwarded-") || name.starts_with("forwarded") ||
+            name.starts_with("x-openchamber-embedded-") ||
             name.starts_with("sec-websocket-") && !(ws && handshake.contains(name)) { continue }
         let value = std.text.from_utf8_slice(h.value) ?? return .None
         if value.contains("\r") || value.contains("\n") { return .None }

@@ -206,6 +206,34 @@ test "a shutdown hangs up a shell whose loop keeps starting commands" {
     }
 }
 
+test "a stubborn command holds a shutdown for 20 seconds, in a container for 4" {
+    if !std.os.linux() { return }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        for container in [false, true] {
+            let reg = init([("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin"), ("HOME", "/tmp")], container)
+            defer { release(move reg) }
+            let c = connect(reg)
+            assert(plain(reg, "x", 80, 24).status == 200)
+            send(reg, c, "{\"v\":3,\"t\":\"attach\",\"s\":\"x\"}")
+            let cmd = "sh -c 'trap \"\" TERM HUP; echo turn; exec sleep 60'\r"
+            send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":${std.json.encode(cmd)}}")
+            let text = ""
+            for _ in 0..50 {
+                let raw = read_frame(reg, c)
+                assert(!raw.is_empty())
+                text.push(std.json.Cursor.new(raw).str_or("d", "") ?? "")
+                if text.contains("turn\r\n") { break }
+            }
+            let took = provide { std.sys.Clock.Test } {
+                let began = std.sys.Clock.now()
+                shutdown(reg)
+                (std.sys.Clock.now() - began) / 1000000000
+            }
+            assert(took == (if container { 4 } else { 20 }))
+        }
+    }
+}
+
 test "a shutdown lets the next command of a line end by itself" {
     if !std.os.linux() { return }
     provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {

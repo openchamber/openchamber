@@ -296,10 +296,16 @@ answers 404 pages with a working API; a symlinked dist folder and symlinked
   1202/1199 routes, new reports 0 because Blood routes requests.
 - The embedded npm bridge lost the client address, so login attempts counted
   under the no-IP bucket: new allowed three wrong passwords and locked on the
-  fourth, old allowed ten and locked on the eleventh. The bridge now sends the
-  accepted socket address and Blood counts it as old did; both servers now
+  fourth, old allowed ten and locked on the eleventh. Both servers now
   allow ten wrong attempts, answer 429 on the eleventh and re-admit after
   `Retry-After: 900` seconds.
+- The bridge names the accepted socket address in `x-openchamber-embedded-peer`,
+  which it always drops from the client, and passes forwarding headers through
+  untouched. An invented `x-forwarded-for` had made every local request look
+  proxied: secrets typed at `http://localhost` were refused and people behind
+  one local proxy shared a login limit. Project secrets and the full `/health`
+  were closed to local callers even before that. 65 identical requests from
+  loopback, a local proxy and a LAN address now give the old answers.
 - Static edge paths now answer as old: `/.hidden.html`, `/%zz`,
   `/..%2Fprivate`, `/a%00` and `/.env` serve the SPA page (200); a malformed
   asset path such as `/missing%zz.js` gets the old Express 404 page. The npm
