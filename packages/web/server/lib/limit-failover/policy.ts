@@ -33,6 +33,7 @@ export const LIMIT_ERROR_TYPES: ReadonlySet<string> = new Set([
   'provider.budget-limit',
   'provider.model-budget-limit',
   'provider.go-limit',
+  'provider.go-active',
   'provider.chatgpt-limit',
   'provider.chatgpt-workspace-limit',
   'provider.rate-limit',
