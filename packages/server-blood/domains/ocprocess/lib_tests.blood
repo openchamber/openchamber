@@ -346,6 +346,13 @@ test "only the proven process is taken over" {
             assert blamed == pid && !identity(pid).is_empty()
         }
         std.sys.write_text("$profile/$OWNER", raw) catch { _ => { assert false } }
+        // Another start time is another process. Without a written number the password decides.
+        let owner: Owner = std.json.decode(raw) ?? Owner { secret: "", launch: "" }
+        assert owner.pid == pid && owner.born == identity(pid)
+        let other = Owner { secret: owner.secret.clone(), launch: owner.launch.clone(), port: 1, pid, born: "${owner.born}0" }
+        assert !proc_recorded(pid, profile, other) && proc_recorded(pid, profile, owner)
+        other = Owner { secret: owner.secret.clone(), launch: owner.launch.clone() }
+        assert proc_recorded(pid, profile, other)
         // Another process with the same number would have another start time.
         assert end_known(pid, "${identity(pid)}0") && !identity(pid).is_empty()
         let taken: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }

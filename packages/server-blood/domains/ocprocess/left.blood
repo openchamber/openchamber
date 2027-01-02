@@ -3,7 +3,8 @@ namespace ocprocess
 priv const OWNER: str = "openchamber-owner.json"
 
 @derive(std.Json)
-priv struct Owner { secret: str, launch: str, port: u64 = 0, pid: u64 = 0 }
+// `born` is the `identity` of `pid`, so a later process with the same number is not taken for it.
+priv struct Owner { secret: str, launch: str, port: u64 = 0, pid: u64 = 0, born: str = "" }
 
 priv struct Left {
     priv pid: u64 = 0,
@@ -26,12 +27,12 @@ priv fn proc_value(env: Vec<(str, str)>, name: str) -> str {
 }
 
 priv fn owner_save(lock: Option<ocdirlock.Held>, home: str, secret: str, launch: str, port: u16, pid: u64 = 0)
-    needs { occrypt.Crypto, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } fails { Error } {
     let dir = std.os.DirFd.open_dir(home) ?? fail .Profile
     defer dir.close_quiet()
     let info = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? fail .Profile
     if lock is .Some(fd) && !matches(fd.dir, info) { fail .Profile }
-    let owner = Owner { secret: std.enc.hex_32(occrypt.sha256(secret)), launch: launch.clone(), port: port.to_u64(), pid }
+    let owner = Owner { secret: std.enc.hex_32(occrypt.sha256(secret)), launch: launch.clone(), port: port.to_u64(), pid, born: if pid == 0 { "" } else { identity(pid) } }
     let temp = ".$OWNER.tmp"
     // Only the holder of the lock writes here, so an old one is from a killed server.
     dir.unlink_at(temp, 0) catch { std.os.Errno { code } => { if code != std.os.ENOENT { fail .Profile } } }
