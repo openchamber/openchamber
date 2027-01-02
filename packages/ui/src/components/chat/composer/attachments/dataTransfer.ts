@@ -48,7 +48,6 @@ export function collectDroppedFiles(dataTransfer: DataTransfer | null | undefine
         .filter((file): file is File => Boolean(file));
 }
 
-/** A folder's `File` cannot be read, so callers need it apart from the files. Read during the drop event: the entries are gone after it. */
 export function separateDroppedFolders(dataTransfer: DataTransfer | null | undefined): { folders: File[]; files: File[] } {
     const folders: File[] = [];
     const files: File[] = [];

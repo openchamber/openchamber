@@ -94,7 +94,10 @@ priv fn ext_list(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
     let listed = ocext.installed(ext_place(config), mut memory)?
     ext_settle(pages, memory)
     let (hosts, trackers) = ocforge.guests_served(listed.guests)
-    pages.with_mutex { mut p => forge_served(mut p.forge, hosts, trackers) }
+    pages.with_mutex { mut p =>
+        forge_served(mut p.forge, hosts, trackers)
+        usage_guests_settle(mut p.usage_guests, listed.guests)
+    }
     for id in listed.recovered { ext_activated(pages, id) }
     .Some(listed.guests.clone())
 }
@@ -112,8 +115,7 @@ priv fn ext_activated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) {
     pages.with_mutex { mut p => p.extensions.stale = true; p.extensions.duties.moved = true }
 }
 // `removed` when it is gone for good, not only switched off.
-priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { std.sys.Clock } {
-    ext_announce(pages)
+priv fn ext_deactivated(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, name: str) needs { FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let marked = pages.with_mutex { mut p =>
         if !(p.forge.gone.any { x => x.0 == id }) { p.forge.gone.push((id.clone(), false)) }
         p.extensions.stale = true
@@ -123,6 +125,20 @@ priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) 
     }
     if marked { ext_marks_moved(pages) }
     ext_surface_end(pages, id, 0, "extension-unavailable")
+    if field_text(service_settings(config), "browserProvider").trim() == id { browser_reset(config, pages, id, if name.is_empty() { id } else { name }) }
+    ext_announce(pages)
+}
+
+// Windows hear which lists an extension joined or left before they hear that extensions changed.
+priv fn ext_activated_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str)
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let _ = ext_list(config, pages)
+    ext_activated(pages, id)
+}
+priv fn ext_deactivated_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, name: str)
+    needs { ocext.Host, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let _ = ext_list(config, pages)
+    ext_deactivated(config, pages, id, name)
 }
 
 // ---- Git

@@ -943,7 +943,7 @@ priv fn ur_drain_slot(mut ring: std.sys.Uring, mut st: UringState, router: Route
     let closed_io: bool = false
     while budget > 0u64 && st.slots[idx].kind is .Http && interest(st.slots[idx].conn) == .Read && !st.slots[idx].tx_inflight {
         rx_pool_pop(mut st.rx_pool, mut st.slots[idx].conn.rx)
-        let want: u64 = rx_read_spare(mut st.slots[idx].conn, st.cfg)
+        let want: u64 = rx_read_spare(mut st.slots[idx].conn)
         let step: u64 = if want == 0u64 { SERVE_READ } else { want }
         let spare: u64 = std.num.min<u64>(step, budget)
         if wants_wipe_rx(st.slots[idx].conn) {

@@ -47,3 +47,7 @@ bash isolated.sh node host/check.mjs /absolute/path/to/openchamber-server
 
 The check prints the binary digest and uses only loopback and disposable
 directories. It verifies the configured port, bind error and startup IPC.
+
+### Host control protocol notes
+
+The host answers calls a server makes to its owner program, one per line with the call number and its JSON, and the answer repeats the number. The `installed` callback runs after an installed update and may return a ticket for the server. The server takes requests before its OpenCode is up, and OpenCode can restart later; a failed health read is ignored so the next look may succeed.

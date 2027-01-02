@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { access, mkdir } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -247,7 +247,7 @@ async function launch({ id, root, service, data, overrides, host: current, epoch
   const stopped = () => new GuestServiceError('The service was stopped before it became ready.', 'NO_SERVICE');
   const entry = resolve(root, service.entry);
   if (!entry.startsWith(resolve(root) + sep)) throw new GuestServiceError('Service entry must stay inside the package.', 'NO_SERVICE');
-  try { await access(entry); }
+  try { await fsp.access(entry); }
   catch { throw new GuestServiceError('Service entry is missing.', 'NO_SERVICE'); }
   if (cancelled()) throw stopped();
   const port = await reservePort();
@@ -255,7 +255,7 @@ async function launch({ id, root, service, data, overrides, host: current, epoch
   const token = randomBytes(24).toString('hex');
   const bindings = service.permissions?.sockets;
   const sockets = bindings?.length ? await resolveServiceSocketEnv(bindings, overrides) : {};
-  try { await mkdir(data, { recursive: true, mode: 0o700 }); }
+  try { await fsp.mkdir(data, { recursive: true, mode: 0o700 }); }
   catch { throw new GuestServiceError("The service's data folder could not be created.", 'SERVICE_FAILED'); }
   if (cancelled()) throw stopped();
   const env = environment(process.env);

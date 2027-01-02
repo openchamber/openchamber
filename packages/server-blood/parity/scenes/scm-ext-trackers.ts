@@ -1,13 +1,13 @@
-// Trackers that an extension brings: descriptors, sign-in, reads, writes and what stays after it is gone.
 import { ok, scene, type Json, type Scene, type Step, type World } from '../scm/build.ts';
 import { dropped, granted, installed, type Guest, type Rule } from '../scm/guest.ts';
 
 const site = 'https://tracker.example.com';
 const state = { id: 's-1', name: 'Doing', category: 'in-progress' };
-const item = (n: number, more: Record<string, Json> = {}): Record<string, Json> => ({ id: `i-${n}`, identifier: `ACME-${n}`, title: `Item ${n}`, url: `${site}/issue/ACME-${n}`, state, ...more });
+const item = (n: number, more: Record<string, Json> = {}) => ({ id: `i-${n}`, identifier: `ACME-${n}`, title: `Item ${n}`, url: `${site}/issue/ACME-${n}`, state, ...more });
 const full = item(5, { priority: 'high', labels: [{ id: 'l', name: 'Bug', color: '#ff0000' }], fields: [{ id: 'f', label: 'Points', value: '3' }], assignee: { name: 'Ann', avatarUrl: null },
   container: { id: 'c-1', key: 'ACME', name: 'Acme', kind: 'board', parent: { id: 'c-0', key: null, name: 'All' } }, parent: item(1), progress: { total: 3, done: 1, more: false }, updatedAt: '2026-01-02T00:00:00Z' });
-const rules: Record<string, Rule> = {
+const containers: Json[] = [{ id: 'c-1', key: 'ACME', name: 'Acme' }, { id: 'c-2', key: null, name: 'Other', kind: 'sprint' }];
+const rules = {
   'auth.probe': { data: { supported: true } },
   'auth.verify': { data: { account: { id: 'u-1', login: 'worker', name: 'Worker', avatarUrl: 'https://example.com/w.png' } } },
   'auth.status': { data: { account: { id: 'u-1', login: 'worker' }, instance: site } },
@@ -16,11 +16,11 @@ const rules: Record<string, Rule> = {
   'items.updateState': { verb: 'POST', data: { item: { ...full, state: { id: 's-2', name: 'Done', category: 'done' } } } },
   'items.liveSummaries': { data: { items: [{ identifier: 'ACME-5', title: 'Item 5', state: { name: 'Doing', category: 'in-progress' } }] } },
   'states.list': { data: { states: [{ id: 's-2', name: 'Done', category: 'done', position: 2 }, { id: 's-1', name: 'Doing', category: 'in-progress', position: 1 }, { id: 's-0', name: 'Odd', category: null, position: 0 }] } },
-  'containers.list': { data: { containers: [{ id: 'c-1', key: 'ACME', name: 'Acme' }, { id: 'c-2', key: null, name: 'Other', kind: 'sprint' }] } },
+  'containers.list': { data: { containers } },
   'filters.list': { data: { filters: [{ id: 'mine', name: 'Mine' }] } },
   'comments.create': { verb: 'POST', data: { comment: { id: 'm-1' } } },
-};
-const offer = (more: Record<string, Json> = {}): Record<string, Json> => ({ tracker: { wire: 1, label: 'Acme Track', instances: { kind: 'user', label: 'Server', placeholder: site },
+} satisfies Record<string, Rule>;
+export const offer = (more: Record<string, Json> = {}) => ({ tracker: { wire: 1, label: 'Acme Track', instances: { kind: 'user', label: 'Server', placeholder: site },
   auth: { token: { header: 'authorization', scheme: 'bearer', scopes: ['read'], createPath: '/tokens' }, oauth: { authorizeUrl: '/hub/auth', tokenUrl: '/hub/token', scopes: ['all'] } },
   capabilities: { multipleAccounts: true, stateUpdate: true, labels: true, priority: true, fields: true, comments: true, children: true, projectMapping: true, sessionComments: true, filters: { people: true, priority: true, saved: true } },
   stateFilters: ['open', 'all', 'done'], identifier: 'key-number', urls: { item: ['/issue/{id}', '/issue/{id}/{segment}'] }, ...more } });
@@ -29,18 +29,24 @@ const T = '/api/tracker/ext-acmetrack';
 const world: World = { [`GET ${site}/*`]: ok({ fine: true }, { etag: '"e"', 'x-ratelimit-left': '5', 'x-other': 'no' }), [`POST ${site}/*`]: ok({ fine: true }),
   [`POST ${site}/hub/token`]: ok({ access_token: 'invented-access', refresh_token: 'invented-refresh', expires_in: 3600, token_type: 'Bearer' }) };
 const get = (path: string): Step => ({ target: path });
-const send = (method: string, path: string, body?: Json): Step => ({ method, target: path, ...(body === undefined ? {} : { body }) });
+const send = (method: string, path: string, body?: Json): Step => {
+  const step: Step = { method, target: path };
+  if (body !== undefined) step.body = body;
+  return step;
+};
 const out: Scene[] = [];
 const add = (name: string, steps: Step[], one: Guest | Guest[] = guest(), more: { world?: World; mine?: string; files?: NonNullable<Scene['files']> } = {}) => {
   const all = Array.isArray(one) ? one : [one];
-  out.push(scene(`extension trackers: ${name}`, [...all.map(granted), ...steps, ...all.map(dropped)], { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, ...(more.mine ? { mine: more.mine } : {}), files: { ...installed(...all), ...more.files } }));
+  const options: NonNullable<Parameters<typeof scene>[2]> = { skip: '^guest-plugin-secret-bindings', world: more.world ?? world };
+  if (more.mine) options.mine = more.mine;
+  options.files = { ...installed(...all), ...more.files };
+  out.push(scene(`extension trackers: ${name}`, [...all.map(granted), ...steps, ...all.map(dropped)], options));
 };
 const login = (more: Record<string, Json> = {}) => send('POST', `${T}/auth/token`, { instance: site, token: 'invented-token', ...more });
 const list = get('/api/tracker/providers?patterns=full');
 const views = ['/auth/status', '/items/list', '/items/get?id=ACME-5', '/states?containerId=c-1', '/filters', '/mapping', '/preferences'].map((path) => get(`${T}${path}`));
 
 add('offered', [list, get('/api/tracker/providers'), ...views]);
-// The old server lists the addresses of a new account a moment after the sign-in.
 add('signed in', [{ ...login(), settle: 500 }, list, ...views, login(), get(`${T}/auth/status`)]);
 add('sign-in refused', [login({ token: '' }), login({ token: 'x'.repeat(4097) }), login({ instance: '' }), login({ instance: 'nonsense' }), login({ instance: 'http://tracker.example.com' }), login({ instance: 'tracker.example.com/path' }), login({ accountId: 'nobody' }), login(), get(`${T}/auth/status`)],
   guest({}, { 'auth.verify': { error: { message: 'Bad token', code: 'NO', status: 401 } } }));
@@ -53,7 +59,6 @@ add('writes', [login(), send('POST', `${T}/items/update`, { id: 'i-5', stateId: 
   send('POST', `${T}/comments`, { identifier: 'ACME-5', body: 'Words', account: 'nobody' }), send('PUT', `${T}/mapping`, { defaultProjectPath: '/p/one', containerProjectPaths: { 'c-1': '/p/two', 'c-9': '/p/nine' } }), get(`${T}/mapping`), send('PUT', `${T}/mapping`, { containerProjectPaths: { 'c-1': 5 } }), send('PUT', `${T}/preferences`, { sessionComments: true }), get(`${T}/preferences`)]);
 add('comments of a chat', [login(), send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5' }), send('PUT', `${T}/preferences`, { sessionComments: true }), send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5', sessionOrigin: 'https://chat.example.com' }),
   send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5' }), send('POST', `${T}/session-status`, { kind: 'completed', sessionId: 'ses_a' }), send('POST', `${T}/session-status`, { kind: 'failure', sessionId: 'ses_a' }), send('POST', `${T}/session-status`, { kind: 'completed', sessionId: 'ses_none' }), send('POST', `${T}/session-status`, { kind: 'odd', sessionId: 'ses_a' })]);
-// The chat itself tells its item when it ends.
 {
   const run = process.env.RUN ?? (Math.floor(Date.now() / 1000) % 1e7).toString(36), location = { directory: '/p/project' };
   const post = (kind: string, sessionId: string) => send('POST', `${T}/session-status`, { kind, sessionId, identifier: 'ACME-5', sessionOrigin: 'https://chat.example.com' });

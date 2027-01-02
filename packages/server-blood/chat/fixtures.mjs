@@ -58,7 +58,6 @@ const scripts = new Map();
 const fileName = 'Route notes.txt';
 const fileText = `Route${randomUUID().replaceAll('-', '')}`;
 const tree = `${profile}/linked checkout`;
-// Core offers these tools only inside `execute`, where a refusal throws.
 const scriptTools = ['openchamber', 'openchamber_schedule', 'openchamber_usage'];
 function callTool(request, name, action, parameters = {}) {
   let input = { action, parameters };
@@ -72,7 +71,6 @@ catch (error) { return JSON.stringify({ thrown: error.message }) }` };
   return { role: 'assistant', tool_calls: [{ index: 0, id: `call_${randomUUID()}`, type: 'function',
     function: { name, arguments: JSON.stringify(input) } }] };
 }
-// An unknown action or a broken script also throws. Only a named refusal is a reply.
 function readReply({ content }) {
   const reply = JSON.parse(content);
   if (!reply.thrown) return reply;
@@ -92,7 +90,6 @@ const quota = { prompt: `Check usage ${randomUUID()}`, review: `Review usage ${r
   unrelated: `Stop usage ${randomUUID()}`, results: [], reads: 0 };
 const quotaSteps = () => [
   ['usage.read', { providerId: 'wafer' }],
-  // Leaving out mode and window must still find the provider's only window.
   ...['drop', 'reset', 'cancel'].map(watchId => ['watch.start', { providerId: 'wafer', ...watchId !== 'cancel' && { mode: 'quota', window: '5h' },
     minutes: 1, watchId, ...watchId === 'reset' ? { reset: true } : { remainingPercent: 20 } }]),
   ['watch.stop', { watchId: 'cancel' }], ['watch.list', {}],

@@ -32,6 +32,7 @@ priv struct StepWorld {
     saved: Vec<str> = [],
     dropped: Vec<str> = [],
     calls: Vec<str> = [],
+    expires: str = "1800000600",
 }
 
 // What a slow service lets happen while its answer is on the way.
@@ -68,7 +69,7 @@ priv layer StepHost(world: std.sync.Shared<std.sync.Mutex<StepWorld>>, pages: st
                 return BrowserAnswer { status: 200, body: "{\"status\":\"${w.status}\",\"challenge\":${w.challenge}}" }
             }
             if path.ends_with("/reveal") { return BrowserAnswer { status: 409, body: r#"{"error":"reveal_set"}"# } }
-            BrowserAnswer { status: 201, body: r#"{"expiresAt":1800000600}"# }
+            BrowserAnswer { status: 201, body: "{\"expiresAt\":${w.expires}}" }
         }
     }
     fn save(step: BrowserStep) -> bool { world.with_mutex { mut w => w.saved.push(step.key.clone()) }; true }
@@ -157,6 +158,16 @@ test "a new browser enrols, waits for approval and gets a session" {
         step_has(done, 200, r#"{"state":"done","returnPath":"/s?a=1"}"#)
         assert done.cookies == ["oc_ui_session=signed", "oc_account_browser=; Path=/auth/account/browser; HttpOnly; SameSite=Strict; Max-Age=0"]
         step_has(step_call(run, .Read), 404, "expired")
+    }
+}
+
+test "a huge enrolment expiry saturates instead of trapping" {
+    provide { occrypt.Crypto, std.sys.Host, ocpasskey.Native } {
+        let run = step_run(StepWorld { expires: "18446744073709551615" })
+        defer step_end(move run)
+        step_has(step_call(run, .Keys, step_keys()), 200, "enrol")
+        step_has(step_call(run, .Enrol, STEP_ENROL), 200, "\"expiresAt\":18446744073709551615")
+        assert run.pages.with_mutex { mut p => p.account_login.steps.list[0].enrol_expires } == std.u64.MAX
     }
 }
 

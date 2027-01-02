@@ -155,3 +155,7 @@ rechecks the destination parent and stage before `renameatx_np` with
 `RENAME_EXCL`. The VM check requires a successful
 checkout, a matching origin, refusal of a linked destination and preservation
 of an occupied directory on retry.
+
+### otool notes
+
+`otool -L` lists a dylib's own `LC_ID_DYLIB` before its dependencies.

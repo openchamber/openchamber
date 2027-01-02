@@ -1,8 +1,6 @@
-// Extension packages as plain data: manifests, pages, scripts and a service program.
-// Every key, token and URL is invented.
 import { deflateRawSync } from 'node:zlib';
 
-export type Files = Record<string, string | null | { text: string; mode?: number; hours?: number }>; // `hours`: how long ago the file and its folder were written
+export type Files = Record<string, string | null | { text: string; mode?: number; hours?: number }>;
 
 const html = (script: string) => `<!doctype html>\n<html><head><link rel="stylesheet" href="style.css"></head><body><h1>Guest</h1><script src="${script}"></script></body></html>\n`;
 const page = (body: string) => `<!doctype html>\n<html><body>${body}</body></html>\n`;
@@ -155,7 +153,6 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(port, '127.0.0.1');
 `;
-// Writes down what reaches it, so that work nobody asked for over HTTP can be compared too.
 export const diaryProgram = (edition = 'one') => `
 import http from 'node:http';
 import fs from 'node:fs';
@@ -217,6 +214,64 @@ server.listen(Number(process.env.OPENCHAMBER_SERVICE_PORT), '127.0.0.1');
 `;
 const failProgram = `console.error('boom: service refused to start'); process.exit(2);\n`;
 
+type ScheduleEntry = { id: string; cron: string; timezone?: string };
+type NotificationChannel = { label: string; instances: { kind: string; origin: string }; token: { header: string; scheme: string } };
+type PanelContribution = { id: string; name: string; icon: string; entry?: string; dock?: string; size?: number };
+type EntryContribution = { entry: string };
+type PageContribution = { entry: string; title: string; mobile: boolean };
+type AttachContribution = { mode: string; entry: string };
+type StatusContribution = { entry: string; source: { path: string; interval: number }; title: string; height: number };
+type SettingsField = { id: string; label: string; type: string; default?: string | boolean; options?: { value: string; label: string }[]; secret?: boolean };
+type SettingsSection = { title: string; fields: SettingsField[] };
+type AccountContribution = { path: string; name: string };
+type IntegrationOAuth = { authorizeUrl: string; tokenUrl: string; apiOrigin: string; scopes: string[]; account: AccountContribution };
+type IntegrationToken = { apiOrigin: string; account: AccountContribution; scheme?: string; usernameLabel?: string };
+type IntegrationContribution = { name: string; description: string; settings: { id: string; label: string; secret?: boolean }[]; oauth?: IntegrationOAuth; token?: IntegrationToken };
+type ServiceSocket = string | { id: string; candidates: { linux: string[]; darwin: string[] } };
+type ServicePermission = { sockets: ServiceSocket[]; exec: string[] };
+type ServiceContribution = { entry: string; runtime: string; keepRunning?: boolean; schedule?: ScheduleEntry[]; provides?: string[]; surface?: boolean; permissions?: ServicePermission };
+type InlineWidgetContribution = { name: string; description: string; args: string[]; triggers: { urls: { origin: string; identifier: string; item: string[] } }; widget: { parts: { text: string; tone: string }[] }; content: { path: string } };
+type OpenCodePluginOption = { id: string; label: string; type: string; secret?: boolean; min?: number; max?: number; step?: number; default?: string | boolean | number; choices?: { value: string; label: string }[] };
+type OpenCodePluginContribution = { entry: string; options: OpenCodePluginOption[] };
+type Contributions = {
+  panel?: PanelContribution;
+  background?: EntryContribution;
+  page?: PageContribution;
+  attach?: AttachContribution;
+  statusSection?: StatusContribution;
+  capabilities?: string[];
+  filesystem?: string[];
+  origins?: string[];
+  urlSchemes?: string[];
+  settings?: SettingsSection[];
+  integration?: IntegrationContribution;
+  service?: ServiceContribution;
+  sessionEvents?: { events: string[]; content: boolean };
+  notifications?: NotificationChannel;
+  marks?: boolean;
+  mentions?: { label: string };
+  inlineWidgets?: InlineWidgetContribution[];
+  skills?: string;
+  opencodePlugin?: OpenCodePluginContribution;
+};
+type ManifestOpenchamber = { apiVersion: number; engines?: { openchamber: string }; contributes: Contributions };
+type ExtensionStore = {
+  paths: string[];
+  installedIds: Record<string, string>;
+  sources: Record<string, string>;
+  capabilityGrants?: Record<string, string[]>;
+  storageIds: Record<string, string>;
+  gitOrigins?: Record<string, { url: string; ref?: string }>;
+  disabledGuests?: Record<string, boolean>;
+  notifyEnabledGuests?: Record<string, boolean>;
+  guestFolders?: Record<string, string[]>;
+  pendingSyncRemovals?: Record<string, boolean>;
+};
+type GuestAuthRecord = {
+  settings?: Record<string, string>;
+  extensionSettings?: Record<string, { value: string; secret: boolean }>;
+};
+
 export type ManifestOptions = {
   id?: string;
   name?: string;
@@ -228,10 +283,10 @@ export type ManifestOptions = {
   failEntry?: boolean;
   surface?: boolean;
   diary?: boolean;
-  schedule?: { id: string; cron: string; timezone?: string }[];
+  schedule?: ScheduleEntry[];
   provides?: string[];
   events?: string[];
-  channel?: Record<string, unknown>;
+  channel?: NotificationChannel;
   marks?: boolean;
   mentions?: boolean;
   inlineWidgets?: boolean;
@@ -259,9 +314,13 @@ export type ManifestOptions = {
 
 export const manifestOf = (options: ManifestOptions = {}) => {
   const id = options.id ?? 'simple';
-  const contributes: Record<string, unknown> = {
-    panel: { id, name: options.name ?? id, icon: options.icon ?? 'icon.svg', ...(!options.noEntry ? { entry: options.rootEntry === false ? 'panel/index.html' : 'index.html' } : {}), ...(options.surface ? { dock: 'top', size: 40 } : {}) },
-  };
+  const panel: PanelContribution = { id, name: options.name ?? id, icon: options.icon ?? 'icon.svg' };
+  if (!options.noEntry) panel.entry = options.rootEntry === false ? 'panel/index.html' : 'index.html';
+  if (options.surface) {
+    panel.dock = 'top';
+    panel.size = 40;
+  }
+  const contributes: Contributions = { panel };
   if (options.noPanel) delete contributes.panel;
   if (options.background) contributes.background = { entry: 'bg/index.html' };
   if (options.page) contributes.page = { entry: 'pages/page.html', title: 'Full page', mobile: true };
@@ -279,22 +338,30 @@ export const manifestOf = (options: ManifestOptions = {}) => {
   ] }];
   const auth = options.integration;
   if (auth) {
-    const integration: Record<string, unknown> = { name: 'Acme', description: 'Acme tasks', settings: [{ id: 'site', label: 'Site' }, { id: 'key', label: 'Key', secret: true }] };
+    const integration: IntegrationContribution = { name: 'Acme', description: 'Acme tasks', settings: [{ id: 'site', label: 'Site' }, { id: 'key', label: 'Key', secret: true }] };
     if (auth === 'oauth') integration.oauth = { authorizeUrl: 'https://github.com/oauth/authorize', tokenUrl: options.tokenUrl ?? 'https://github.com/oauth/token', apiOrigin: 'https://api.github.com', scopes: ['read'], account: { path: '/user', name: 'login' } };
-    else integration.token = { apiOrigin: 'https://api.github.com', account: { path: '/user', name: 'login' }, ...(auth === 'bearer' || auth === 'basic' ? { scheme: auth, usernameLabel: 'User' } : {}) };
+    else {
+      const token: IntegrationToken = { apiOrigin: 'https://api.github.com', account: { path: '/user', name: 'login' } };
+      if (auth === 'bearer' || auth === 'basic') {
+        token.scheme = auth;
+        token.usernameLabel = 'User';
+      }
+      integration.token = token;
+    }
     contributes.integration = integration;
   }
   if (options.service || options.failService) {
-    contributes.service = {
+    const service: ServiceContribution = {
       entry: options.failService ? 'service/fail.mjs' : 'service/main.mjs', runtime: 'host',
-      ...(options.keepRunning ? { keepRunning: true } : {}),
-      ...(options.schedule ? { schedule: options.schedule } : {}),
-      ...(options.provides ? { provides: options.provides } : {}),
-      ...(options.surface ? { surface: true } : {}),
-      permissions: { sockets: ['/p/tmp/acme.sock', { id: 'named-sock', candidates: { linux: ['/p/tmp/linux.sock'], darwin: ['/p/tmp/mac.sock'] } }], exec: ['git'] },
     };
+    if (options.keepRunning) service.keepRunning = true;
+    if (options.schedule) service.schedule = options.schedule;
+    if (options.provides) service.provides = options.provides;
+    if (options.surface) service.surface = true;
+    service.permissions = { sockets: ['/p/tmp/acme.sock', { id: 'named-sock', candidates: { linux: ['/p/tmp/linux.sock'], darwin: ['/p/tmp/mac.sock'] } }], exec: ['git'] };
+    contributes.service = service;
   }
-  if (options.diary) delete (contributes.service as Record<string, unknown>).permissions;
+  if (options.diary && contributes.service) delete contributes.service.permissions;
   if (options.events) contributes.sessionEvents = { events: options.events, content: true };
   if (options.channel) contributes.notifications = options.channel;
   if (options.marks) contributes.marks = true;
@@ -317,19 +384,19 @@ export const manifestOf = (options: ManifestOptions = {}) => {
       { id: 'tone', label: 'Tone', type: 'select', default: 'concise', choices: [{ value: 'concise', label: 'Concise' }, { value: 'detailed', label: 'Detailed' }] },
     ],
   };
+  const openchamber: ManifestOpenchamber = options.engines ? { apiVersion: 1, engines: { openchamber: options.engines }, contributes } : { apiVersion: 1, contributes };
   return {
     name: `@acme/${id}`, version: options.version ?? '1.0.0',
     type: 'module',
-    openchamber: { apiVersion: 1, ...(options.engines ? { engines: { openchamber: options.engines } } : {}), contributes },
+    openchamber,
   };
 };
-
-// Files of one package at <root>/<id>/..., ready to copy into scene files.
-export const packageOf = (options: ManifestOptions = {}): Files => {
+export const packageOf = (options: ManifestOptions = {}) => {
   const id = options.id ?? 'simple';
   const root = `ext/${id}`;
   const manifest = manifestOf(options);
-  const files: Files = {
+  const files: Files = {};
+  Object.assign(files, {
     [`${root}/package.json`]: JSON.stringify(manifest, null, 2),
     [`${root}/icon.svg`]: svg,
     [`${root}/logo.svg`]: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>\n',
@@ -346,7 +413,7 @@ export const packageOf = (options: ManifestOptions = {}): Files => {
     [`${root}/service/fail.mjs`]: failProgram,
     [`${root}/plugin/package.json`]: JSON.stringify({ name: `@acme/${id}-plugin`, version: '1.0.0', type: 'module', main: 'index.js' }),
     [`${root}/plugin/index.js`]: 'export default { id: "acme", setup: async () => {} };\n',
-  };
+  });
   if (options.missingBuild) files[`${root}/index.html`] = html('missing.js');
   if (options.pluginMissing) files[`${root}/plugin/index.js`] = 'export default {};\n';
   return files;
@@ -372,9 +439,9 @@ const storageIdOf = (id: string) => {
   for (let i = 0; i < id.length; i += 1) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619) >>> 0;
   return `00000000-0000-4000-8000-${hash.toString(16).padStart(8, '0')}${id.length.toString(16).padStart(4, '0')}`;
 };
-export const seeds = (specs: Array<{ id: string; options?: ManifestOptions; files?: Files; extra?: SeedExtra }>): Files => {
+export const seeds = (specs: Array<{ id: string; options?: ManifestOptions; files?: Files; extra?: SeedExtra }>) => {
   const out: Files = {};
-  const store: Record<string, any> = {
+  const store: ExtensionStore = {
     paths: [], installedIds: {}, sources: {}, capabilityGrants: {}, storageIds: {},
   };
   for (const spec of specs) {
@@ -384,7 +451,8 @@ export const seeds = (specs: Array<{ id: string; options?: ManifestOptions; file
     store.paths.push(root);
     store.installedIds[root] = id;
     store.sources[root] = spec.extra?.source ?? 'zip';
-    if (spec.extra?.grants?.length) store.capabilityGrants[id] = spec.extra.grants;
+    const grants = spec.extra?.grants;
+    if (grants?.length) (store.capabilityGrants ??= {})[id] = grants;
     const extra = spec.extra ?? {};
     if (extra.source === 'git' && extra.gitOrigin) { store.gitOrigins ??= {}; store.gitOrigins[root] = extra.gitOrigin; }
     if (extra.disabled) { store.disabledGuests ??= {}; store.disabledGuests[id] = true; }
@@ -393,7 +461,7 @@ export const seeds = (specs: Array<{ id: string; options?: ManifestOptions; file
     store.storageIds[id] = extra.storageId ?? storageIdOf(id);
     if (extra.pendingRemoval) { store.pendingSyncRemovals ??= {}; store.pendingSyncRemovals[id] = true; }
   }
-  if (!Object.keys(store.capabilityGrants).length) delete store.capabilityGrants;
+  if (!Object.keys(store.capabilityGrants ?? {}).length) delete store.capabilityGrants;
   out['data/extensions.json'] = JSON.stringify(store, null, 2) + '\n';
   return out;
 };
@@ -401,11 +469,10 @@ export const seedFiles = (id: string, options: ManifestOptions, files: Files = {
 
 export const withFiles = (...parts: Files[]): Files => Object.assign({}, ...parts);
 
-export const guestAuth = (guests: Record<string, unknown>) => ({ 'data/guest-auth.json': JSON.stringify({ guests }, null, 2) + '\n' });
+export const guestAuth = (guests: Record<string, GuestAuthRecord>) => ({ 'data/guest-auth.json': JSON.stringify({ guests }, null, 2) + '\n' });
 
-// A store-method ZIP, so fixtures stay exact and small.
 const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let i = 0; i < 8; i += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-const crc32 = (data: Buffer) => { let c = 0xffffffff; for (const byte of data) c = (crcTable[(c ^ byte) & 0xff] as number) ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const crc32 = (data: Buffer) => { let c = 0xffffffff; for (const byte of data) c = (crcTable[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 export type ZipEntry = { name: string; text: string; method?: 'store' | 'deflate'; unixMode?: number };
 export const zipBytes = (entries: ZipEntry[]) => {
   const locals: Buffer[] = [];
@@ -441,7 +508,6 @@ export const zipBase64 = (entries: ZipEntry[]) => zipBytes(entries).toString('ba
 export const packageZip = (files: Files, root?: string): string => zipBase64(Object.entries(files).filter(([, value]) => typeof value === 'string' || 'text' in value).map(([name, value]) => ({
   name: root ? `${root}/${name}` : name, text: typeof value === 'string' ? value : value.text,
 })));
-// Files under ext/<id>/ become zip entries without the ext/<id>/ prefix.
 export const packageOfZip = (options: ManifestOptions = {}, extra: Record<string, string> = {}, root?: string): string => {
   const id = options.id ?? 'simple';
   const files = { ...packageOf(options), ...Object.fromEntries(Object.entries(extra).map(([name, text]) => [`ext/${id}/${name}`, text])) };

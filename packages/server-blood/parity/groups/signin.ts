@@ -4,15 +4,16 @@ import { frames, roles } from '../fixtures.ts';
 const lib = 'packages/web/server/lib';
 const frameCore = `${lib}/server-frame/core-routes.ts`;
 const uiAuth = `${lib}/ui-auth/ui-auth.ts`;
-const passkeys = `${lib}/ui-auth/ui-passkeys.ts`;
 const accountBrowser = `${lib}/ui-auth/account-browser.ts`;
 const accountLogin = `${lib}/ui-auth/account-login.ts`;
 const clientAuth = `${lib}/client-auth`;
 
-const near = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) && Math.abs(Date.parse(value) - Date.now()) < 86_400_000;
-const maskDate = <T>(value: T): T | '<now iso>' => near(value) ? '<now iso>' : value;
-const maskHash = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? '<hash>' : value;
-const maskId = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value) ? '<client id>' : typeof value === 'string' && /^pair_[0-9a-f]{24}$/.test(value) ? '<pairing id>' : value;
+const isRecord = (value: Json | undefined): value is Record<string, Json> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const near = (value: Json) => typeof value === 'string' && Number.isFinite(Date.parse(value)) && Math.abs(Date.parse(value) - Date.now()) < 86_400_000;
+const maskDate = (value: Json): Json => near(value) ? '<now iso>' : value;
+const maskHash = (value: Json): Json => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? '<hash>' : value;
+const maskId = (value: Json): Json => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value) ? '<client id>' : typeof value === 'string' && /^pair_[0-9a-f]{24}$/.test(value) ? '<pairing id>' : value;
 
 const ids = { id: ['client-paired-1', 'client-hub-1', 'client-revoked-1', 'missing'] };
 const pairingIds = { id: ['pair_inventedpending', 'pair_inventedexpired', 'pair_inventedcancelled', 'missing'] };
@@ -21,42 +22,36 @@ const passkeyIds = { id: ['pk_invented01', 'missing'] };
 export const signin: Group = {
   name: 'signin',
   sources: [`${lib}/ui-auth`, `${lib}/client-auth`, `${lib}/server-frame`, `${lib}/node-self`, `${lib}/security`, `${lib}/tunnels`, `${lib}/self-update`, `${lib}/desktop-host`],
-  // Every file the group reads or writes. Invented values only; seeded by stand.ts before start.
   state: ['jwt-secret', 'ui-passkeys.json', 'remote-clients.json', 'client-pairing-sessions.json', 'relay-identity.json',
     'settings.json', 'cloudflare-managed-remote-tunnels.json', 'dispatch-outbox.json', 'satellites.json'],
   auths: [...roles],
   frames: [...frames],
   view(file, content) {
     if (file === 'jwt-secret') return '<secret>';
-    if (file === 'remote-clients.json' && content && typeof content === 'object' && !Array.isArray(content)) {
-      const rows = (content as { clients?: unknown }).clients;
+    if (file === 'remote-clients.json' && isRecord(content)) {
+      const rows = content.clients;
       if (Array.isArray(rows)) return { ...content, clients: rows.map((row) => {
-        if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
-        const item = row as Record<string, Json>;
-        return { ...item, id: maskId(item.id) as Json, tokenHash: maskHash(item.tokenHash) as Json,
-          pairingId: typeof item.pairingId === 'string' ? maskId(item.pairingId) as Json : item.pairingId,
-          dedupeKey: typeof item.dedupeKey === 'string' ? item.dedupeKey.replaceAll(/pair_[0-9a-f]{24}/g, '<pairing id>') as Json : item.dedupeKey,
-          createdAt: maskDate(item.createdAt) as Json, lastUsedAt: maskDate(item.lastUsedAt) as Json,
-          revokedAt: maskDate(item.revokedAt) as Json, expiresAt: maskDate(item.expiresAt) as Json };
+        if (!isRecord(row)) return row;
+        return { ...row, id: maskId(row.id), tokenHash: maskHash(row.tokenHash),
+          pairingId: typeof row.pairingId === 'string' ? maskId(row.pairingId) : row.pairingId,
+          dedupeKey: typeof row.dedupeKey === 'string' ? row.dedupeKey.replaceAll(/pair_[0-9a-f]{24}/g, '<pairing id>') : row.dedupeKey,
+          createdAt: maskDate(row.createdAt), lastUsedAt: maskDate(row.lastUsedAt),
+          revokedAt: maskDate(row.revokedAt), expiresAt: maskDate(row.expiresAt) };
       }) };
       return content;
     }
-    if (file === 'ui-passkeys.json' && content && typeof content === 'object' && !Array.isArray(content)) {
-      // A passkey added a moment ago has no customLabel, and the next read gives it null. Both mean no name.
-      const rows = (content as { passkeys?: unknown }).passkeys;
-      const passkeyRows = Array.isArray(rows) ? { passkeys: rows.map((row) => (row && typeof row === 'object' ? { customLabel: null, ...row } : row)) } : {};
-      return { ...content, ...passkeyRows, userID: '<passkey user>', passwordBinding: '<binding>' };
+    if (file === 'ui-passkeys.json' && isRecord(content)) {
+      return { ...content, userID: '<passkey user>', passwordBinding: '<binding>' };
     }
-    if (file === 'client-pairing-sessions.json' && content && typeof content === 'object' && !Array.isArray(content)) {
-      const rows = (content as { sessions?: unknown }).sessions;
+    if (file === 'client-pairing-sessions.json' && isRecord(content)) {
+      const rows = content.sessions;
       if (Array.isArray(rows)) return { ...content, sessions: rows.map((row) => {
-        if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
-        const item = row as Record<string, Json>;
-        return { ...item, id: maskId(item.id) as Json, secretHash: maskHash(item.secretHash) as Json,
-          fingerprint: typeof item.fingerprint === 'string' && /^[0-9A-F]{4}-[0-9A-F]{4}$/.test(item.fingerprint) ? '<fingerprint>' : item.fingerprint,
-          clientId: typeof item.clientId === 'string' ? maskId(item.clientId) as Json : item.clientId,
-          createdAt: maskDate(item.createdAt) as Json, expiresAt: maskDate(item.expiresAt) as Json,
-          usedAt: maskDate(item.usedAt) as Json, cancelledAt: maskDate(item.cancelledAt) as Json };
+        if (!isRecord(row)) return row;
+        return { ...row, id: maskId(row.id), secretHash: maskHash(row.secretHash),
+          fingerprint: typeof row.fingerprint === 'string' && /^[0-9A-F]{4}-[0-9A-F]{4}$/.test(row.fingerprint) ? '<fingerprint>' : row.fingerprint,
+          clientId: typeof row.clientId === 'string' ? maskId(row.clientId) : row.clientId,
+          createdAt: maskDate(row.createdAt), expiresAt: maskDate(row.expiresAt),
+          usedAt: maskDate(row.usedAt), cancelledAt: maskDate(row.cancelledAt) };
       }) };
       return content;
     }
@@ -139,7 +134,6 @@ export const signin: Group = {
     { method: 'GET', path: '/health', code: [`${lib}/server-frame/health-route.ts@handler`] },
     { method: 'GET', path: '/robots.txt', code: ['packages/web/server/runtime.ts'] },
 
-    // The frame around the API itself.
     { method: 'GET', path: '/', code: [`${lib}/server-frame/static-routes-runtime.ts`] },
     { method: 'GET', path: '/index.html', code: [`${lib}/server-frame/static-routes-runtime.ts`] },
     { method: 'GET', path: '/some/page', code: [`${lib}/server-frame/static-routes-runtime.ts`] },
@@ -148,8 +142,6 @@ export const signin: Group = {
   ],
 };
 
-// The same addresses while the server has no password: the host guard and the open session take the stage.
-// Host frames come first because they are what this mode changes for every address.
 const hostFrames = frames.filter((frame) => frame === 'plain' || frame.startsWith('host '));
 const otherFrames = frames.filter((frame) => !hostFrames.includes(frame));
 export const signinOpen: Group = {

@@ -8,7 +8,6 @@ import { launchBloodChild } from '../../server-blood/host/controller.mjs';
 import { planQuitUpdate } from '../auto-update.mjs';
 import { startDesktopBlood, withDesktopWork } from './blood.mjs';
 
-// Use a disposable home and private loopback, like blood-check.mjs.
 assert.equal(os.homedir(), '/home/desktop-check');
 assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo']);
 const resourcesPath = '/home/desktop/resources';
@@ -60,7 +59,6 @@ for (const service of [false, true]) {
   await check(server, 'unknown', null);
 }
 
-// Control Core's answers while exercising the real Blood work reader.
 const routes = { '/session/active': {}, '/permission/request': [], '/form': [], '/experimental/job': [] };
 const core = createServer((req, res) => {
   const route = req.url.split('?')[0].replace(/^\/api\//, '/');

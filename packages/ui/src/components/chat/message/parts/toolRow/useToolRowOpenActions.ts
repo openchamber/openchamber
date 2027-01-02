@@ -37,9 +37,14 @@ const readQuickOpenTarget = (isTaskTool: boolean, toolName: string, input: ToolI
     };
 };
 
+type ToolRowRuntime = {
+    editor?: RuntimeAPIs['editor'];
+    runtime: Pick<RuntimeAPIs['runtime'], 'isVSCode'>;
+};
+
 export const createToolRowOpenActions = (
     args: ToolRowOpenActionInput,
-    runtime: RuntimeAPIs | null,
+    runtime: ToolRowRuntime | null,
     mobileActions: MobileAppActions | null,
     quickOpenTarget = readQuickOpenTarget(args.isTaskTool, args.normalizedPartTool || args.part.tool, args.input, args.metadata, args.currentDirectory),
 ) => {

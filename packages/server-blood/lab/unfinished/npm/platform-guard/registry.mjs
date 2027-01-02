@@ -1,4 +1,3 @@
-// registry.mjs DIR PORT: @openchamber packages from DIR, everything else from npmjs through a disk cache.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';

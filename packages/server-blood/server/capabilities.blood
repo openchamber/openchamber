@@ -20,36 +20,66 @@ priv fn installed() -> Vec<str> {
 priv struct RewindProbe {
     process: str = ""
     result: occapabilities.Rewind = .Pending
+    // An answer went out without knowing, so rewind_loop reads on.
+    late: bool = false
 }
 
-priv fn rewind_support(config: Access, mut cache: RewindProbe) -> occapabilities.Rewind needs { http.Client } {
-    if !revert_host(config) { return .Unsupported }
-    if config.upstream == 0 { return .Pending }
-    let state = info(config, 500) ?? return .Pending
+// What a page gets to hear within a second. A slow OpenCode is asked further in the background.
+priv const REWIND_ANSWER_MS: u64 = 1000
+
+priv fn rewind_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, info_ms: u64, total_ms: u64) -> occapabilities.Rewind
+    needs { http.Client, std.sys.Clock } {
+    let started = std.sys.Clock.now()
+    let state = info(config, info_ms) ?? return .Pending
     if state.status != 200 { return .Pending }
     let doc = std.json.Value.parse_bytes(state.body) ?? return .Pending
     let pid = (doc.get("pid") ?? .Null).as_u64() ?? 0
     let key = "${config.upstream}:$pid:${field_text(doc, "version")}"
-    if pid != 0 && cache.process == key { return cache.result }
+    let (same, known) = pages.with_mutex { mut p => (p.rewind.process == key, p.rewind.result) }
+    if pid != 0 && same { return known }
+    let spent = (std.sys.Clock.now() - started) / 1000000
+    if spent >= total_ms { return .Pending }
+    let left = total_ms - spent
     let req = signed_request(config, "/openapi.json", .None) ?? return .Pending
-    let timeout = http.ClientTimeout { connect_ms: 500, total_ms: 500, headers_ms: 500 }
+    let timeout = http.ClientTimeout { connect_ms: left, total_ms: left, headers_ms: left }
     let reply = http.Client.execute(req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return .Pending
     if reply.status >= 500 { return .Pending }
     let spec = std.json.Value.parse_bytes(reply.body) ?? .Null
     let route = (spec.get("paths") ?? .Null).get("/api/session/{sessionID}/revert/conversation-only") ?? .Null
-    cache.process = key
-    cache.result = if reply.status == 200 && route.get_view("post").is_some() { .Supported } else { .Unsupported }
-    cache.result
+    let result: occapabilities.Rewind = if reply.status == 200 && route.get_view("post").is_some() { .Supported } else { .Unsupported }
+    pages.with_mutex { mut p => p.rewind.process = key.clone(); p.rewind.result = result }
+    result
 }
 
-priv fn capabilities(route: u32, config: Access, rewind: std.sync.Mutex<RewindProbe>) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, http.Client } {
+priv fn rewind_support(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> occapabilities.Rewind needs { http.Client, std.sys.Clock } {
+    if !revert_host(config) { return .Unsupported }
+    // The same address as in rewind_loop, or what it learns is not recognised here.
+    let here = opencode_here(config, pages)
+    if here.upstream == 0 { return .Pending }
+    let result = rewind_read(here, pages, REWIND_ANSWER_MS, REWIND_ANSWER_MS)
+    if result is .Pending { pages.with_mutex { mut p => p.rewind.late = true } }
+    result
+}
+
+priv fn rewind_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Clock } {
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        if pages.with_mutex({ mut p => std.mem.replace(mut p.rewind.late, false) }) {
+            let here = opencode_here(config, pages)
+            if here.upstream != 0 { let _ = rewind_read(here, pages, 5000, 30000) }
+        }
+        bells_rest(bells, .Rewind, true, 0)
+    }
+}
+
+priv fn capabilities(route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if route == 140 {
         let features = installed()
         return json(200, occapabilities.version(occapabilities.Server {
             version: config.version.clone(), runtime: config.runtime.clone(), started_at: config.started.clone(), server_id: config.server_id.clone(),
             capabilities: features,
-            rewind: rewind.with { mut cache => rewind_support(config, mut cache) },
+            rewind: rewind_support(config, pages),
         }))
     }
     if route == 142 {

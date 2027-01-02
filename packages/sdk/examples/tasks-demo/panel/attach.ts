@@ -195,7 +195,6 @@ const renderTask = async (identifier: string, url: string | undefined, isCurrent
   const page = newPage();
   const actions = document.createElement('div');
   await feedback(page).run(async () => {
-    // The board keeps edits, deletions and new tasks in storage, over the built-in ones.
     const collection = await loadTasks(host);
     if (!isCurrent()) return;
     if (collection.failedKeys.includes(`task:${identifier}`)) throw new Error('This task could not be loaded. Refresh the board to retry.');

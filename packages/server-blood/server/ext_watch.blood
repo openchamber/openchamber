@@ -28,7 +28,7 @@ fn ExtWatch.look(mut w: ExtWatch, folders: Vec<str>) -> Vec<str> needs { std.sys
 }
 
 priv fn ext_folder_changed(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stored: str)
-    needs { ocext.Host, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let root = ocext.package_root(stored) ?? stored.clone()
     let previous = pages.with_mutex { mut p => p.extensions.memory.last_at(root) }
     let .Guest { guest } = ocext.inspect(root) else { return }
@@ -36,9 +36,9 @@ priv fn ext_folder_changed(config: Access, pages: std.sync.Shared<std.sync.Mutex
     let before = ocext.text(previous, "id")
     if !before.is_empty() && before != id {
         ocext.Host.stop(before)
-        ext_deactivated(pages, before)
+        ext_deactivated_read(config, pages, before, ocext.text(previous, "name"))
     }
     pages.with_mutex { mut p => p.extensions.memory.forget() }
     let listed = ext_find(config, pages, id) ?? return
-    if ocext.text(listed, "packageRoot") == root { ext_changed(pages, id) }
+    if ocext.text(listed, "packageRoot") == root { ext_changed(config, pages, id) }
 }

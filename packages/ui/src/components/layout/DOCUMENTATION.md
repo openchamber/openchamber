@@ -723,3 +723,9 @@ chat, and touch retains scrolling and opens pinned tabs without double-click.
 Each row owns menu state so opening one menu leaves sibling renders unchanged.
 Git path and directory marks are indexed per status update so rendering each
 node does constant work, even in deeply expanded repositories.
+
+### Layout frame and editor-slot notes
+
+Each kept file editor can hold a whole draw.io or extension frame, so the number stays small. The first slot belongs to the folder on screen, the rest wait hidden newest first; a folder left with an ordinary file hands its slot on so the one editor follows the selection, while only a live diagram or extension editor keeps a slot of its own.
+
+A frame that changes its place in the document reloads, so kept order never follows the selection. Chromium lets a cross-origin frame that became inert keep the keyboard and take it back with its own `focus()`, so the frame holds the keyboard only once the window's own blur is over.

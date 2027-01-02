@@ -537,7 +537,7 @@ priv fn web_broken(status: u16) -> http.Response {
 priv fn web_charset(kind: str) -> str {
     for part in kind.split(";") {
         let pair = part.trim()
-        if pair.len() > 8 && pair[0..8].eq_ignore_ascii_case("charset=") { return std.text.ascii_lower_str(pair[8..pair.len()].clone().replace("\"", "").trim()) }
+        if pair.len() > 8 && pair.is_char_boundary(8) && pair[0..8].eq_ignore_ascii_case("charset=") { return std.text.ascii_lower_str(pair[8..pair.len()].clone().replace("\"", "").trim()) }
     }
     ""
 }

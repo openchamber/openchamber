@@ -67,3 +67,7 @@ Inline drafts are keyed by runtime, directory and session. A panel that has just
 ### Why an empty bootstrap palette is re-read per frame and not a second fixed time
 
 A second fixed re-read still misses a webview that injects its `--vscode-*` variables late, and a read without editor colors renders as OpenChamber's built-in defaults, so the active theme must not settle on one. Re-reading while the read is empty, bounded to 180 visible frames, covers the late injection without polling after the palette is real. A theme change that arrives while the re-read waits publishes through its own two-frame re-read, and the loop reads the kind the host last reported, so it cannot settle the theme under a stale kind.
+
+### Git action timing
+
+The project's create command runs before the answer arrives and may take minutes.

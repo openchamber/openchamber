@@ -124,17 +124,19 @@ priv fn ext_removals(config: Access) -> http.Response needs { std.sys.Fs } {
 
 // ---- Install, update, remove
 
-priv fn ext_changed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { ocext.Host } {
+priv fn ext_changed(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str)
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     pages.with_mutex { mut p => p.extensions.memory.changed(id) }
     ocext.Host.stop(id)
-    ext_activated(pages, id)
+    ext_activated_read(config, pages, id)
 }
 
-priv fn ext_installed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, result: Option<ocext.Installed>) -> http.Response needs { ocext.Host } {
+priv fn ext_installed(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, result: Option<ocext.Installed>) -> http.Response
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let .Some(done) = result else { return ext_failed("Failed to install guest") }
     match done {
         .Done { guest, replaced } => {
-            ext_changed(pages, ocext.text(guest, "id"))
+            ext_changed(config, pages, ocext.text(guest, "id"))
             ext_answer(if replaced { 200 } else { 201 }, ocext.one("guest", ocext.public_guest(guest, ext_note(pages, guest))))
         },
         .Failed { code, id, reason, required, capabilities } => {
@@ -182,10 +184,10 @@ priv fn ext_install(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         wanted.folders = ocext.string_list(folders)
     }
     let place = ext_place(config)
-    if url.is_empty() { return ext_install_path(place, pages, path, wanted) }
+    if url.is_empty() { return ext_install_path(config, place, pages, path, wanted) }
     if ocext.https_zip_url(url) {
-        let .Some(bytes) = ext_download(url) else { return ext_installed(pages, .Some(ocext.failed("extract-failed"))) }
-        return ext_install_zip(place, pages, bytes, wanted)
+        let .Some(bytes) = ext_download(url) else { return ext_installed(config, pages, .Some(ocext.failed("extract-failed"))) }
+        return ext_install_zip(config, place, pages, bytes, wanted)
     }
     let .Some(source) = ocext.parse_git_url(url) else { return problem(400, "invalid-url") }
     let origin = std.json.object()
@@ -195,42 +197,42 @@ priv fn ext_install(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     wanted.source = "git"
     wanted.origin = origin.finish()
     let staging = ocext.new_staging(place)
-    if staging.is_empty() { return ext_installed(pages, .Some(ocext.failed("clone-failed"))) }
+    if staging.is_empty() { return ext_installed(config, pages, .Some(ocext.failed("clone-failed"))) }
     let code = ext_clone(source.url, source.name, identity, staging)
     if !code.is_empty() {
         std.sys.Fs.remove_tree(staging) ?? ()
-        return ext_installed(pages, .Some(ocext.failed(code)))
+        return ext_installed(config, pages, .Some(ocext.failed(code)))
     }
     let memory = ext_memory(pages)
     let result = ocext.install_copied(place, mut memory, staging, wanted)
     ext_settle(pages, memory)
-    ext_installed(pages, result)
+    ext_installed(config, pages, result)
 }
 
-priv fn ext_install_path(place: ocext.Place, pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str, wanted: ocext.Wanted) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    if !ocdirlock.rooted(path) { return ext_installed(pages, .Some(ocext.failed("invalid-path"))) }
+priv fn ext_install_path(config: Access, place: ocext.Place, pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str, wanted: ocext.Wanted) -> http.Response
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    if !ocdirlock.rooted(path) { return ext_installed(config, pages, .Some(ocext.failed("invalid-path"))) }
     let missing: Option<ocext.Installed> = .Some(ocext.failed("not-found"))
-    let .Some(st) = ocext.stat_of(path) else { return ext_installed(pages, missing) }
+    let .Some(st) = ocext.stat_of(path) else { return ext_installed(config, pages, missing) }
     if st.kind == .File && std.text.ascii_lower_str(path).ends_with(".zip") {
-        if st.len > 20971520 { return ext_installed(pages, missing) }
-        let bytes = std.sys.Fs.read(path) ?? return ext_installed(pages, missing)
-        return ext_install_zip(place, pages, bytes, wanted)
+        if st.len > 20971520 { return ext_installed(config, pages, missing) }
+        let bytes = std.sys.Fs.read(path) ?? return ext_installed(config, pages, missing)
+        return ext_install_zip(config, place, pages, bytes, wanted)
     }
     let memory = ext_memory(pages)
     let result = ocext.install_folder(place, mut memory, path, wanted)
     ext_settle(pages, memory)
-    ext_installed(pages, result)
+    ext_installed(config, pages, result)
 }
 
-priv fn ext_install_zip(place: ocext.Place, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bytes: Vec<u8>, given: ocext.Wanted) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+priv fn ext_install_zip(config: Access, place: ocext.Place, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bytes: Vec<u8>, given: ocext.Wanted) -> http.Response
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let wanted = given.clone()
     wanted.source = "zip"
     let staging = ocext.new_staging(place)
     if staging.is_empty() || !ocext.extract_zip(bytes.view_of(), staging) {
         if !staging.is_empty() { std.sys.Fs.remove_tree(staging) ?? () }
-        return ext_installed(pages, .Some(ocext.failed("extract-failed")))
+        return ext_installed(config, pages, .Some(ocext.failed("extract-failed")))
     }
     let portable = std.json.object()
     portable.push("type", .Str("zip"))
@@ -240,7 +242,7 @@ priv fn ext_install_zip(place: ocext.Place, pages: std.sync.Shared<std.sync.Mute
     let memory = ext_memory(pages)
     let result = ocext.install_copied(place, mut memory, staging, wanted)
     ext_settle(pages, memory)
-    ext_installed(pages, result)
+    ext_installed(config, pages, result)
 }
 
 priv fn ext_download(url: str) -> Option<Vec<u8>> needs { FetchNative, std.sys.Clock } {
@@ -281,7 +283,7 @@ priv fn ext_upload(req: http.Request, config: Access, pages: std.sync.Shared<std
     if !std.text.ascii_lower_str(req.header("content-type") ?? "").starts_with("application/octet-stream") { return problem(415, "unsupported-media-type") }
     let bytes = req.body_bytes()
     if bytes.len > config.extensions.upload_max { return problem(413, "too-large") }
-    ext_install_zip(ext_place(config), pages, ext_copy(bytes), wanted)
+    ext_install_zip(config, ext_place(config), pages, ext_copy(bytes), wanted)
 }
 
 priv fn ext_copy(bytes: [u8]) -> Vec<u8> {
@@ -291,10 +293,10 @@ priv fn ext_copy(bytes: [u8]) -> Vec<u8> {
 }
 
 priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, id: str) -> http.Response
-    needs { ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { FetchNative, ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed("Failed to uninstall guest")
     if !ocext.panel_id(id) { return problem(404, "not-found") }
-    if ext_find(config, pages, id).is_none() { return broken }
+    let .Some(removed) = ext_find(config, pages, id) else { return broken }
     let memory = ext_memory(pages)
     let .Some(code) = ocext.uninstall(ext_place(config), mut memory, id) else { return broken }
     if !code.is_empty() { return problem(if code == "bundled" { 400 } else { 404 }, code) }
@@ -309,7 +311,7 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     store_done(listed)
     ext_release(pages, "instructions")
     pages.with_mutex { mut p => p.forge.gone.push((id.clone(), true)) }
-    ext_deactivated(pages, id)
+    ext_deactivated_read(config, pages, id, ocext.text(removed, "name"))
     // Who installs another extension under this name must not get the account of the old one.
     let left = reports.with_mutex { mut state =>
         let turn = store_turn(config.profile.path, CHANNELS_TURN)
@@ -349,7 +351,7 @@ priv fn ext_update(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         return ext_answer(400, out.finish())
     }
     pages.with_mutex { mut p => let _ = p.extensions.checks.remove(id) }
-    ext_changed(pages, id)
+    ext_changed(config, pages, id)
     let .Some(next) = ext_find(config, pages, id) else { return broken }
     ext_row(pages, if next.is_null() { next } else { ext_with_update(pages, next) })
 }
@@ -402,7 +404,7 @@ priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 // ---- What a person allows
 
 priv fn ext_capabilities(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { FetchNative, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed("Failed to record guest capabilities")
     let .Some(guest) = ext_find(config, pages, id) else { return broken }
     if guest.is_null() { return problem(404, "not-found") }
@@ -422,8 +424,8 @@ priv fn ext_capabilities(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     if done.status != 200 { return ext_answer(done.status, done.body) }
     if asked.len() == 0 {
         ocext.Host.stop(id)
-        ext_deactivated(pages, id)
-    } else { ext_activated(pages, id) }
+        ext_deactivated_read(config, pages, id, ocext.text(guest, "name"))
+    } else { ext_activated_read(config, pages, id) }
     ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
@@ -436,7 +438,7 @@ priv fn ext_edit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
 }
 
 priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value, notices: bool) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { FetchNative, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed(if notices { "Failed to update guest notification preference" } else { "Failed to update guest enabled state" })
     let .Some(guest) = ext_find(config, pages, id) else { return broken }
     if guest.is_null() { return problem(404, "not-found") }
@@ -464,9 +466,9 @@ priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         } else { .Some(ocext.put(store, "disabledGuests", id, .Bool(true))) }
     }
     if !saved { return broken }
-    if on { ext_activated(pages, id) } else {
+    if on { ext_activated_read(config, pages, id) } else {
         ocext.Host.stop(id)
-        ext_deactivated(pages, id)
+        ext_deactivated_read(config, pages, id, ocext.text(guest, "name"))
     }
     ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
@@ -493,7 +495,7 @@ priv fn ext_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     if !ocext.store_close(turn, if asked { .Some(next) } else { .None }) { return broken }
     if !asked { return problem(404, "not-found") }
     pages.with_mutex { mut p => p.extensions.memory.forget() }
-    ext_activated(pages, id)
+    ext_activated_read(config, pages, id)
     ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
 
@@ -612,7 +614,8 @@ priv fn ext_page_policy(source: str, origins: Vec<str>) -> str {
 priv fn ext_doctype_end(html: str) -> u64 {
     let at: u64 = 0
     while at < html.len() && (html.byte(at) == ' ' || html.byte(at) >= 9 && html.byte(at) <= 13) { at += 1 }
-    if !std.text.ascii_lower_str(html[at..std.num.min(html.len(), at + 9)].clone()).starts_with("<!doctype") { return 0 }
+    if at + 9 > html.len() || !html.is_char_boundary(at + 9) ||
+        !std.text.ascii_lower_str(html[at..at + 9].clone()).starts_with("<!doctype") { return 0 }
     (html.find_from(">", at) ?? return 0) + 1
 }
 

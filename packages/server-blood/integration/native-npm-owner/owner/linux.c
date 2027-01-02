@@ -40,6 +40,9 @@ static int global_npm;
 static char retained[PATH_MAX];
 static struct stat active;
 static char last_feed[1024] = "{}\n";
+static int last_exit = -1;
+static int64_t crash_times[32];
+static int crash_count;
 static volatile sig_atomic_t closing;
 static void shutdown_requested(int sig) { (void)sig; closing = 1; }
 int32_t npmio_live(void) { return !closing; }
@@ -286,7 +289,10 @@ static void service_busy(int ms) {
     struct pollfd fds[] = {{channel,POLLIN,0}, {logs,POLLIN,0}};
     if (poll(fds, 2, ms) <= 0) return;
     char buf[4096];
-    if (fds[1].revents & POLLIN) (void)read(logs, buf, sizeof(buf));
+    if (fds[1].revents & POLLIN) {
+        ssize_t got = read(logs, buf, sizeof(buf));
+        if (got > 0) { ssize_t ignored = write(2, buf, (size_t)got); (void)ignored; }
+    }
     if (fds[0].revents & POLLIN) {
         int n = receive_line(buf, sizeof(buf));
         if (global_npm && n == 6 && (!memcmp(buf,"latest",6) || !memcmp(buf,"canary",6)))
@@ -305,24 +311,46 @@ static int server_ended(void) {
 static int server_ended(void) { return 0; }
 #endif
 
+// Forward all log text already waiting. The server's last trap line can still
+// be in the pipe when its channel hangs up.
+static void forward_logs(void) {
+    if (logs < 0) return;
+    for (;;) {
+        struct pollfd fd = {logs,POLLIN,0};
+        if (poll(&fd,1,0) <= 0 || !(fd.revents & POLLIN)) return;
+        char buf[4096];
+        ssize_t got = read(logs, buf, sizeof(buf));
+        if (got <= 0) return;
+        ssize_t ignored = write(2, buf, (size_t)got);
+        (void)ignored;
+    }
+}
+
 uint64_t npmio_next(char *out, uint64_t cap) {
     while (!closing && server > 0) {
 #ifdef OC_CLI_OWNER
         struct pollfd control = {oc_control,POLLIN,0};
-        if (poll(&control,1,0) > 0 && (control.revents & POLLIN) && oc_control_stop()) break;
+        if (poll(&control,1,0) > 0 && (control.revents & POLLIN) && oc_control_stop()) {
+            closing = 1;
+            break;
+        }
 #endif
         struct pollfd fds[] = {{channel,POLLIN,0},{logs,POLLIN,0}};
-        if ((poll(fds, 2, 500) < 0 && errno != EINTR) || server_ended()) break;
-        if (fds[0].revents & (POLLHUP | POLLERR)) break;
-        if (fds[1].revents & POLLIN) {
-            char buf[4096];
-            (void)read(logs, buf, sizeof(buf));
+        if ((poll(fds, 2, 500) < 0 && errno != EINTR) || server_ended()) {
+            forward_logs();
+            break;
+        }
+        if (fds[1].revents & POLLIN) forward_logs();
+        if (fds[0].revents & (POLLHUP | POLLERR)) {
+            forward_logs();
+            break;
         }
         if (fds[0].revents & POLLIN) {
             int n = receive_line(out, cap);
             if (n) return n > 0 ? (uint64_t)n : 0;
         }
     }
+    forward_logs();
     return 0;
 }
 
@@ -587,13 +615,18 @@ int32_t npmio_stop(void) {
     if (server <= 0) return 1;
     kill(server, SIGTERM);
     int64_t deadline = now() + 5000;
-    int status;
+    int status = 0, code = -1;
     for (;;) {
         pid_t result = waitpid(server,&status,WNOHANG);
-        if (result == server || (result < 0 && errno == ECHILD)) break;
+        if (result == server) {
+            code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
+            break;
+        }
+        if (result < 0 && errno == ECHILD) break;
         if (now() >= deadline) {
             kill(server,SIGKILL);
             while (waitpid(server,&status,0) < 0 && errno == EINTR) {}
+            code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
             break;
         }
         // A final update-status request can be waiting for our tag reply.
@@ -601,9 +634,32 @@ int32_t npmio_stop(void) {
         if (global_npm) service_busy(0);
         usleep(10000);
     }
+    last_exit = code;
     close(channel);
     close(logs);
     server = channel = logs = -1;
+    return 1;
+}
+
+int32_t npmio_last_code(void) { return last_exit; }
+
+// 0: deliberate or fatal end, 1: restart, 2: too many crashes in 60 seconds.
+int32_t npmio_crash(void) {
+    int code = last_exit;
+    last_exit = -1;
+    if (code < 0 || code == 0 || code == 75 || code == 78 || code == 2) return 0;
+    if (code == 129 || code == 130 || code == 131 || code == 140 || code == 143 || code == 159) return 0;
+    int64_t at = now();
+    int kept = 0;
+    for (int i = 0; i < crash_count; i++)
+        if (at - crash_times[i] < 60000) crash_times[kept++] = crash_times[i];
+    crash_count = kept;
+    crash_times[crash_count++] = at;
+    if (crash_count > 10) {
+        fprintf(stderr, "OpenChamber server crashed %d times in 60 seconds (exit code %d); stopping\n", crash_count, code);
+        return 2;
+    }
+    fprintf(stderr, "OpenChamber server crashed (exit code %d); restarting (%d of 10 in 60 seconds)\n", code, crash_count);
     return 1;
 }
 
@@ -706,6 +762,12 @@ uint64_t npmio_start(const char *p, uint64_t np, const char *v, uint64_t nv, uin
                 if (n < sizeof(line) && !memchr(line,0,n)) {
                     line[n] = 0;
                     unsigned bound = listening(line);
+                    if (!bound) {
+                        ssize_t ignored = write(2, line, n);
+                        (void)ignored;
+                        ignored = write(2, "\n", 1);
+                        (void)ignored;
+                    }
                     if (bound && (!port || port == bound)) return bound;
                 }
                 n = 0;

@@ -153,7 +153,7 @@ priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
                 continue
             }
             if !line.starts_with("{\"type\":") { account_asked(config, pages, queue, std.json.Value.parse(line) ?? continue); continue }
-            pages.with_mutex { mut p => let _ = queue_window_event(mut p, line, true) }
+            pages.with_mutex { mut p => node_window_notice(mut p, line) }
         }
     }
 }
@@ -200,7 +200,11 @@ priv fn account_extensions(config: Access, pages: std.sync.Shared<std.sync.Mutex
                 ext_settle(pages, memory)
                 if done.result == "applied" && !done.id.is_empty() {
                     if !done.active { ext_stop(pages, done.id) }
-                    if done.active { ext_activated(pages, done.id) } else { ext_deactivated(pages, done.id) }
+                    if done.active { ext_activated(pages, done.id) } else {
+                        // One the account does not name any more is known by its id alone, as before.
+                        let gone: std.json.Value = if (value.get("item") ?? .Null).is_null() { .Null } else { ext_find(config, pages, done.id) ?? .Null }
+                        ext_deactivated(config, pages, done.id, ocext.text(gone, "name"))
+                    }
                 }
                 let out = std.json.object()
                 out.push("result", .Str(done.result.clone()))

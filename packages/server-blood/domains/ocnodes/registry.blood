@@ -369,7 +369,7 @@ priv fn render(node: Node, live: Live, token: bool, mut demand: Vec<str>) -> Vie
     if relay && !row.probing && (row.route.is_none() || row.route == .Some("relay")) && live.now_ms - row.checked_ms >= 10000 {
         demand.push(node.id.clone())
     }
-    let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: row.checked_ms.to_i64() * 1000000 })
+    let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(row.checked_ms, 9223372036854u64).to_i64() * 1000000 })
     let fraction = "${1000 + row.checked_ms % 1000}"
     view.checkedAt = .Some("${stamp[0..19]}.${fraction[1..4]}Z")
     view.error = row.error.clone()

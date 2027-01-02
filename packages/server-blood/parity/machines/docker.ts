@@ -1,17 +1,16 @@
-// A Docker for one server of the stand. What the daemon keeps comes from the old server's own fake,
-// what runs inside a space really runs, in a folder per volume, and the server inside is a stub.
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Server as BunServer } from 'bun';
 import type { Json } from '../model.ts';
 import { createFakeDocker } from './daemon.ts';
+import { fields, isFields, parsed, rows, text } from './fields.ts';
 
 type Result = { code: number; stdout: string; stderr: string };
 type Mount = { Name: string; Destination: string; RW: boolean };
+type InspectEntry = { State: { Running: boolean }; Mounts: Mount[]; Config: { Labels: { [name: string]: string } } };
 export type Inside = { space: string; method: string; path: string; headers: { [name: string]: string }; body: string };
-export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
+export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean; silent: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
 
-// Goes on the server's PATH. Ask first what to do, because a bridge must not wait for the end of its input.
 export const dockerTool = (port: number) => `#!/usr/bin/node
 const http = require('node:http'); const net = require('node:net'); const { spawn } = require('node:child_process');
 const args = process.argv.slice(2);
@@ -32,18 +31,32 @@ const input = () => new Promise((done) => { const parts = []; process.stdin.on('
 })().catch((error) => { process.stderr.write(String(error)); process.exit(1); });
 `;
 
-const field = (config: string, name: string) => config.split('\n').filter((line) => line.startsWith(`${name} = `)).map((line) => JSON.parse(line.slice(name.length + 3)) as string);
+const field = (config: string, name: string) => config.split('\n').filter((line) => line.startsWith(`${name} = `)).map((line) => text(parsed(line.slice(name.length + 3))));
+
+const inspectOf = (value: Json | undefined): InspectEntry | undefined => {
+  if (value === undefined) return undefined;
+  const root = fields(value);
+  const state = fields(root.State);
+  const config = fields(root.Config);
+  const labels: { [name: string]: string } = {};
+  for (const [name, label] of Object.entries(fields(config.Labels))) labels[name] = text(label);
+  const mounts = rows(root.Mounts).map((mount) => {
+    const item = fields(mount);
+    return { Name: text(item.Name), Destination: text(item.Destination), RW: item.RW === true };
+  });
+  return { State: { Running: state.Running === true }, Mounts: mounts, Config: { Labels: labels } };
+};
 
 export async function startDocker(): Promise<Docker> {
   const fake = createFakeDocker({ start: new Date() });
   const calls: Docker['calls'] = [];
   const inside: Inside[] = [];
   const chats: Docker['chats'] = new Map();
-  const down = { all: false, server: false };
+  const down = { all: false, server: false, silent: false };
   const servers = new Map<string, BunServer<unknown>>();
   const listeners = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>();
   let dir = '';
-  const entry = async (name: string) => JSON.parse((await fake.runCommand('docker', ['inspect', '--type', 'container', name])).stdout || '[]')[0] as { State: { Running: boolean }; Mounts: Mount[]; Config: { Labels: { [key: string]: string } } } | undefined;
+  const entry = async (name: string) => inspectOf(rows(parsed((await fake.runCommand('docker', ['inspect', '--type', 'container', name])).stdout || '[]'))[0]);
   const space = (id: string) => {
     let server = servers.get(id);
     if (server) return server;
@@ -59,20 +72,21 @@ export async function startDocker(): Promise<Docker> {
         if (url.pathname === '/api/event' || url.pathname === '/api/openchamber/events' || url.pathname === '/stream') {
           const key = `${id} ${url.pathname}`;
           let mine: ReadableStreamDefaultController<Uint8Array>;
+          const beat = setInterval(() => { if (!down.silent) try { mine.enqueue(new TextEncoder().encode(': beat\n\n')); } catch { clearInterval(beat); } }, 5000);
           return new Response(new ReadableStream<Uint8Array>({
             start(controller) { mine = controller; listeners.set(key, (listeners.get(key) ?? new Set()).add(controller)); controller.enqueue(new TextEncoder().encode(': hello\n\n')); },
-            cancel() { listeners.get(key)?.delete(mine); },
+            cancel() { clearInterval(beat); listeners.get(key)?.delete(mine); },
           }), { headers: { 'content-type': 'text/event-stream' } });
         }
         if (url.pathname === '/api/session' && request.method === 'GET') return Response.json({ data: rows(), cursor: {} });
         if (url.pathname === '/api/sessions/status') return Response.json({ sessions: {}, serverTime: 1700000000000 });
         if (url.pathname === '/api/config/reload') return Response.json({ success: true, requiresReload: true });
         const chat = /^\/api\/(experimental\/)?session\/([^/]+)(\/message|\/export)?$/.exec(url.pathname);
-        const row = (rows() as { id: string }[]).find((item) => item.id === chat?.[2]);
+        const row = rows().filter(isFields).find((item) => item.id === chat?.[2]);
         if (chat && row && request.method === 'GET') {
           const reply = { id: 'msg_inside', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Inside it is **done**.' }], time: { created: 1700000000001 } };
           if (chat[3] === '/message') return Response.json({ data: [reply], cursor: {} });
-          return Response.json({ data: chat[3] ? { info: row, messages: [reply], location: (row as { location?: Json }).location } : row });
+          return Response.json({ data: chat[3] ? { info: row, messages: [reply], location: row.location } : row });
         }
         if (url.pathname === '/api/echo/missing') return Response.json({ error: 'Nothing here' }, { status: 404, headers: { 'x-inside': 'yes' } });
         if (url.pathname === '/api/echo/large') return new Response('x'.repeat(300_000), { headers: { 'content-type': 'text/plain' } });
@@ -91,7 +105,6 @@ export async function startDocker(): Promise<Docker> {
     if (!own?.State.Running || own.Config.Labels['openchamber.space.role'] === 'gatekeeper') return {};
     if (argv[0] === '/usr/local/bin/node') return down.server ? { bridge: 1 } : { bridge: space(own.Config.Labels['openchamber.space.id'] ?? name).port };
     if (argv[0] === '/usr/bin/curl') return {};
-    // The fake keeps the token, everything else is a real command in the real folders.
     if (argv.join(' ').includes('.openchamber-space/token')) return {};
     const binds = own.Mounts.flatMap((mount) => { const folder = path.join(dir, 'volumes', mount.Name); mkdirSync(folder, { recursive: true }); return [mount.RW ? '--bind' : '--ro-bind', `/p/volumes/${mount.Name}`, mount.Destination]; });
     return { run: ['--unshare-user', '--uid', '1000', '--gid', '1000', '--ro-bind', '/usr', '/usr', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]),
@@ -110,13 +123,14 @@ export async function startDocker(): Promise<Docker> {
         const headers = new Headers();
         for (const line of field(stdin, 'header')) { const cut = line.indexOf(':'); if (cut > 0 && line.slice(cut + 1).trim()) headers.set(line.slice(0, cut), line.slice(cut + 1).trim()); }
         const body = field(stdin, 'data-raw')[0];
-        const reply = await fetch(`http://127.0.0.1:${space(own.Config.Labels['openchamber.space.id'] ?? '').port}${url.pathname}${url.search}`, { method: field(stdin, 'request')[0] ?? 'GET', headers, ...(body === undefined ? {} : { body }) });
+        const init: RequestInit = { method: field(stdin, 'request')[0] ?? 'GET', headers };
+        if (body !== undefined) init.body = body;
+        const reply = await fetch(`http://127.0.0.1:${space(own.Config.Labels['openchamber.space.id'] ?? '').port}${url.pathname}${url.search}`, init);
         const lines = [`HTTP/1.1 ${reply.status} OK`]; reply.headers.forEach((value, name) => lines.push(`${name}: ${value}`));
         return { code: 0, stdout: `${lines.join('\r\n')}\r\n\r\n${await reply.text()}`, stderr: '' };
       }
     }
     if (args[0] === 'stop' || args[0] === 'rm') {
-      // Streams into a container end with it.
       const own = await entry(args[args.length - 1] ?? '');
       const id = own?.Config.Labels['openchamber.space.id'] ?? '';
       if (own && own.Config.Labels['openchamber.space.role'] !== 'gatekeeper') { await servers.get(id)?.stop(true); servers.delete(id); }
@@ -126,7 +140,9 @@ export async function startDocker(): Promise<Docker> {
   const host = Bun.serve({
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     async fetch(request) {
-      const { args, stdin = '' } = await request.json() as { args: string[]; stdin?: string };
+      const body = fields(parsed(await request.text()));
+      const args = rows(body.args).map(text);
+      const stdin = body.stdin === undefined ? '' : text(body.stdin);
       if (new URL(request.url).pathname === '/plan') { const found = await plan(args); if (Object.keys(found).length) calls.push({ args, stdin: '' }); return Response.json(found); }
       calls.push({ args, stdin });
       const said = await answer(args, stdin);

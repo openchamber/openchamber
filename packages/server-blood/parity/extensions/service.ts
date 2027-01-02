@@ -1,12 +1,12 @@
-// Extension services: start, requests, bytes, sockets, failures, marks and the host callback.
-import { packageOf, full, seedFiles, seeds, withFiles, guestAuth, pluginKeyFile } from './fixtures.ts';
-import { del, get, post, put, send, transferFrame, type Scene } from './scenes.ts';
+import type { Json } from '../model.ts';
+import { packageOf, full, seedFiles, seeds, withFiles, guestAuth, pluginKeyFile, type SeedExtra } from './fixtures.ts';
+import { del, get, post, put, send, transferFrame, type Scene, type Step } from './scenes.ts';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const GRANTS = ['prompt', 'sessions', 'files', 'model', 'workflows', 'microphone', 'notify', 'service', 'network', 'filesystem', 'origins', 'urlSchemes', 'transcript', 'opencodePlugin', 'inlineWidgets', 'marks'];
-const approve = (id: string, granted: string[]) => put(`/api/guests/${id}/capabilities`, { granted, ...(granted.includes('urlSchemes') ? { urlSchemes: ['slack'] } : {}) });
-const callback = (method: string, input: Record<string, unknown>, more: Record<string, unknown> = {}) => post('/api/guests/full/service/request', { method: 'POST', path: '/callback', body: JSON.stringify({ method, input }) }, more);
-const fullSeed = (more: Record<string, unknown> = {}) => withFiles(seedFiles('full', {
+const approve = (id: string, granted: string[]) => put(`/api/guests/${id}/capabilities`, granted.includes('urlSchemes') ? { granted, urlSchemes: ['slack'] } : { granted });
+const callback = (method: string, input: Record<string, Json>, more: Partial<Step> = {}) => post('/api/guests/full/service/request', { method: 'POST', path: '/callback', body: JSON.stringify({ method, input }) }, more);
+const fullSeed = (more: SeedExtra = {}) => withFiles(seedFiles('full', {
   name: 'Full', capabilities: ['prompt', 'sessions', 'files', 'model', 'workflows', 'microphone', 'notify'],
   service: true, surface: true, marks: true, mentions: true, inlineWidgets: true, opencodePlugin: true, sessionEvents: true,
   integration: 'oauth', settings: true, filesystem: ['/p/home/files/**', '~/.config/guest/**'], origins: ['https://fonts.example.com'], urlSchemes: ['slack'],
@@ -167,7 +167,6 @@ export const service = (): Scene[] => [
     ],
   },
   {
-    // More requests wait for an answer than the server has places for work.
     id: 'long answers leave room for others',
     files: seeds(['busy', 'quick', 'later'].map((id) => ({ id, options: { name: id, service: true } }))),
     steps: [
@@ -189,7 +188,6 @@ export const service = (): Scene[] => [
     ],
   },
   {
-    // A panel asks for its next picture all the time, and a still picture takes the service as long as it likes.
     id: 'many open panels leave room for others',
     files: withFiles(seeds([...Array.from({ length: 26 }, (_, n) => ({ id: `p${n + 1}`, options: { name: 'Panel', service: true, surface: true }, extra: { grants: ['service'] } })), { id: 'nimble', options: { name: 'nimble', service: true } }]), { 'tmp/still': 'yes', 'tmp/linux.sock': '', 'tmp/acme.sock': '' }),
     steps: [

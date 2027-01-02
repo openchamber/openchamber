@@ -125,8 +125,8 @@ pub fn ext_tracker_gone(guest_id: str, removed: bool) needs { Host } {
             etk_oauth_drop_provider(tracker_id.clone())
             let _ = etk_connect_cancel(tracker_id)
             Host.ungrant_guest(guest_id.clone())
+            // Windows hear of it from the list of trackers, and only when this one was on it.
             Host.keep(etk_gone_key(guest_id.clone()), .Some("1".clone()))
-            etk_trackers_changed()
         }
     } else if known {
         Host.keep(etk_gone_key(guest_id.clone()), .None)

@@ -43,7 +43,18 @@ beforeAll(async () => {
   root = createRoot(container);
   // SAFETY: the project editor calls no runtime API for a folder without Git.
   const apis = {} as RuntimeAPIs;
-  const runtime = { runtimeKey: 'server-test', childStores: new ChildStoreManager() } as SyncRuntime;
+  const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const { OpenCode } = await import('@opencode/client');
+  const sdk = OpenCode.make({ baseUrl: 'http://localhost', fetch: globalThis.fetch });
+  const childStores = new ChildStoreManager();
+  const runtime: SyncRuntime = {
+    runtimeKey: 'server-test',
+    childStores,
+    messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey: 'server-test' }),
+    sdk,
+    currentDirectory: { get: () => '/work/site', subscribe: () => () => undefined },
+  };
   await act(async () => root.render(
     <I18nProvider>
       <ThemeSystemProvider>

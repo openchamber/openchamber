@@ -15,6 +15,7 @@ priv fn control_usage(call: occaller.Call, config: Access, pages: std.sync.Share
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
     needs { std.sys.Process, std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random, tls.Tls } {
     let id = field_text(call.input, "providerId").trim()
+    usage_guests_hear(config, pages, quota)
     let known = quota.with { mut registry => registry.usage_page() }
     if !id.is_empty() {
         let ids: Vec<str> = []

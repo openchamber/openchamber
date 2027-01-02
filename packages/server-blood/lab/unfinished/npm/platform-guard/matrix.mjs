@@ -1,6 +1,3 @@
-// matrix.mjs DIR NPM_ROOT VERSION WORK PORT [scopes=global,local] [cases=...] [policies=default,allowed]
-// DIR holds the web and linux-x64 archives of VERSION. Prints one JSON row per install. Exit 1 when a contract breaks.
-// EXPECT=before only records. Every process gets a cleared environment, its own HOME, npm cache, prefix and profile.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,7 +49,7 @@ try {
     const modules = global ? `${root}/lib/node_modules` : `${root}/node_modules`, web = `${modules}/@openchamber/web`;
     const bin = global ? `${root}/bin/openchamber` : `${modules}/.bin/openchamber`;
     const find = () => [`${web}/node_modules`, modules].map(d => `${d}/${component}`).find(d => fs.existsSync(`${d}/package.json`));
-    if (name === 'mismatch' && find()) { // A different release copied over the component, as an interrupted manual update would leave it.
+    if (name === 'mismatch' && find()) {
       const folder = find(), other = `${folder}.other`; fs.cpSync(folder, other, { recursive: true, verbatimSymlinks: true }); wipe(folder);
       const j = JSON.parse(fs.readFileSync(`${other}/package.json`)); j.version = '0.0.1'; fs.writeFileSync(`${other}/package.json`, JSON.stringify(j)); fs.renameSync(other, folder); }
     const present = fs.existsSync(`${web}/package.json`), whole = Boolean(find()) && name !== 'mismatch';

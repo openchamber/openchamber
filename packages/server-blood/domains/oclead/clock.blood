@@ -176,7 +176,7 @@ priv fn Team.place(mut t: Team, id: str, now: u64) {
 priv fn Team.place_jobs(mut t: Team, id: str, now: u64) {
     let running = false
     for (_,job) in t.jobs.entries() {
-        if job.session == id && (job.kind != "image" || now <= job.started + PICTURE_MS) { running = true }
+        if job.session == id && (job.kind != "image" || now <= std.u64.saturating_add(job.started, PICTURE_MS)) { running = true }
     }
     let owner = if running { t.owner(id) } else { "" }
     t.join("job:$id",owner,now)

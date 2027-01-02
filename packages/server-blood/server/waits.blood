@@ -132,7 +132,7 @@ priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> 
 
 // Something to do that no clock tells about beforehand.
 pub fn WaitBoard.calls(b: WaitBoard, clock: u64) -> bool {
-    if b.rang || b.audit || !b.told.is_empty() || !b.ended.is_empty() || !b.release.is_empty() { return true }
+    if b.rang || b.audit || b.loaded && b.orphans != 0 && b.orphans <= clock && b.joined && !b.collecting || !b.told.is_empty() || !b.ended.is_empty() || !b.release.is_empty() { return true }
     if b.joined { for (id, at) in b.arms.entries() { if at <= clock && !b.delivering.contains(id) { return true } } }
     false
 }
@@ -227,6 +227,7 @@ priv fn waits_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
         for w in rows { let _ = q.waits.restored.insert(w.id.clone()) }
         q.waits.revision = std.num.max(revision, now)
         q.waits.loaded = true
+        q.waits.rang = true
     }
 }
 
@@ -371,7 +372,7 @@ priv fn waits_check(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         let clock = task_clock()
         queue.with_mutex { mut q => for id in tell { q.waits.arm(id, clock, true) } }
     }
-    queue.with_mutex { mut q => for w in due { let _ = q.waits.checking.remove(w.id) } }
+    queue.with_mutex { mut q => for w in due { let _ = q.waits.checking.remove(w.id) }; q.waits.rang = true }
 }
 
 // Wakes.
@@ -496,7 +497,7 @@ priv fn waits_orphans(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
         let row = doc.at(i) ?? .Null
         let id = field_text(row, "id")
         if id.is_empty() || field_text(row, "name") != ocwait.script_name(script_owner(config)) || known.contains(id) { continue }
-        if machine_time() < (queue_value(queue_value(row, "time"), "created").as_u64() ?? 0) + WAITS_GRACE { waits_later(queue) }
+        if machine_time() < std.u64.saturating_add((queue_value(queue_value(row, "time"), "created").as_u64() ?? 0), WAITS_GRACE) { waits_later(queue) }
         else { waits_release(config, queue, id) }
     }
 }

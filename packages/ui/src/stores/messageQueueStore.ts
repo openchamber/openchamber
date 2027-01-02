@@ -7,7 +7,7 @@ import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import { toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
 import { copyQueuedMentions, type QueuedMentions } from './messageQueueMentions';
 import { isQueuedDelivered, mergeStoredQueue, retireQueuedRows } from './messageQueuePanels';
-import { broadcastOwner, readOwnerSnapshot, requestJson, serverEnqueueResponseSchema, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
+import { broadcastOwner, enqueueOnce, readOwnerSnapshot, requestJson, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -372,7 +372,6 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                         applyServerSession(session, snapshot.revision, target.runtimeKey, owner);
                         return true;
                     } catch {
-                        // Offline: keep the optimistic projection; the next broadcast or hydration corrects it.
                         return false;
                     }
                 };
@@ -479,26 +478,10 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                         const isRuntime = captureRuntimeInstance();
                         const enqueueKey = queueRowKey(key, id);
                         try {
-                            const request = toOwner(target, jsonInit('POST', {
-                                directory: target.directory,
-                                item: toServerItemInput(message, message.sendConfig),
-                                clientKey: id,
-                            }));
-                            const enqueue = () => requestJson(serverEnqueueResponseSchema, `${sessionPath(target.sessionId)}/items`, request);
-                            const receipt = enqueue().catch((error: unknown) => {
-                                // The server may already have committed this key. Restoring the draft
-                                // immediately would let the next click create a second delivery.
-                                if (!isRuntime() || removedEnqueues.has(enqueueKey)) throw error;
-                                if (error instanceof Error && 'status' in error && typeof error.status === 'number'
-                                    && error.status < 500 && error.status !== 408) throw error;
-                                return enqueue().catch(async (retryError: unknown) => {
-                                    if (!isRuntime() || removedEnqueues.has(enqueueKey)) throw retryError;
-                                    const snapshot = await readOwnerSnapshot(queueOwnerOf(target.directory), AbortSignal.timeout(15_000));
-                                    const session = snapshot.sessions.find(row => row.sessionId === target.sessionId && row.directory === target.directory);
-                                    const accepted = session?.items.find(item => item.clientKey === id);
-                                    if (!isRuntime() || !session || !accepted) throw retryError;
-                                    return { session, revision: snapshot.revision, itemId: accepted.id };
-                                });
+                            const body = { directory: target.directory, item: toServerItemInput(message, message.sendConfig), clientKey: id };
+                            const receipt = enqueueOnce({
+                                target, owner: queueOwnerOf(target.directory), clientKey: id, request: toOwner(target, jsonInit('POST', body)),
+                                isRuntime, isWanted: () => isRuntime() && !removedEnqueues.has(enqueueKey),
                             }).then((result) => {
                                 set((state) => removeMessageLocally(state, key, id));
                                 const owner = queueOwnerOf(target.directory);

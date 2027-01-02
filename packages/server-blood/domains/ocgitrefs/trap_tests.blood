@@ -1,0 +1,8 @@
+namespace ocgitrefs
+
+test "integration progress stays zero when skipped commits outnumber commits" {
+    let entry = Journal { state: State { repoRoot: "", tempWorktreePath: "", revision: 0, sourceBranch: "", targetBranch: "",
+        targetSha: "", pickBase: "", commits: [], skippedCommits: ["a"], remainingCommits: [], currentCommit: "" },
+        admin: "", expected: "", result: "", aborting: true }
+    assert visible_state(entry).contains("\"moved\":0")
+}

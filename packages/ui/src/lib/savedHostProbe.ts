@@ -8,7 +8,6 @@ export const probeSavedDesktopHost = async (host: DesktopHost, url: string, clie
     const answer = await askSavedServerId(url, host.requestHeaders);
     if (answer.kind === 'unnamed' || answer.kind === 'refused' || (answer.kind === 'named' && answer.serverId !== host.serverId)) return { status: 'auth', latencyMs: 0 };
   }
-  // The shell checks the name again before it sends the login, and reaches servers that refuse this page's origin.
   const probe = await desktopHostProbe(url, {
     clientToken: clientToken || null,
     requestHeaders: host.requestHeaders || null,

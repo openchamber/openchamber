@@ -5,8 +5,8 @@ cd "$(dirname "$0")"
 if [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
   eval "$(env -u LD_PRELOAD -u PARITY_CLOCK bun clock.ts env)"
 fi
-if [[ -z ${PARITY_NET_ISOLATED:-} ]]; then
-  exec env PARITY_NET_ISOLATED=1 unshare -rn sh -c 'ip link set lo up; exec bash "$@"' sh "$0" "$@"
+if [[ -z ${PARITY_NET_ISOLATED:-} && -z ${PARITY_NET:-} ]]; then
+  exec "$PWD/netns.sh" bash "$0" "$@"
 fi
 old=${OLD:-$HOME/openchamber-main}
 mode=$1; shift

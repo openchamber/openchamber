@@ -410,7 +410,7 @@ priv fn goal_read(launch: Access, config: Access, id: str, goal: ocgoals.Goal, l
         let running = shells ?? goal_shells(config,id) ?? return (.ActivityUnknown,[])
         let now = machine_time()
         for job in running {
-            if !job.shell || (job.started >= round && now < job.started + GOAL_SHELL_WAIT) { return (.Background,[]) }
+            if !job.shell || (job.started >= round && now < std.u64.saturating_add(job.started, GOAL_SHELL_WAIT)) { return (.Background,[]) }
         }
     }
     let turns: Vec<ocgoals.Turn> = []

@@ -1,10 +1,8 @@
-// A dev server of another machine on a domain of the user. The tunnel that leads the domain to this
-// computer is played by requests to the fixed port with the name a browser asked for.
 import http from 'node:http';
 import net from 'node:net';
 import type { Json } from '../model.ts';
 import { added } from './away.ts';
-import type { Scene } from './scenes.ts';
+import { parsed } from './fields.ts';
 import { PASSWORD } from '../fixtures.ts';
 import { freePort } from './world.ts';
 
@@ -17,7 +15,10 @@ const tunnel = (host: string, path: string, headers: { [name: string]: string } 
     reply.on('data', (part) => { text += String(part); });
     reply.on('end', () => done({ status: reply.statusCode ?? 0, headers: reply.headers, text }));
   });
-  ask.on('error', (error) => done((error as { code?: string }).code ?? 'failed'));
+  ask.on('error', (error) => {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    done(code === undefined || code === null ? 'failed' : String(code));
+  });
   ask.end(body);
 });
 const socket = (host: string, origin: string, cookie: string) => new Promise<string>((done) => {
@@ -25,7 +26,6 @@ const socket = (host: string, origin: string, cookie: string) => new Promise<str
   let text = '';
   line.on('data', (part) => { text += String(part); if (text.includes('hello')) line.write('ping'); if (text.includes('pong')) line.destroy(); });
   line.on('close', () => {
-    // Node and Go write the same headers in their own order and case.
     const [first = '', ...rows] = text.split('\r\n\r\n')[0]?.split('\r\n') ?? [];
     const names = rows.filter((row) => !/^date:/i.test(row)).map((row) => row.replace(/^[^:]+/, (name) => name.toLowerCase())).sort();
     done([first, ...names, '', text.split('\r\n\r\n').slice(1).join('|')].join('|'));
@@ -34,7 +34,7 @@ const socket = (host: string, origin: string, cookie: string) => new Promise<str
   setTimeout(() => line.destroy(), 4000);
 });
 
-export const domainScenes: { [name: string]: Scene } = {
+export const domainScenes = {
   'a dev server on a domain': async (play) => {
     const { id, end } = await added(play);
     const port = await freePort();
@@ -53,7 +53,6 @@ export const domainScenes: { [name: string]: Scene } = {
     });
     site.listen(port, '127.0.0.1');
     const folder = `/nodes/${id}/p/project`;
-    // A window elsewhere signs in at the address it knows; a refusal at the door would prove nothing.
     const outside = { 'x-forwarded-for': '203.0.113.5', 'x-forwarded-proto': 'https' };
     const login = await fetch(`${play.hub.url}/auth/session`, { method: 'POST', body: JSON.stringify({ password: PASSWORD }), headers: { ...outside, 'x-forwarded-host': 'hub.example.org', origin: 'https://hub.example.org', 'content-type': 'application/json' } });
     const signed = login.headers.getSetCookie().map((row) => row.split(';')[0]).join('; ');
@@ -65,13 +64,14 @@ export const domainScenes: { [name: string]: Scene } = {
       await play.ask(`domain ${domain}`, play.hub, 'POST', at, away());
     }
     await play.send(play.hub, 'PUT', '/api/config/settings', { body: { machinePreviewDomain: 'https://Previews.Example.net' } });
-    for (const [name, body] of [['odd port', { directory: folder, port: 0 }], ['no machine', { directory: '/p/project', port }], ['unknown machine', { directory: '/nodes/bbbbbbbbbbbb/p', port }]] as [string, Json][]) await play.ask(name, play.hub, 'POST', at, away(body));
-    const shown = (step: string, reply: Reply | string) => play.note(step, typeof reply === 'string' ? reply : { ...reply, headers: Object.fromEntries(Object.entries(reply.headers).filter(([name]) => !['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length'].includes(name)).map(([name, value]) => [name, String(value).replace(/preview=[\w-]{32}/, 'preview=<secret>')])), text: (() => { try { return JSON.parse(reply.text) as Json; } catch { return reply.text; } })() });
+    const bodies: [string, Json][] = [['odd port', { directory: folder, port: 0 }], ['no machine', { directory: '/p/project', port }], ['unknown machine', { directory: '/nodes/bbbbbbbbbbbb/p', port }]];
+    for (const [name, body] of bodies) await play.ask(name, play.hub, 'POST', at, away(body));
+    const shown = (step: string, reply: Reply | string) => play.note(step, typeof reply === 'string' ? reply : { ...reply, headers: Object.fromEntries(Object.entries(reply.headers).filter(([name]) => !['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length'].includes(name)).map(([name, value]) => [name, String(value).replace(/preview=[\w-]{32}/, 'preview=<secret>')])), text: (() => { try { return parsed(reply.text); } catch { return reply.text; } })() });
     const open = async (step: string) => {
       const reply = await play.send(play.hub, 'POST', at, away());
       const link = String(reply.body?.launchUrl ?? 'https://none/.openchamber-preview/none');
       const url = new URL(link);
-      play.note(step, { status: reply.status, body: JSON.parse(JSON.stringify(reply.body).replace(/[\w-]{32}"/, '<ticket>"')) as Json, host: url.host.replace(/^[0-9a-f]{32}/, '<label>') });
+      play.note(step, { status: reply.status, body: parsed(JSON.stringify(reply.body).replace(/[\w-]{32}"/, '<ticket>"')), host: url.host.replace(/^[0-9a-f]{32}/, '<label>') });
       return url;
     };
     const first = await open('open');

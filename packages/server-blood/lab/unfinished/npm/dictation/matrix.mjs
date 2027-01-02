@@ -1,5 +1,3 @@
-// node matrix.mjs <install root with node_modules> <api|token|cli> <managed|external|docker> <none|models> <work>
-// Asks every /api/dictation route the same questions, without a sign-in and with one.
 import fs from 'node:fs'; import { join } from 'node:path'; import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process'; import { randomBytes } from 'node:crypto'; import http from 'node:http';
 const [root, launch, core, models, work] = process.argv.slice(2);

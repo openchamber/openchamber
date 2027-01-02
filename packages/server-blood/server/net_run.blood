@@ -188,7 +188,9 @@ priv fn net_query_hidden(key: str) -> bool {
 priv fn net_shown_url(raw: str) -> str {
     let url = raw.clone()
     let tail = ""
-    while !url.is_empty() && "),.;]}".contains(url[url.len() - 1..]) {
+    while !url.is_empty() {
+        let last = url.byte(url.len() - 1)
+        if !(last == ')' || last == ',' || last == '.' || last == ';' || last == ']' || last == '}') { break }
         tail = "${url[url.len() - 1..]}$tail"
         url = url[0..url.len() - 1].clone()
     }

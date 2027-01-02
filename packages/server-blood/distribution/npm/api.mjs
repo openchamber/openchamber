@@ -13,8 +13,10 @@ import { answerHostCalls, embeddedSocket, launchBloodChild, resolveUiPassword } 
 import { platformComponent } from './select.mjs';
 import { parseServeCliOptions } from './subpaths/lib/server-frame/cli-options.ts';
 import { isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR } from '../../../host-shared/lib/enterprise-mode.ts';
+import { applyConnectAttemptTimeout } from '../../../host-shared/lib/network-defaults.ts';
 import { createDesktopLocalClientToken, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustDesktopLocalClientToken } from '../../../host-shared/lib/client-auth/desktop-local-token.ts';
 
+applyConnectAttemptTimeout();
 const loopback = '127.0.0.1';
 const windows = process.platform === 'win32';
 const signals = ['SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGHUP', 'SIGUSR2'];
@@ -173,7 +175,6 @@ async function workspace(root) {
   return directory;
 }
 
-// Names this launch decides itself. Everything else of the program that embeds the server reaches it, as before.
 const launchName = /^(OPENCHAMBER_(LOCAL|EMBEDDED|SERVICE|DESKTOP|HANDOFF|UPDATE_OWNER|UI_PASSWORD|TERMINAL_PATH|RUNTIME|VERSION|INJECTED_ENV|DOCKER|FOREGROUND_BIND|HOST|API_ONLY)(_|$)|(ELECTRON_RUN_AS_NODE|NODE_CHANNEL_FD|ARGV0|HOME)$)/i;
 
 async function environment(root, state, options) {
@@ -253,7 +254,6 @@ export async function startWebUiServer(options = {}) {
     forward(state, req, socket, head);
   });
   const abort = new AbortController();
-  // A signal can arrive before the server is ready or again while it stops. Neither may orphan the children.
   const shutdown = async () => {
     await state.stop();
     if (options.exitOnShutdown !== false) process.exit(0);
@@ -264,8 +264,8 @@ export async function startWebUiServer(options = {}) {
     const closed = new Promise(resolve => server.close(resolve));
     for (const socket of sockets) socket.destroy();
     await closed;
-    await state.launch?.catch(() => {});
-    await state.child?.stop();
+    const pending = await state.launch?.catch(() => null);
+    await (state.child ?? pending)?.stop().catch(() => {});
     state.files.clear();
     revokeDesktopLocalClient();
     const dir = await state.directory?.catch(() => {});
@@ -295,20 +295,66 @@ export async function startWebUiServer(options = {}) {
     server.listen(port, address);
     await once(server, 'listening', { signal: abort.signal });
     state.port = server.address().port;
-    state.launch = launchBloodChild({
+    const launchChild = () => launchBloodChild({
       binary: join(root, windows ? 'bin/openchamber-server.exe' : 'bin/openchamber-server'), directory: process.cwd(), embeddedDir: state.dir,
       windowChannel: state.updater || state.forward ? stream => bindHostChannel(state, stream) : undefined,
       ipc: {}, startTimeoutMs: 30000,
+      onLine: line => { if (line.includes('blood trap:')) console.error(`[openchamber] ${line}`); },
     }, { port: state.port, signal: abort.signal }, () => env);
+    const crashes = [];
+    const watchChild = child => {
+      child.closed.then(async event => {
+        if (state.stopping || abort.signal.aborted || state.child !== child) return;
+        if (event?.stopping || event?.code === 0 || event?.code === 2 || event?.code === 75 || event?.code === 78) {
+          state.child = null;
+          void state.stop();
+          return;
+        }
+        const now = Date.now();
+        while (crashes.length && now - crashes[0] > 60_000) crashes.shift();
+        crashes.push(now);
+        const how = event?.signal ? `signal ${event.signal}` : `exit code ${event?.code}`;
+        if (crashes.length > 10) {
+          console.error(`[openchamber] server crashed ${crashes.length} times in 60 seconds (${how}); stopping`);
+          state.child = null;
+          void state.stop();
+          return;
+        }
+        console.error(`[openchamber] server crashed (${how}); restarting (${crashes.length} of 10 in 60 seconds)`);
+        if (state.stopping || abort.signal.aborted) return;
+        if (!windows) await rm(state.socketPath, { force: true }).catch(() => {});
+        if (state.stopping || abort.signal.aborted) return;
+        const launch = launchChild();
+        state.launch = launch;
+        let next;
+        try {
+          next = await launch;
+        } catch (error) {
+          console.error('[openchamber] server could not restart:', error?.message || error);
+          state.child = null;
+          void state.stop();
+          return;
+        }
+        if (state.stopping || abort.signal.aborted) {
+          state.child = next;
+          await next.stop().catch(() => {});
+          return;
+        }
+        state.child = next;
+        watchChild(next);
+      }).catch(() => {});
+    };
+    state.launch = launchChild();
     state.child = await state.launch;
     abort.signal.throwIfAborted();
-    state.child.closed.then(() => state.stop());
+    watchChild(state.child);
     server.once('close', () => state.stop());
     state.ready = true;
     return {
       expressApp: app, httpServer: server, getPort: () => server.address()?.port ?? null,
-      getOpenCodePort: state.child.getOpenCodePort, isReady: state.child.isReady,
-      getManagedOpenCodePreflight: async () => state.child.isReady(),
+      getOpenCodePort: () => state.child?.getOpenCodePort() ?? null,
+      isReady: () => state.ready && (state.child?.isReady() ?? false),
+      getManagedOpenCodePreflight: async () => state.ready && (state.child?.isReady() ?? false),
       restartOpenCode: () => reload(state), stop: state.stop,
       trustDesktopClientToken(token) {
         if (!state.ready) throw new Error('OpenChamber is not running');
@@ -332,7 +378,6 @@ export async function startWebUiServer(options = {}) {
   }
 }
 
-// One plain request. `fetch` would take it to the proxy of the person's shell. The helper below gets its source.
 function answers(net, port, host) {
   return new Promise(resolve => {
     const socket = net.connect({ port, host });
@@ -345,7 +390,6 @@ function answers(net, port, host) {
   });
 }
 
-// Tells the parent over Node's channel once the server answers, or ends with the process it waits for.
 const announce = `
 const answers = ${answers};
 const [, pid, port, host, message] = process.argv;
@@ -373,15 +417,12 @@ async function freePort(host) {
   return port;
 }
 
-// `openchamber update` of 2.12.1 and older starts this file from the package it has just installed and keeps the
-// PID for later commands. So the server takes the place of this process, with nothing in front of it.
 async function startCommand(options) {
   const { root } = platformComponent();
   const command = join(root, 'bin', windows ? 'openchamber.exe' : 'openchamber');
   const host = options.host?.trim() || process.env.OPENCHAMBER_HOST?.trim() || loopback;
   const port = options.port || await freePort(host);
   const env = { ...process.env, OPENCHAMBER_UI_PASSWORD: options.uiPassword || undefined, OPENCHAMBER_SERVER_ENTRY: '1' };
-  // The old command added these for its server alone. They become arguments and stay out of the person's terminals.
   for (const name of ['OPENCHAMBER_INJECTED_ENV', 'OPENCHAMBER_PORT', 'OPENCHAMBER_HOST', 'OPENCHAMBER_API_ONLY', 'OPENCHAMBER_RUNTIME']) delete env[name];
   if (env.OPENCHAMBER_UI_PASSWORD === undefined) delete env.OPENCHAMBER_UI_PASSWORD;
   const args = ['serve', '--foreground', '--port', String(port), '--host', host, ...options.apiOnly ? ['--api-only'] : []];
@@ -389,8 +430,6 @@ async function startCommand(options) {
   const open = Boolean(host !== 'localhost' && !localAddress(host) && !options.uiPassword && !env.OPENCHAMBER_UI_PASSWORD_FILE);
   const message = { type: 'openchamber:ready', port, unauthenticatedLan: open };
   if (process.send && !windows) {
-    // The old command starts its background servers first and the startup service last. The two versions cannot
-    // share the data, so this server takes its turn once the service of the old version is gone.
     const older = spawnSync(command, ['--older-servers'], { env, encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
     if (older.length) {
       console.log(`Waiting for the older OpenChamber server to stop (PID: ${older.join(', ')})`);
@@ -399,7 +438,6 @@ async function startCommand(options) {
       env.OPENCHAMBER_SERVER_ENTRY = 'waited';
     }
   }
-  // Bun has no execve.
   if (!windows && typeof process.execve === 'function' && !process.versions.bun) {
     if (process.connected) {
       spawnSync('/bin/sh', ['-c', '"$0" "$@" &', process.execPath, '-e', announce, String(process.pid), String(port), address, JSON.stringify(message)],
@@ -420,7 +458,6 @@ async function startCommand(options) {
   }
 }
 
-// `node build/server/index.js` starts the server. An import must start nothing and load no native binding.
 const currentFilename = fileURLToPath(import.meta.url);
 if (process.argv[1] === currentFilename) {
   Promise.resolve(parseArgs()).then(startCommand).catch(error => {

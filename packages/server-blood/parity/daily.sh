@@ -16,15 +16,11 @@ if [[ $group == files || $group == account || $group == opencode ]]; then unset 
 elif [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
   eval "$(env -u LD_PRELOAD -u PARITY_CLOCK bun clock.ts env)"
 fi
-# Each stand (and each share of source control) gets its own loopback, so one stand's
-# dev-server discovery cannot knock on another stand's ports.
-if [[ -z ${PARITY_NET_ISOLATED:-} ]]; then
-  isolate=
-  case $group in
-    quota|speech|opencode|extensions) isolate=1 ;;
-    scm) [[ -n ${PARITY_RECORD:-} || -n ${PARITY_PART:-} ]] && isolate=1 ;;
-  esac
-  if [[ -n $isolate ]]; then exec env PARITY_NET_ISOLATED=1 unshare -rn sh -c 'ip link set lo up; exec bash "$@"' sh "$0" "$@"; fi
+# Every stand runs in its own network with loopback and a DNS trap: there is no internet,
+# an unknown address fails at once, and its name reaches the log.
+if [[ -z ${PARITY_NET_ISOLATED:-} && -z ${PARITY_NET:-} ]]; then
+  [[ -n ${PARITY_DENY_LOG:-} ]] || export PARITY_DENY_LOG=$(mktemp "${TMPDIR:-/tmp}/parity-deny.XXXXXX")
+  exec "$PWD/netns.sh" bash "$0" "$@"
 fi
 accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
@@ -36,7 +32,7 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh $group  writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=roles,notices,updates,keys,names,walks,usage,logins,resets,saved,providers
+  scenes=roles,notices,updates,keys,names,walks,usage,logins,resets,saved,providers,extusage
   own=()
   if [[ $group == speech ]]; then
     scenes=speech
@@ -162,7 +158,7 @@ if [[ $group == machines ]]; then
     if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record "cases/$kind.jsonl" "$@"; else set -- blood-blood --replay "cases/$kind.jsonl" --accepted "cases/$([[ $kind == machines-leads ]] && echo machines-leads || echo machines).accepted.tsv" "$@"; fi
     # A server reports how much room its disk has, so the stand gets a memory disk of its own. On the shared one
     # the folders of other stands decide whether it is full.
-    unshare -rnm sh -c 'ip link set lo up; mount -t tmpfs -o size=16g,mode=1777 tmpfs /dev/shm; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+    unshare -m sh -c 'mount -t tmpfs -o size=16g,mode=1777 tmpfs /dev/shm; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
   }
   rc=0; machines machines || rc=$?
   machines machines-domain --domain || rc=$?
@@ -186,35 +182,59 @@ fi
 log=$(mktemp)
 own=
 gitwrap=
-trap 'rm -f "$log"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
 rc=0
-ran=
-# The test leaves a copy of its program, and it runs again as long as no source
-# changed. The requests are data and are read each time. Runs on the same code
-# wait for one build and share it.
+# The tests leave a copy of their program, and it runs again as long as no source
+# changed. One program holds the whole server and the checks of settings, signin,
+# files and git, so they share one build. The requests are data and are read each
+# time. Runs on the same code wait for one build and share it.
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
-target=server/parity_tests.blood
-run=() at=
+# Scenes of files and git mostly wait for the disk and small programs, so several shares of them run at once.
+parts=1
+server=$(cd .. && pwd -P)
+if [[ $group == files || $group == git ]]; then parts=$(nproc); [[ $parts -le 8 ]] || parts=8; own=$(mktemp -d "$kept/.$group-root.XXXXXX"); fi
+filtered=
+if [[ -n ${SCENE:-} && $group =~ ^(settings|signin|files|git)$ ]]; then
+  inner=${SCENE#^\(}; inner=${inner%\)$}
+  filtered="$kept/.filter-$group.$$"
+  rm -rf "$filtered"; mkdir -p "$filtered/parity/cases"
+  ln -s "$server/parity/scenes" "$filtered/parity/scenes"
+  for one in "$server"/parity/cases/*; do
+    [[ -e $one ]] || continue
+    base=$(basename "$one")
+    [[ $base == "$group.jsonl" || $base == "$group.accepted.tsv" ]] && continue
+    ln -s "$one" "$filtered/parity/cases/$base"
+  done
+  [[ -e $server/parity/cases/$group.accepted.tsv ]] && ln -s "$server/parity/cases/$group.accepted.tsv" "$filtered/parity/cases/$group.accepted.tsv"
+  if [[ $group == settings || $group == signin ]]; then
+    awk -v pat="\"id\":\"($inner)\\\." '{ if ($0 ~ /^\{"group":/) print; else if ($0 ~ pat) print }' "$server/parity/cases/$group.jsonl" > "$filtered/parity/cases/$group.jsonl"
+  else
+    awk -v pat="^\{\"id\":\"($inner)\"" '{ if ($0 ~ pat) print; else if ($0 !~ /^\{"id":/) print }' "$server/parity/cases/$group.jsonl" > "$filtered/parity/cases/$group.jsonl"
+  fi
+  [[ -s $filtered/parity/cases/$group.jsonl ]] || { echo "No scene matches $SCENE" >&2; exit 2; }
+fi
+netconf=$(mktemp -d "$kept/.net.XXXXXX")
+trap 'rm -rf "$netconf"; rm -f "$log"; [[ -z ${filtered:-} ]] || rm -rf "$filtered"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
+printf 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n' > "$netconf/resolv.conf"
+printf 'passwd: files\ngroup: files\nhosts: files dns\n' > "$netconf/nsswitch.conf"
+box=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind "$netconf/resolv.conf" /etc/resolv.conf --ro-bind "$netconf/nsswitch.conf" /etc/nsswitch.conf --symlink usr/bin /bin --symlink usr/sbin /sbin
+  --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME")
 if [[ $group == files ]]; then
-  # Names, links and modes on disk are compared too, so the server runs where /p is its own folder.
-  target=server/parity_files_tests.blood
-  own=$(mktemp -d "$kept/.files.XXXXXX"); at=$(cd .. && pwd -P)
-  run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
-    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
+  # Names, links and modes on disk are compared too, so the server runs where /p is its own folder. A relative path of
+  # a request starts in the folder the server was started in, and new names get the modes of the usual mask.
+  mask=022
+  boxed() { "${box[@]}" --bind "$own/$1" /p --dir /p/project --chdir /p/project --setenv PARITY_ROOT /p --setenv PARITY_CASES "${filtered:-$server}/parity/cases" \
+    --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
 elif [[ $group == git ]]; then
-  target=server/parity_git_tests.blood
-  # Git scenes mostly wait for small programs, so several shares of them run at once.
-  parts=$(nproc); [[ $parts -le 8 ]] || parts=8
-  own=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
+  mask=077
+  gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX")
   printf '%s\n' '#!/bin/sh' '[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z' \
     '[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z' 'exec /usr/lib/git-core/git "$@"' > "$gitwrap/git"
   chmod 755 "$gitwrap/git"
-  boxed() { bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc \
-    --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp \
+  boxed() { "${box[@]}" --ro-bind "$gitwrap/git" /usr/bin/git \
     --ro-bind "$PARITY_CLOCK_DIR" /parity-clock --setenv LD_PRELOAD /parity-clock/clock.so --setenv PARITY_CLOCK /parity-clock/clock \
-    --bind "$HOME" "$HOME" --bind "$own/$1" /p --dir /p/project --chdir /p/project --setenv OC_PARITY_SERVER "$server" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
+    --bind "$own/$1" /p --dir /p/project --chdir /p/project --setenv OC_PARITY_SERVER "${filtered:-$server}" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
 fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
@@ -222,49 +242,42 @@ code() { (cd .. && find server domains integration distribution dev.sh package.l
 # for is then of no use, and waiting in line for the next one would never end.
 while :; do
   code=$(code)
-  program=$kept/$group-$code
+  program=$kept/parity-$code
   exec 9>"$program.lock"
-  if [[ -s $program.args ]] || flock -w 1 9; then break; fi
+  if [[ -s $program.$group.args ]] || flock -w 1 9; then break; fi
 done
-ready=
-if [[ -s $program.args ]]; then ready=1; fi
-if [[ -z $ready ]]; then
+if [[ ! -s $program.$group.args ]]; then
   new=$program.$$
-  ran=1
-  (cd .. && "${run[@]}" ${at:+--chdir "$at"} env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
+  (cd .. && env -u LD_PRELOAD -u PARITY_CLOCK OC_PARITY_KEEP="$new" bash dev.sh test --show-output \
+    server/parity_tests.blood server/parity_files_tests.blood server/parity_git_tests.blood -k 'parity ') > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
-  if [[ -s $new.args && $(code) == "$code" ]]; then mv -f "$new" "$program"; mv -f "$new.args" "$program.args"; fi
-  rm -f "$new" "$new.args"
+  if [[ $rc == 0 && -s $new && $(code) == "$code" ]]; then
+    chmod 700 "$new"; mv -f "$new" "$program"
+    for one in settings signin files git; do mv -f "$new.$one.args" "$program.$one.args"; done
+  fi
+  rm -f "$new" "$new".*.args
   # Another checkout keeps its programs here too. Keep the newest 12 and whatever may still run.
-  ls -t "$kept/$group-"*.args 2>/dev/null | tail -n +13 | while read -r old; do
-    [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "${old%.args}" "${old%.args}.lock"
+  find "$kept" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[a-z]+-[0-9a-f]{16}' -printf '%T@ %p\n' | sort -rn | tail -n +13 | cut -d' ' -f2- | while read -r old; do
+    [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "$old.args" "$old".*.args "$old.lock"
   done || :
   flock -u 9
 fi
-if [[ $group == files ]]; then
-  # It was only built so far: a relative path of a request starts in the folder the server was started in.
-  # New names get the modes of a server started with the usual mask.
-  umask 022
-  mkdir -p "$own/project"
-  run+=(--chdir /p/project --setenv PARITY_CASES "$PWD/cases")
-fi
-# The build above already ran the other groups. Git only built its program there.
-if [[ $rc == 0 && ( -z $ran || $group == git || $group == files ) ]]; then
-  [[ -s $program.args ]] || { grep -v '^ok: ' "$log" | tail -40; exit 2; }
-  mapfile -d '' -t args < "$program.args"
-  chmod 700 "$program"
-  touch "$program.args"
-  if [[ $group == git ]]; then
-    pids=()
-    for ((i = 0; i < parts; i++)); do
-      mkdir -m 700 "$own/$i"
-      (oc_nosync; umask 077; boxed "$i" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$own/$i.log" 2>&1 & pids+=($!)
-    done
-    for pid in "${pids[@]}"; do wait "$pid" || rc=$?; done
-    cat "$own"/*.log >> "$log"
-  else
-    (oc_nosync; cd .. && "${run[@]}" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
-  fi
+[[ -s $program.$group.args ]] || { grep -v '^ok: ' "$log" | tail -40; exit 2; }
+mapfile -d '' -t args < "$program.$group.args"
+touch "$program"
+if [[ $parts -gt 1 ]]; then
+  pids=()
+  for ((i = 0; i < parts; i++)); do
+    mkdir -m 700 "$own/$i"
+    (oc_nosync; umask "$mask"; boxed "$i" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$own/$i.log" 2>&1 & pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || rc=$?; done
+  cat "$own"/*.log > "$log"
+  # Every share has to report, or a share that died unseen would leave a green check.
+  [[ $(grep -cE "parity $group: [0-9]+ requests" "$log") == "$parts" ]] || { echo "A share of $group did not finish" >> "$log"; rc=1; }
+  grep -E "parity $group: [0-9]+ requests" "$log" | awk -v group="$group" '{ for (i = 2; i <= NF; i++) { split($i, word, ","); sum[word[1]] += $(i - 1) } } END { printf "parity %s: %d requests, %d same, %d different\n", group, sum["requests"], sum["same"], sum["different"] }' >> "$log"
+else
+  (oc_nosync; cd "${filtered:-$server}" && env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
 fi
 # Every difference with its request stays here until the next run.
 cp "$log" "$kept/$group.last.log"

@@ -87,8 +87,6 @@ export async function checkCli(root, version, env) {
   if (!windows) await checkAddresses(exe, cwd);
 }
 
-// People put the address into their shell profile or a service, and the server must start with all of them.
-// A disposable profile never listens on the network, so this starts the command in a home of its own.
 async function checkAddresses(exe, cwd) {
   const password = randomBytes(16).toString('hex');
   const home = mkdtempSync(join(realpathSync(join(cwd, '..')), 'addresses-'));
@@ -125,7 +123,6 @@ async function checkAddresses(exe, cwd) {
           assert.equal(JSON.parse(run(open, 'status').stdout).instances[0].bindHost, host);
         };
         await reach();
-        // The address belongs to the launch, not to the shell that restarts it.
         const again = run({ ...caller, OPENCHAMBER_HOST: '' }, 'restart');
         assert.equal(again.status, 0, `${host}: ${again.seen}`);
         await reach();

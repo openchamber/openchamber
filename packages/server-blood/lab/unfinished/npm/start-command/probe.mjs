@@ -1,4 +1,3 @@
-// node probe.mjs <install root holding node_modules> : prints observed behavior of `node build/server/index.js` as JSON.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { once } from 'node:events';

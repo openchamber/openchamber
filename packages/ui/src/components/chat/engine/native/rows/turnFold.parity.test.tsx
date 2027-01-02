@@ -252,11 +252,14 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
         const done = step > callCount;
         const count = Math.min(step, callCount);
         const input = { code: '/* Code Mode script */' };
-        const metadata = { toolCalls: actions.slice(0, count).map((action, index) => ({
-            tool: 'openchamber', status: done || index < count - 1 ? 'completed' : 'running',
-            input: { action, parameters: { prompt: 'A nested call argument' } },
-            ...(done || index < count - 1 ? { metadata: { openchamber: { schemaVersion: 1, action, ok: true } } } : {}),
-        })) };
+        const metadata = { toolCalls: actions.slice(0, count).map((action, index) => {
+            const completed = done || index < count - 1;
+            const call = {
+                tool: 'openchamber', status: completed ? 'completed' : 'running',
+                input: { action, parameters: { prompt: 'A nested call argument' } },
+            };
+            return completed ? { ...call, metadata: { openchamber: { schemaVersion: 1, action, ok: true } } } : call;
+        }) };
         const part: ToolPart = {
             type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: messageId,
             state: done

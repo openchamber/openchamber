@@ -1,8 +1,7 @@
-// Integration sign-in, pasted tokens, requests to an API, settings and their secrets.
-import { seedFiles, seeds, withFiles } from './fixtures.ts';
+import { seedFiles, seeds, withFiles, type ManifestOptions } from './fixtures.ts';
 import { del, get, patch, post, put, type Scene } from './scenes.ts';
 
-const guest = (id: string, options: Record<string, unknown>) => seedFiles(id, options as never, {}, {});
+const guest = (id: string, options: ManifestOptions) => seedFiles(id, options, {}, {});
 const withId = (steps: ReturnType<typeof get>[], id: string) => steps.map((step) => JSON.parse(JSON.stringify(step).replaceAll('{{id}}', id)));
 
 const oauthFlow = (id: string, tokenUrl?: string) => [

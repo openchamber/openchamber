@@ -192,7 +192,10 @@ export const createPatAccountAuth: Create = options => {
       if (!config.ssh) check(config, instance, 'ssh');
       let normalized;
       try { normalized = required(normalizeSshUrl)(sshUrl); }
-      catch (error) { return check(config, instance, 'invalidSsh', hasProperties(error) ? error : undefined); }
+      catch (error) {
+        const problem = hasProperties(error) && error.message || 'Invalid SSH URL';
+        throw Object.assign(new Error(`${problem}`), { sourceControlResponse: { status: 400, body: { error: problem, code: 'INVALID_SSH_URL' } } });
+      }
       await store.setSshUrl(instance, normalized);
       return { sshUrl: normalized };
     },

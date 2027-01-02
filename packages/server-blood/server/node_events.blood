@@ -239,7 +239,7 @@ priv fn node_event_open(peer: MachinePeer, key: str) -> Option<NodeRead>
     request = request.with_header("accept","text/event-stream") ?? return .None
     request = request.with_header("cache-control","no-cache") ?? return .None
     request = request.with_header("accept-encoding","identity") ?? return .None
-    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:5000,idle_ms:45000,total_ms:0 })
+    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:5000,idle_ms:if control { 60000 } else { 20000 },total_ms:0 })
         .with_max_response_bytes(1073741824)
     let core = http.ClientReactorCore.open(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)) ?? return .None
     let prepared: Option<http.PreparedOpen> = try core.config().prepare_request(move request,.None,["127.0.0.1"])
@@ -280,7 +280,7 @@ priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value,
     }
     node_event_queue(mut p.node_events.scoped,read.id,room,read.binding,"data: ${payload.encode()}\n\n")
     let keyed = node_event_payload(read.id,payload)
-    node_remote_event(mut p,read.id,read.binding,keyed,at)
+    let heard = node_remote_event(mut p,read.id,read.binding,keyed,at)
     let said = field_text(payload,"type")
     if (said.starts_with("session.execution.") || "session.step.started session.retry.scheduled session.status session.idle".split(" ").contains(said)) && p.node_events.cut.remove(read.id) is .Some(old) {
         let _ = old.remove(session)
@@ -299,16 +299,21 @@ priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value,
             p.lead_time.hear(push_change(payload,"data",push_change(payload.get("data") ?? .Null,"sessionID",.Str("${read.id}:$session"))),at)
         }
     }
-    node_event_window(mut p,"data: ${keyed.encode()}\n\n")
+    let folder = field_text(keyed.get("location") ?? .Null,"directory")
+    node_event_window(mut p,.Node(read.id.clone()),folder,keyed,heard)
 }
 
 // Tells open windows that a machine's stream opened or ended, or that its
 // entry in the list changed.
 priv fn node_stream_notice(mut p: Pages, id: str, state: str, more: str = "") {
-    node_event_window(mut p,"data: {\"type\":\"openchamber:node-stream\",\"properties\":{\"nodeId\":\"$id\",\"state\":\"$state\"$more}}\n\n")
+    let event = std.json.Value.parse("{\"type\":\"openchamber:node-stream\",\"properties\":{\"nodeId\":\"$id\",\"state\":\"$state\"$more}}") ?? return
+    node_event_window(mut p,.Node(id.clone()),"global",event)
 }
 
-priv fn node_event_window(mut p: Pages, frame: str) {
+// Windows listen on a stream or on a socket, so both get it.
+priv fn node_event_window(mut p: Pages, move owner: ocevents.Owner, move directory: str, move event: std.json.Value, move notices: Vec<str> = []) {
+    let frame = "data: ${event.encode()}\n\n"
+    if p.far_news.len() < 4096 { p.far_news.push(FarNews { owner, directory, payload: event, notices }) }
     let ids: Vec<u64> = []
     p.places.streams.for_each { id,s => if s.nodes && !s.ended && s.opened != 0 { ids.push(id) } }
     for id in ids {

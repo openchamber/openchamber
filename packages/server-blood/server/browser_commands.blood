@@ -156,7 +156,6 @@ priv layer BrowserFiles(root: str, temp: str): ocbrowser.Files needs { std.sys.F
 
 priv struct ControlBeat {
     connection_id: str = "",
-    account_owner: bool = false,
     opened: u64,
     conn: http.ConnId,
     interval: u64,
@@ -169,18 +168,17 @@ priv struct ControlBeat {
 // Duplex runs outside the SSE reactor. Keep each request on its existing
 // connection so disconnect, logout and ticket replacement discard it.
 priv fn window_file(mut p: Pages, event: str) -> bool needs { std.sys.Clock } {
-    queue_window_event(mut p,event,false)
+    queue_window_event(mut p,event)
 }
 
-priv fn queue_window_event(mut p: Pages, event: str, account_only: bool) -> bool needs { std.sys.Clock } {
+priv fn queue_window_event(mut p: Pages, event: str) -> bool needs { std.sys.Clock } {
     if p.admission.closed { return false }
     let now = std.sys.Clock.now()
     let recipients: Vec<u64> = []
     let slow: Vec<http.ConnId> = []
     p.browser_commands.beats.for_each { request, beat =>
         if p.calls.lookup(beat.conn.slot) is .Some(ticket) && ticket.id == request &&
-            (ticket.until == 0 || ticket.until > now) && !p.revoked.contains(beat.conn.raw()) &&
-            (!account_only || beat.account_owner) {
+            (ticket.until == 0 || ticket.until > now) && !p.revoked.contains(beat.conn.raw()) {
             if beat.file_bytes + event.len() <= TOOL_BACKLOG { recipients.push(request) }
             else if beat.file_bytes > 0 { slow.push(beat.conn) }
         }
@@ -291,15 +289,9 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
     let id = (std.Uuid.v4() ?? return .Abort).text()
     let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
     let capable = false
-    let fields = request_headers(req) ?? return .Abort
-    // Admission has verified the owner bearer or browser cookie. Device
-    // bearers and one-use URL grants never receive account projections.
-    let account_owner = authorized(fields,config.token) ||
-        (fields.get("cookie").is_some() && fields.get("authorization").is_none())
     let interval: u64 = 25000
     for (key,value) in args {
         if key == "browser" && value == "1" { capable = true }
-        if key == URL_KEY { account_owner = false }
         if key == "heartbeat" { interval = std.num.clamp(std.num.parse_u64(value.trim()) ?? 25000,15000,30000) }
     }
     if !http.SseHub.subscribe(meta.conn_id,id) { return .Reply(problem(503,"Too many browser connections")) }
@@ -309,7 +301,7 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
     pages.with_mutex { mut p =>
         let ns = interval * 1000000
         let revision = p.browser_commands.context_revision
-        p.browser_commands.beats.insert(meta.request_id, ControlBeat { conn: meta.conn_id, connection_id: id.clone(), interval: ns, account_owner,
+        p.browser_commands.beats.insert(meta.request_id, ControlBeat { conn: meta.conn_id, connection_id: id.clone(), interval: ns,
             opened, due: opened + ns, context_revision: revision })
         // One that only shows pages still receives browser.open.
         let _ = browser_drivers(mut p.browser_commands)
@@ -348,34 +340,129 @@ priv fn browser_callbacks(meta: http.RequestMeta, req: http.Request, config: Acc
     .Reply(file_said(reply.status,std.json.encode(reply.json)))
 }
 
-priv fn browser_call(call: occaller.Call, meta: http.RequestMeta, config: Access,
+// An action of an agent, for the browser chosen in the settings: the one in a window of
+// OpenChamber or the service of an extension.
+priv fn browser_call(call: occaller.Call, chosen: str, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.SseHub, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, FetchNative, http.Client, http.SseHub, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let cancelled = "Browser action was cancelled"
+    let command = ocbrowser.Command { action: call.action.clone(), input: call.input.clone(), directory: call.directory.clone(), session: call.session.clone() }
     let epoch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Browser unavailable"))
+    let prepared: Result<std.json.Value, http.Response> = pages.with_mutex { mut p =>
+        if !browser_asked(p,meta) { return .Err(problem(499,cancelled)) }
+        if p.browser_commands.waiting.len() >= OPEN_VIEWS { return .Err(problem(503,"Too many pending browser actions")) }
+        let broker = std.mem.replace(mut p.browser_commands.broker,.None) ?? ocbrowser.Broker.new(epoch)
+        let checked = provide { BrowserFiles(browser_root(config),browser_temp(config)), BrowserUrl } { broker.prepare(command,browser_now()) }
+        p.browser_commands.broker = .Some(move broker)
+        match checked {
+            .Ok(values) => .Ok(values),
+            .Err(reason) => .Err(call_reply(ocbrowser.control_reply(call,reason))),
+        }
+    }
+    let values = match prepared { .Ok(values) => values, .Err(answer) => return answer }
+    let provider = chosen.trim()
+    if !provider.is_empty() && provider != "builtin" {
+        let found = provide { ExtHost(config,pages,config.extensions.env.clone()) } { ext_find(config,pages,provider) }
+        let .Some(guest) = found else {
+            return call_reply(ocbrowser.control_reply(call,ocbrowser.Outcome { status: 503, error: "OpenChamber could not read the extension catalog, so the action was not run. Try again." }))
+        }
+        if !guest.is_null() && ocext.enabled(guest) && ocext.provides(guest,"browser") && ocext.approved(guest) {
+            return browser_provided(call,command,values,guest,meta,config,pages)
+        }
+        let name = ocext.text(guest,"name")
+        browser_reset(config,pages,provider,if name.is_empty() { provider } else { name })
+    }
     let mail = std.sync.Shared.new_mutex(Vec.new<(str,str)>())
     defer mail.release_mutex()
     pages.with_mutex { mut p =>
-        let .Some(active) = p.calls.lookup(meta.conn_id.slot) else { return problem(499,"Browser action was cancelled") }
-        if p.admission.closed || active.id != meta.request_id { return problem(499,"Browser action was cancelled") }
-        if p.browser_commands.waiting.len() >= OPEN_VIEWS { return problem(503,"Too many pending browser actions") }
+        if !browser_asked(p,meta) { return problem(499,cancelled) }
         let drivers = browser_drivers(mut p.browser_commands)
         view_drivers(p.tool_streams,mut drivers)
         let broker = std.mem.replace(mut p.browser_commands.broker,.None) ?? ocbrowser.Broker.new(epoch)
-        let result = provide { BrowserEvents(drivers,mail), BrowserFiles(browser_root(config),browser_temp(config)), BrowserUrl } {
-            broker.control(call,browser_now(),false)
-        }
+        let result = provide { BrowserEvents(drivers,mail) } { broker.send(command,values,browser_now(),false) }
         view_deliver(mut p.tool_streams,mail.with_mutex { mut held => std.mem.take(mut held) })
         p.browser_commands.broker = .Some(move broker)
         let ticket = match result {
             .Ok(t) => t,
-            .Err(reason) => return call_reply(move reason),
+            .Err(reason) => return call_reply(ocbrowser.control_reply(call,reason)),
         }
-        p.browser_commands.waiting.insert(meta.conn_id.raw(),BrowserWait {
-            conn: meta.conn_id, request: meta.request_id, ticket, call: call.clone(),
-        })
-        // The worker has finished admission. BrowserLane holds this completion
-        // by connection generation until the browser supplies the HTTP status.
-        http.Response.status(202)
+        browser_wait(mut p,call,ticket,meta)
+    }
+}
+
+priv fn browser_asked(p: Pages, meta: http.RequestMeta) -> bool {
+    if p.admission.closed { return false }
+    if p.calls.lookup(meta.conn_id.slot) is .Some(active) { active.id == meta.request_id } else { false }
+}
+
+// The worker has finished admission. BrowserLane holds this completion
+// by connection generation until the browser supplies the HTTP status.
+priv fn browser_wait(mut p: Pages, call: occaller.Call, ticket: ocbrowser.Ticket, meta: http.RequestMeta) -> http.Response {
+    p.browser_commands.waiting.insert(meta.conn_id.raw(),BrowserWait { conn: meta.conn_id, request: meta.request_id, ticket: ticket.clone(), call: call.clone() })
+    http.Response.status(202)
+}
+
+// ---- The browser of an extension
+
+priv const BROWSER_PROVIDED_MAX: u64 = 12000000
+
+// Parks the action like one a window answers. ext_room asks the service and browser_said brings the result.
+priv fn browser_provided(call: occaller.Call, command: ocbrowser.Command, values: std.json.Value, guest: std.json.Value, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let name = ocext.text(guest,"name")
+    let actions = ocbrowser.provider_actions()
+    let refused: Option<(u16, str)> = .Some((400,"The browser provider \"$name\" does not offer ${call.action}; it answers ${std.text.join(actions, ", ")}. Nothing was changed."))
+    if actions.contains(call.action) {
+        let now = std.sys.Clock.now()
+        refused = pages.with_mutex { mut p =>
+            if p.extensions.panels.user_controls(ocext.text(guest,"id")) {
+                return .Some((409,"The user is interacting with this page in the panel right now, so the action was not run. Wait for them to hand control back, or ask them to. Nothing was changed."))
+            }
+            p.extensions.panels.agent_moves(ocext.text(guest,"id"),now)
+            .None
+        }
+    }
+    if refused is .Some((status,error)) { return call_reply(ocbrowser.control_reply(call,ocbrowser.Outcome { status, error: error.clone() })) }
+    let id = "browser-${ocext.new_uuid() ?? return problem(503,"Browser unavailable")}"
+    let body = std.json.object()
+    body.push("requestId",.Str(id.clone()))
+    body.push("action",.Str(call.action.clone()))
+    body.push("parameters",values)
+    body.push("context",ocbrowser.provider_context(command))
+    let ask = ExtAsk { method: "POST", path: "/browser-control", body: .Some(ext_bytes(body.finish().encode())), max: BROWSER_PROVIDED_MAX,
+        timeout_ms: if call.action == "browser.open" { 45000 } else { 20000 }, idle_ms: EXT_IDLE_MS }
+    let parked = pages.with_mutex { mut p =>
+        if !browser_asked(p,meta) { return problem(499,"Browser action was cancelled") }
+        // The request has a limit of its own.
+        browser_wait(mut p,call,ocbrowser.Ticket { id: id.clone(), deadline: std.u64.MAX },meta)
+    }
+    if parked.status != 202 { return parked }
+    let then = ExtThen.Browser { conn: meta.conn_id, request: meta.request_id, id, name: name.clone(), command: command.clone() }
+    if ext_enroll(config,pages,guest,ask,then) is .Some((code,message)) {
+        pages.with_mutex { mut p => let _ = p.browser_commands.waiting.remove(meta.conn_id.raw()) }
+        return call_reply(ocbrowser.control_reply(call,ocbrowser.provider_failure(name,code,message)))
+    }
+    parked
+}
+
+priv fn browser_said(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, name: str, command: ocbrowser.Command, said: Result<ocextauth.Got, (str, str)>)
+    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let waited = pages.with_mutex { mut p => p.browser_commands.waiting.values_view().any { row => row.ticket.id == id } }
+    if !waited { return }
+    let outcome = match said {
+        .Ok(got) => provide { BrowserFiles(browser_root(config),browser_temp(config)) } {
+            ocbrowser.provider_result(command,name,got.status,std.text.from_utf8_lossy(got.body.view_of()))
+        },
+        .Err((code,message)) => ocbrowser.provider_failure(name,code,message),
+    }
+    pages.with_mutex { mut p => if p.browser_commands.waiting.values_view().any({ row => row.ticket.id == id }) { p.browser_commands.replies.insert(id.clone(),outcome) } }
+}
+
+// The chosen extension cannot be the browser any more, so the one of OpenChamber is again, and its windows learn why.
+priv fn browser_reset(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, name: str) needs { FetchNative, std.sys.Clock } {
+    let saved = ext_own(config,"PUT","/api/config/settings",.Some(ocext.one("browserProvider",.Str("builtin"))),"",30000)
+    if saved is .Some((status,_)) && status == 200 {
+        ext_event(pages,"openchamber:browser-provider-reset",ocext.assign(ocext.one("guestId",.Str(id.clone())),"guestName",.Str(name.clone())))
     }
 }
 

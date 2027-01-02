@@ -92,15 +92,23 @@ priv fn routing_config(config: Access) -> Option<str> needs { std.sys.Fs, std.os
 // Asks the classifier the user chose. The question holds conversation text, so
 // the choice, its key and the enterprise policy are read right before sending.
 // Routing stays locked for as long as this takes.
-priv fn routing_ask(config: Access, question: str) -> Option<str>
+// An error is the text of the old server, which windows show beside the decision.
+priv fn routing_ask(config: Access, question: str) -> Result<str, str>
     needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } {
-    let state = classification_load(config)?
-    if !state.auto() { return .None }
-    let target = state.target()?
-    let .Answered(reply) = classification_ask(target, question, 4000) else { return .None }
-    let result = std.json.object()
-    result.push("answers", target.answers(question, reply)?)
-    .Some(result.finish().encode())
+    let none = "No classification provider is available"
+    let state = classification_load(config) ?? return .Err(none)
+    if !state.auto() { return .Err(none) }
+    let target = state.target() ?? return .Err(none)
+    match classification_ask(target, question, 4000) {
+        .Answered(reply) => {
+            let result = std.json.object()
+            result.push("answers", target.answers(question, reply) ?? return .Err("Jev response has no answers"))
+            .Ok(result.finish().encode())
+        },
+        .Http(status) => .Err("Jev responded $status"),
+        .Timeout => .Err("Jev timed out after 4000ms"),
+        .Network => .Err("fetch failed"),
+    }
 }
 
 priv fn recent(config: Access, id: str, mut context: ocrouting.Context) -> Option<http.Response>
@@ -176,6 +184,7 @@ priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body:
         .Err(denied) => return .Some(.Reply(move denied)),
     }
     let answer: Option<str> = .None
+    let (at, error, took) = (machine_time(), "", 0u64)
     // Without a classifier to ask the history is not read either.
     if attempt.question().is_some() && classification_load(config) is .Some(state) && state.auto() {
         let context = ocrouting.Context { available: true }
@@ -186,11 +195,23 @@ priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body:
         }
         if !live() { return .Some(.Reply(problem(401, "Authentication required"))) }
         if refusal(config, config.root, false) is .Some(denied) { return .Some(.Reply(denied)) }
-        if attempt.question() is .Some(question) { answer = routing_ask(config, question) }
+        if attempt.question() is .Some(question) {
+            let started = std.sys.Clock.now()
+            match routing_ask(config, question) {
+                .Ok(reply) => { answer = .Some(reply.clone()); took = (std.sys.Clock.now() - started) / 1000000 },
+                .Err(why) => error = why.clone(),
+            }
+        }
         if !live() { return .Some(.Reply(problem(401, "Authentication required"))) }
         if refusal(config, config.root, false) is .Some(denied) { return .Some(.Reply(denied)) }
+    } else if attempt.question().is_some() {
+        attempt = match routing_begin(router, id, body, raw, ocrouting.Context {}) {
+            .Ok(value) => move value,
+            .Err(denied) => return .Some(.Reply(move denied)),
+        }
     }
     let choice = router.finish(move attempt, answer) ?? return .Some(.Reply(problem(409, "Routing selection changed")))
+    pages.with_mutex { mut p => p.routing_events.push(choice.event(id, at, took, error)) }
     selected = .Some(choice.model.clone())
     let send = choice.send()
     loop {

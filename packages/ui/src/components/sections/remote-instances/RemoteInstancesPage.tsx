@@ -854,7 +854,6 @@ export const RemoteInstancesPage: React.FC = () => {
     } catch {
       // keep null
     }
-    // A reachable address says nothing about permission to issue relay invites.
     return { localUrl, lanUrl, relayAvailable: false };
   }, [clientAuth]);
 

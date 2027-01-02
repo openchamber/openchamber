@@ -1,5 +1,4 @@
-// Files, storage, frame grants, generate, notifications, mentions, inline widgets, workflows and sync.
-import { packageOf, full, simple, seedFiles, seeds, withFiles, guestAuth, pluginKeyFile, zipBase64, manifestOf } from './fixtures.ts';
+import { packageOf, full, simple, seedFiles, seeds, withFiles, guestAuth, pluginKeyFile, zipBase64, manifestOf, type SeedExtra, type ManifestOptions } from './fixtures.ts';
 import { del, get, post, put, send, type Scene } from './scenes.ts';
 
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -9,11 +8,12 @@ const FULL_OPTIONS = {
   service: true, surface: true, marks: true, mentions: true, inlineWidgets: true, opencodePlugin: true, sessionEvents: true,
   integration: 'oauth', settings: true, filesystem: ['/p/home/files/**', '~/.config/guest/**'], origins: ['https://fonts.example.com'], urlSchemes: ['slack'],
   page: true, status: true, attach: true, background: true,
-} as const;
+} satisfies ManifestOptions;
 const nearFull = () => JSON.stringify(Object.fromEntries(Array.from({ length: 34 }, (_, i) => [`fill-${i}`, 'x'.repeat(60_000)])));
-const fullSpec = (more: Record<string, unknown> = {}) => ({ id: 'full', options: FULL_OPTIONS, files: { 'project/hello.txt': 'hi\n' }, extra: { grants: [], storageId: ID, notifyEnabled: true, ...more } });
-const fullSeed = (more: Record<string, unknown> = {}) => withFiles(seeds([fullSpec(more)]), pluginKeyFile());
-const installOf = (more: Record<string, unknown> = {}) => ({ storageId: ID, version: '1.0.0', revision: '{{rev}}', ...more });
+const fullSpec = (more: SeedExtra = {}) => ({ id: 'full', options: FULL_OPTIONS, files: { 'project/hello.txt': 'hi\n' }, extra: { grants: [], storageId: ID, notifyEnabled: true, ...more } });
+const fullSeed = (more: SeedExtra = {}) => withFiles(seeds([fullSpec(more)]), pluginKeyFile());
+type Installation = { storageId: string; version: string; revision: string | number };
+const installOf = (more: Partial<Installation> = {}): Installation => ({ storageId: ID, version: '1.0.0', revision: '{{rev}}', ...more });
 const widget = { name: 'RunCard', args: { id: '7' }, installation: installOf() };
 
 export const work = (): Scene[] => {

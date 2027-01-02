@@ -1,4 +1,3 @@
-// What the panel of a chat shows of the work it watches.
 import type { Ask, Scene, Step } from '../../play.ts';
 import { CLOCK, S, T, chat, roles, tool, wait } from './kit.ts';
 

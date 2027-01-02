@@ -54,8 +54,6 @@ const config = {
   appId: release.appId,
   productName: release.productName,
   electronVersion: process.env.OC_NIX_ELECTRON_VERSION || manifest.devDependencies.electron,
-  ...(process.env.OC_NIX_ELECTRON_VERSION ? { electronDist: process.env.ELECTRON_OVERRIDE_DIST_PATH } : {}),
-  // electron-builder 26.8.1 refuses `checksums`; this verifies against the release's own list.
   electronDownload: { isVerifyChecksum: true },
   npmRebuild: false,
   directories: { buildResources: release.directories.buildResources, output: path.join(root, 'dist') },
@@ -81,6 +79,7 @@ const config = {
     if (mac) createRequire(import.meta.url)('./after-pack.cjs').finishMacPackage(context, target);
   },
 };
+if (process.env.OC_NIX_ELECTRON_VERSION) config.electronDist = process.env.ELECTRON_OVERRIDE_DIST_PATH;
 
 const projectDir = await mkdtemp(path.join(tmpdir(), 'openchamber-blood-'));
 try {

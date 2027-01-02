@@ -1,7 +1,3 @@
-// A disposable server for curl: private home, one Git project, a random password.
-//   node stand.mjs blood [server binary]     default: the binary of `bun run build:blood`
-//   node stand.mjs web <checkout>            the old backend, a built checkout with packages/web
-// Prints the state file and curl examples, then runs until Ctrl+C and removes everything.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +13,6 @@ const lab = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(lab, '../../..');
 const kit = process.env.OC_BLOOD_KIT ?? path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4');
 const core = process.env.OPENCODE_SERVE ?? path.join(repo, 'packages/electron/resources/opencode-server/serve.mjs');
-// A lasting profile is refused below /tmp, and that is the mode people run.
 const parent = path.join(homedir(), '.cache/openchamber-lab');
 mkdirSync(parent, { recursive: true });
 const root = mkdtempSync(path.join(parent, 'stand-'));
@@ -26,7 +21,6 @@ const data = path.join(root, 'data');
 const project = path.join(root, 'project');
 for (const dir of [home, data, project]) mkdirSync(dir);
 writeFileSync(path.join(project, 'opencode.json'), '{}');
-// People have plugins of their own in OpenCode, and one must not change what agents get.
 mkdirSync(path.join(home, '.config/opencode/plugins'), { recursive: true });
 writeFileSync(path.join(home, '.config/opencode/plugins/mine.js'), "export default { id: 'mine', async setup() {} }\n");
 writeFileSync(path.join(project, 'a.txt'), 'one\n');
@@ -41,7 +35,6 @@ writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
   activeProjectId: projectId, lastDirectory: project,
 }));
 const password = randomBytes(24).toString('hex');
-// Never inherit the environment: a developer's shell holds real keys, and the server passes them to OpenCode.
 const env = {
   PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', TMPDIR: root,
   XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'),
@@ -54,8 +47,6 @@ if (kind === 'blood') {
   command = realpathSync(target ?? execFileSync('bash', [path.join(repo, 'packages/server-blood/dev.sh')],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim().split('\n').at(-1));
   args = ['--port', '0'];
-  // Browser sign-in needs an interface, and a lasting profile takes it only from beside libexec.
-  // A stub is enough for HTTP work.
   const dist = path.resolve(path.dirname(command), '../dist');
   if (!existsSync(path.join(dist, 'index.html'))) {
     mkdirSync(dist, { recursive: true });

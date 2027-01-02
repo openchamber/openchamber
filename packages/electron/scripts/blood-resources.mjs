@@ -21,7 +21,6 @@ export async function checkBloodUI(dist) {
   await access(path.join(dist, 'mini-chat.html'));
 }
 
-/** `contents: false` skips the checksums of every file: development starts the same unpacked package again and again. */
 export async function checkBloodResources(root, manifest, { contents = true } = {}) {
   const arch = bloodTarget();
   const platform = process.platform;

@@ -1,18 +1,20 @@
-// Agents of a workflow on another computer. Both computers have the stand-in for OpenCode of the chat scenes.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode } from '../chat/opencode.ts';
+import { fields, isFields, parsedFile, rows } from './fields.ts';
 import { password, type Play } from './play.ts';
-import type { Scene } from './scenes.ts';
 import type { Server } from './world.ts';
 
 type Stub = ReturnType<typeof startOpenCode>;
 export const stubs = new Map<string, Stub>();
-/** The environment of a server whose chats the scenes steer. */
 export const steered = (name: string) => { const stub = startOpenCode(['/p/project']); stubs.set(name, stub); return { OPENCODE_PORT: String(stub.port) }; };
-const chats = (server: Server) => stubs.get(server.name) as Stub;
+const chats = (server: Server) => {
+  const stub = stubs.get(server.name);
+  if (!stub) throw new Error(`No chats for ${server.name}`);
+  return stub;
+};
 
 const NODES = '/api/openchamber/nodes';
 const FLOWS = '/api/openchamber/workflows';
@@ -23,7 +25,6 @@ const origin = (server: Server) => {
   if (existsSync(path.join(top, '.git'))) return;
   for (const args of [['init', '-q', '-b', 'main'], ['remote', 'add', 'origin', 'https://example.invalid/Acme/App.git']]) execFileSync('git', args, { cwd: top, env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_GLOBAL: '/dev/null' } });
 };
-// What a server asked of its OpenCode about chats, without the reading that differs with the moment.
 const worked = (server: Server, from: number): Json => chats(server).log.slice(from).filter((item) => item.method !== 'GET' && item.path.startsWith('/api/session')).map((item) => ({ method: item.method, path: item.path, body: item.body }));
 
 type Far = { at: number; id: string; name: string; run: string; hubFrom: number; peerFrom: number };
@@ -40,10 +41,8 @@ export const ready = async (play: Play, script: string): Promise<Far> => {
     if (row?.reach === 'online' && row.projects !== null) name = String(row.name); else await Bun.sleep(200);
   }
   play.same(name, '<computer>');
-  // A computer that was just added takes no agents until its person allows it.
   await play.send(play.hub, 'PATCH', `${NODES}/${id}`, { body: { agents: true } });
   writeFileSync(path.join(play.hub.dir, 'project/.openchamber/workflows/far.js'), code(script.replaceAll('NAME', JSON.stringify(name)).replaceAll('NODE', JSON.stringify(id))));
-  // Files carry the time of the disk, not the fixed day of the stand.
   const mark = path.join(play.peer.dir, 'tmp/scene-starts');
   writeFileSync(mark, '');
   return { at: statSync(mark).mtimeMs, id, name, run: '', hubFrom: chats(play.hub).log.length, peerFrom: chats(play.peer).log.length };
@@ -64,7 +63,6 @@ const over = async (play: Play, far: Far, seconds = 90) => {
   }
   await Bun.sleep(600);
 };
-// The turn of the n-th chat there is asked for and starts.
 const turn = async (play: Play, n: number, seconds = 40) => {
   const stub = chats(play.peer);
   for (let wait = 0; wait < seconds * 10; wait += 1) {
@@ -77,21 +75,26 @@ const say = (play: Play, text: string, outcome: 'succeeded' | 'failed' = 'succee
 const finish = async (play: Play, far: Far) => {
   await play.ask('run', play.hub, 'GET', `${FLOWS}/${far.run}`);
   const list = await play.send(play.hub, 'GET', `${FLOWS}?directory=${here}`);
-  play.note('list', (list.body?.runs ?? []).filter((item: any) => item.id === far.run) as Json);
-  play.note('kept', JSON.parse(readFileSync(path.join(play.hub.dir, 'data/workflow-runs', `${far.run}.json`), 'utf8')) as Json);
+  const listed = isFields(list.body) ? list.body : { runs: [] };
+  play.note('list', rows(listed.runs ?? []).filter((item) => isFields(item) && item.id === far.run));
+  play.note('kept', parsedFile(path.join(play.hub.dir, 'data/workflow-runs', `${far.run}.json`)));
   play.note('asked there', worked(play.peer, far.peerFrom));
   play.note('asked here', worked(play.hub, far.hubFrom));
-  const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Json;
+  const read = (file: string) => parsedFile(file);
   const turns = path.join(play.peer.dir, 'data/node-workflow-turns');
   const files = existsSync(turns) ? readdirSync(turns).filter((name) => name.endsWith('.json')).map((name) => path.join(turns, name)).filter((file) => statSync(file).mtimeMs >= far.at).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs) : [];
   play.note('turns kept there', files.map(read));
   const box = path.join(play.peer.dir, 'data/dispatch-outbox.json');
-  if (existsSync(box)) play.note('outbox there', ((read(box) as any).entries ?? []).filter((item: any) => item.recipient?.runId === far.run));
+  if (existsSync(box)) {
+    const outbox = fields(read(box));
+    const entries = rows(outbox.entries ?? []);
+    play.note('outbox there', entries.filter((item) => isFields(item) && isFields(item.recipient) && item.recipient.runId === far.run));
+  }
   await play.send(play.hub, 'DELETE', `${NODES}/${far.id}`);
 };
 const prompts = (play: Play) => chats(play.peer).log.filter((item) => item.method === 'POST' && /\/prompt/.test(item.path)).length;
 
-export const agentScenes: { [name: string]: Scene } = {
+export const agentScenes = {
   'an agent works on another computer': async (play) => {
     const far = await ready(play, "const a = await agent('Say one', { label: 'First', target: { kind: 'node', node: NAME } })\nreturn { a }");
     const before = prompts(play);

@@ -35,10 +35,8 @@ export function checkBloodConfig({ bindHost, uiPassword, lanActive }) {
   }
 }
 
-// Names the launch decides itself. A value inherited from a terminal of another OpenChamber must not reach the server.
-const LAUNCH_NAME = /^(OPENCHAMBER_(LOCAL|EMBEDDED|SERVICE|DESKTOP|HANDOFF|UPDATE_OWNER|UI_PASSWORD|TERMINAL_PATH|RUNTIME|VERSION|DATA_DIR|INJECTED_ENV|DOCKER|FOREGROUND_BIND|GLOBAL_NPM)(_|$)|(ELECTRON_RUN_AS_NODE|NODE_CHANNEL_FD|ARGV0)$)/i;
+const LAUNCH_NAME = /^(OPENCHAMBER_(LOCAL|EMBEDDED|SERVICE|DESKTOP|HANDOFF|UPDATE_OWNER|UI_PASSWORD|TERMINAL_PATH|RUNTIME|VERSION|DATA_DIR|INJECTED_ENV|DOCKER|FOREGROUND_BIND|GLOBAL_NPM|NO_SUPERVISOR)(_|$)|(ELECTRON_RUN_AS_NODE|NODE_CHANNEL_FD|ARGV0)$)/i;
 
-// As stripAppImageLauncherEnv in host-shared, which the packaged smoke check cannot import: it runs this file unbundled.
 const APPIMAGE_ENTRIES = {
   PATH: ['', '/usr/sbin'], LD_LIBRARY_PATH: ['/usr/lib'],
   GSETTINGS_SCHEMA_DIR: ['/usr/share/glib-2.0/schemas'], XDG_DATA_DIRS: ['/usr/share'],
@@ -58,22 +56,18 @@ function stripAppImage(env) {
 
 const SHELL_OWN = new Set(['PWD', 'OLDPWD', 'SHLVL', '_']);
 
-// What the user's own programs get: the environment of the app, then what only the login shell knows, with the folders
-// of both paths. The app alone leaves out the shell's path when its own already looks like the user's.
 export function desktopShellEnvironment(source, platform = process.platform, loginShell = null) {
   const windows = platform === 'win32';
   const paths = windows ? path.win32 : path.posix;
   const env = {};
   const spelled = new Map();
   const add = (name, value) => {
-    // Windows reads names without letter case, and two spellings of one name would reach the server.
     const key = windows ? name.toUpperCase() : name;
     if (!value && spelled.has(key)) return;
     if (!spelled.has(key)) spelled.set(key, key === 'PATH' ? 'PATH' : name);
     env[spelled.get(key)] ||= value;
   };
   const refused = (name) => LAUNCH_NAME.test(name);
-  // What another launch of OpenChamber set for itself is not a choice of the person.
   const injected = new Set((source.OPENCHAMBER_INJECTED_ENV ?? '').split(','));
   for (const [name, value] of Object.entries(source)) if (value !== undefined && !refused(name) && !injected.has(name)) add(name, value);
   const shell = Object.entries(loginShell ?? {}).filter(([name]) => !refused(name) && !SHELL_OWN.has(name));
@@ -115,6 +109,7 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
     ...(windowChannel && desktopUpdater && { OPENCHAMBER_EMBEDDED_UPDATES: '1' }),
     ...(windowChannel && desktopSshForward && { OPENCHAMBER_EMBEDDED_FORWARD: '1' }),
     OPENCHAMBER_LOCAL_UI_PASSWORD: uiPassword || '',
+    OPENCHAMBER_NO_SUPERVISOR: '1',
     ...(lanActive && { OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: 'true' }),
     ...(lanBlockedReason && { OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON: lanBlockedReason }),
   });
@@ -139,12 +134,8 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
 }
 
 const run = promisify(execFile);
-// Background servers of `openchamber serve` of a version that cannot share the profile: the Node one and builds that
-// held it alone. They go on as this version, on the same port with the same password. All or none: beside one that
-// stays, as in a terminal or under a service manager, neither they nor this app could start.
 export async function restartOlderServers({ root, profile, env, platform = process.platform, settleMs = 1000, log = () => {} }) {
   const command = path.join(root, 'bin', 'openchamber');
-  // Windows cannot replace a program that runs from the app's folder. An AppImage's folder ends with the app.
   if (platform === 'win32' || env.APPDIR || !fs.existsSync(command)) return [];
   let records = [];
   try {
@@ -160,7 +151,6 @@ export async function restartOlderServers({ root, profile, env, platform = proce
   };
   try {
     if (!(await older()).length) return [];
-    // A server that starts right now signs its place a moment later.
     await new Promise((resolve) => { setTimeout(resolve, settleMs); });
     const found = await older();
     if (!found.length) return [];
@@ -173,12 +163,9 @@ export async function restartOlderServers({ root, profile, env, platform = proce
   }
 }
 
-// What the server says when it may not share the profile.
 export const profileTaken = (error) => /Another server already uses [^\n]*/.exec(String(error?.message ?? error))?.[0] ?? null;
 
-// The app waits 60 seconds for its service. The reason of a failure has to fit in before that.
 const START_TIMEOUT_MS = 55_000;
-// A server busy with its first work, as on a cold disk, answers the window late.
 const WINDOW_TIMEOUT_MS = 25_000;
 
 function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
@@ -237,7 +224,6 @@ function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
   };
 }
 
-// Long enough for the answer to reach the browser that asked for the update.
 const RESTART_DELAY_MS = 1000;
 
 export function desktopHostCalls({ desktopUpdater, desktopSshForward, getDesktopRuntimeConfig }, restartDelayMs = RESTART_DELAY_MS) {

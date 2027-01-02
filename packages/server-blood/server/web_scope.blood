@@ -300,7 +300,8 @@ priv fn sc_cookie(name: str, value: str, max_age: u64, secure: bool, same_site: 
     if max_age == 0 {
         out.push("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
     } else {
-        let line = http.date_header(std.time.Timestamp { ns: (wall_seconds + max_age).to_i64() * 1000000000 })
+        let expires = std.num.min(std.u64.saturating_add(wall_seconds, max_age), 9223372036u64)
+        let line = http.date_header(std.time.Timestamp { ns: expires.to_i64() * 1000000000 })
         out.push("Expires=${std.text.from_utf8_slice(line[6..35]) ?? ""}")
     }
     if secure { out.push("; Secure") }
@@ -507,6 +508,11 @@ priv fn sc_forwarded(fields: http.ClientHeaders) -> bool {
     false
 }
 
+priv fn sc_char_step(s: str, i: u64) -> u64 {
+    let size: u64 = std.text.decode_char(s, i).len
+    if size == 0 || i + size > s.len() { 1 } else { size }
+}
+
 priv fn sc_split_outside_quotes(value: str, separator: u8) -> Option<Vec<str>> {
     let parts: Vec<str> = []
     let part = ""
@@ -516,8 +522,9 @@ priv fn sc_split_outside_quotes(value: str, separator: u8) -> Option<Vec<str>> {
         let c = value.byte(i)
         if quoted && c == '\\' {
             if i + 1 < value.len() {
-                part.push(value[i..i + 2].clone())
-                i += 2
+                let end = i + 1 + sc_char_step(value, i + 1)
+                part.push(value[i..end].clone())
+                i = end
                 continue
             }
         } else if !quoted && c == separator {
@@ -528,8 +535,9 @@ priv fn sc_split_outside_quotes(value: str, separator: u8) -> Option<Vec<str>> {
         } else if c == '"' {
             quoted = !quoted
         }
-        part.push(value[i..i + 1].clone())
-        i += 1
+        let step = sc_char_step(value, i)
+        part.push(value[i..i + step].clone())
+        i += step
     }
     if quoted { return .None }
     parts.push(part)
@@ -544,11 +552,13 @@ priv fn sc_unquote(value: str) -> str {
         let i: u64 = 0
         while i < inner.len() {
             if inner.byte(i) == '\\' && i + 1 < inner.len() {
-                out.push(inner[i + 1..i + 2].clone())
-                i += 2
+                let step = sc_char_step(inner, i + 1)
+                out.push(inner[i + 1..i + 1 + step].clone())
+                i += 1 + step
             } else {
-                out.push(inner[i..i + 1].clone())
-                i += 1
+                let step = sc_char_step(inner, i)
+                out.push(inner[i..i + step].clone())
+                i += step
             }
         }
         return out

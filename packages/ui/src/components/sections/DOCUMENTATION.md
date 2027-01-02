@@ -1403,3 +1403,7 @@ No combobox primitive exists. A Custom… item keeps blends like `af_bella+af_sk
 ### Why the voice-list line wraps instead of truncating
 
 The line has a reserved one-line slot, so the common messages move nothing below it. It wraps because a phone has no tooltips and two of its messages are the fix itself (an environment variable, the address form); a longer message appears only after the user typed that address, below the field they typed into.
+
+### Remote instance and color field notes
+
+A relay connection tries the next candidate when relay is unreachable or the handshake fails, and falls through to the client-side guess when a direct candidate is unreachable; keeping null when no value is known. A reachable address says nothing about permission to issue relay invites. iOS opens a color input only when the tap lands on it, never from `click()` or `showPicker()`. The hex field takes a complete hex color as it is typed for a form whose Save can be tapped without leaving the field, and the "+" opens the system color picker beside the hex field once the color is custom.

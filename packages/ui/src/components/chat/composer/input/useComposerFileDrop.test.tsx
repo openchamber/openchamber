@@ -7,7 +7,8 @@ import { useComposerFileDrop } from './useComposerFileDrop';
 type Drop = ReturnType<typeof useComposerFileDrop>['handleDrop'];
 
 const renderDrop = (draft: string) => {
-    const state = { draft, attached: [] as string[] };
+    const attached: string[] = [];
+    const state = { draft, attached };
     const editor = {
         getSelection: () => ({ start: 0, end: state.draft.length }),
         replaceRange: (from: number, to: number, text: string) => { state.draft = state.draft.slice(0, from) + text + state.draft.slice(to); },
@@ -31,7 +32,13 @@ const renderDrop = (draft: string) => {
         return null;
     };
     renderToStaticMarkup(<Harness />);
-    const dropData = async (dataTransfer: Record<string, unknown>) => {
+    type DropDataTransfer = {
+        types?: readonly string[];
+        files?: File[];
+        items?: readonly unknown[];
+        getData: (format: string) => string;
+    };
+    const dropData = async (dataTransfer: DropDataTransfer) => {
         // SAFETY: the handler reads only the event members faked here.
         await drop?.({ preventDefault: () => undefined, stopPropagation: () => undefined, dataTransfer } as never);
     };
@@ -46,7 +53,7 @@ const finderDrop = (...paths: string[]) => {
     return { items, dataTransfer: { types: ['Files'], files: items.map((item) => item.file), items, getData: () => '' } };
 };
 
-const shell = globalThis as { window?: unknown };
+const shell: { window?: unknown } = globalThis;
 const originalWindow = shell.window;
 afterEach(() => { shell.window = originalWindow; });
 

@@ -82,7 +82,6 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
     let builtins: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let reader: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
     let routing: std.sync.Mutex<Routing> = std.sync.Mutex.new(new_routing())
-    let rewind: std.sync.Mutex<RewindProbe> = std.sync.Mutex.new(RewindProbe {})
     let attempts: std.sync.Mutex<ocoauth.Registry> = std.sync.Mutex.new(ocoauth.Registry.new())
     let metadata: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let file_owner: std.sync.Mutex<FileWrites> = file_writes(config)
@@ -452,6 +451,9 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             return .Reply(quota_reset_use(req, meta, config, pages, quota, reader, zone))
         }
         if quota_credential_route(meta.route_id) { return .Reply(quota_credential_request(req, meta, config, pages, quota)) }
+        if (quota_local(meta.route_id) || quota_slow(meta.route_id) || meta.route_id == 193) && ext_open(config) {
+            provide { ExtHost(config, pages, scm_env) } { usage_guests_read(config, pages, quota) }
+        }
         if quota_local(meta.route_id) { return .Reply(quota_local_read(req, meta, config, pages, quota)) }
         if quota_slow(meta.route_id) { return .Reply(quota_direct(req, meta, config, pages, quota, reader, zone)) }
         if meta.route_id == 193 {
@@ -583,7 +585,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             }
             return move result
         }
-        if meta.route_id >= 140 && meta.route_id <= 142 { return .Reply(capabilities(meta.route_id, config, rewind)) }
+        if meta.route_id >= 140 && meta.route_id <= 142 { return .Reply(capabilities(meta.route_id, config, pages)) }
         if meta.route_id == 148 { return .Reply(knowledge_summary(req, config, reader)) }
         if composer_route(meta.route_id) {
             return writes.with { mut _guard => reader.with { mut state => http.Outcome.Reply(model_visibility(req, config, mut state)) } }

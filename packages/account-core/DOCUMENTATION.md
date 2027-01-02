@@ -57,3 +57,7 @@ The trailer's declared size is attacker-controlled. Node's `gunzip` takes `maxOu
 ### Why diff3 gives up on very different texts
 
 The Myers diff keeps one row per edit step. Past 2,000 edit steps the side counts as one changed region, so the merge reports a whole-body conflict. A conflict is the safe answer for texts that different, and it keeps memory bounded on large plans.
+
+### Validation and transport notes
+
+A typed code is held as its canonical letters and may still have a wrong length or letter until validation rejects it. A connection lost inside a good answer is a network failure, not an unreadable answer.

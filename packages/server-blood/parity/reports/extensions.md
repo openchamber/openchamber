@@ -1,16 +1,16 @@
 # Extensions
 
-43 addresses, 1205 requests in 104 scenes. Written by `extensions/report.ts`.
+43 addresses, 1253 requests in 106 scenes. Written by `extensions/report.ts`.
 
 | Method | Address | Requests | Asked by | Old answers | Differences |
 |---|---|---|---|---|---|
 | GET | `/api/guest-files/{}/{}` | 22 | owner, device, hub, none | 200 ×15, 403 ×2, 404 ×5 | none |
 | GET | `/api/guests` | 61 | owner, device, hub, none | 200 ×57, 401 ×3, 500 ×1 | none |
 | POST | `/api/guests` | 60 | owner, device, hub, none | 200 ×8, 201 ×13, 400 ×32, 401 ×1, 409 ×6 | none |
-| DELETE | `/api/guests/{}` | 17 | owner, device, hub, none | 204 ×13, 401 ×1, 404 ×3 | none |
+| DELETE | `/api/guests/{}` | 18 | owner, device, hub, none | 204 ×14, 401 ×1, 404 ×3 | none |
 | GET | `/api/guests/{}/{}` | 40 | owner, device, hub, none | 200 ×26, 401 ×7, 404 ×7 | none |
-| PUT | `/api/guests/{}/capabilities` | 128 | owner, device, hub, none | 200 ×126, 401 ×1, 404 ×1 | none |
-| PUT | `/api/guests/{}/enabled` | 41 | owner, device, hub, none | 200 ×38, 401 ×1, 404 ×2 | none |
+| PUT | `/api/guests/{}/capabilities` | 133 | owner, device, hub, none | 200 ×131, 401 ×1, 404 ×1 | none |
+| PUT | `/api/guests/{}/enabled` | 44 | owner, device, hub, none | 200 ×41, 401 ×1, 404 ×2 | none |
 | POST | `/api/guests/{}/files` | 42 | owner, device, hub, none | 200 ×4, 400 ×34, 401 ×1, 404 ×3 | none |
 | PUT | `/api/guests/{}/folders` | 17 | owner, device, hub, none | 200 ×7, 400 ×6, 401 ×1, 404 ×3 | none |
 | POST | `/api/guests/{}/frame-grant` | 15 | owner, device, hub, none | 200 ×10, 401 ×1, 404 ×4 | none |
