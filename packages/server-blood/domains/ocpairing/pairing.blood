@@ -16,6 +16,8 @@ pub struct Store {
     pub machines_allowed: bool = false,
     /// The desktop app keeps other machines of the account out by default.
     pub desktop: bool = false,
+    /// Asks about a key without counting that as its use.
+    pub quiet: bool = false,
 }
 
 pub struct Options {

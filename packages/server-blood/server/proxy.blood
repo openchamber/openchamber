@@ -124,6 +124,8 @@ priv fn projected_read(req: http.Request, meta: http.RequestMeta, config: Access
         if !pages.with_mutex({ mut p => p.buffers.begin(id, ocproxy.Projection { path: path.clone(), query: query.clone(), shells: shells.clone(), data_dir: data_dir.clone(), roots_only }) }) {
             return .Reply(problem(503, "Too many pending reads"))
         }
+        let asked = web_ask(meta, req)
+        if !asked.known.is_empty() && !asked.reload { pages.with_mutex { mut p => p.known_tags.insert(id,asked.known.clone()) } }
         if replies { pages.with_mutex { mut p => p.published.insert(id,(owner.clone(),query.clone())) } }
         if path == "/api/session/active" { pages.with_mutex { mut p => p.active.insert(id, p.activity.begin()) } }
         else if !data_dir.is_empty() && req.route_id != 21 {

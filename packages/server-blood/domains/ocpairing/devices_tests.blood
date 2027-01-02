@@ -15,6 +15,10 @@ priv fn keys(profile: str) needs { std.sys.Fs, std.os.Libc, Native, std.sys.Cloc
     let one = store.create(NewClient { label: " Test ", method: "password" })?
     let id = text(one.client, "id")
     assert(text(one.client, "label") == "Test" && absent(one.client, "clientKind") && text(one.client, "authMethod") == "password")
+    // Asked about quietly, the key stays as it was.
+    let quiet = open_store(profile)
+    quiet.quiet = true
+    assert(quiet.device(one.clientToken, false)?.client_id == id && absent(row_of(store, id)?, "lastUsedAt"))
     assert(store.device(one.clientToken, false)?.client_id == id && store.live(id)?)
     let listed = row_of(store, id)?
     assert(flag(listed, "usable") && text(listed, "lastTransport") == "direct")

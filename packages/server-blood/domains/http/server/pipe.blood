@@ -679,7 +679,8 @@ priv fn pipe_op_step(
                     let (status, headers, body): (u16, ClientHeaders, BodyHandle) = OpenedResponse.into_parts(move response)
                     let pm: PipeMeta = inn.metas[idx]
                     pipe_strip_hop_by_hop(mut headers)
-                    let wants_body: bool = has_representation(status) && !pm.head_only
+                    // A HEAD asked upstream as a GET is answered from the whole body.
+                    let wants_body: bool = has_representation(status) && (!pm.head_only || pm.upstream_method is Method.Get)
                     if wants_body {
                         let ticket: ReactorTicket = ReactorTicket { slot: eslot, gen: egen }
                         pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: false }, now_ns)

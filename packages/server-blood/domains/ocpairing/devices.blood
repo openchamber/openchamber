@@ -164,7 +164,7 @@ pub fn Store.device(store: Store, token: str, relay: bool, approved_only: bool =
         if trim(text(row, "clientKind")) == "hub" || !opens(store, row, at, rows) || closed_to(store, dir, row) { fail .Unauthorized }
         // A forwarded event stream may use an existing grant, never upgrade it.
         if approved_only && (!flag(row, "usesRelay") || (row.get("localOnly") ?? .Null) != .Bool(false)) { fail .Unauthorized }
-        if used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
+        if !store.quiet && used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
         return Device { client_id: text(row, "id"), local_only: flag(row, "localOnly"), until: timestamp(trim(text(row, "expiresAt"))),
             account_machine: account_machine(row) }
     }

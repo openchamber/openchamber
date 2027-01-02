@@ -593,7 +593,7 @@ priv fn node_reply_step(mut p: Pages, move action: http.PipeAction, mut out: Vec
                 node_reply_text(mut p,reply,conn,meta,headers,head_only,minor,0,config,mut out)
                 return .None
             }
-            if has_body { p.node_replies.insert(id,move reply) } else { pages_clear(mut p,id) }
+            if has_body && !head_only { p.node_replies.insert(id,move reply) } else { pages_clear(mut p,id) }
             out.push(.OpenedHead { conn, meta, status:code, headers, head_only, minor, has_body })
         }
         .Chunk { conn, meta, flight, chunk, done, minor } => {
