@@ -133,8 +133,10 @@ static int web_lookup(int port, Running *out) {
     bool ours = out->fd >= 0 && !exited(out->fd, 0) && rec->ticks && (named || confirmed);
     if (!ours || available_port(rec->host, port)) {
         if (out->fd >= 0) close(out->fd);
-        // This command writes the record of a foreground server just before it starts to listen.
-        if (!ours || !out->foreground) web_forget(port);
+        // A server can have a record just before it starts to listen.
+        struct stat s;
+        bool fresh = !fstatat(registry, name, &s, AT_SYMLINK_NOFOLLOW) && time(NULL) - s.st_mtime < 60;
+        if (!ours || (!out->foreground && !fresh)) web_forget(port);
         return -1;
     }
     rec->api_only = web_true(json, "apiOnly");

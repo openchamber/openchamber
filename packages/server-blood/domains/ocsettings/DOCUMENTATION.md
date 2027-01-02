@@ -68,8 +68,9 @@ not-found. Only `true` permits `stored.persisted()`. On `false`, reload the
 source and retry the operation against current state. A failed directory
 sync or final verification can follow a successful rename.
 
-The write takes the web `settings.json.lock` exclusively, refusing a busy
-lock immediately. It never reclaims another writer's lock. Read and rename
+The write takes the web `settings.json.lock` exclusively. Its owner also holds
+`flock` on that file, so a file without an owner is removed at the next write.
+`lock_settle` in `server/` removes those of a dead old server at start. Read and rename
 use a pinned private POSIX directory and no-follow opens. A fresh read keeps
 unrelated changes, including opaque JSON escapes and numbers. Only the policy
 value changes. The replacement preserves uid, gid and mode bits, refusing

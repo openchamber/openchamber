@@ -94,15 +94,13 @@ priv fn machine_change(config: Access, work: (mut MachineBook) -> bool) -> bool
     if !machine_prepare(config) { return false }
     let dir = std.os.DirFd.open_dir_nofollow("${config.profile.path}/nodes") ?? return false
     defer dir.close_quiet()
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
     let until = std.sys.Clock.now() + 10000000000
     let lock = loop {
-        if (try dir.open_at_bytes(std.bytes.of_str("registry.lock"), flags, 0o600)) is .Ok(fd) { break fd }
+        if (try ocdirlock.owner_take(dir, "registry.lock")) is .Ok(fd) { break fd }
         if std.sys.Clock.now() >= until { return false }
         std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
     }
-    defer std.os.close_quiet(move lock)
-    defer { dir.unlink_at("registry.lock", 0) ?? () }
+    defer ocdirlock.owner_release(dir, "registry.lock", move lock)
     let book = machine_book(config) ?? return false
     if !work(mut book) { return false }
     machine_store(config,dir,book)

@@ -362,7 +362,7 @@ priv fn push_finish(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, line: Pu
     }
 }
 
-priv fn push_told(config: Access, messages: Vec<PushMessage>) -> bool needs { occrypt.Crypto, PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
+priv fn push_told(config: Access, messages: Vec<PushMessage>) -> bool needs { std.os.Libc, occrypt.Crypto, PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
     if messages.is_empty() { return false }
     let sent = false
     let results = push_wire(config,messages)

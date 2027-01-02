@@ -42,6 +42,8 @@ priv shareable extern service FetchNative {
     fn quota(input: [u8], mut out: [u8]) -> u64 = "ocfetch_quota"
     // Starts requests, a JSON list. models_state and models_read give the replies.
     fn forge(input: [u8]) -> u64 = "ocfetch_forge"
+    // The browser left before the file began.
+    fn forge_leave(id: u64) = "ocfetch_forge_leave"
     fn guest_zip(url: std.ffi.CStr) -> u64 = "ocfetch_guest_zip"
     // One request as JavaScript's fetch sends it: the size of a JSON head, the head and the bytes, in and out. Read like a download.
     fn outside(input: [u8]) -> u64 = "ocfetch_outside"
@@ -54,6 +56,9 @@ priv shareable extern service FetchNative {
     fn outside_heard() = "ocfetch_outside_heard"
     fn models_state(id: u64) -> i64 = "ocfetch_models_state"
     fn models_read(id: u64, mut out: [u8]) = "ocfetch_models_read"
+    // A file that passes through: bytes written, 0 when none are here yet, -1 after the last, -2 when it broke off.
+    fn stream_read(id: u64, mut out: [u8]) -> i64 = "ocfetch_stream_read"
+    fn stream_close(id: u64) = "ocfetch_stream_close"
     fn models_stop() = "ocfetch_models_stop"
 }
 

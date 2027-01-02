@@ -5,17 +5,10 @@ namespace server
 priv fn sa_commit(dir: std.os.DirFd, config: Access, file: str, original: str, next: str) -> bool
     needs { std.sys.Fs, std.os.Libc } {
     let lock = "$file.lock"
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
-    let fd = dir.open_at_bytes(std.bytes.of_str(lock),flags,0o600) ?? return false
-    defer std.os.close_quiet(move fd)
+    let fd = ocdirlock.owner_take(dir,lock) ?? return false
+    defer ocdirlock.owner_release(dir,lock,move fd)
     let st = fd.fstat() ?? return false
     let pin = Profile { path: lock.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
-    defer {
-        let current: Option<std.sys.CStat> = try dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW)
-        if current is .Some(last) {
-            if writer_stat(last,pin) { dir.unlink_at(lock,0) ?? () }
-        }
-    }
     writer_stat(st,pin) && writer_dir(config,dir) &&
         writer_stat(dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW) ?? return false,pin) &&
         checkpoint(dir,config,file,original,next)

@@ -29,7 +29,8 @@ priv fn children_waiting(owner: ChildrenOwner, now: u64) -> bool {
 }
 
 priv fn children_connected(mut owner: ChildrenOwner) {
-    if owner.stopped { return }
+    // The feed and the clock may both see that it connected. A second start would refuse who waits for the first.
+    if owner.stopped || owner.live { return }
     owner.live = true
     // Keep exclusions for parents that may no longer appear after reconnect.
     owner.stream = owner.index.connect()

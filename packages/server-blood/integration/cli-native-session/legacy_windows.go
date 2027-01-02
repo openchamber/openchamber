@@ -123,7 +123,6 @@ func loadLegacy(i installation, native map[int]bool) []liveLocator {
 		pidPath := filepath.Join(dir, name)
 		jsonPath := filepath.Join(dir, fmt.Sprintf("openchamber-%d.json", port))
 		if native[port] {
-			removeLegacyFiles(legacyRecord{pidPath: pidPath, jsonPath: jsonPath})
 			continue
 		}
 		rawPID, err := os.ReadFile(pidPath)
@@ -164,7 +163,7 @@ func loadLegacy(i installation, native map[int]bool) []liveLocator {
 			removeLegacyFiles(rec)
 			continue
 		}
-		if info.PID > 0 && info.PID != pid {
+		if info.PID > 0 && info.PID != pid && !childOf(info.PID, pid) {
 			removeLegacyFiles(rec)
 			continue
 		}
