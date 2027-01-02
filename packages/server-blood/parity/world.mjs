@@ -54,7 +54,8 @@ await Promise.all(addresses.map((address, i) => new Promise((done, fail) => crea
   for (const end of [line, socket]) end.on('error', () => { line.destroy(); socket.destroy(); });
 }).on('error', fail).listen(3128, address, done))));
 const control = createHttp(async (req, res) => {
-  const world = worlds[Number(req.url.slice(1))];
+  // Another server on this machine looks for dev servers and asks GET / of every port. That takes no log.
+  const world = /^\/\d+$/.test(req.url) ? worlds[Number(req.url.slice(1))] : undefined;
   if (!world) { res.statusCode = 404; res.end(); return; }
   if (req.method === 'PUT') {
     let text = '';

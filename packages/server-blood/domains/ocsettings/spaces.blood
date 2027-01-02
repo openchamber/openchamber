@@ -57,10 +57,10 @@ priv fn space_edit(data: str, expected: std.json.Value, key: str, value: std.jso
 }
 
 priv fn save_space_settings(path: str, dev: u64, inode: u64, expected: std.json.Value, key: str, value: std.json.Value)
-    -> std.json.Value needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
+    -> std.json.Value needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
     let dir = profile_dir(path,dev,inode)?
     defer dir.close_quiet()
-    let lock = exclusive(dir,SETTINGS_LOCK)?
+    let lock = settings_lock(dir)?
     defer std.os.close_quiet(move lock)
     defer unlink_owned(dir,SETTINGS_LOCK,lock)
     let before = space_source(dir)?
@@ -97,7 +97,7 @@ priv fn save_space_settings(path: str, dev: u64, inode: u64, expected: std.json.
 }
 
 pub fn Reader.space_patch(mut reader: Reader, dev: u64, inode: u64, expected: std.json.Value, key: str, value: std.json.Value)
-    -> bool needs { std.sys.Fs, std.os.Libc } {
+    -> bool needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     reader.instance = save_space_settings(reader.directory,dev,inode,expected,key,value) ?? return false
     true
 }

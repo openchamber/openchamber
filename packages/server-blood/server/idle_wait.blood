@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Told, Roots }
 
-priv const BELL_COUNT: u64 = 36
+priv const BELL_COUNT: u64 = 38
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -50,6 +50,8 @@ priv fn bell_index(at: Bell) -> u64 {
         .Moves => 33,
         .Heard => 34,
         .Voices => 35,
+        .Told => 36,
+        .Roots => 37,
     }
 }
 
@@ -104,8 +106,8 @@ priv fn bells_working(bells: std.sync.Shared<Bells>) -> bool { bells.with { b =>
 priv fn bells_rest(bells: std.sync.Shared<Bells>, at: Bell, quiet: bool, step: u64, limit: u64 = BELL_NS) needs { std.sys.Clock } {
     let bit: u64 = 1 << bell_index(at)
     // The index keeps its own pace for as long as search is on, and nothing it
-    // does goes through the reactor.
-    let counted = !(at is .Search)
+    // does goes through the reactor. Neither does a look at the folders.
+    let counted = !(at is .Search) && !(at is .Roots)
     if !quiet {
         if counted { bells.with { b => let _ = b.busy.fetch_or(bit,.AcqRel) } }
         std.sys.Clock.sleep(std.time.Duration { ns: step.to_i64() })
@@ -274,6 +276,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if !p.goal_signals.is_empty() { bells_ring(bells,.Goals); rung = true }
         if !p.space_chats.is_empty() { bells_ring(bells,.Space); rung = true }
         if cards_calls(p) { bells_ring(bells,.Cards); rung = true }
+        if !p.tracker_events.is_empty() { bells_ring(bells,.Told); rung = true }
         if !p.tree_jobs.is_empty() { bells_ring(bells,.Trees); rung = true }
         if !p.chat_renames.is_empty() { bells_ring(bells,.Renames); rung = true }
         if ext_calls(p.extensions.services) { bells_ring(bells,.Extensions); rung = true }
@@ -282,6 +285,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { bells_ring(bells,.Modes); rung = true }
         if page_calls(p.page_work,now) { bells_ring(bells,.Pages); rung = true }
         if search_calls(p) { bells_ring(bells,.Search) }
+        if p.places.look { bells_ring(bells,.Roots) }
         if chat_cleanup_calls(p) { bells_ring(bells,.Chat); rung = true }
         if voices_called(p) { bells_ring(bells,.Voices); rung = true }
         if session_recovery_calls(p) { bells_ring(bells,.Recovery); rung = true }

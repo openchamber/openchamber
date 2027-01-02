@@ -1,5 +1,6 @@
 // Two computers, the relay between them and the programs a server calls, all on this machine.
 // A hub asks another computer. Everything it sends passes a door that writes it down and can break.
+import { clockEnv, clockMount } from '../clock.ts';
 import { spawn, type Subprocess } from 'bun';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -200,6 +201,8 @@ export type Server = { name: string; kind: string; url: string; port: number; co
 const children: Subprocess[] = [];
 const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
+// A run that only starts others never opens a server, so nothing else removes its folder.
+process.on('exit', () => rmSync(root, { recursive: true, force: true }));
 export const standRoot = root;
 
 // Programs the server starts. Each writes down its arguments and input, then answers from a table.
@@ -239,7 +242,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', options: 
   stops.push(() => { clearInterval(pulse); stub.stop(); });
   const port = at ?? await freePort();
   const serverId = serverIdOf(identity);
-  const env: Record<string, string> = {
+  const env: Record<string, string> = { ...clockEnv(),
     PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
     XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
@@ -272,7 +275,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', options: 
   ordinaryFolders(dir);
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
-    '--ro-bind', checkout, checkout, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
+    ...clockMount(), '--ro-bind', checkout, checkout, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     '--ro-bind', root, root, '--bind', dir, '/p', ...(real ? ['--ro-bind', program, '/oc/opencode'] : []), ...binds, '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });

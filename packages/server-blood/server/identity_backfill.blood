@@ -5,7 +5,7 @@ namespace server
 
 priv struct SignedIn { provider: str, instance: str, id: str, user: std.json.Value }
 
-priv fn signed_in(config: Access) -> Vec<SignedIn> needs { std.sys.Fs, std.os.Libc } {
+priv fn signed_in(config: Access, hosts: Vec<(str, str)>) -> Vec<SignedIn> needs { std.sys.Fs, std.os.Libc } {
     let out: Vec<SignedIn> = []
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return out
     defer dir.close_quiet()
@@ -13,7 +13,9 @@ priv fn signed_in(config: Access) -> Vec<SignedIn> needs { std.sys.Fs, std.os.Li
     signed_in_rows(mut out, hub, "github", "github.com")
     let raw = result_raw(dir, "source-control-auth.json") ?? ""
     let doc = std.json.Value.parse(raw) ?? return out
-    for provider in ["github", "gitlab", "gitea", "gerrit", "forgejo"] {
+    let known: Vec<str> = ["github", "gitlab", "gitea", "gerrit", "forgejo"]
+    for (id, _) in hosts { known.push(id.clone()) }
+    for provider in known {
         let section = ((doc.get("providers") ?? .Null).get(provider) ?? .Null).get("instances") ?? .Null
         if section is .Object { keys, .. } {
             for i in 0..keys.len() { signed_in_rows(mut out, raw, provider, keys[i]) }
@@ -34,17 +36,17 @@ priv fn signed_in_rows(mut out: Vec<SignedIn>, raw: str, provider: str, instance
     }
 }
 
-priv fn identity_backfill(config: Access, context: ocrepo.Context) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
-    for account in signed_in(config) {
+priv fn identity_backfill(config: Access, context: ocrepo.Context, hosts: Vec<(str, str)>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
+    for account in signed_in(config, hosts) {
         let listed = ocrepo.apply(context, .List)
         if listed.status != 200 { return }
-        let op = identity_wanted(account, std.json.Value.parse(listed.body) ?? return) ?? continue
+        let op = identity_wanted(account, std.json.Value.parse(listed.body) ?? return, hosts) ?? continue
         let _ = ocrepo.apply(context, op)
     }
 }
 
 // None when the account already has a profile, or too little is known for one.
-priv fn identity_wanted(account: SignedIn, rows: std.json.Value) -> Option<ocrepo.Operation> needs { std.sys.Clock, std.sys.Random } {
+priv fn identity_wanted(account: SignedIn, rows: std.json.Value, hosts: Vec<(str, str)>) -> Option<ocrepo.Operation> needs { std.sys.Clock, std.sys.Random } {
     let login = field_text(account.user, "login").trim()
     if login.is_empty() { login = field_text(account.user, "username").trim() }
     let person = field_text(account.user, "name").trim()
@@ -69,7 +71,11 @@ priv fn identity_wanted(account: SignedIn, rows: std.json.Value) -> Option<ocrep
     if same is .Some(row) { return .Some(.Update(field_text(row, "id"), service_replace(row, "account", .Some(owner)).encode())) }
     if person.is_empty() || mail.is_empty() { return .None }
     let wanted = if login.is_empty() { person.clone() } else { login.clone() }
-    let label = match account.provider { "github" => "GitHub", "gitlab" => "GitLab", "gitea" => "Gitea", "gerrit" => "Gerrit", _ => "Forgejo" }
+    let label = match account.provider { "github" => "GitHub", "gitlab" => "GitLab", "gitea" => "Gitea", "gerrit" => "Gerrit", "forgejo" => "Forgejo", _ => "" }
+    let icon = account.provider.clone()
+    for (id, shown) in hosts { if label.is_empty() && id == account.provider { label = shown.clone(); icon = "branch" } }
+    // An extension that is gone says nothing of its accounts.
+    if label.is_empty() { return .None }
     let host = account.instance.clone()
     if net_at(host, "://") is .Some(at) { host = host[at + 3..].clone() }
     host = host.split("/")[0].clone()
@@ -84,6 +90,6 @@ priv fn identity_wanted(account: SignedIn, rows: std.json.Value) -> Option<ocrep
     let row = net_pair("id", "identity-${machine_time()}-${tail[0..7]}")
     for (key, value) in [("name", name), ("userName", person), ("userEmail", mail)] { row = service_replace(row, key, .Some(.Str(value.clone()))) }
     row = service_replace(row, "account", .Some(owner))
-    for (key, value) in [("transport", "account"), ("color", "keyword"), ("icon", account.provider.clone())] { row = service_replace(row, key, .Some(.Str(value.clone()))) }
+    for (key, value) in [("transport", "account"), ("color", "keyword"), ("icon", icon)] { row = service_replace(row, key, .Some(.Str(value.clone()))) }
     .Some(.Create(row.encode()))
 }

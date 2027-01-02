@@ -1,0 +1,32 @@
+namespace server
+
+// An item in the tracker of an extension hears that the chat started from it finished or failed.
+// A slow service of an extension holds only this loop.
+priv fn told_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, home: str, whole: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let next = pages.with_mutex { mut p =>
+            let input = p.tracker_events.get_cloned(0) ?? return Option<str>.None
+            p.tracker_events = p.tracker_events.slice(1, p.tracker_events.len())
+            .Some(input)
+        }
+        if next is .Some(input) {
+            let doc = std.json.Value.parse(input) ?? .Null
+            let session = field_text(doc, "sessionId")
+            if told_linked(config, session) {
+                let turn = std.sync.Shared.new_mutex(ForgeTurn {})
+                defer turn.release_mutex()
+                provide { ForgeHost(config, home, pages, turn, whole) } { ocforge.ext_trackers_told(session, field_text(doc, "kind")) }
+            }
+        }
+        bells_rest(bells, .Told, pages.with_mutex({ mut p => p.tracker_events.is_empty() }), 100000000)
+    }
+}
+
+// Most chats were started from no item, and then no extension is asked about.
+priv fn told_linked(config: Access, session: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if session.is_empty() || !valid_profile(config) { return false }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    (result_raw(dir, "tracker-accounts.json") ?? "").contains(std.json.encode(session))
+}

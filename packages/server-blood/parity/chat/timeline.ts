@@ -2,6 +2,7 @@
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { clockShift } from '../clock.ts';
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -12,7 +13,7 @@ export class Timeline {
   private starts: number[] = [];
   constructor(start: string, private file: string) { this.starts.push(Date.parse(start)); this.shift = Date.parse(start) - Date.now(); writeFileSync(file, Buffer.alloc(8), { mode: 0o600 }); this.write(); }
   // In place: the servers have the file mapped.
-  private write() { const cell = Buffer.alloc(8); cell.writeBigInt64LE(BigInt(this.shift)); const file = openSync(this.file, 'r+'); writeSync(file, cell, 0, 8, 0); closeSync(file); }
+  private write() { const cell = Buffer.alloc(8); cell.writeBigInt64LE(BigInt(this.shift + clockShift())); const file = openSync(this.file, 'r+'); writeSync(file, cell, 0, 8, 0); closeSync(file); }
   set(at: string) { this.starts.push(Date.parse(at)); this.shift = Date.parse(at) - Date.now(); this.write(); }
   // A whole minute was chosen by a schedule and has to be the same on both servers. Any other moment is when something happened.
   number(value: number): string {
