@@ -118,10 +118,32 @@ priv fn discover_closed(port: u16) -> bool {
     false
 }
 
-priv fn discover_reason(kind: http.RequestError, url: std.url.Url) -> str {
+// `http.DnsLookup` that keeps the word Node has for a failed lookup, which the client itself drops.
+priv layer DiscoverLookup(word: std.sync.Shared<std.sync.Mutex<str>>): http.HostLookup needs { std.sys.Dns } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let bare = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+        if http.parse_ip(bare).is_some() { return [bare] }
+        try { std.sys.Dns.resolve(host)? } catch {
+            reason => {
+                word.with_mutex { mut w => w = discover_lookup_word(reason) }
+                fail http.FetchError.NoAddress { host: host.clone() }
+            },
+        }
+    }
+}
+
+priv fn discover_lookup_word(reason: std.sys.DnsError) -> str {
+    match reason {
+        .TemporaryFailure { .. } => "EAI_AGAIN",
+        .ServerFailure { .. } => "EAI_FAIL",
+        _ => "ENOTFOUND",
+    }
+}
+
+priv fn discover_reason(kind: http.RequestError, url: std.url.Url, lookup: str = "ENOTFOUND") -> str {
     let port = url.port ?? (if url.scheme == "http" { 80 } else { 443 })
     match kind {
-        .Dns { .. } => "getaddrinfo ENOTFOUND ${url.host}",
+        .Dns { .. } => "getaddrinfo $lookup ${url.host}",
         .Connect { .. } => "connect ECONNREFUSED ${url.host}:$port",
         .Timeout { .. } => "The operation was aborted due to timeout",
         .Tls { kind, .. } => match kind {
@@ -159,9 +181,11 @@ priv fn discover_fetch(config: Access, url: std.url.Url, address: str, headers: 
         for (old, _value) in headers { if old.eq_ignore_ascii_case(name) { given = true } }
         if !given { req = req.with_header(name, value) ?? fail provider_lost("$failed fetch failed") }
     }
-    let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    let word = std.sync.Shared.new_mutex("ENOTFOUND")
+    defer word.release_mutex()
+    let reply = provide { DiscoverLookup(word), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         http.Client.execute(req.with_max_response_bytes(5242880).with_timeout(http.ClientTimeout { total_ms: 8000, connect_ms: 8000, headers_ms: 8000, idle_ms: 8000 })) catch {
-            http.ClientError.Request { kind, .. } => fail provider_lost("$failed ${discover_reason(kind, url)}"),
+            http.ClientError.Request { kind, .. } => fail provider_lost("$failed ${discover_reason(kind, url, word.with_mutex({ mut w => w.clone() }))}"),
             http.ClientError.Response { kind, .. } => {
                 if kind is .BodyTooLarge { .. } { fail provider_lost("Provider model response is too large", "response_too_large") }
                 fail provider_lost("$failed other side closed")
