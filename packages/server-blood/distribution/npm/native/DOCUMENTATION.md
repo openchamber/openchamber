@@ -28,6 +28,8 @@ Core integration. No runtime registry of external handles is needed.
 
 From `distribution/npm` with Blood 0.0.30 and Node 24, build the production
 component with `node build-native.mjs /absolute/output/openchamber.node`.
+Add `--target darwin-arm64` or `--target win32-x64` to cross-build. `BLOOD_CC`
+selects the compiler with the system headers and libraries of the target.
 To exercise the additional test-only bindings in a clean environment:
 
 ```sh
