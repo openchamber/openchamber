@@ -112,7 +112,7 @@ const signin: Chain = {
     await play.signIn(play.a, 'acc_second', true);
     await settle();
     await play.ask('keys', play.a, 'GET', '/keys');
-    await play.ask('sync', play.a, 'GET', '/sync/status');
+    await board(play, 'sync', play.a);
     await play.told('after', play.a);
     play.passed('after');
     store(play, 'after', play.a);
@@ -284,7 +284,7 @@ const keys: Chain = {
     await play.ask('ready', play.a, 'GET', '/keys');
     await play.ask('setup when ready', play.a, 'POST', `${ACCOUNT}/keys/setup`);
     await play.ask('enrol when ready', play.a, 'POST', `${ACCOUNT}/keys/enrol`, { body: {} });
-    await play.ask('sync', play.a, 'GET', '/sync/status');
+    await board(play, 'sync', play.a);
     store(play, 'ready', play.a);
     await play.told('ready', play.a, /account-keys/);
     play.passed('ready', (item) => !item.path.startsWith('/v1/sync'));
@@ -472,7 +472,7 @@ const keys: Chain = {
     await settle();
     await play.ask('a new storage', play.a, 'GET', '/keys');
     await synced(play, play.a);
-    await play.ask('sync', play.a, 'GET', '/sync/status');
+    await board(play, 'sync', play.a);
     store(play, 'after', play.a);
     await play.told('after', play.a, /account-keys/);
   },
@@ -482,10 +482,8 @@ const snippets = (at: Machine) => path.join(at.server.dir, 'home/.config/opencod
 const seed = (at: Machine, files: { [name: string]: string }) => { for (const [name, text] of Object.entries(files)) { const file = path.join(at.server.dir, 'home/.config/opencode', name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); } };
 const synced = (play: Play, at: Machine, seconds = 30) => play.until('', at, '/sync/status', (body) => body.configured && body.status.state === 'idle' && Object.values(body.status.namespaces).every((item: any) => item.lastSyncedAt !== null || ['disabled', 'retired', 'needs-choice', 'blocked-by-policy'].includes(item.state)), seconds);
 // A pass that happens to run at this moment is chance, so the look waits for its end.
-const board = async (play: Play, step: string, at: Machine) => {
-  await play.until('', at, '/sync/status', (body) => !body.configured || body.status.state !== 'syncing' && Object.values(body.status.namespaces).every((item: any) => item.state !== 'syncing'), 20);
-  return play.ask(step, at, 'GET', '/sync/status');
-};
+const board = (play: Play, step: string, at: Machine) => play.ask(step, at, 'GET', '/sync/status', {}, (body) => !body?.configured
+  || body.status.state !== 'syncing' && Object.values(body.status.namespaces).every((item: any) => item.state !== 'syncing'));
 const held = async (play: Play, step: string, phone: Phone, named = true) => {
   const out: { [name: string]: any } = {};
   for (const name of [...play.service.keysOf('acc_first').spaces.keys()].sort()) out[name] = (await play.core.items(play.service, phone, name)).map((item: any) =>
@@ -804,9 +802,10 @@ const moved: Chain = {
     await synced(play, play.a);
     await play.join(play.b, play.a);
     await synced(play, play.b);
-    await play.ask('b', play.b, 'GET', '/sync/status');
+    await board(play, 'b', play.b);
     const own = play.read(play.a, 'openchamber-account.json')?.accounts?.[0];
-    play.passed('before');
+    // The channel tells both servers to look for news, and whether that look comes before this line is chance.
+    play.passed('before', (item) => !/since=[1-9]/.test(item.path));
     const [first, second] = [play.a.kind, play.b.kind];
     await play.again(play.a, second);
     await synced(play, play.a);
@@ -1025,7 +1024,7 @@ const kinds: Chain = {
     await board(play, 'status', play.b);
   },
   'what both hold at the end': async (play) => {
-    for (const at of [play.a, play.b]) { await now(play, 'profile', at); await play.ask('status', at, 'GET', '/sync/status'); play.files('files', at, 'account-sync'); }
+    for (const at of [play.a, play.b]) { await now(play, 'profile', at); await board(play, 'status', at); play.files('files', at, 'account-sync'); }
     play.passed('after', (item) => !item.path.startsWith('/v1/sync'));
   },
 };
