@@ -55,8 +55,6 @@ priv fn usage_guests_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 // Asks the service of an extension for its usage. It gets only the logins its manifest names.
 priv fn usage_guest_ask(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, a: ocquota.Adapter, entries: std.json.Value, at: ocquota.At) -> ocquota.Response
     needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
-    // A text instead of the list of logins says why OpenCode gave none.
-    if entries.as_str() is .Some(why) { return .Failed(why) }
     let rows = pages.with_mutex { mut p => p.usage_guests.rows.clone() }
     let guest = std.json.Value.Null
     for row in rows { if "ext-${ocext.text(row, "id")}" == a.id { guest = row.clone() } }

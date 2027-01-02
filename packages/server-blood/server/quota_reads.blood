@@ -171,6 +171,8 @@ priv struct QuotaSources {
     home: str = "",
     // A digest of the logins above. It never leaves the process.
     mark: str = "",
+    // OpenCode gave no logins, and this is what the provider says about it.
+    refused: str = "",
 }
 
 priv enum BalanceResult { Row(ocquota.Reply), Unavailable, Denied(http.Response) }
@@ -241,6 +243,10 @@ priv fn quota_sources(config: Access, id: str, aliases: Vec<str>) -> Option<Quot
     // These three keep their login here, not in OpenCode.
     let own = id == "cursor" || id == "exe-dev" || id == "zenmux"
     let entries = if own { std.json.Value.parse("[]") ?? .Null } else { login_entries(config) }
+    if entries.as_str() is .Some(why) {
+        return .Some(QuotaSources { entries: .Null, home: if id == "claude" { claude_home(config) } else { "" },
+            refused: if id == "xai" { "Failed to read xAI OAuth credentials" } else { why } })
+    }
     if !entries.is_array() { return .None }
     // These two once kept a login here. The old server removed it at every read.
     if (id == "opencode-go" || id == "ollama-cloud") && valid_profile(config) {
@@ -898,6 +904,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
         let at = ocquota.At { ms: now, offset }
         let identity = quota_identity(id, src.login, now, src.home)
         selection = identity.selection.clone()
+        if !src.refused.is_empty() { return .Row(quota.with { mut r => r.stopped(id, selection, src.refused, now) }) }
         let turn: Option<u64> = quota.with { mut r => r.choose(id, src.mark, look) }
         identity.turn = turn ?? continue
         let step = quota.with { mut r => r.begin(id, identity, now) }
@@ -940,7 +947,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
                 } else {
                     // The answer counts only if the logins, read after it, are still the ones it was asked with.
                     let after = quota.with { mut r => r.look() }
-                    let fresh = quota_sources(config, id, aliases)
+                    let fresh = quota_sources(config, id, aliases).filter({ seen => seen.refused.is_empty() })
                     let done = quota.with { mut r =>
                         if fresh is .Some(seen) && r.choose(id, seen.mark, after) == .Some(identity.turn) {
                             r.finish(job.ticket, response, selection, machine_time())
