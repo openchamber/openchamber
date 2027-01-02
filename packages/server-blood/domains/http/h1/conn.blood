@@ -48,7 +48,7 @@ pub struct Config {
     /// `idle_ms`). Armed by a request's first byte, never before one: an idle connection waits
     /// the whole `idle_ms`.
     pub read_progress_ms: u64 = 0,
-    /// How long the peer may take to read the answers written in one turn.
+    /// How long the peer may read nothing of the answers written to it.
     pub write_ms: u64 = 30000,
     /// How long a closing connection waits for the peer to close its side.
     pub linger_ms: u64 = 2000,
@@ -1578,7 +1578,14 @@ pub fn wrote(mut c: Conn, n: u64, config: Config, now_ms: u64) requires c.sent +
 /// reclaim its allocation before the ordinary idle-buffer release policy.
 priv fn record_write(mut c: Conn, n: u64, cfg: Config, now_ms: u64) -> bool {
     c.sent += n
-    if c.sent != c.tx.len() { return false }
+    if c.sent != c.tx.len() {
+        // `write_ms` ends a peer that stopped reading. One that reads a long answer slowly goes on,
+        // while an interim 100 keeps the time of its request, see finish_reading.
+        if n > 0 && c.state.mode == PHASE_WRITING && c.state.aux == 0 && !c.head_checked() {
+            c.state.until_ms = sat_add_u64(now_ms, cfg.write_ms)
+        }
+        return false
+    }
     if c.state.mode == PHASE_WRITING {
         let keep: bool = (c.state.flags & STATE_KEEP) != 0
         let read_extra_ms: u32 = c.state.aux

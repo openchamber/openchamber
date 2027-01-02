@@ -27,7 +27,7 @@ priv fn recovery_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             due = p.session_recovery.next_cleanup
         }
         let left = if due > now { due - now } else { 50 }
-        let wait_ms = std.num.min(left, 1000)
+        let wait_ms = std.num.min(left, BELL_NS / 1000000)
         bells_rest(bells, .Recovery, true, 0, wait_ms * 1000000)
     }
 }

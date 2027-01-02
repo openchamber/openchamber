@@ -48,6 +48,12 @@ priv shareable extern service FetchNative {
     // One request as JavaScript's fetch sends it: the size of a JSON head, the head and the bytes, in and out. Read like a download.
     fn outside(input: [u8]) -> u64 = "ocfetch_outside"
     fn outside_cancel(id: u64) = "ocfetch_outside_cancel"
+    // Waits until more than `seen` outside requests have ended or outside_stir is called. Returns the new count.
+    fn outside_wait(seen: u64) -> u64 = "ocfetch_outside_wait"
+    fn outside_stir() = "ocfetch_outside_stir"
+    // The same for poll: a descriptor to wait for, -1 on Windows, and the word that the news was taken.
+    fn outside_pipe() -> i32 = "ocfetch_outside_pipe"
+    fn outside_heard() = "ocfetch_outside_heard"
     fn models_state(id: u64) -> i64 = "ocfetch_models_state"
     fn models_read(id: u64, mut out: [u8]) = "ocfetch_models_read"
     // A file that passes through: bytes written, 0 when none are here yet, -1 after the last, -2 when it broke off.

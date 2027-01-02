@@ -94,7 +94,7 @@ test "a fault inside is named as the old server names it" {
 test "a finished answer in a space asks for a notice and names its space" {
     let queue = std.sync.Shared.new_mutex(notice_probe())
     defer queue.release_mutex()
-    let bells = bells_new(.None)
+    let bells = bells_new()
     defer bells_release(move bells)
     let folder = "/spaces/$SPACE_ONE/app"
     provide { std.sys.Clock.Test } {

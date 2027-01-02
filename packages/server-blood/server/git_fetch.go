@@ -2,6 +2,39 @@ package main
 
 /*
 #include <stdint.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+// The pipe of ocfetch_outside_pipe. Windows cannot poll one.
+static inline int32_t oc_news_open(int32_t *ends) {
+#ifdef _WIN32
+	(void)ends;
+	return -1;
+#else
+	int fds[2];
+	if (pipe(fds)) return -1;
+	for (int i = 0; i < 2; i++) {
+		fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+		fcntl(fds[i], F_SETFL, O_NONBLOCK);
+		ends[i] = fds[i];
+	}
+	return 0;
+#endif
+}
+static inline void oc_news_tell(int32_t fd) {
+#ifndef _WIN32
+	// A full pipe already tells.
+	if (write(fd, "1", 1) < 0) return;
+#endif
+}
+static inline void oc_news_hear(int32_t fd) {
+#ifndef _WIN32
+	char all[256];
+	while (read(fd, all, sizeof all) > 0) {}
+#endif
+}
 */
 import "C"
 
@@ -1076,6 +1109,7 @@ func ocfetch_outside(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
 	ctx, cancel := context.WithCancel(modelsLife)
 	job, raw := &modelsJob{done: make(chan struct{}), cancel: cancel}, C.GoBytes(input, C.int(n))
 	go func() {
+		defer ocfetch_outside_stir()
 		defer close(job.done)
 		defer cancel()
 		reply := outsideReply{Error: "failed"}
@@ -1093,6 +1127,66 @@ func ocfetch_outside(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
 		job.body = append(job.body, body...)
 	}()
 	return C.uint64_t(cgo.NewHandle(job))
+}
+
+// How many outside requests have ended, so that one thread can wait for all of them.
+var outsideTurn = struct {
+	sync.Mutex
+	*sync.Cond
+	ended uint64
+	ends  [2]C.int32_t
+	open  bool
+}{}
+
+func init() { outsideTurn.Cond = sync.NewCond(&outsideTurn.Mutex) }
+
+//export ocfetch_outside_stir
+func ocfetch_outside_stir() {
+	outsideTurn.Lock()
+	outsideTurn.ended++
+	if outsideTurn.open {
+		C.oc_news_tell(outsideTurn.ends[1])
+	}
+	outsideTurn.Unlock()
+	outsideTurn.Broadcast()
+}
+
+// A descriptor that can be read once outside requests have ended, -1 where there is none. Waiting
+// in poll costs one thread, and waiting in Go costs several.
+//
+//export ocfetch_outside_pipe
+func ocfetch_outside_pipe() C.int32_t {
+	outsideTurn.Lock()
+	defer outsideTurn.Unlock()
+	if !outsideTurn.open {
+		if C.oc_news_open(&outsideTurn.ends[0]) != 0 {
+			return -1
+		}
+		outsideTurn.open = true
+		if outsideTurn.ended != 0 {
+			C.oc_news_tell(outsideTurn.ends[1])
+		}
+	}
+	return outsideTurn.ends[0]
+}
+
+//export ocfetch_outside_heard
+func ocfetch_outside_heard() {
+	outsideTurn.Lock()
+	defer outsideTurn.Unlock()
+	if outsideTurn.open {
+		C.oc_news_hear(outsideTurn.ends[0])
+	}
+}
+
+//export ocfetch_outside_wait
+func ocfetch_outside_wait(seen C.uint64_t) C.uint64_t {
+	outsideTurn.Lock()
+	defer outsideTurn.Unlock()
+	for outsideTurn.ended <= uint64(seen) {
+		outsideTurn.Wait()
+	}
+	return C.uint64_t(outsideTurn.ended)
 }
 
 // Its caller still reads the end of the job, which is now near.

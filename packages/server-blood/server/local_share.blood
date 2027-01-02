@@ -118,7 +118,10 @@ priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     access.writer_pin = pin.clone()
     access.writer_generation = generation.clone()
     let poll = PagePoll {}
-    while stop.recv_timeout(1000000000) is .Err(.Timeout) {
+    while turn_wait(stop,1000000000) is .Err(.Timeout) {
+        // Without a page shared or an answer to announce there is nothing to ask the gates about.
+        if queue.with_mutex({ mut q => q.agent.shared.replies.is_empty() }) &&
+            !(std.sys.Fs.exists("${access.profile.path}/share-pages") ?? true) { continue }
         let current = opencode_here(access,pages)
         if current.upstream == 0 { continue }
         provide { ShareGate(current,pages) } {

@@ -181,8 +181,9 @@ const control = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request)
   used = Date.now();
   const [name, verb] = new URL(request.url).pathname.slice(1).split('/');
   const stub = stubs[names.indexOf(name ?? '')];
-  // PUT sets the answers of a scene, POST .../events sends events to whoever listens.
+  // PUT sets the answers of a scene, POST .../events sends events to whoever listens, POST .../beat the heartbeat of their stream.
   if (stub && request.method === 'PUT') { stub.scene(await request.json()); return new Response(null, { status: 204 }); }
+  if (stub && request.method === 'POST' && verb === 'beat') { stub.beat(); return new Response(null, { status: 204 }); }
   if (stub && request.method === 'POST' && verb === 'events') { stub.send(await request.json()); return new Response(null, { status: 204 }); }
   return stub ? Response.json(stub.log.splice(0)) : new Response(null, { status: 404 });
 } });

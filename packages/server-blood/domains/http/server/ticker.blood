@@ -9,16 +9,18 @@ namespace http
 
 /// Periodic reactor tick hook invoked by [[serve_exchange]] / [[serve_exchange_on]] according to
 /// `ServeOptions.tick_ms`. Return [[TickAction.Stop]] to initiate graceful drain.
-@derive(Copy)
-pub struct TickRest { pub extra_ms: u64 = 0, pub socket: i32 = -1 }
+/// `sockets` are descriptors this reactor does not own: bytes on one end the longer wait.
+pub struct TickRest { pub extra_ms: u64 = 0, pub sockets: Vec<i32> = [] }
 
 pub service Ticker default Ticker.None {
     /// Called with the current monotonic clock reading in milliseconds.
     fn on_tick(now_ms: u64) -> TickAction;
-    /// Something ended the wait before the tick was due. True runs the tick in this turn.
-    fn moved(_now_ms: u64) -> bool { false }
+    /// Something ended the wait before the tick was due: a connection, or only a wake or one of
+    /// `TickRest.sockets`. Returns when the next tick may come at the latest, 0 to leave it where it was.
+    fn moved(_now_ms: u64, _connection: bool) -> u64 { 0 }
     /// How much later than usual the next tick may come.
-    fn rest(_now_ms: u64) -> TickRest { TickRest {} }
+    /// `working` is how many requests are with workers.
+    fn rest(_now_ms: u64, _working: u64) -> TickRest { TickRest {} }
 }
 
 /// Default no-op [[Ticker]] layer that always returns [[TickAction.Continue]].

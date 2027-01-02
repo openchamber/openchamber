@@ -128,6 +128,9 @@ pub fn Directory.restored(d: Directory, id: str, now_ms: u64) -> Option<str> {
 }
 
 /// Two seconds after a turn its session is plainly idle again.
+/// A session that ended its turn is about to be shown as idle.
+pub fn Directory.cooling_any(d: Directory) -> bool { !d.cooling.is_empty() }
+
 pub fn Directory.cooled(mut d: Directory, now_ms: u64) -> Vec<str> {
     if d.cooling.is_empty() { return [] }
     let out: Vec<str> = []

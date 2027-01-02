@@ -2,6 +2,7 @@ namespace server
 
 priv shareable extern service DesktopChannel {
     fn open() -> i32 = "oclaunch_desktop_open"
+    fn watch() -> i32 = "oclaunch_desktop_watch"
     fn send(buf: [u8]) -> i64 = "oclaunch_desktop_send"
     fn recv(mut buf: [u8]) -> i64 = "oclaunch_desktop_recv"
     fn open_calls(window: i32) -> i32 = "oclaunch_calls_open"
