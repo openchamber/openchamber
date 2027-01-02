@@ -11,6 +11,8 @@ A scene is a small world: what OpenCode and the providers answer, which files ex
 
 - `take` keeps values of an answer for later steps as `{{name}}`. They are compared as `<name>`, those after `=` as they are.
 - `events` go out from OpenCode before the request, and `settle` is how long the server may work afterwards.
+- A chat tells `idle` two seconds after its turn. A scene that listens ends well before that moment or well after it:
+  at 1.9 s the event came only on a busy machine.
 - `while` asks an address until its answer no longer holds the text: how long work takes is no difference.
 - `together` holds requests sent at once. They are one step, compared in the order given.
 - `loose` is for a read that fails halfway: how many of the requests beside it still go out is a race. A write never is. A GraphQL question is a POST that changes nothing.
