@@ -8,6 +8,7 @@ import path from 'node:path';
 import { brief, calm, differences, parse, quietHeaders, walk, type Diff } from '../compare.ts';
 import type { Server } from '../stand.ts';
 import type { Canon, CanonEntry, Json, Scene, Step } from './types.ts';
+import { clockEnv, clockMount } from '../clock.ts';
 
 const HERE = path.dirname(import.meta.dir);
 const SCENES = import.meta.dir;
