@@ -100,7 +100,23 @@ priv fn registry(pkg:str, profile:str, port:u64) -> u8 needs { Linux, std.sys.Fs
     let pin = Release {}
     while Linux.live() == 1 {
         let n = Linux.next(mut buf.slice_mut(0,128))
-        if n == 0 { break }
+        if n == 0 {
+            if Linux.live() != 1 { break }
+            Linux.stop()
+            let code = Linux.last_code()
+            let decision = Linux.crash()
+            if decision == 0 { return if code < 0 || code > 255 { 1 } else { code.to_u8() } }
+            if decision == 2 { return 1 }
+            // npm can have replaced the package since the start, and the folder holds the next version then.
+            o.version = current(o.root,component)
+            pin = Release {}
+            if o.version.is_empty() || probe(o.prefix,o.version,o.port,4) != o.port {
+                if Linux.live() != 1 { break }
+                std.sys.Stdio.eprintln("OpenChamber server could not restart")
+                return 1
+            }
+            continue
+        }
         let request = std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? ""
         if request == "latest" || request == "canary" {
             pin = resolve(request,component)
