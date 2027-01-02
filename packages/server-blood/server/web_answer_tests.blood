@@ -274,3 +274,38 @@ test "auth inside a route keeps its JSON for every accept header; the gate stays
         assert exchange.status == 401 && std.text.from_utf8_slice(exchange.body)? == "Authentication required"
     }
 }
+
+priv layer KeptOutput(kept: std.sync.Shared<std.sync.Mutex<str>>): std.sys.Stdio {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 { 0 }
+    fn write_out(bytes: [u8]) { kept.with_mutex { mut text => text.push(std.text.from_utf8_slice(bytes) ?? "?") } }
+    fn write_err_bytes(_bytes: [u8]) {}
+    fn eprintln(_s: str) {}
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+test "every request is logged only when asked for, without what its address keeps secret" {
+    let kept = std.sync.Shared.new_mutex("")
+    defer kept.release_mutex()
+    for log in [false, true] {
+        let env = std.sys.EnvMap.empty()
+        if log { env = env.set("OPENCHAMBER_VERBOSE_REQUEST_LOGS", "True")? }
+        let rules = provide { std.sys.Env.Fixed(move env) } { web_rules(Access { root: "/root", port: 4321, token: "owner", upstream: 0 }) }
+        provide { std.sys.Host, AnswerBase, ocsqueeze.Native } { provide { KeptOutput(kept) } { provide { WebAnswer(rules) } {
+            let app = http.TestServer.new()?
+            assert app.call(http.TestReq.get("/hello?token=query-secret").host("localhost:4321")).status == 200
+            assert app.call(http.TestReq.get("/api/locked").host("localhost:4321").header("authorization", "Bearer key-secret")).status == 401
+            let _ = app.call(http.TestReq.get("/api/browser-control/uploads/path-secret/0").host("localhost:4321"))
+            let _ = app.call(http.TestReq.post("/api/hooks/abcdefghijklmnopqrstuv").host("localhost:4321"))
+        } } }
+        let text = kept.with_mutex { mut value => value.clone() }
+        if !log { assert text.is_empty(); continue }
+        let lines = text.trim().split("\n")
+        let named: Vec<str> = []
+        for line in lines {
+            assert line.len() > 27 && line[10..11] == "T" && line[23..27] == "Z - "
+            named.push(line[27..line.len()].clone())
+        }
+        assert named == ["GET /hello", "GET /api/locked", "GET /api/browser-control/uploads/***/0", "POST /api/hooks/***"]
+        assert !text.contains("secret") && !text.contains("abcdef")
+    }
+}

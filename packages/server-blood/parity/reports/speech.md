@@ -62,7 +62,7 @@ A listener who leaves while others wait for the same engine gives up the place (
 
 - Removal of the previous Parakeet Ultra folder once the new one is there: it needs the whole archive of the real release.
 - macOS and Windows: `say` with a real voice, the MLX engines of Apple computers.
-- Windows on a real computer: unpacking with its own `tar`, which falls back to `speech_bunzip` where that `tar` has no bzip2 (the old server brought 7-Zip), and speech of the Python voices. Under Wine the Windows server downloaded, checked and installed Piper Tetiana and Supertonic and spoke with Piper, and `speech_bunzip` gave the same bytes as `bzip2` for the whole Parakeet v2 archive.
+- Windows on a real computer: with `bdfcb56627` all eight models installed, six voices spoke and Parakeet recognised its phrase. A clean Holos spoke. An earlier, wrongly unpacked Holos was repaired and spoke, but its first request took 180 s and a cold start 24 to 28 s, because the files were read one by one and, for a repair, twice. They are now read once on all processors. That was timed on Linux only: the first Holos request went from 6.7 to 3.5 s on a quiet machine and from 5.1 to 4.4 s on a busy one (medians of six); `packages/web`, which checks nothing before a start, takes 2.8 s on the quiet one. Not measured again on Windows.
 - Qwen TTS with its real engine. Its download, refusals and program are compared. The program is the old one byte for byte.
 - Qwen3 ASR, Whisper turbo and large, Parakeet v3, Ultra and Ukrainian with real models. They share the code of the two that were run.
 - Real providers and keys.

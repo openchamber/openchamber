@@ -8,7 +8,7 @@ priv fn voice_test_tree() -> SpeechTree {
 }
 
 test "a cut, altered or refused voice download leaves nothing behind" {
-    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.Tasks = std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("oc-voice")?
         defer temp.close_quiet()
         let base = std.sys.Fs.resolve(temp.path())?
@@ -45,13 +45,14 @@ echo $$ > pid
 while read -r line; do
   if [ "$line" = slow ]; then sleep 60; fi
   if [ "$line" = die ]; then echo "no library" >&2; exit 3; fi
+  if [ "$line" = held ]; then sleep 60 & exit 4; fi
   if [ "$line" = no ]; then echo; continue; fi
   printf '%08d' $$ | base64
 done
 "#
 
 priv fn voice_said(launch: VoiceLaunch, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
-    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     match voice_ask(launch.id, .Some(launch.clone()), line, pages, 8, 120000000000, || true) {
         .Line(text) => std.text.from_utf8(std.enc.base64_decode_vec(text, .Standard) ?? []) ?? "",
         .Failed(text) => text,
@@ -60,7 +61,7 @@ priv fn voice_said(launch: VoiceLaunch, line: str, pages: std.sync.Shared<std.sy
 }
 
 test "an engine speaks again without a restart and ends with its request" {
-    provide { std.sys.Host, std.os.Libc, VoiceProcesses } {
+    provide { std.sys.Host, std.os.Libc, VoiceProcesses, std.tasks.Tasks = std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("oc-voice")?
         defer temp.close_quiet()
         std.sys.Fs.make_dir_all("${temp.path()}/python/bin")?
@@ -93,6 +94,33 @@ test "an engine speaks again without a restart and ends with its request" {
         assert voice_said(launch, "six", pages) != second
         assert voice_said(launch, "die", pages) == VOICE_STOPPED
         assert voice_said(launch, "seven", pages).len() == 8
+        // A process it started keeps the pipe open, and nobody waits for that one.
+        let held = std.sys.Clock.now()
+        assert voice_said(launch, "held", pages) == VOICE_STOPPED && std.sys.Clock.now() - held < 10000000000
+    }
+}
+
+test "an engine unpacked wrong by an earlier version speaks at the first request" {
+    provide { std.sys.Host, std.os.Libc, VoiceProcesses, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("oc-voice")?
+        defer temp.close_quiet()
+        let base = temp.path().clone()
+        let tree = engine(base, python_archive([Member { name: "python/bin/python3.11", data: VOICE_TEST_ENGINE, mode: "0000755" }]), wheel("trie-1.data/platlib/cpp.dll", "library"))?
+        std.sys.Fs.make_dir_all("$base/probe")?
+        speech_unpack(tree, "$base/dl", "$base/probe")?
+        std.sys.Fs.make_dir_all("$base/probe/runtime/trie-1.data/platlib")?
+        tree.digest = speech_code_digest("$base/probe", speech_entries("$base/probe", false)?)?
+        for asset in speech_data(tree) {
+            std.sys.Fs.make_dir_all("$base/probe/${std.path.parent(asset.name) ?? ""}")?
+            std.sys.Fs.rename("$base/dl/${asset.name}", "$base/probe/${asset.name}")?
+        }
+        std.sys.Fs.rename("$base/probe/runtime/cpp.dll", "$base/probe/runtime/trie-1.data/platlib/cpp.dll")?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        // The script of this engine writes its number beside itself, which the check refuses next time.
+        let launch = VoiceLaunch { id: HOLOS, dir: "$base/probe", python: "python/bin/python3.11", backend: "onnx", tree: .Some(tree) }
+        assert voice_said(launch, "one", pages).len() == 8
+        assert std.sys.Fs.read_text("$base/probe/runtime/cpp.dll")? == "library"
     }
 }
 
@@ -111,7 +139,7 @@ priv fn voice_waiting(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64 {
 }
 
 test "who leaves the line for an engine gives up the place" {
-    provide { std.sys.Host, std.os.Libc, VoiceProcesses } {
+    provide { std.sys.Host, std.os.Libc, VoiceProcesses, std.tasks.Tasks = std.tasks.PoolTasks } {
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
         // Somebody else speaks and the line has one place.
@@ -119,13 +147,15 @@ test "who leaves the line for an engine gives up the place" {
         let launch = VoiceLaunch { id: HOLOS, dir: "/nowhere", python: "python", backend: "onnx" }
         let asked = std.sync.Shared.new_mutex(0u64)
         defer asked.release_mutex()
+        let refused = std.sync.Shared.new_mutex(false)
+        defer refused.release_mutex()
         let began = std.sys.Clock.now()
         // Leaves at the third look at the line, which meanwhile is full for others.
         let left = voice_ask(HOLOS, .Some(launch.clone()), "one", pages, 1, 120000000000, || {
-            if voice_waiting(pages) == 1 { assert voice_ask(HOLOS, .Some(launch.clone()), "two", pages, 1, 1, || true) is .Failed(_) }
+            if voice_waiting(pages) == 1 && voice_ask(HOLOS, .Some(launch.clone()), "two", pages, 1, 1, || true) is .Failed(_) { refused.with_mutex { mut yes => yes = true } }
             asked.with_mutex { mut n => n += 1; n < 3 }
         })
-        assert left is .Gone && voice_waiting(pages) == 0
+        assert left is .Gone && voice_waiting(pages) == 0 && refused.with_mutex({ mut yes => yes })
         assert std.sys.Clock.now() - began < 5000000000
     }
 }

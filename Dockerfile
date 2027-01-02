@@ -108,6 +108,15 @@ export OPENCHAMBER_LOCAL_DIST=/opt/openchamber/dist
 exec /opt/openchamber/bin/openchamber-server --port "${OPENCHAMBER_PORT:-3000}"
 SH
 
+# Commands of people's compose files and scripts: `docker exec … bun packages/web/build/bin/cli.js status`.
+COPY <<'JS' /home/openchamber/packages/web/build/bin/cli.js
+let child;
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
+child = require('node:child_process').spawn('/opt/openchamber/bin/openchamber', process.argv.slice(2), { stdio: 'inherit' });
+child.on('error', error => { console.error(error.message); process.exit(1); });
+child.on('exit', code => process.exit(code ?? 1));
+JS
+
 ENV HOME=/home/openchamber LANG=C.UTF-8 NODE_ENV=production
 ENV NPM_CONFIG_PREFIX=/home/openchamber/.npm-global
 ENV PATH=${NPM_CONFIG_PREFIX}/bin:${PATH}

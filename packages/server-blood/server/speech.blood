@@ -80,7 +80,7 @@ priv fn speech_pick(input: std.json.Value, models: Vec<SpeechModel>, language: s
 }
 
 priv fn speak_http(config: Access, req: http.Request, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, KokoroPcm } {
+    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, KokoroPcm, std.tasks.Tasks } {
     let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let text = occlassify.trim(field_text(input, "text"))
     if text.is_empty() { return problem(400, "Text is required") }
@@ -105,7 +105,7 @@ priv fn speak_http(config: Access, req: http.Request, meta: http.RequestMeta, pa
 }
 
 priv fn sherpa_speak(config: Access, model: SpeechModel, text: str, speaker: i64, speed: f64, pitch: f64, pages: std.sync.Shared<std.sync.Mutex<Pages>>, live: () -> bool) -> Result<Vec<u8>, http.Response>
-    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
+    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let own = model.id == KOKORO
     let who = if own { kokoro_speaker(speaker) } else { speaker }
     let out = std.json.object()
