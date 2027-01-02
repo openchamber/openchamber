@@ -394,7 +394,7 @@ priv fn login(req: http.Request, config: Access, mut current: BrowserSession, pe
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
     if config.ui_password.is_empty() { return problem(400, "UI password not configured") }
     let fields = request_headers(req) ?? http.ClientHeaders.new()
-    let key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "rate-limit:no-ip")
+    let key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "rate-limit:no-ip", !config.embedded_dir.is_empty())
     let now_ms = machine_time()
     let decision = sc_login_admit(mut current.login_rate, key.clone(), now_ms, config.rate_max, config.rate_no_ip_max)
     if !decision.allowed {

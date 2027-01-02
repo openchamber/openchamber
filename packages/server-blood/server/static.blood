@@ -10,6 +10,13 @@ priv fn separate(a: str, b: str) -> bool {
 
 priv fn static_route(id: u32) -> bool { id == 36 || id == 37 }
 
+// An explicitly named dist folder may be a link or may not exist yet; both were accepted before.
+priv fn dist_present(config: Access) -> bool needs { std.os.Libc } {
+    if !ocdirlock.rooted(config.dist) || config.dist.contains("\0") { return false }
+    let info = std.os.stat_bytes(std.bytes.of_str(config.dist)) catch { std.os.Errno { .. } => return false }
+    std.sys.stat_meta(info).kind is .Dir
+}
+
 priv fn manifest_option(pairs: Vec<(str,str)>, keys: Vec<str>, fallback: str) -> str {
     for key in keys {
         let matches: Vec<str> = []
@@ -78,7 +85,17 @@ priv fn static_response(req: http.Request, config: Access) -> http.Response need
         return http.Response { status: 200, content_type: "text/plain; charset=utf-8", headers: "",
             body: .Text("User-agent: *\nDisallow: /\n") }
     }
-    if directory(config.dist).is_empty() || !valid_profile(config) { return problem(404, "Not found") }
+    let present = if config.explicit_dist { dist_present(config) } else { !directory(config.dist).is_empty() }
+    if !present || !valid_profile(config) {
+        if config.explicit_dist && !present {
+            if ocstatic.fallback(path) {
+                return http.Response { status: 404, content_type: "text/html; charset=utf-8",
+                    headers: "X-Content-Type-Options: nosniff\r\n", body: .Text("Static files not found. Please build the application first.") }
+            }
+            return express_missing(http.method_name(req.method()), path)
+        }
+        return problem(404, "Not found")
+    }
     if path.is_empty() || path.starts_with("//") { return problem(404, "Not found") }
     if config.api_only { return headless_response(path, req.header("accept") ?? "") }
     let since: Option<i64> = .None
@@ -91,6 +108,7 @@ priv fn static_response(req: http.Request, config: Access) -> http.Response need
         if_modified_since: since,
         no_cache: (req.header("cache-control") ?? "").contains("no-cache"),
         event_stream: (req.header("accept") ?? "").contains("text/event-stream"),
+        follow: config.explicit_dist,
     }
     let decision = ocstatic.resolve(.Dist(config.dist.clone()), input) catch {
         error => return file_error(error)
@@ -99,7 +117,7 @@ priv fn static_response(req: http.Request, config: Access) -> http.Response need
         return manifest_response(std.text.from_utf8_slice(req.query()) ?? "", limit_settings(config))
     }
     if decision is .Redirect { return express_redirect(path) }
-    if decision is .Rejected { return problem(400, "Invalid asset path") }
+    if decision is .Rejected { return express_missing(http.method_name(req.method()), path) }
     let .Serve(asset) = move decision else { return express_missing(http.method_name(req.method()), path) }
     let response = http.Response { status: asset.status, content_type: asset.mime,
         headers: "X-Content-Type-Options: nosniff\r\n", body: .Bytes(move asset.body) }

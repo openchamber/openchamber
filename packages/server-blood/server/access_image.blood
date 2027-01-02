@@ -151,6 +151,7 @@ priv struct Access {
     opencode_nowhere: bool = false,
     managed_fork: bool = false,
     pub dist: str = "",
+    explicit_dist: bool = false,
     pub classifier: u16 = 0,
     pub server_id: str = "",
     pub satellite: str = "",

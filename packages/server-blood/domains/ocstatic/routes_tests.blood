@@ -4,7 +4,7 @@ priv fn get(path: str) -> Request {
     Request { path: path.clone(), max_bytes: 4096 }
 }
 
-priv fn response(site: Site, request: Request) -> Response needs { std.os.Libc } fails { ocfiles.Error } {
+priv fn response(site: Site, request: Request) -> Response needs { std.os.Libc, std.sys.Fs } fails { ocfiles.Error } {
     let .Serve(reply) = resolve(site, request)? else { fail .Missing }
     reply
 }
@@ -79,9 +79,11 @@ priv fn boundaries(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.
     std.os.symlink("../private", "$root/link")?
     let outside = try resolve(site, get("/link"))
     assert(outside is .Err(.OutsideRoot))
-    for path in ["/..%2Fprivate", "/..%5Cprivate", "/x/%2e%2e/private", "/%E0%A4%A.html", "/a%00", "/.env", "relative"] {
-        assert(resolve(site, get(path))? is .Rejected)
+    for path in ["/..%2Fprivate", "/..%5Cprivate", "/x/%2e%2e/private", "/%E0%A4%A.html", "/a%00", "/.env", "/%zz"] {
+        let reply = response(site, get(path))?
+        assert(reply.status == 200 && reply.body == std.bytes.of_str("<!doctype html>"))
     }
+    assert(resolve(site, get("relative"))? is .Rejected)
     for path in ["/api", "/api/info", "/%61pi/test", "//api/foo", "/linear", "/missing.css", "/a.js.map", "/x.json", "/icon.woff2"] {
         assert(resolve(site, get(path))? is .Next)
         assert(resolve(.Missing, get(path))? is .Next)

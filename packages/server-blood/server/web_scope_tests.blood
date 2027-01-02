@@ -138,6 +138,8 @@ test "rate limit keys follow the client through trusted proxies only" {
     assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "198.51.100.1, 203.0.113.211")]), "::ffff:10.0.0.7", false, "10.0.0.0/24, fd00::5", "no-ip") == "203.0.113.211")
     assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "203.0.113.1")]), "10.0.1.7", false, "10.0.0.0/24", "no-ip") == "10.0.1.7")
     assert(sc_rate_limit_key(scope_fields([]), "", false, "", "no-ip") == "no-ip")
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "203.0.113.9")]), "", false, "", "no-ip", true) == "203.0.113.9")
+    assert(sc_rate_limit_key(scope_fields([("x-forwarded-for", "not-an-address")]), "", false, "", "no-ip", true) == "no-ip")
 }
 
 test "tunnel scope keeps a forwarded local request out of local scope" {

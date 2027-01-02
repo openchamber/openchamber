@@ -3,6 +3,7 @@ namespace server
 priv layer ManifestSite(config: Access): http.App needs { std.sys.Fs, std.os.Libc } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/*path", 37)?
+        b.take_the_rest(37)
     }
     fn handle(mut req: http.Request) -> http.Response { static_response(req,config) }
 }
@@ -71,6 +72,11 @@ test "robots and an unmatched static file use the old plain answers" {
             assert redirect.header("location") == .Some("/nested/")
             assert redirect.header("content-type") == .Some("text/html; charset=UTF-8")
             assert std.text.from_utf8_lossy(redirect.body).contains("Redirecting to /nested/")
+            for path in ["/.hidden.html", "/..%2Fprivate", "/a%00", "/.env"] {
+                let page = http.call_req(http.TestReq.get(path))
+                assert page.status == 200
+                assert std.text.from_utf8_lossy(page.body) == "<!doctype html>"
+            }
         }
     }
 }
