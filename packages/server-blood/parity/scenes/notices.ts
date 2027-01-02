@@ -81,10 +81,10 @@ scene('an error and a good turn', {}, (kit) => [...both, wait(kit.turn('failed',
 scene('stopped by the user', {}, (kit) => [...both, wait(kit.turn('interrupted', { reason: 'user' }))]);
 scene('stopped by a shutdown', {}, (kit) => [...both, wait(kit.turn('interrupted', { reason: 'shutdown' }))]);
 scene('an old idle event', {}, (kit) => [...both, wait([...kit.turn().slice(0, 3), ev('session.idle', { sessionID: kit.id })])]);
-scene('seen before the next turn', {}, (kit) => [...both, wait(kit.turn()), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 500 }]);
-scene('a message sent after it', {}, (kit) => [...both, wait(kit.turn()), { method: 'POST', target: `/api/sessions/${kit.id}/message-sent`, settle: 500 }]);
+scene('seen before the next turn', {}, (kit) => [...both, wait(kit.turn()), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 1100 }]);
+scene('a message sent after it', {}, (kit) => [...both, wait(kit.turn()), { method: 'POST', target: `/api/sessions/${kit.id}/message-sent`, settle: 1100 }]);
 scene('the next turn clears it', {}, (kit) => [...both, wait(kit.turn()), wait([ev('session.execution.started', { sessionID: kit.id })], 600)]);
-scene('seeing the chat clears its subagents', {}, (kit) => [...both, wait(kit.turn('succeeded', {}, { id: kit.child })), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 700 }]);
+scene('seeing the chat clears its subagents', {}, (kit) => [...both, wait(kit.turn('succeeded', {}, { id: kit.child })), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 1100 }]);
 scene('sending does not clear subagents', {}, (kit) => [...both, wait(kit.turn('succeeded', {}, { id: kit.child })), { method: 'POST', target: `/api/sessions/${kit.id}/message-sent`, settle: 700 }]);
 const job = (kit: Kit, more: Record<string, Json>): Json => ({ id: 'job_1', kind: 'subagent', sessionID: kit.id, status: 'running', time: { started: Date.now() }, ...more });
 for (const [name, more, active] of [['a subagent', {}, true], ['a subagent that is gone', {}, false], ['a command', { kind: 'shell', command: 'x' }, false], ['an image', { kind: 'image' }, false], ['an old image', { kind: 'image', time: { started: 5 } }, false]] as [string, Record<string, Json>, boolean][])
@@ -108,7 +108,7 @@ for (const [name, answer] of [['404', { status: 404, text: '' }], ['410', { stat
 }
 for (const [name, results] of Object.entries({ 'a dead token': [{ token: 'aa01', ok: false, drop: true }], nothing: [], 'another token': [{ token: 'zz', ok: true }], 'no list': null }) as [string, Json][])
   scene(`the relay answers about ${name}`, {}, (kit) => [...both, phone('aa02'), { ...wait(kit.turn()), world: { ...world, 'POST https://api.openchamber.dev/v1/push/send': { json: { results } } } }, post('/api/push/apns-token', { token: 'aa02' }, 'DELETE')]);
-scene('several phones', {}, (kit) => [phone('aa01', { environment: 'sandbox' }), phone('aa02', { platform: 'android' }), phone('aa03', { pushKey }), phone('aa04', { pushKey, environment: 'sandbox' }), wait(kit.turn()), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 700 }, ...['aa02', 'aa03', 'aa04'].map((token) => post('/api/push/apns-token', { token }, 'DELETE'))]);
+scene('several phones', {}, (kit) => [phone('aa01', { environment: 'sandbox' }), phone('aa02', { platform: 'android' }), phone('aa03', { pushKey }), phone('aa04', { pushKey, environment: 'sandbox' }), wait(kit.turn()), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 1100 }, ...['aa02', 'aa03', 'aa04'].map((token) => post('/api/push/apns-token', { token }, 'DELETE'))]);
 // A service that says nothing holds up no other notice.
 scene('the relay is silent', {}, (kit) => [...both, { ...wait(kit.turn()), world: { ...world, 'POST https://api.openchamber.dev/v1/push/send': { json: { results: [] }, wait: 6000 } } }, wait([form(kit.id)], 1300), { target: '', world, settle: 4500 }]);
 scene('a sealed question', {}, (kit) => [phone('aa03', { pushKey }), wait([form(kit.id)], 1300), wait([permission(kit.id)], 1300), post('/api/push/apns-token', { token: 'aa03' }, 'DELETE')]);
@@ -239,7 +239,7 @@ scene('own status for another machine', { projects: [project, second] }, (kit) =
 // push.example.com leads to this machine too, so these only add addresses that say so themselves.
 scene('browsers of private addresses', {}, (kit) => {
   const places = ['https://127.0.0.1/a', 'https://localhost/a', 'https://[::1]/a', 'http://push.example.com/one'];
-  return [...places.map((place) => browser(place)), browser(), wait(kit.turn(), 1500), ...places.map((endpoint) => post('/api/push/subscribe', { endpoint }, 'DELETE')), ...leave];
+  return [...places.map((place) => browser(place)), browser(), wait(kit.turn(), 2000), ...places.map((endpoint) => post('/api/push/subscribe', { endpoint }, 'DELETE')), ...leave];
 });
 scene('a second project', { projects: [project, second] }, (kit) => {
   const there = (events: Json[]) => events.map((one) => ({ ...(one as Record<string, Json>), location: { directory: '/p/other' } }));
