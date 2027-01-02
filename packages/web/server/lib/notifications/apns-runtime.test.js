@@ -108,24 +108,32 @@ describe('apns runtime relay mode (default)', () => {
     expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, {})).toBe(true);
   });
 
-  it('removing a token unbinds it on the relay once no session on this server holds it, and never sends a token it did not hold', async () => {
+  it('removing a token takes it from every session, unbinds it on the relay once, and never sends a token it did not hold', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
     vi.stubGlobal('fetch', fetchMock);
     process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
     const isUnregister = ([url]) => String(url) === 'https://relay.test/v1/push/unregister-token';
 
-    const runtime = createApnsRuntime(makeDeps());
+    const deps = makeDeps();
+    const runtime = createApnsRuntime(deps);
     await runtime.addOrUpdateApnsToken('s1', 'tokenA');
     await runtime.addOrUpdateApnsToken('s2', 'tokenA');
+    await runtime.addOrUpdateApnsToken('s2', 'tokenB');
 
-    await runtime.removeApnsToken('s1', 'tokenA');
-    expect(fetchMock.mock.calls.filter(isUnregister)).toHaveLength(0);
-
-    await runtime.removeApnsToken('never-registered', 'tokenA');
     await runtime.removeApnsToken('s1', 'tokenNeverHeld');
     expect(fetchMock.mock.calls.filter(isUnregister)).toHaveLength(0);
 
-    await runtime.removeApnsToken('s2', 'tokenA');
+    const storedTokens = () => Object.values(JSON.parse(deps.fsPromises.writeFile.mock.calls.at(-1)[1]).tokensBySession)
+      .flat().map((entry) => entry.deviceToken);
+
+    // A new sign-in that never signed this phone up still signs it off.
+    await runtime.removeApnsToken('s3', 'tokenA');
+    expect(storedTokens()).toEqual(['tokenB']);
+    expect(fetchMock.mock.calls.filter(isUnregister)).toHaveLength(1);
+
+    // A repeat from a sign-in that did hold it changes nothing.
+    await runtime.removeApnsToken('s1', 'tokenA');
+    expect(storedTokens()).toEqual(['tokenB']);
     const unregisterCalls = fetchMock.mock.calls.filter(isUnregister);
     expect(unregisterCalls).toHaveLength(1);
     const body = JSON.parse(unregisterCalls[0][1].body);

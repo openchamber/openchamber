@@ -284,34 +284,24 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
 
   const removeApnsToken = async (uiSessionToken: string, deviceToken: string) => {
     if (!uiSessionToken || !deviceToken) return;
-    const sessionKey = sessionKeyFor(uiSessionToken);
-    let removed = false;
-    const next = await persistTokenUpdate((current) => {
-      const tokensBySession = { ...(current.tokensBySession || {}) };
-      const existing = normalizeTokens(tokensBySession[sessionKey]);
-      const filtered = existing.filter((entry) => entry.deviceToken !== deviceToken);
-      removed = filtered.length < existing.length;
-      if (filtered.length === 0) delete tokensBySession[sessionKey];
-      else tokensBySession[sessionKey] = filtered;
-      return { version: APNS_TOKENS_VERSION, tokensBySession };
-    });
-    if (!removed) return;
-    const stillRegistered = Object.values(next.tokensBySession)
-      .some((entries) => normalizeTokens(entries).some((entry) => entry.deviceToken === deviceToken));
-    if (!stillRegistered) await unregisterTokenFromRelay(deviceToken);
+    if (await removeApnsTokenFromAllSessions(deviceToken)) await unregisterTokenFromRelay(deviceToken);
   };
 
   const removeApnsTokenFromAllSessions = async (deviceToken: JsonValue | undefined) => {
-    if (!deviceToken) return;
+    if (!deviceToken) return false;
+    let removed = false;
     await persistTokenUpdate((current) => {
       const tokensBySession = { ...(current.tokensBySession || {}) };
       for (const [session, entries] of Object.entries(tokensBySession)) {
-        const filtered = normalizeTokens(entries).filter((entry) => entry.deviceToken !== deviceToken);
+        const existing = normalizeTokens(entries);
+        const filtered = existing.filter((entry) => entry.deviceToken !== deviceToken);
+        removed ||= filtered.length < existing.length;
         if (filtered.length === 0) delete tokensBySession[session];
         else tokensBySession[session] = filtered;
       }
       return { version: APNS_TOKENS_VERSION, tokensBySession };
     });
+    return removed;
   };
 
   const removeApnsDevicesOfSessions = async (sessionKeys: string[], keep: Set<string>) => {
