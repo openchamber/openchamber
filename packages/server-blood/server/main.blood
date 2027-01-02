@@ -112,7 +112,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     }
     defer handle.release()
     defer {
-        if std.sys.Env.var("OPENCHAMBER_CLI_FOREGROUND") == .Some("1") {
+        // The image always ended a requested stop with 0.
+        if std.sys.Env.var("OPENCHAMBER_CLI_FOREGROUND") == .Some("1") && std.sys.Env.var("OPENCHAMBER_DOCKER") != .Some("1") {
             let taken = ServerSignal.taken()
             let code: u8 = if taken > 0 { taken.to_u8() } else {
                 let signal = handle.stop_signal()
