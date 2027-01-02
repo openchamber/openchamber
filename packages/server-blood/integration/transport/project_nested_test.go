@@ -70,7 +70,7 @@ func TestProjectDeliveryFromSubfolder(t *testing.T) {
 	check(err)
 	var wire struct{ Sealed string }
 	check(json.Unmarshal(sealed, &wire))
-	_, _, key, err := projectKeys(int(profile.Fd()))
+	_, key, err := projectKeys(int(profile.Fd()), relayIdentity(signer))
 	check(err)
 	aad, _ := json.Marshal([]string{relayIdentity(signer), "project-files"})
 	plain, err := projectOpen(key, wire.Sealed, aad)

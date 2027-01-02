@@ -713,7 +713,8 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             }
             if changed {
                 settings_applied(config, pages)
-                pages.with_mutex { mut p => p.guests_changed = true }
+                // Unlike an installed extension, a new policy is told to every window.
+                pages.with_mutex { mut p => p.routing_events.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#) }
             }
         }
         for id in expired { reset_streams(id, peers, events, reg, pages) }
@@ -745,8 +746,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             if std.mem.replace(mut p.global_memory_changed, false) {
                 notices.push(r#"{"type":"openchamber:agent-memory-changed","properties":{"scope":"global"}}"#)
             }
+            // Kept off the general socket, as on web.
             if std.mem.replace(mut p.guests_changed, false) {
-                notices.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
+                p.control_events.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
             }
             forge_activity(mut p.forge, mut notices)
             (p.browser_commands.context_pending,std.mem.take(mut p.merge_notices))
@@ -1441,7 +1443,8 @@ priv fn folder_events_take(mut p: Pages) -> Vec<(str, str)> {
 }
 
 priv fn panel_only(frame: str) -> bool {
-    for kind in ["scheduled-task-ran", "session-created", "agent-memory-changed", "browser-provider-reset", "file-open-request", "plan-open-request", "worktree-changed"] {
+    for kind in ["scheduled-task-ran", "session-created", "agent-memory-changed", "browser-provider-reset", "file-open-request", "plan-open-request", "worktree-changed",
+        "settings-changed", "themes-changed", "quota-credentials-changed", "source-control-providers-changed", "tracker-providers-changed"] {
         if frame.starts_with("{\"type\":\"openchamber:$kind\"") { return true }
     }
     false

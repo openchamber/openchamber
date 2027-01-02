@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"ocplace/plat"
-	"os"
 )
 
 type projectProof struct {
@@ -174,12 +173,12 @@ func projectTransfer(dir int, in relayFrame) ([]byte, error) {
 		}
 		return json.Marshal(map[string]string{"sealed": sealed})
 	}
-	own, signer, key, err := projectKeys(dir)
+	signer, key, err := projectKeys(dir, in.ServerID)
 	if err != nil {
 		return nil, err
 	}
 	if in.Op == "project-key" {
-		proof := projectProof{Version: 1, ID: own, Signing: pushJWK(signer), Encryption: pushJWK(key)}
+		proof := projectProof{Version: 1, ID: in.ServerID, Signing: pushJWK(signer), Encryption: pushJWK(key)}
 		signed, err := relaySignature(signer, proof.statement())
 		var result map[string]string
 		if err != nil || json.Unmarshal(signed, &result) != nil {
@@ -191,7 +190,6 @@ func projectTransfer(dir int, in relayFrame) ([]byte, error) {
 	if in.Op != "project-unseal" {
 		return nil, badPush
 	}
-	aad, _ = json.Marshal([]string{own, "project-files"})
 	plain, err := projectOpen(key, request.Sealed, aad)
 	if err != nil || !json.Valid(plain) {
 		return nil, badPush
@@ -217,33 +215,25 @@ func projectSeal(recipient *ecdh.PublicKey, plain, aad []byte) (string, error) {
 	return url64.EncodeToString(wire), nil
 }
 
-// The keys of this computer as they are now. They are made the first time
-// somebody needs them, and a new identity counts from that moment on.
-func projectKeys(dir int) (string, *ecdsa.PrivateKey, *ecdsa.PrivateKey, error) {
+func projectKeys(dir int, id string) (*ecdsa.PrivateKey, *ecdsa.PrivateKey, error) {
 	root, err := plat.Root(dir)
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	defer root.Close()
 	obj, err := relayRead(root, pushIdentityFile)
-	if os.IsNotExist(err) || err == nil && (obj["signingKey"] == nil || obj["encryptionKey"] == nil) {
-		if _, err = relaySigningKey(dir, relayFrame{Op: "host-prepare"}); err != nil {
-			return "", nil, nil, err
-		}
-		obj, err = relayRead(root, pushIdentityFile)
-	}
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	signer, err := relayPair(obj["signingKey"])
-	if err != nil {
-		return "", nil, nil, badPush
+	if err != nil || relayIdentity(signer) != id {
+		return nil, nil, badPush
 	}
 	key, err := relayPair(obj["encryptionKey"])
 	if err != nil || signer.Equal(key) {
-		return "", nil, nil, badPush
+		return nil, nil, badPush
 	}
-	return relayIdentity(signer), signer, key, nil
+	return signer, key, nil
 }
 
 func projectOpen(key *ecdsa.PrivateKey, sealed string, aad []byte) ([]byte, error) {

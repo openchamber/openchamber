@@ -90,23 +90,11 @@ priv fn local_draft_notice(bytes:[u8]) -> Option<str> {
 }
 
 priv fn local_settings_notice(raw:str,args:Vec<(str,str)>) -> Option<str> {
-    let update:Map<str,std.json.Value> = std.json.decode(raw) ?? return .None
-    let source = "settings"
-    let keys:Vec<str> = []
-    for key in update.keys_view() {
-        // Web reports a removal as a project change and never names the intents.
-        if key == "projectAdditions" || key == "projectRemovals" || key == "removedProjectIds" { continue }
-        if occomposer.profile_key(key) { source = "preferences" }
-        keys.push(key.clone())
-    }
-    if !keys.contains("projects") {
-        for name in ["projectRemovals","removedProjectIds"] {
-            if update.get_view(name) is .Some(value) && value.len() > 0 && !keys.contains("projects") { keys.push("projects") }
-        }
-    }
+    let keys = ocsettings.saved_keys(std.json.Value.parse(raw) ?? return .None,occomposer.profile_key)
+    let source = if keys.any({ key => occomposer.profile_key(key) }) { "preferences" } else { "settings" }
     if keys.is_empty() { return .None }
     let client = local_event_client(args)
-    .Some("{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)}$client}}")
+    .Some("{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)},\"origin\":\"save\"$client}}")
 }
 
 priv fn local_event_client(args:Vec<(str,str)>) -> str {

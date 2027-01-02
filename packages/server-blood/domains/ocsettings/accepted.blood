@@ -56,10 +56,37 @@ pub fn usable_update(update: std.json.Value, registered: str -> bool) -> std.jso
         }
         if key == "savePastedImagesAsFiles" {
             // Older clients send the switch the save mode replaced.
-            if value.as_bool() is .Some(pasted) && !usable("attachmentSaveMode", field(update, "attachmentSaveMode"), registered) {
+            // A mode web cannot read hides the switch beside it too.
+            if value.as_bool() is .Some(pasted) && update.get_view("attachmentSaveMode").is_none() {
                 out.push("attachmentSaveMode", .Str(if pasted { "pasted-images" } else { "none" }))
             }
         } else if usable(key, value, registered) { out.push(key, value) }
+    }
+    out.finish()
+}
+
+/// Folders of a request as web writes them: the home expanded, links followed
+/// and no slash at the end.
+pub fn canonical_update(update: std.json.Value, home: str) -> std.json.Value needs { std.sys.Fs } {
+    let out = std.json.object()
+    for key in keys_of(update) {
+        let value = field(update, key)
+        match key {
+            "lastDirectory" | "homeDirectory" => {
+                let path = migrate_persisted_path(value.as_str() ?? "", home, true)
+                if !path.is_empty() || value.as_str() == .Some("") { out.push(key, .Str(path)) }
+            },
+            "pinnedDirectories" => {
+                let paths: Vec<str> = []
+                for i in 0..value.len() {
+                    let .Some(raw) = (value.at_view(i) ?? .Null).as_str() else { continue }
+                    let path = migrate_persisted_path(raw, home, true)
+                    if !path.is_empty() && !paths.contains(path) { paths.push(path) }
+                }
+                out.push(key, migrate_string_list(paths))
+            },
+            _ => out.push(key, value),
+        }
     }
     out.finish()
 }

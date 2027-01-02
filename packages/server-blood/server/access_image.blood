@@ -484,8 +484,9 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if config.open_ui && websocket && ws_allowed && verdict is .Reply(refusal) && refusal.status == 401 { return .Proceed }
         return move verdict
     }
-    // Do not reveal whether a folder exists or matches a grant before login.
-    if !in_tunnel && config.web_session && !config.ui_password.is_empty() && req.method() == .Get && path.starts_with("/api/") && directory_present(req) &&
+    let public = req.route_id == 1348 || req.route_id == 140 || req.route_id == SYSTEM_INFO
+    // Do not reveal whether a folder exists or matches a grant before login. Public answers say nothing of it.
+    if !public && !in_tunnel && config.web_session && !config.ui_password.is_empty() && req.method() == .Get && path.starts_with("/api/") && directory_present(req) &&
         fields.get("authorization").is_none() && !browser_authorized(fields,session,req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442 || req.route_id == 832 || req.route_id == EXT_SURFACE) {
         return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
     }

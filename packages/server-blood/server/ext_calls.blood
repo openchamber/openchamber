@@ -573,7 +573,7 @@ priv fn ext_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
                 if note is .Some(text) { p.extensions.memory.notes.insert(id.clone(), text.clone()) } else { let _ = p.extensions.memory.notes.shift_remove(id) }
                 had != note
             }
-            if moved { ext_announce(pages) }
+            if moved { ext_event(pages, "openchamber:guests-changed", std.json.object().finish()) }
             ext_ok(ocext.one("saved", .Bool(true)))
         },
         "marks.set" => {

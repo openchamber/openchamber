@@ -13,16 +13,13 @@ priv fn squad_tick(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>
     if result.status == 403 || !squad_current(host) { return squad_error(403, "Scheduler not authorized") }
     let running = (result.body.get("running") ?? .Null).as_u64() ?? 0
     let again = result.status != 200 || (result.body.get("again") ?? .Null) == .Bool(true)
-    // A look found that a worker is done, so what waited for it starts now.
-    let ended = queue_flag(result.body,"ended")
-    let due = if ended { "${machine_time()}" } else if queue_value(result.body,"collectAt").as_u64() is .Some(at) { "$at" }
+    let due = if queue_value(result.body,"collectAt").as_u64() is .Some(at) { "$at" }
         else if running > 0 { "${machine_time() + 5000}" } else if again { "${machine_time() + 10000}" } else { "null" }
     // A step that did not get through, say right after a start, is worth a look sooner. Once OpenCode refused a
     // prompt the next refusal is final, so that one keeps its pause.
     let refused = false
     for one in watched { if one.failed { refused = true } }
     let body = squad_fields([("again", .Bool(again)), ("soon", .Bool(again && !refused)), ("running", std.json.Value.parse("$running") ?? .Null),
-        ("look", .Bool(running > 0 && !again && !ended && queue_value(result.body,"collectAt").is_null())),
         ("nextDueAt", std.json.Value.parse(due) ?? .Null)])
     ocsquad.Response { status: result.status, body, changes: [] }
 }

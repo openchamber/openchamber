@@ -77,7 +77,7 @@ test "a managed OFF reader sees the writer and reloads the committed preference"
             assert stream.status == 200 && stream.error.is_none()
             let frames = std.text.from_utf8_slice(stream.body)?
             assert frames.starts_with("data: {\"type\":\"openchamber:event-stream-ready\"")
-            let notice = r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"],"client":"writer"}}"#
+            let notice = r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"],"origin":"save","client":"writer"}}"#
             assert frames.ends_with("\n\ndata: $notice\n\n")
             let after = app.call(get)
             assert after.status == 200 && field_text(std.json.Value.parse_bytes(after.body)?,"themeId") == "fixture"
@@ -88,14 +88,14 @@ test "a managed OFF reader sees the writer and reloads the committed preference"
 test "local OFF invalidations contain only web metadata" {
     let args:Vec<(str,str)> = [("client","left")]
     assert local_settings_notice(r#"{"themeId":"private"}"#,args) ==
-        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"],"client":"left"}}"#)
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"],"origin":"save","client":"left"}}"#)
     assert local_settings_notice(r#"{"projects":[{"path":"private"}]}"#,args) ==
-        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"],"client":"left"}}"#)
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"],"origin":"save","client":"left"}}"#)
     assert local_settings_notice("{}",args).is_none()
     assert local_settings_notice(r#"{"projects":[],"activeProjectId":"b","projectAdditions":{"b":0}}"#,args) ==
-        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects","activeProjectId"],"client":"left"}}"#)
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects","activeProjectId"],"origin":"save","client":"left"}}"#)
     assert local_settings_notice(r#"{"removedProjectIds":["b"],"projectRemovals":{"b":0}}"#,args) ==
-        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"],"client":"left"}}"#)
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"],"origin":"save","client":"left"}}"#)
     assert local_settings_notice(r#"{"projectAdditions":{"b":0},"projectRemovals":{}}"#,args).is_none()
     assert local_event_client([("client","bad id")]).is_empty()
     assert local_event_client([("client","left"),("client","right")]).is_empty()

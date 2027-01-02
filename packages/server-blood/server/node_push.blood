@@ -314,7 +314,6 @@ priv fn via_hub_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     let reader = std.sync.Mutex.new(ocsettings.Reader.new(config.profile.path))
     defer { let _ = reader.into_inner() }
     while !queue.with_mutex({ mut q => q.stopped }) {
-        let config = desktop_now(config,pages)
         let told: Vec<PushGate> = queue.with_mutex { mut q =>
             let away = q.agent.via.told.filter { gate => !gate.node.is_empty() }
             q.agent.via.told = q.agent.via.told.filter { gate => gate.node.is_empty() }

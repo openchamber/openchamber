@@ -155,7 +155,6 @@ priv fn claim_args(account: str) -> std.json.Value {
 priv fn claim_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     if provision_blocked(config) || config.server_id.is_empty() || native_account_blocked(config) { return }
-    let config = desktop_now(config, pages)
     let accounts = account_inner(config, pages, "waiting", std.json.object().finish())
     for i in 0..(if accounts.is_array() { accounts.len() } else { 0 }) {
         let entry = accounts.at(i) ?? continue

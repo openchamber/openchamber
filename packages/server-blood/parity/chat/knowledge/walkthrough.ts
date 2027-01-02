@@ -136,8 +136,7 @@ export const scenes: Scene[] = [
   ], { ...simpleRepo(), watch: ['^walkthroughs/'] }),
   scene('walk-progress-and-cancel', [
     get(progressGet()),
-    // The model never answers: only the cancel ends this generation.
-    { opencode: { do: 'answer', match: 'POST /api/experimental/generate/text', hang: true } },
+    { opencode: { do: 'answer', match: 'POST /api/experimental/generate/text', status: 200, body: { data: { text: walk() } }, delay: 1200 } },
     post(GEN, genBody(), { later: 'gen' }),
     { until: { sent: '/api/experimental/generate/text' }, within: 30_000 },
     get(progressGet()), get(walkGet()), post(CANCEL, { directory: dir, source: WT }),

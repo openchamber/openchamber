@@ -238,7 +238,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
         text += decoder.decode(chunk, { stream: true });
         const parts = text.split('\n\n');
         text = parts.pop() ?? '';
-        for (const part of parts) if (other ? new RegExp(other.only).test(part) : !/settings-changed|session-statuses-ready/.test(part)) heard.push(calm(parse(part.replace(/^data: /, '')).value, server));
+        for (const part of parts) if (other ? new RegExp(other.only).test(part) : !part.includes('session-statuses-ready')) heard.push(calm(parse(part.replace(/^data: /, '')).value, server));
       }
     })().catch(() => {});
     await Bun.sleep(150);
