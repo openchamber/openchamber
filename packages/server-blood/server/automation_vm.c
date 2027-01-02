@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <linux-floor.h>
 #if __has_include(<automation_digest.h>)
 #include <automation_digest.h>
 #else
@@ -118,7 +119,7 @@ uint64_t ocautomation_run(const char *src, uint64_t len, char *out, uint64_t cap
                              NULL};
         if (prctl(PR_SET_PDEATHSIG,SIGKILL) || getppid() != parent || prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0) ||
             chdir("/") || dup2(in,0) < 0 || dup2(result,1) < 0 ||
-            close_range(2,UINT_MAX,CLOSE_RANGE_CLOEXEC) ||
+            oc_close_range(2,1) ||
             (vm == 3 && (vm = fcntl(vm,F_DUPFD_CLOEXEC,4)) < 0) ||
             (engine >= 0 && (dup2(engine,3) < 0 || fcntl(3,F_SETFD,0))) ||
             setrlimit(RLIMIT_CORE,&(struct rlimit){0,0}) || setrlimit(RLIMIT_CPU,&(struct rlimit){10,10}) ||

@@ -51,7 +51,23 @@ source "$here/scratch.sh"
 oc_mark() { printf 'oc-time\t%s\t%s\n' "$EPOCHREALTIME" "$1" >&2; }
 export -f oc_mark
 export LC_ALL=C
+# The compiler's own choice needs AVX2, or a Raspberry Pi 5 on arm64. Node, which
+# ran the server before, starts on any 64-bit processor.
+export BLOOD_CPU=generic
+# A kit brings the compiler that keeps programs working on glibc 2.28.
+kit=$(realpath -m "${OC_NATIVE_PREFIX:-/}/../..")
+if [[ -n ${OC_NATIVE_PREFIX:-} && -x $kit/toolchain/bin/clang ]]; then
+  export PATH="$kit/toolchain/bin:$PATH" OC_KIT_TOOLCHAIN="$kit/toolchain"
+  export OC_OPENSSL_INCLUDE="$OC_NATIVE_PREFIX/include"
+  # Packed relocations need glibc 2.36.
+  export BLOOD_NO_RELR=1
+fi
 pack_install() {
+  # Nix brings its own C library.
+  if [[ ${install_store:-false} != true ]]; then
+    oc_mark "system floor"
+    bash "$here/floor.sh" "$work/install"
+  fi
   oc_mark archive
   TIMEFORMAT='Archive creation and reproducibility check: %3R seconds'
   local flags=(-C "$work/install" --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX)
@@ -115,6 +131,7 @@ elif [[ -n ${OC_BUILD_CACHE:-} ]]; then
     sha256sum < "$(realpath "$blood")"
     sha256sum < "$(realpath "$(command -v clang)")"
     sha256sum < "$inputs"
+    echo "$BLOOD_CPU"
     find -L /usr/include /usr/lib/clang "/usr/lib/gcc/$multiarch" -type f -printf '%p %s %T@\n' | sort
     find -L "/usr/lib/$multiarch" /usr/bin/ld -maxdepth 1 -type f \
       \( -name 'lib*.so*' -o -name '*.[ao]' -o -name 'ld*' \) -printf '%p %s %T@\n' | sort
@@ -167,6 +184,17 @@ oc_mark resources
 mode=standalone
 if [[ -n $account ]]; then mode=account; fi
 bash distribution/sources.sh "$work" "$mode"
+if [[ -n ${OC_KIT_TOOLCHAIN:-} ]]; then
+  # Blood lets C of a foreign package read only the headers of the host. So pty,
+  # the one such package, joins the workspace. Its content is the locked one.
+  hash=$(awk '$1 == "name:" { pty = $2 == "\"pty\"" } pty && $1 == "hash:" { gsub(/"|blake3:/, "", $2); print $2 }' "$work/package.lock")
+  cp -R "$pkgs/${hash:?pty is not in package.lock}" "$work/domains/pty"
+  chmod -R u+w "$work/domains/pty"
+  awk '/^ *LockedDep \{$/ { block = ""; held = 1 } held { block = block $0 ORS } !held { print }
+    held && /^    \}$/ { if (block !~ /name: "pty"/) printf "%s", block; held = 0 }' "$work/package.lock" > "$work/package.lock.new"
+  mv "$work/package.lock.new" "$work/package.lock"
+  sed -i 's/Dep { name: "pty", source: .Blood, allow_ffi: true }/Dep { name: "pty", allow_ffi: true }/' "$work"/{server,domains/octerminal}/package.blood
+fi
 BLOOD="$blood" bash distribution/resources.sh "$work" "$@"
 if [[ -n $account ]]; then
   bash distribution/account.sh "$work" "$account" "$account_mode"

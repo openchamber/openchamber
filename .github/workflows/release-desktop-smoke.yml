@@ -616,8 +616,6 @@ jobs:
       - name: Prepare the Linux SDK
         if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
         uses: ./.github/actions/setup-linux-blood
-        env:
-          OC_VOICE_ARM64_SHA256: ${{ vars.OPENCHAMBER_LINUX_ARM64_VOICE_SHA256 }}
         with:
           arch: ${{ matrix.arch }}
           kit_url: ${{ vars[format('OPENCHAMBER_LINUX_{0}_KIT_URL', matrix.arch)] }}
@@ -627,7 +625,6 @@ jobs:
         if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
         env:
           OPENCHAMBER_RUNTIME: blood
-          OC_VOICE_ARM64_SHA256: ${{ vars.OPENCHAMBER_LINUX_ARM64_VOICE_SHA256 }}
         run: |
           mkdir -p -m 700 /tmp/opencode
           out=$(mktemp -d /tmp/opencode/linux.XXXXXXXX)

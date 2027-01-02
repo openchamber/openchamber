@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 stage=$(cd "$1" && pwd -P)
 [[ -d $stage/server && ! -e $stage/oc-workflow-vm && ! -L $stage/oc-workflow-vm ]]
 [[ ! -e $stage/oc-workflow-engine && ! -L $stage/oc-workflow-engine ]]
-export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-15.0}
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}
 go -C integration/mac-deps test -count=1 -run 'Test(Image|Supervisor)' .
 bash "$here/../native-workflow-host/build.sh" "$stage"
 codesign -s - -f -i oc-workflow-vm -o runtime,hard,kill "$stage/oc-workflow-vm"

@@ -129,11 +129,10 @@ func checkLibrary(name string, im image, meta library) {
 }
 func accept(root, lock, expected string) {
 	r := verify(root, lock, expected)
-	if r.MacOS == "" {
-		r.MacOS = "15.0"
-	}
 	target := parseVersion(r.MacOS)
-	need(target >= 15<<16 && runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && os.Getuid() != 0, "requires disposable Apple silicon VM")
+	// The Nix package takes the libraries and the macOS limit of its own channel.
+	need(target == supported || os.Getenv("OC_NIX_SDK_VERSION") != "" && target > supported, "the app supports macOS "+floor(supported)+", the libraries need "+r.MacOS)
+	need(runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && os.Getuid() != 0, "requires disposable Apple silicon VM")
 	sdk := func(name string) string {
 		if version := os.Getenv("OC_NIX_SDK_VERSION"); version != "" {
 			if name == "--show-sdk-version" {

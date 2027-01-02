@@ -178,7 +178,7 @@ static int web_lookup(int port, Running *out) {
     if (confirmed && who.pid > 0 && (who.pid > 1 || web_command(1))) {
         if (!(pid > 0 && web_parent(who.pid, pid) && web_supervisor(pid, who.pid))) pid = who.pid;
     }
-    *out = (Running){.web = true, .fd = pid > 0 ? oc_exit_watch(pid) : -1};
+    *out = (Running){.web = true, .fd = pid > 0 ? oc_process_open(pid) : -1};
     Record *rec = &out->record;
     *rec = (Record){.version = 2, .port = port, .pid = pid, .ticks = pid > 0 ? start_ticks(pid) : 0};
     strcpy(rec->host, address);
@@ -220,7 +220,7 @@ static int web_signal(const Running *item, int number) {
     if (start_ticks(item->record.pid) != item->record.ticks) return errno = ESRCH, -1;
     return kill(item->record.pid, number);
 #else
-    return pidfd_send_signal(item->fd, number, NULL, 0);
+    return oc_process_signal(item->fd, number);
 #endif
 }
 
