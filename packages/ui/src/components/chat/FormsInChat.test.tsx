@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 // React detects input-event support when its DOM renderer is first imported.
@@ -22,6 +22,8 @@ type Call = { kind: 'reply' | 'cancel' | 'send'; sessionID: string; formID: stri
 
 let calls: Call[] = [];
 let permissionsAnswered: string[] = [];
+// When set, the next replies reject with it, as the server's refusal would.
+let replyFailure: Error | null = null;
 let pendingForms: FormRequest[] = [];
 // When set, the recovery view the chat derives its recovered questions from; `closeOnSend` makes a send record its outcome.
 let recoveredView: import('@/sync/recoverable-questions').RecoverableQuestionStoreView | null = null;
@@ -41,7 +43,10 @@ const actualSessionActions = await import('@/sync/session-actions');
 mock.module('@/sync/session-actions', () => ({
   ...actualSessionActions,
   respondToPermission: async (_sessionID: string, _requestID: string, choice: string) => { permissionsAnswered.push(choice); },
-  replyToForm: async (sessionID: string, formID: string, answer: FormAnswer) => { calls.push({ kind: 'reply', sessionID, formID, answer }); },
+  replyToForm: async (sessionID: string, formID: string, answer: FormAnswer) => {
+    calls.push({ kind: 'reply', sessionID, formID, answer });
+    if (replyFailure) throw replyFailure;
+  },
   cancelForm: async (sessionID: string, formID: string) => { calls.push({ kind: 'cancel', sessionID, formID }); },
   sendRecoveredFormAnswer: async (question: RecoveredQuestion) => {
     calls.push({ kind: 'send', sessionID: question.sessionID, formID: question.form.id });
@@ -88,6 +93,8 @@ const { dict: en } = await import('@/lib/i18n/messages/en');
 const { isWaitingPageRevealPending, pendingWaitingPageID, revealRequest, takeWaitingPageReveal } = await import('@/sync/request-reveal');
 const { formDraftScope, loadFormDraft, resetFormDrafts } = await import('./formDrafts');
 const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+const { toast } = await import('@/components/ui');
+const { useInputStore } = await import('@/sync/input-store');
 
 const DOM_GLOBAL_NAMES = ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'HTMLTextAreaElement', 'Event', 'CustomEvent', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const;
 
@@ -164,6 +171,7 @@ describe('questions in the chat', () => {
 
   beforeEach(() => {
     calls = [];
+    replyFailure = null;
     permissionsAnswered = [];
     pendingForms = [question('form-1', 'Pick a color')];
     recoveredView = null;
@@ -210,6 +218,53 @@ describe('questions in the chat', () => {
     await act(async () => { allowShortcut(); });
     expect(permissionsAnswered).toEqual(['once']);
   });
+
+  const notFound = () => Object.assign(new Error('Form not found'), { status: 404, tag: 'FormNotFoundError' });
+  const surfaces = [
+    ['card', (form: FormRequest) => <FormCard form={form} directory="/project" />],
+    ['dock', () => <FormDock sessionId="session-1" directory="/project" hidden={false} />],
+  ] as const;
+
+  for (const [surface, node] of surfaces) {
+    test(`an answer to a form OpenCode no longer holds is reported and its text kept (${surface})`, async () => {
+      const form: FormRequest = { id: `form-gone-${surface}`, sessionID: 'session-1', title: 'Gone', fields: [{ key: 'note', type: 'string', title: 'Note' }] };
+      const errors = spyOn(toast, 'error');
+      try {
+        pendingForms = [form];
+        replyFailure = notFound();
+        await render(node(form));
+        await type(dom.container, 'Keep the old schema');
+        await click(button(dom.container, en['chat.formCard.submit']));
+        expect(errors.mock.calls.map(([title]) => title)).toEqual([en['overview.toast.answerGone']]);
+        expect(useInputStore.getState().consumePendingInputText()).toEqual({ text: 'Keep the old schema', mode: 'append' });
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    test(`a second Enter while the answer is on its way shows no failure (${surface})`, async () => {
+      const form: FormRequest = { id: `form-twice-${surface}`, sessionID: 'session-1', title: 'Twice', fields: [{ key: 'note', type: 'string', title: 'Note' }] };
+      const errors = spyOn(toast, 'error');
+      try {
+        pendingForms = [form];
+        await render(node(form));
+        await type(dom.container, 'Once only');
+        const textarea = dom.container.querySelector('textarea')!;
+        const enter = () => textarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+        await act(async () => {
+          enter();
+          // Had a second request gone out, OpenCode would no longer hold the form.
+          replyFailure = notFound();
+          enter();
+        });
+        expect(calls.length).toBe(1);
+        expect(errors.mock.calls).toEqual([]);
+        expect(useInputStore.getState().consumePendingInputText()).toBe(null);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+  }
 
   test('with the setting off the dock is the full question, as before', async () => {
     await render(<FormDock sessionId="session-1" directory="/project" hidden={false} />);

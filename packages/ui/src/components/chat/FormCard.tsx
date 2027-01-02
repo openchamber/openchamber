@@ -18,6 +18,7 @@ import { serializeFormAnswerAsMarkdown } from './formSerializers';
 import { dropFormDraft, formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, subscribeFormDraft } from './formDrafts';
 import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
+import { useReportLostFormAnswer } from './useReportLostFormAnswer';
 import { WebSearchConsentCard } from './WebSearchConsent';
 import {
     type FormValues,
@@ -47,6 +48,7 @@ export const FormCard: React.FC<FormCardProps> = ({ form, recovered, inChat, kee
 
 const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = false, keepDraft = false, directory }) => {
     const { t } = useI18n();
+    const reportLostAnswer = useReportLostFormAnswer();
     const isMobile = useUIStore((state) => state.isMobile);
     const isFromSubagent = useIsRequestFromSubagent(form.sessionID);
 
@@ -140,6 +142,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             finish();
         } catch (error) {
             if (!recovered && isFormRequestNotFoundError(error)) {
+                reportLostAnswer(fields, values);
                 finish();
                 return;
             }
@@ -158,7 +161,7 @@ const GenericFormCard: React.FC<FormCardProps> = ({ form, recovered, inChat = fa
             respondingRef.current = false;
             setResponding(null);
         }
-    }, [allAnswered, canSubmit, fields, finish, form, inChat, recovered, t, values]);
+    }, [allAnswered, canSubmit, fields, finish, form, inChat, recovered, reportLostAnswer, t, values]);
 
     const handleCancel = React.useCallback(async () => {
         if (respondingRef.current || (!recovered && isChatActionUnavailable())) return;
