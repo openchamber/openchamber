@@ -88,28 +88,15 @@ priv fn Rules.verdict(rules: Rules, parent: u64, path: str, directory: bool) -> 
     let repo = rules.layers[parent - 1].repo
     let cursor = parent
     let git_answer: Option<bool> = .None
-    let ignore_answer: Option<bool> = .None
-    if !rules.content && repo == 0 { return .None }
+    if repo == 0 { return .None }
     while cursor != 0 {
         let layer = rules.layers.get_view(cursor - 1)
         let .Some(current) = layer else { break }
-        let start = if current.dir == "/" { 1 } else { current.dir.len() + 1 }
-        let rel = path[start..path.len()]
-        if rules.content {
-            if current.rg.verdict(rel, entry) is .Some(value) { return .Some(value) }
-            if ignore_answer.is_none() { ignore_answer = current.ignore.verdict(rel, entry) }
-        }
-        if current.repo == repo && repo != 0 && git_answer.is_none() {
-            git_answer = current.git_rules.verdict(rel, entry)
-            if !rules.content && git_answer.is_some() { break }
-        }
+        git_answer = current.git_rules.verdict(path[below(current.dir)..path.len()], entry)
+        if git_answer.is_some() { break }
         cursor = current.parent
-        if cursor != 0 {
-            if !rules.content && rules.layers[cursor - 1].repo != repo { break }
-        }
+        if cursor != 0 && rules.layers[cursor - 1].repo != repo { break }
     }
-    if ignore_answer.is_some() { return ignore_answer }
-    if repo == 0 { return .None }
     if rules.layers[parent - 1].excluded_parent { return .Some(true) }
     if git_answer.is_some() { return git_answer }
     rules.repos[repo - 1].exclude.verdict(std.path.relative(rules.repos[repo - 1].base, path), entry)
@@ -121,11 +108,10 @@ priv fn ignored(rules: Rules, parent: u64, path: str, directory: bool) -> bool {
 }
 
 priv fn excluded(rules: Rules, parent: u64, path: str, directory: bool, hidden: bool) -> bool {
-    if hidden && !rules.content { return true }
-    let .Some(ignored) = rules.verdict(parent, path, directory) else { return hidden }
-    if !ignored { return false }
+    if hidden { return true }
+    if !(rules.verdict(parent, path, directory) ?? false) { return false }
     let repo = rules.layers[parent - 1].repo
-    rules.content || repo == 0 || !tracked(rules.repos[repo - 1], path, directory)
+    repo == 0 || !tracked(rules.repos[repo - 1], path, directory)
 }
 
 priv fn enter(mut rules: Rules, root: str, dir: str, parent: u64) -> u64 needs { std.os.Libc } {
@@ -145,45 +131,74 @@ priv fn enter(mut rules: Rules, root: str, dir: str, parent: u64) -> u64 needs {
     rules.layers.len()
 }
 
-// What one folder of a content search holds, read without touching the rules
-// of its neighbours, so several folders can be read at once.
+// The rules one folder of a content search adds, read without touching those of
+// its neighbours, so several folders can be read at once.
 priv struct Ruled {
-    names: Vec<std.sys.DirEntry> = [],
     layer: Option<Layer> = .None,
     repository: Option<Repository> = .None,
     fault: Option<ocfiles.Error> = .None,
 }
 
+// A disk that ignores case finds `.GitIgnore` under the usual name too.
+priv fn goes_by(entry: std.sys.DirEntry, name: str) -> bool {
+    entry.name == name || !std.os.linux() && std.text.lower(entry.name) == name
+}
+
 priv fn named_rules(dir: std.os.DirFd, folder: str, names: [std.sys.DirEntry], name: str) -> walk.Ignore needs { std.os.Libc } {
     let rules = walk.Ignore.empty()
     for entry in names {
-        if entry.name != name || !(entry.kind is .File) { continue }
-        let fd = ocfiles.open_named(dir, folder, name) ?? return rules
+        if !goes_by(entry, name) || !(entry.kind is .File) { continue }
+        let fd = ocfiles.open_named(dir, folder, name) ?? continue
         defer std.os.close_quiet(move fd)
         let data = (try ocfiles.read_descriptor(fd, 1048576)).ok() ?? []
         rules.add_bytes_tiered("", .UnderRoot, data, .Gitignore)
+        break
     }
     rules
 }
 
-priv fn open_ruled(rules: Rules, top: std.os.DirFd, root: str, at: Pending, respect_gitignore: bool) -> Ruled needs { std.os.Libc } {
+priv fn folder_rules(rules: Rules, root: str, dir: std.os.DirFd, at: Pending, names: [std.sys.DirEntry]) -> Ruled needs { std.os.Libc } {
     let found = Ruled {}
-    let dir = ocfiles.open_below(top, at.prefix) catch { error => { found.fault = .Some(error); return found } }
-    defer std.os.DirFd.close_quiet(move dir)
-    found.names = ocfiles.folder_names(dir) catch { error => { found.fault = .Some(error); return found } }
-    if !respect_gitignore { return found }
-    for entry in found.names {
-        if entry.name == ".git" && ((entry.kind is .Dir) || (entry.kind is .File)) {
-            found.repository = .Some(repository(root, at.dir, true))
-        }
+    for entry in names {
+        if !goes_by(entry, ".git") || found.repository.is_some() { continue }
+        let marker = kind(root, at.dir, ".git")
+        if (marker is .Dir) || (marker is .File) { found.repository = .Some(repository(root, at.dir, true)) }
     }
     let inside = found.repository.is_some() || at.parent != 0 && rules.layers[at.parent - 1].repo != 0
     found.layer = .Some(Layer { dir: at.dir.clone(), parent: at.parent, repo: 0,
-        git_rules: if inside { named_rules(dir, at.dir, found.names, ".gitignore") } else { walk.Ignore.empty() },
-        ignore: named_rules(dir, at.dir, found.names, ".ignore"),
-        rg: named_rules(dir, at.dir, found.names, ".rgignore"), excluded_parent: false })
+        git_rules: if inside { named_rules(dir, at.dir, names, ".gitignore") } else { walk.Ignore.empty() },
+        ignore: named_rules(dir, at.dir, names, ".ignore"),
+        rg: named_rules(dir, at.dir, names, ".rgignore"), excluded_parent: false })
     found
 }
+
+// ripgrep's order: the closest .rgignore, then .ignore, then Git's own rules,
+// which stop at the repository. `own` is the folder itself, not admitted yet.
+priv fn content_verdict(rules: Rules, parent: u64, own: Ruled, path: str, directory: bool) -> Option<bool> {
+    let .Some(layer) = own.layer else { return .None }
+    let entry: walk.EntryKind = if directory { .Dir } else { .File }
+    let name = path[below(layer.dir)..path.len()]
+    if layer.rg.verdict(name, entry) is .Some(value) { return .Some(value) }
+    let ignored = layer.ignore.verdict(name, entry)
+    let git = layer.git_rules.verdict(name, entry)
+    let repo = if own.repository.is_some() || parent == 0 { 0 } else { rules.layers[parent - 1].repo }
+    let cursor = parent
+    while cursor != 0 {
+        let .Some(current) = rules.layers.get_view(cursor - 1) else { break }
+        let rel = path[below(current.dir)..path.len()]
+        if current.rg.verdict(rel, entry) is .Some(value) { return .Some(value) }
+        if ignored.is_none() { ignored = current.ignore.verdict(rel, entry) }
+        if repo != 0 && current.repo == repo && git.is_none() { git = current.git_rules.verdict(rel, entry) }
+        cursor = current.parent
+    }
+    if ignored.is_some() { return ignored }
+    if git.is_some() { return git }
+    if own.repository is .Some(mine) { return mine.exclude.verdict(name, entry) }
+    if repo == 0 { return .None }
+    rules.repos[repo - 1].exclude.verdict(std.path.relative(rules.repos[repo - 1].base, path), entry)
+}
+
+priv fn below(dir: str) -> u64 { if dir == "/" { 1 } else { dir.len() + 1 } }
 
 // The layer of a folder that was read, 0 when it could not be.
 priv fn admit(mut rules: Rules, move found: Ruled) -> u64 {
