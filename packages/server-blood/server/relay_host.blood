@@ -274,7 +274,7 @@ priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Ra
     if relay_owner_host(config) && (route == 1810 || (route == 42 && owner_request(req,config))) {
         let turn = relay_turn(config) ?? return problem(503,"Private profile unavailable")
         defer turn.close_quiet()
-        let input = if route == 42 { std.json.Value.parse_bytes(req.body_bytes()) ?? .Null } else { .Null }
+        let input = if route == 42 { std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.Value.Null } else { std.json.Value.Null }
         // A refused invitation must not switch Relay on.
         let refused = route == 42 && (match device_store(config) { .Some(store) => pairing_kinds(store,input).is_empty(), .None => true })
         let wanted: std.json.Value = if refused { .Bool(false) } else { input.get("includeRelay") ?? .Null }

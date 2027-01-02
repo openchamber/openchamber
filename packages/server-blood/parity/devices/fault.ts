@@ -100,16 +100,17 @@ scene({ name: 'why the certificate of a relay is refused', steps: async (run) =>
 
 scene({ name: 'a server that leaves the relay to another', start: false, steps: async (run) => {
   const relay = { OPENCHAMBER_RELAY_URL: 'ws://127.0.0.1:9/ws' };
+  const status = async (label: string) => { const seen = recordOf(readJson((await run.ask({ path: '/api/openchamber/relay/status' })).body)); run.note(label, { enabled: seen.enabled, state: seen.state, lastError: seen.lastError }); };
   await run.start([], relay);
   await run.ask({ method: 'POST', path: '/api/client-auth/pairing/sessions', body: { label: 'Lab', includeRelay: true } });
   await run.stop();
   await run.start([], { ...relay, OPENCHAMBER_RELAY_HOST: 'off' });
   await Bun.sleep(2000);
-  await run.step('status', { path: '/api/openchamber/relay/status' });
+  await status('status');
   await run.ask({ method: 'POST', path: '/api/openchamber/relay/reset-identity', body: {} });
   await Bun.sleep(500);
-  await run.step('a new identity', { path: '/api/openchamber/relay/status' });
+  await status('a new identity');
   await run.ask({ method: 'POST', path: '/api/client-auth/pairing/sessions', body: { label: 'Lab', includeRelay: true, allowedClientKinds: ['hub'] } });
   await Bun.sleep(1000);
-  await run.step('a link', { path: '/api/openchamber/relay/status' });
+  await status('a link');
 } });
