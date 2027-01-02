@@ -1,0 +1,31 @@
+namespace ocmanifest
+
+priv fn card_link_result(url: str) -> (bool, u64) {
+    let issues: Vec<Issue> = []
+    let path: Vec<Segment> = []
+    let got = card_link_url_schema(.Some(.Str(url.clone())), path, mut issues)
+    (got.is_some(), issues.len())
+}
+
+test "multi-byte JSON literals and URL paths stay safe" {
+    assert parse_json("trué").is_none()
+    assert parse_json("falsé").is_none()
+    assert parse_json("nulé").is_none()
+    assert (parse_json("true") ?? .Null).as_bool() == .Some(true)
+    assert (parse_json("false") ?? .Null).as_bool() == .Some(false)
+    assert (parse_json("null") ?? .Null).is_null()
+    assert widget_url_ok("https://example.com/é")
+    assert template_url_ok("https://example.com/{repo}/é")
+}
+
+test "tool strings and host checks step over multi-byte characters" {
+    assert tool_holes("{🔥🔥}", ["input", "output", "metadata", "settings"]).is_empty()
+    let holes = tool_holes("{output.team}é", ["output"])
+    assert holes.len() == 1 && holes[0].path == "team"
+    let (good_ok, good_issues) = card_link_result("https://{output.team}.example/")
+    assert good_ok && good_issues == 0
+    let (bad_left_ok, bad_left_issues) = card_link_result("https://é{output.team}.example/")
+    assert !bad_left_ok && bad_left_issues > 0
+    let (bad_right_ok, bad_right_issues) = card_link_result("https://{output.team}é.example/")
+    assert !bad_right_ok && bad_right_issues > 0
+}

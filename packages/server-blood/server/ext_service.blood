@@ -80,7 +80,7 @@ priv fn ExtServices.drop(mut s: ExtServices, id: str) -> Option<u64> {
 
 fn ExtServices.arm(mut s: ExtServices, id: str, ms: u64, now: u64) {
     let inflight = if s.idle.lookup(id) is .Some(row) { row.inflight } else { 0 }
-    s.idle.insert(id.clone(), ExtIdle { ms, due: now + ms * 1000000, inflight })
+    s.idle.insert(id.clone(), ExtIdle { ms, due: std.u64.saturating_add(now, std.u64.saturating_mul(ms, 1000000)), inflight })
 }
 
 // A frame keeps the service of its extension alive between requests.

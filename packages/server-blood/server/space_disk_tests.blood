@@ -242,6 +242,39 @@ test "disk counts this owner's image, tools and space volumes, and frees only wh
     }
 }
 
+test "disk byte totals saturate when volumes and images are enormous" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    let old_extra = "openchamber-tools-install-a-dddddddddddddddd"
+    let space_extra = "openchamber-space-a1b2c3d4e5f6-volume-extra"
+    let huge = "9000000000000000000B"
+    let df = "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"$huge\",\"Links\":\"1\"},{\"Name\":\"${SPACE_DISK_TEST_OLD}\",\"Size\":\"$huge\",\"Links\":\"0\"},{\"Name\":\"${SPACE_DISK_TEST_OLDER}\",\"Size\":\"$huge\",\"Links\":\"0\"},{\"Name\":\"$old_extra\",\"Size\":\"$huge\",\"Links\":\"0\"},{\"Name\":\"${SPACE_DISK_TEST_WORK}\",\"Size\":\"$huge\",\"Links\":\"1\"},{\"Name\":\"${SPACE_DISK_TEST_HOME}\",\"Size\":\"$huge\",\"Links\":\"1\"},{\"Name\":\"$space_extra\",\"Size\":\"$huge\",\"Links\":\"1\"}],\"Images\":[{\"ID\":\"sha256:0123\",\"Size\":\"$huge\",\"UniqueSize\":\"$huge\"},{\"ID\":\"sha256:dd58\",\"Size\":\"$huge\",\"UniqueSize\":\"$huge\"}]}"
+    space_disk_test_write(dir, "df.out", df)?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLD}\n${SPACE_DISK_TEST_OLDER}\n$old_extra\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLD}\n${SPACE_DISK_TEST_OLDER}\n$old_extra\n${SPACE_DISK_TEST_WORK}\n${SPACE_DISK_TEST_HOME}\n$space_extra\n")?
+    let space_labels = space_disk_test_space_labels("volume")
+    let inspect = "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)},${space_disk_test_volume_entry("bbbbbbbbbbbbbbbb", SPACE_DISK_TEST_OLD)},${space_disk_test_volume_entry("cccccccccccccccc", SPACE_DISK_TEST_OLDER)},${space_disk_test_volume_entry("dddddddddddddddd", old_extra)},{\"Name\":\"${SPACE_DISK_TEST_WORK}\",\"Labels\":$space_labels},{\"Name\":\"${SPACE_DISK_TEST_HOME}\",\"Labels\":$space_labels},{\"Name\":\"$space_extra\",\"Labels\":$space_labels}]"
+    space_disk_test_write(dir, "volumes.inspect", inspect)?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "retired-present", "1")?
+    space_disk_test_write(dir, "image-retired.json", "[{\"Id\":\"sha256:dd58\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_RETIRED}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "")?
+    let result = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert space_disk_test_field(result, "imageBytes") == std.json.Value.from_u64(9000000000000000000)
+    assert space_disk_test_field(result, "toolsBytes") == std.json.Value.from_u64(std.u64.MAX)
+    assert space_disk_test_field(result, "spacesBytes") == std.json.Value.from_u64(std.u64.MAX)
+    assert space_disk_test_field(space_disk_test_field(result, "bytesBySpace"), SPACE_DISK_TEST_SPACE) == std.json.Value.from_u64(std.u64.MAX)
+    assert space_disk_test_field(result, "freeBytes") == std.json.Value.from_u64(std.u64.MAX)
+    assert (result.get("freesImage") ?? std.json.Value.Null) == .Bool { value: true }
+    }
+}
+
 test "frees the image when no container was made from it and says nothing when it is not there" {
     provide { std.sys.Host } {
     let tmp = std.r#test.TempDir.with_prefix("space-disk-")?

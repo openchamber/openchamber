@@ -375,10 +375,10 @@ priv fn notice_paused(config: Access, id: str, since: u64 = std.u64.MAX) -> bool
         let kind = push_text(job,"kind")
         if push_text(job,"status") != "running" { continue }
         let started = push_get(push_get(job,"time"),"started").as_u64() ?? 0
-        if kind == "shell" && (started < since || now >= started + 1800000) { continue }
+        if kind == "shell" && (started < since || now >= std.u64.saturating_add(started, 1800000)) { continue }
         let child = push_text(job,"childSessionID")
         if kind == "subagent" && !child.is_empty() && active.get_view(child).is_none() { continue }
-        if kind == "image" && now > started + 1860000 { continue }
+        if kind == "image" && now > std.u64.saturating_add(started, 1860000) { continue }
         return true
     }
     notice_working(config,id,active)

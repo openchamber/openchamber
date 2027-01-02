@@ -501,9 +501,7 @@ priv fn drive_with_action(mut c: Conn, trust: AnswerTrust,
             let head_end: u64 = c.scan + 4
             let live: u64 = c.rx.len() - c.at
             if head_end <= c.state.max_head.to_u64() && live > head_end {
-                let limit: u64 = std.num.min<u64>(effective_body_limit(c, cfg), 0xffff_ffff - head_end)
-                let frame_len: u64 = std.num.min<u64>(c.req_state.chunk_val.to_u64(), head_end + limit)
-                if live < frame_len {
+                if live < c.req_state.chunk_val.to_u64() {
                     compact(mut c)
                     break false
                 }
@@ -1446,8 +1444,8 @@ priv fn has_body_len_hint(c: Conn) -> bool {
 }
 
 /// Returns `(live, rem, target)` when `c` is reading a validated non-chunked `Content-Length`
-/// request that has already received at least one body byte, clamping against current limits.
-priv fn rx_body_bounds(c: Conn, cfg: Config) -> Option<(u64, u64, u64)> {
+/// request that has already received at least one body byte.
+priv fn rx_body_bounds(c: Conn) -> Option<(u64, u64, u64)> {
     if c.state.mode != PHASE_READING || c.req_state.chunk_meta != 0
         || (c.req_state.flags & REQ_BODY_LEN) == 0 || !c.head_checked() {
         return .None
@@ -1457,8 +1455,9 @@ priv fn rx_body_bounds(c: Conn, cfg: Config) -> Option<(u64, u64, u64)> {
     let live: u64 = len - c.at
     let head_end: u64 = c.scan + 4
     if live <= head_end { return .None }
-    let limit: u64 = std.num.min<u64>(effective_body_limit(c, cfg), 0xffff_ffff - head_end)
-    let frame_len: u64 = std.num.min<u64>(c.req_state.chunk_val.to_u64(), head_end + limit)
+    // [[read_body]] held this length against the limit of the route. `Config.max_body` may be
+    // lower, and a body past it would go on in reads of `SERVE_READ`, each with a new parse.
+    let frame_len: u64 = c.req_state.chunk_val.to_u64()
     if frame_len <= live { return .None }
     let rem: u64 = frame_len - live
     let target: u64 = std.num.min<u64>(sat_add_u64(frame_len, RX_BODY_SLACK), 0xffff_ffff)
@@ -1471,8 +1470,8 @@ priv fn rx_body_bounds(c: Conn, cfg: Config) -> Option<(u64, u64, u64)> {
 /// `frame_len + RX_BODY_SLACK` and snaps doublings that land
 /// just short of `target`. Allocates exact capacity when the target differs from `cur * 2` because
 /// [[std.bytes.Bytes.reserve]] doubles existing non-empty buffers.
-priv fn prepare_rx_for_body(mut c: Conn, cfg: Config) -> u64 {
-    let .Some((live, rem, target)) = rx_body_bounds(c, cfg) else { return SERVE_READ }
+priv fn prepare_rx_for_body(mut c: Conn) -> u64 {
+    let .Some((live, rem, target)) = rx_body_bounds(c) else { return SERVE_READ }
     let min_spare: u64 = std.num.min<u64>(SERVE_READ, rem)
     let read_cap: u64 = std.num.min<u64>(RX_BODY_READ_MAX, rem)
     let len: u64 = c.rx.len()

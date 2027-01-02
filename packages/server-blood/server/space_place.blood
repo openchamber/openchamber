@@ -31,9 +31,10 @@ priv fn space_now_iso() -> str needs { std.sys.Clock } { space_iso(std.time.wall
 
 // Date.prototype.toISOString.
 priv fn space_iso(ms: i64) -> str {
-    let text = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: std.i64.saturating_mul(ms, 1000000) })
+    if text.len() < 19 || !text.is_char_boundary(19) { return "1970-01-01T00:00:00.000Z" }
     let base = text[0..19].clone()
-    let part = "${1000 + ms % 1000}"
+    let part = "${1000 + std.i64.rem_floor(ms, 1000)}"
     "$base.${part[1..4]}Z"
 }
 

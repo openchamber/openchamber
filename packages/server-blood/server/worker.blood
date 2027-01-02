@@ -82,7 +82,6 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
     let builtins: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let reader: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
     let routing: std.sync.Mutex<Routing> = std.sync.Mutex.new(new_routing())
-    let rewind: std.sync.Mutex<RewindProbe> = std.sync.Mutex.new(RewindProbe {})
     let attempts: std.sync.Mutex<ocoauth.Registry> = std.sync.Mutex.new(ocoauth.Registry.new())
     let metadata: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let file_owner: std.sync.Mutex<FileWrites> = file_writes(config)
@@ -464,7 +463,12 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             return writes.with { mut _guard =>
                 if !call_live(pages,meta) { return http.Outcome.Reply(problem(401,"Authentication required")) }
                 let port = pages.with_mutex { mut p => p.diagnostic_port }
-                .Reply(relay_request(req, config, reader, port))
+                let answer = relay_request(req, config, reader, port)
+                // Other computers know this one by its new identity from here on.
+                if meta.route_id == 1797 && answer.status == 200 && profile_identity(config) is .Some(id) {
+                    pages.with_mutex { mut p => p.identity = id.clone() }
+                }
+                .Reply(answer)
             }
         }
         if meta.route_id == 1835 { return .Reply(opencode_external(config, pages)) }
@@ -581,7 +585,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             }
             return move result
         }
-        if meta.route_id >= 140 && meta.route_id <= 142 { return .Reply(capabilities(meta.route_id, config, rewind)) }
+        if meta.route_id >= 140 && meta.route_id <= 142 { return .Reply(capabilities(meta.route_id, config, pages)) }
         if meta.route_id == 148 { return .Reply(knowledge_summary(req, config, reader)) }
         if composer_route(meta.route_id) {
             return writes.with { mut _guard => reader.with { mut state => http.Outcome.Reply(model_visibility(req, config, mut state)) } }

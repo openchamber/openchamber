@@ -815,8 +815,7 @@ test "parity git" {
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
-            std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
-            std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+            std.sys.Fs.write("$keep.git.args",std.sys.Fs.read("/proc/self/cmdline")?)?
             return
         }
         // The scenes need the folders and the Git that parity/daily.sh prepares, and minutes of time.

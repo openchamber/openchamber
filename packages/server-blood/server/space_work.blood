@@ -126,6 +126,8 @@ priv fn space_too_large_result(bytes: u64, limit: u64) -> SpaceFault {
     SpaceFault { code: "result_too_large", message: "The work of the space brings $bytes bytes, more than the limit of $limit. Nothing reached the repository.", details: space_json("{\"step\":\"measure the result\",\"limit\":$limit,\"newBytes\":$bytes}") }
 }
 
+priv fn space_bytes_add(a: u64, b: u64) -> u64 { std.u64.saturating_add(a, b) }
+
 priv struct SpaceEntry { path: str, old_mode: str, old_id: str, new_mode: str, new_id: str, status: str }
 
 priv fn space_change_args(from: str, to: str) -> Vec<str> { ["diff-tree", "-r", "-z", "--no-renames", from.clone(), to.clone()] }
@@ -179,7 +181,7 @@ priv fn space_measure(g: SpaceGit, at: str, entries: Vec<SpaceEntry>, result: bo
         if entry.status != "D" && entry.new_mode != "160000" { touched.push(entry.new_id.clone()) }
     }
     let sizes = space_sizes(g, at, space_unique(touched))?
-    for id in touched { let (_, size) = sizes.get_cloned(id) ?? { fail space_object_missing(id) }; out.bytes += size }
+    for id in touched { let (_, size) = sizes.get_cloned(id) ?? { fail space_object_missing(id) }; out.bytes = space_bytes_add(out.bytes, size) }
     if !result && out.bytes > SPACE_MOST_CHANGED { fail space_too_large_changes("would read and write ${out.bytes} bytes, more than the limit of $SPACE_MOST_CHANGED", SPACE_MOST_CHANGED) }
     out
 }
@@ -244,7 +246,7 @@ priv fn space_measured(g: SpaceGit, folder: str, start: str, result: str) -> str
     let bytes: u64 = 0
     for id in fresh {
         let (kind, size) = sizes.get_cloned(id) ?? { fail space_object_missing(id) }
-        bytes += size
+        bytes = space_bytes_add(bytes, size)
         if kind != "blob" && size > SPACE_MOST_OBJECT {
             fail SpaceFault { code: "result_too_large", message: "The work of the space holds a $kind of $size bytes, more than the $SPACE_MOST_OBJECT bytes one of those may hold. Nothing reached the repository.",
                 details: space_json("{\"step\":\"measure the result\",\"limit\":$SPACE_MOST_OBJECT,\"objectType\":\"$kind\",\"objectBytes\":$size}") }

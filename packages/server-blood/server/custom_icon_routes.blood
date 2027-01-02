@@ -61,7 +61,7 @@ priv fn icon_change(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
         if icon_skip(record, force) is .Some(skip) { return skip }
     }
     let previous = if key.provider { record.clone() } else { icon_field(record, "iconImage") }
-    let stamp = std.num.max((std.sys.Clock.wall().ns / 1000000).to_u64(), (icon_field(previous, "updatedAt").as_u64() ?? 0) + 1)
+    let stamp = std.num.max((std.sys.Clock.wall().ns / 1000000).to_u64(), std.u64.saturating_add(icon_field(previous, "updatedAt").as_u64() ?? 0, 1))
     if stamp >= 9007199254740991 { return bad }
     let value = icon_metadata(image, key.provider, stamp)
     let name = ""

@@ -161,7 +161,11 @@ priv fn move_branch_base(branch: str, flat: bool) -> str {
     }
     if flat { while clean.contains("//") { clean = clean.replace("//", "/") }; clean = clean.replace("/", "-") }
     let out = ocforge.first_units(clean, 200)
-    while !out.is_empty() && "/. -".contains(out[out.len() - 1..out.len()].clone()) { out = out[0..out.len() - 1].clone() }
+    while !out.is_empty() {
+        let last = out.byte(out.len() - 1)
+        if !(last == '/' || last == '.' || last == ' ' || last == '-') { break }
+        out = out[0..out.len() - 1].clone()
+    }
     out
 }
 

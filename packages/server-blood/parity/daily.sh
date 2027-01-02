@@ -188,33 +188,33 @@ own=
 gitwrap=
 trap 'rm -f "$log"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
 rc=0
-ran=
-# The test leaves a copy of its program, and it runs again as long as no source
-# changed. The requests are data and are read each time. Runs on the same code
-# wait for one build and share it.
+# The tests leave a copy of their program, and it runs again as long as no source
+# changed. One program holds the whole server and the checks of settings, signin,
+# files and git, so they share one build. The requests are data and are read each
+# time. Runs on the same code wait for one build and share it.
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
-target=server/parity_tests.blood
-run=() at=
+# Scenes of files and git mostly wait for the disk and small programs, so several shares of them run at once.
+parts=1
+if [[ $group == files || $group == git ]]; then parts=$(nproc); [[ $parts -le 8 ]] || parts=8; own=$(mktemp -d "$kept/.$group-root.XXXXXX"); server=$(cd .. && pwd -P); fi
+box=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin
+  --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME")
 if [[ $group == files ]]; then
-  # Names, links and modes on disk are compared too, so the server runs where /p is its own folder.
-  target=server/parity_files_tests.blood
-  own=$(mktemp -d "$kept/.files.XXXXXX"); at=$(cd .. && pwd -P)
-  run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
-    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
+  # Names, links and modes on disk are compared too, so the server runs where /p is its own folder. A relative path of
+  # a request starts in the folder the server was started in, and new names get the modes of the usual mask.
+  mask=022
+  boxed() { "${box[@]}" --bind "$own/$1" /p --dir /p/project --chdir /p/project --setenv PARITY_ROOT /p --setenv PARITY_CASES "$server/parity/cases" \
+    --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
 elif [[ $group == git ]]; then
-  target=server/parity_git_tests.blood
-  # Git scenes mostly wait for small programs, so several shares of them run at once.
-  parts=$(nproc); [[ $parts -le 8 ]] || parts=8
-  own=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
+  mask=077
+  gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX")
   printf '%s\n' '#!/bin/sh' '[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z' \
     '[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z' 'exec /usr/lib/git-core/git "$@"' > "$gitwrap/git"
   chmod 755 "$gitwrap/git"
-  boxed() { bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc \
-    --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp \
+  boxed() { "${box[@]}" --ro-bind "$gitwrap/git" /usr/bin/git \
     --ro-bind "$PARITY_CLOCK_DIR" /parity-clock --setenv LD_PRELOAD /parity-clock/clock.so --setenv PARITY_CLOCK /parity-clock/clock \
-    --bind "$HOME" "$HOME" --bind "$own/$1" /p --dir /p/project --chdir /p/project --setenv OC_PARITY_SERVER "$server" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
+    --bind "$own/$1" /p --dir /p/project --chdir /p/project --setenv OC_PARITY_SERVER "$server" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
 fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
@@ -222,49 +222,42 @@ code() { (cd .. && find server domains integration distribution dev.sh package.l
 # for is then of no use, and waiting in line for the next one would never end.
 while :; do
   code=$(code)
-  program=$kept/$group-$code
+  program=$kept/parity-$code
   exec 9>"$program.lock"
-  if [[ -s $program.args ]] || flock -w 1 9; then break; fi
+  if [[ -s $program.$group.args ]] || flock -w 1 9; then break; fi
 done
-ready=
-if [[ -s $program.args ]]; then ready=1; fi
-if [[ -z $ready ]]; then
+if [[ ! -s $program.$group.args ]]; then
   new=$program.$$
-  ran=1
-  (cd .. && "${run[@]}" ${at:+--chdir "$at"} env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
+  (cd .. && env -u LD_PRELOAD -u PARITY_CLOCK OC_PARITY_KEEP="$new" bash dev.sh test --show-output \
+    server/parity_tests.blood server/parity_files_tests.blood server/parity_git_tests.blood -k 'parity ') > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
-  if [[ -s $new.args && $(code) == "$code" ]]; then mv -f "$new" "$program"; mv -f "$new.args" "$program.args"; fi
-  rm -f "$new" "$new.args"
+  if [[ $rc == 0 && -s $new && $(code) == "$code" ]]; then
+    chmod 700 "$new"; mv -f "$new" "$program"
+    for one in settings signin files git; do mv -f "$new.$one.args" "$program.$one.args"; done
+  fi
+  rm -f "$new" "$new".*.args
   # Another checkout keeps its programs here too. Keep the newest 12 and whatever may still run.
-  ls -t "$kept/$group-"*.args 2>/dev/null | tail -n +13 | while read -r old; do
-    [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "${old%.args}" "${old%.args}.lock"
+  find "$kept" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[a-z]+-[0-9a-f]{16}' -printf '%T@ %p\n' | sort -rn | tail -n +13 | cut -d' ' -f2- | while read -r old; do
+    [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "$old.args" "$old".*.args "$old.lock"
   done || :
   flock -u 9
 fi
-if [[ $group == files ]]; then
-  # It was only built so far: a relative path of a request starts in the folder the server was started in.
-  # New names get the modes of a server started with the usual mask.
-  umask 022
-  mkdir -p "$own/project"
-  run+=(--chdir /p/project --setenv PARITY_CASES "$PWD/cases")
-fi
-# The build above already ran the other groups. Git only built its program there.
-if [[ $rc == 0 && ( -z $ran || $group == git || $group == files ) ]]; then
-  [[ -s $program.args ]] || { grep -v '^ok: ' "$log" | tail -40; exit 2; }
-  mapfile -d '' -t args < "$program.args"
-  chmod 700 "$program"
-  touch "$program.args"
-  if [[ $group == git ]]; then
-    pids=()
-    for ((i = 0; i < parts; i++)); do
-      mkdir -m 700 "$own/$i"
-      (oc_nosync; umask 077; boxed "$i" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$own/$i.log" 2>&1 & pids+=($!)
-    done
-    for pid in "${pids[@]}"; do wait "$pid" || rc=$?; done
-    cat "$own"/*.log >> "$log"
-  else
-    (oc_nosync; cd .. && "${run[@]}" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
-  fi
+[[ -s $program.$group.args ]] || { grep -v '^ok: ' "$log" | tail -40; exit 2; }
+mapfile -d '' -t args < "$program.$group.args"
+touch "$program"
+if [[ $parts -gt 1 ]]; then
+  pids=()
+  for ((i = 0; i < parts; i++)); do
+    mkdir -m 700 "$own/$i"
+    (oc_nosync; umask "$mask"; boxed "$i" env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$own/$i.log" 2>&1 & pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || rc=$?; done
+  cat "$own"/*.log > "$log"
+  # Every share has to report, or a share that died unseen would leave a green check.
+  [[ $(grep -cE "parity $group: [0-9]+ requests" "$log") == "$parts" ]] || { echo "A share of $group did not finish" >> "$log"; rc=1; }
+  grep -E "parity $group: [0-9]+ requests" "$log" | awk -v group="$group" '{ for (i = 2; i <= NF; i++) { split($i, word, ","); sum[word[1]] += $(i - 1) } } END { printf "parity %s: %d requests, %d same, %d different\n", group, sum["requests"], sum["same"], sum["different"] }' >> "$log"
+else
+  (oc_nosync; cd .. && env LD_LIBRARY_PATH= TMPDIR="$kept" "$program" "${args[@]:1}") > "$log" 2>&1 || rc=$?
 fi
 # Every difference with its request stays here until the next run.
 cp "$log" "$kept/$group.last.log"

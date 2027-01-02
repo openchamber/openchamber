@@ -32,13 +32,17 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   patience?: number;
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
+// So many writes to OpenCode since the start look like this, this question to openchamber.sqlite gives something,
+// public services were asked this since the start of the server, or a file in data reads like this.
+export type Fact = { sent: string; times?: number } | { sql: string } | { asked: string } | { file: string; like: string };
 export type Step = Ask
   | { opencode: Control; aside?: boolean }
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
   | { until: { sent?: string; event?: string; times?: number }; within?: number }
   // Waits until every workflow run is over or waits for an agent, a person or its turn to report.
   | { runs: 'quiet'; within?: number }
-  | { sleep: number }
+  // With `for` the scene goes on once all of it is true, so a busy machine only makes the wait longer. `within` is the limit.
+  | { sleep: number; for?: Fact[]; within?: number }
   // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
   | { pass: number }
   | { answer: string }
@@ -89,6 +93,8 @@ export type Scene = { id: string; steps: Step[];
   trees?: string[];
   // Public names lead to a stand-in with these answers, and what the server asks there is compared.
   world?: World;
+  // The scene begins once this is true too. What a start does in the background belongs to the start.
+  ready?: Fact[];
   // Events this scene is not about.
   quiet?: string[];
   // A scene of workflows, which go on by themselves between the steps.
@@ -227,10 +233,39 @@ const parse = (text: string): Json => { try { return JSON.parse(text) as Json; }
 const page = (text: string) => text.replace(/<pre>([^<]*?)(<br>[\s\S]*?)?<\/pre>/, (_all, first: string) => `<pre>${first.split('\n')[0].replace(/^SyntaxError: .*$/, 'Bad Request').replace(/^PayloadTooLargeError: .*$/, 'Content Too Large')}</pre>`);
 export const show = (ask: Ask) => `${ask.method ?? (ask.body === undefined && ask.raw === undefined ? 'GET' : 'POST')} ${ask.path}${ask.as && ask.as !== 'owner' ? ` as ${ask.as}` : ''}`;
 
+// Folders and servers of this run. Whatever ends it, a failed start or a signal, takes them away.
+const folders = new Set<string>();
+const servers = new Set<Subprocess>();
+const gone = (folder: string) => { folders.delete(folder); if (path.basename(folder).startsWith('parity-chat-')) rmSync(folder, { recursive: true, force: true }); };
+function folder(name: string) {
+  if (!process.listeners('exit').includes(leave)) {
+    process.on('exit', leave);
+    for (const [signal, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => process.exit(code));
+  }
+  const made = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), name));
+  folders.add(made);
+  return made;
+}
+function leave() {
+  for (const server of servers) server.kill('SIGKILL');
+  // A server writes until it is dead, so a folder may come back once.
+  const last = [...folders].filter((item) => !process.env.PARITY_KEEP || path.basename(item).startsWith('parity-chat-package-'));
+  for (let n = 0; n < 40 && last.some((item) => existsSync(item)); n += 1) {
+    for (const item of last) try { gone(item); } catch { /* still written to */ }
+    Bun.sleepSync(50);
+  }
+}
+
 export async function play(scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }): Promise<Transcript> {
+  const root = folder('parity-chat-');
+  try { return await playIn(root, scene, old, binary, outside); } finally {
+    if (process.env.PARITY_KEEP) { folders.delete(root); console.error(`kept ${root}`); } else gone(root);
+  }
+}
+
+async function playIn(root: string, scene: Scene, old: string, binary: string, outside?: { world: Awaited<ReturnType<typeof openWorld>>; number: number }): Promise<Transcript> {
   const clock = [Date.now()];
   let made = 0;
-  const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-'));
   for (const part of ['home', 'data', 'project', 'other', 'tmp']) mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
   const idOf = (place: string) => `path_${Buffer.from(place).toString('base64url')}`;
   const put = (name: string, content: Json) => {
@@ -301,8 +336,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const setWorld = async (answers: World) => { if (world) await fetch(world.world.control(world.number), { method: 'PUT', body: JSON.stringify(answers) }); };
   if (world) { env.NODE_EXTRA_CA_CERTS = world.world.ca; await setWorld(scene.world ?? {}); }
   const asked: string[] = [];
+  const everAsked: string[] = [];
   const gatherWorld = async () => { if (world) for (const item of await (await fetch(world.world.control(world.number))).json() as { method: string; url: string; headers: Record<string, string>; body: string }[])
-    asked.push(names.text(clean(`${item.method} ${item.url} ${JSON.stringify(names.value({ headers: Object.fromEntries(Object.entries(item.headers).filter(([name]) => !['user-agent', 'accept', 'content-type', 'cache-control', 'pragma', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'upgrade-insecure-requests'].includes(name))), body: parse(item.body) }))}`))); };
+    everAsked.push(`${item.method} ${item.url}`), asked.push(names.text(clean(`${item.method} ${item.url} ${JSON.stringify(names.value({ headers: Object.fromEntries(Object.entries(item.headers).filter(([name]) => !['user-agent', 'accept', 'content-type', 'cache-control', 'pragma', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'upgrade-insecure-requests'].includes(name))), body: parse(item.body) }))}`))); };
   let child: Subprocess | undefined;
   let cookie = '';
   const tokens = new Map<Role, string>();
@@ -348,6 +384,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...offline, ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), ...clockMount(), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
+    servers.add(child);
     for (let i = 0; i < 400; i += 1) {
       if (child.exitCode !== null) break;
       const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }), headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null);
@@ -374,6 +411,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     await Promise.race([child.exited, Bun.sleep(6000)]);
     child.kill('SIGKILL');
     await child.exited;
+    servers.delete(child);
   };
   const threads = () => {
     const below = (pid: string) => { try { return readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ')[0]!; } catch { return ''; } };
@@ -497,6 +535,26 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     return { ...(body === undefined ? {} : { body: news('answer', body) as Json }), ...(files ? { files: Object.fromEntries(Object.entries(files).map(([name, value]) => [name, news(name, value) as Json])) } : {}) };
   };
   const reads: string[] = [];
+  // Waits for facts and gives the first one that never came.
+  const until = async (facts: Fact[], within: number) => {
+    const holds = (fact: Fact) => {
+      if ('sent' in fact) { const like = new RegExp(fact.sent); return writes().filter((item) => like.test([...stub.given].reduce((line, [id, name]) => line.replaceAll(id, name), `${item.method} ${item.path} ${JSON.stringify(item.body)}`))).length >= (fact.times ?? 1); }
+      if ('asked' in fact) return everAsked.some((line) => new RegExp(fact.asked).test(line));
+      if ('file' in fact) { try { return new RegExp(fact.like).test(readFileSync(path.join(root, 'data', fact.file), 'utf8')); } catch { return false; } }
+      const file = path.join(root, 'data/openchamber.sqlite');
+      if (!existsSync(file)) return false;
+      const db = new Database(file, { readonly: true });
+      // The server may be writing or making the tables.
+      try { return db.query(fact.sql).get() !== null; } catch { return false; } finally { db.close(); }
+    };
+    for (const end = Date.now() + within; ;) {
+      if (facts.some((fact) => 'asked' in fact)) await gatherWorld();
+      const open = facts.find((fact) => !holds(fact));
+      if (!open) { await settle(300, 5000); return ''; }
+      if (Date.now() > end) return `${'sent' in open ? `${open.times ?? 1} x ${open.sent}` : 'sql' in open ? open.sql : 'asked' in open ? open.asked : `${open.file} like ${open.like}`} never came`;
+      await Bun.sleep(25);
+    }
+  };
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
   const answered = new Set<string>();
@@ -513,6 +571,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       await Bun.sleep(100); const fresh = filesNow(); same = Object.keys(fresh).length === 0 ? same + 1 : 0;
       if (scene.early) for (const [name, text] of Object.entries(fresh)) if (name.startsWith('workflow-')) begun[name] = text as Json;
     }
+    const late = scene.ready ? await until(scene.ready, 60_000) : '';
+    if (late) throw new Error(`The server did not get ready: ${late}`);
     clock.push(Date.now());
     gather.raw.length = 0;
     stub.log.length = 0;
@@ -539,9 +599,11 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
             if (!name.endsWith('.json')) { busy ||= name.endsWith('.tmp'); continue; }
             let text = '';
             try { text = readFileSync(path.join(folder, name), 'utf8'); } catch { /* being replaced */ }
-            const run = parse(text) as { state?: string; agents?: { state?: string; sessionId?: string }[]; questions?: { answer?: Json }[]; report?: { delivered?: boolean } };
+            const run = parse(text) as { state?: string; logs?: { message?: string }[]; agents?: { state?: string; sessionId?: string }[]; questions?: { answer?: Json }[]; report?: { delivered?: boolean } };
             const waits = (run.agents ?? []).some((agent) => agent.state === 'running' && agent.sessionId) || (run.questions ?? []).some((question) => !question.answer);
-            busy ||= !text || (run.state === 'running' && !waits) || run.report?.delivered === false;
+            // A run that goes on after a restart first repeats what its finished agents said.
+            const again = run.logs?.at(-1)?.message?.startsWith('OpenChamber restarted') && run.agents?.some((agent) => agent.state === 'completed');
+            busy ||= !text || run.state === 'running' && again === true || (run.state === 'running' && !waits) || run.report?.delivered === false;
             all += text;
           }
           return { busy, all };
@@ -569,7 +631,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         // A run writes its file while the request goes out. The next step compares it.
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
-      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: Object.fromEntries(Object.entries({ ...begun, ...filesNow() }).filter(([, text]) => !scene.early || text !== '<removed>')) as never }); for (const name of Object.keys(begun)) delete begun[name]; }
+      else if ('sleep' in step) { await Bun.sleep(step.sleep); const late = step.for ? await until(step.for, step.within ?? 60_000) : ''; took.push({ at: `${step.sleep} ms later`, ...(late ? { missed: late } : {}), files: Object.fromEntries(Object.entries({ ...begun, ...filesNow() }).filter(([, text]) => !scene.early || text !== '<removed>')) as never }); for (const name of Object.keys(begun)) delete begun[name]; }
       else if ('pending' in step) took.push({ at: step.pending, body: answered.has(step.pending) ? 'has its answer' : 'still waits', files: {} });
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
@@ -654,8 +716,6 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();
-    if (process.env.PARITY_KEEP) console.error(`kept ${root}`);
-    else if (root.includes('/parity-chat-')) rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -667,13 +727,12 @@ function packageOf(binary: string) {
   // Everything beside the program is copied into memory, so a program left in a home would bring the home along.
   const beside = path.dirname(realpathSync(binary));
   if (path.basename(beside) !== 'libexec') throw new Error(`put ${binary} into a folder named libexec of its own`);
-  const place = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-package-'));
+  const place = folder('parity-chat-package-');
   cpSync(beside, path.join(place, 'libexec'), { recursive: true });
   cpSync(realpathSync(binary), path.join(place, 'libexec/server'));
   mkdirSync(path.join(place, 'dist'));
   writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>', { mode: 0o600 });
   packages.set(binary, place);
-  process.on('exit', () => { if (place.includes('/parity-chat-package-')) rmSync(place, { recursive: true, force: true }); });
   return place;
 }
 

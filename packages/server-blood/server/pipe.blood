@@ -18,6 +18,7 @@ priv struct Pages {
     // See forge_host.blood.
     priv forge: ForgeMemory = ForgeMemory {},
     priv modes: ModeWork = ModeWork {},
+    priv rewind: RewindProbe = RewindProbe {},
     // The Core whose agents have openchamber_secret now.
     priv secret_port: u16 = 0,
     // Where each open connection came from, see secret_channel.blood.
@@ -31,6 +32,8 @@ priv struct Pages {
     local_events: Map<u64, LocalEvents> = Map.new(),
     shared_events: SharedEvents = SharedEvents {},
     priv desktop_token: str = "",
+    // Set once this computer got a new identity while it runs.
+    priv identity: str = "",
     priv desktop_notices: WindowNotices = WindowNotices {},
     priv label_key: Vec<u8> = [],
     // Providers that are being created or get another address.

@@ -56,7 +56,7 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
         // A subagent can work again after its job is over.
         if kind == "subagent" && !nested.is_empty() { parents.insert(nested.clone(),job.clone()) }
         if field_text(job,"status") != "running" { continue }
-        if kind == "image" && now > (queue_value(queue_value(job,"time"),"started").as_u64() ?? 0)+1860000 { continue }
+        if kind == "image" && now > std.u64.saturating_add((queue_value(queue_value(job,"time"),"started").as_u64() ?? 0), 1860000) { continue }
         if kind == "subagent" {
             if owner != id && active.get_view(nested).is_none() { continue }
         }

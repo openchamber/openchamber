@@ -325,8 +325,8 @@ test "parity settings" {
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.
         if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
-            std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
-            std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+            std.sys.Fs.write("$keep.settings.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+            return
         }
         let play = ParityPlay {}
         for line in std.sys.Fs.read_text("parity/cases/settings.jsonl")?.lines() {
@@ -396,8 +396,8 @@ test "parity signin" {
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.
         if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
-            std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
-            std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+            std.sys.Fs.write("$keep.signin.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+            return
         }
         let play = ParityPlay {}
         // The old answers name the machine they came from, and ours name this one.
