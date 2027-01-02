@@ -11,6 +11,7 @@ import { chains } from './scenes.ts';
 const askedSchema = z.object({ method: z.string(), target: z.string(), who: z.string(), status: z.number() }).loose();
 const recordSchema = z.object({ step: z.string(), value: z.any(), asked: askedSchema.optional() }).loose();
 const recordsSchema = z.array(recordSchema);
+const BY_HAND = '## Sign-in with the real service';
 const keptSchema = z.object({ chain: z.string(), step: z.string(), values: z.array(z.any()) }).loose();
 const args = process.argv.slice(2);
 const take = (name: string, other: string) => { const at = args.indexOf(name); return at < 0 ? other : args.splice(at, 2)[1] ?? ''; };
@@ -110,7 +111,9 @@ if (report) {
   const rules = [`# Account`, '', `${rows.length} addresses, ${hits.length} requests. Written by \`account/run.ts --report\`.`, '',
     'Besides the answers the scenes compare the files of both computers, the requests to the account service, what the', 'account holds after it is opened with the keys, and the events.', '',
     '| Method | Address | Requests | Asked by | Answers | Differences |', '|---|---|---|---|---|---|', ...lines, ''];
-  writeFileSync(report, rules.join('\n'));
+  const older = existsSync(report) ? readFileSync(report, 'utf8') : '';
+  const at = older.indexOf(BY_HAND);
+  writeFileSync(report, rules.join('\n') + (at < 0 ? '' : `\n${older.slice(at)}`));
 }
 if (!folder) rmSync(out, { recursive: true, force: true });
 console.log(`${Math.round((performance.now() - began) / 1000)} s`);
