@@ -367,7 +367,11 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
   };
   const threads = () => {
     const below = (pid: string) => { try { return readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ')[0]!; } catch { return ''; } };
-    return Number(/^Threads:\s+(\d+)/m.exec(readFileSync(`/proc/${below(below(String(child?.pid)))}/status`, 'utf8'))?.[1] ?? 0);
+    const line = (pid: string) => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { return ''; } };
+    const first = below(below(String(child?.pid)));
+    const supervised = below(first);
+    const server = supervised && line(supervised) === line(first) ? supervised : first;
+    return Number(/^Threads:\s+(\d+)/m.exec(readFileSync(`/proc/${server}/status`, 'utf8'))?.[1] ?? 0);
   };
   const mint = async (role: Role) => {
     if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
@@ -388,7 +392,7 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
     const chat = stub.chats.get(id);
     return String((chat && fieldOf(parse(JSON.stringify(chat)), 'metadata.openchamber.poolFence')) ?? 'missing');
   };
-  const fill = (text: string): string => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken()
+  const fill = (text: string): string => text.replaceAll('"{{now}}"', () => String(now())).replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken()
     : name.startsWith('fence_') ? fenceOf(fill(name.slice(6))) : kept.get(name) ?? `missing-${name}`).replace(/ses_stub\d{8}/g, (name) => [...stub.given].find(([, called]) => called === name)?.[0] ?? name);
   const marks = new Map<string, string>();
   let hushed = false;

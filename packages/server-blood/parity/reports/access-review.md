@@ -62,3 +62,60 @@ With the usual file mask 022 and the default profile folder, no file of the prof
 - Real tunnel providers, relay, accounts and push services.
 
 Already decided and not repeated: open connections end at once after signing out everywhere, replacing the key or a relay ban, and `GET /api/credential` answers 403 to everybody.
+
+# Second review: d265f9d27d to 744c722864
+
+Only changes that touch access. Requested from both running servers on Linux: the packaged command and the old one on invented profiles, and the address matrix with a password, without one and through a tunnel.
+
+## The seven findings above
+
+All seven answer as the old server now.
+
+| # | What was asked again | Result |
+|---|---|---|
+| 1 | 1100 sign-ins in a row with one browser signed in | All 200. The first browser stays signed in. Above 1024 sessions the open stream of the one idle the longest is closed, its cookie stays good. Sign-out everywhere ends such a cookie too |
+| 2 | Two servers with different passwords, started and restarted by the old and the new command in each order | Each keeps its own password, requests without a key get 401 |
+| 3 | The key for files on a new profile, after a pairing link, after `connect-url`, after a new identity and after restarts | 200 each time, with the current identity |
+| 4 | Variables of the launch folder, another project and an unknown one | Same as old for owner and device. Another machine gets 403 from both |
+| 5, 6 | Sockets with an address token, and a session first seen in the tunnel | Same as old in all scenes, tunnel open and closed |
+| 7 | A project added without the mark by the owner, a device, another machine, a foreign page and nobody | 200 for the first three and 403, 401 for the rest, on both |
+
+## New findings, both small
+
+| # | Who | Action | Old server | Blood | Conclusion |
+|---|---|---|---|---|---|
+| 8 | Owner who chose a password for OpenCode in `OPENCODE_SERVER_PASSWORD` or `OPENCODE_PASSWORD` | Connects a client of their own to the OpenCode this server starts | The password they chose works | OpenCode gets a random one | Confirmed, access lost. The chosen port is used by both. `domains/ocprocess/lib.blood`, where the secret is made |
+| 9 | Owner who sets `OPENCHAMBER_DIST_DIR` | Names a folder that is a link or does not exist | Starts. Serves the linked pages, or answers 404 for pages while the API works | Does not start | Confirmed, stricter. A real folder whose files are links out of it gets 403 instead of the page. Nobody gains files. `server/access.blood`, the explicit folder |
+
+## The password in the launch record
+
+- **File.** Created with mode 600 under a temporary name and then renamed, so it is never open to others. Nothing else in the profile, the home or the temporary folder held the password. The record goes away with `stop`. Same place and same mode as in the old server.
+- **Arguments and logs.** No process had the password in its arguments. Fourteen invented secrets with request logging on: none in the logs of Blood, one in the old server's.
+- **A password that cannot be read.** The new command stops nothing and says so. The old command restarted such a server without a password.
+- **Password file.** The record names the file. A missing or empty file never opened the server.
+- **Automatic start.** `startup enable` with an argument, a variable or a file: the unit has no password, `startup.env` has mode 600, the server started from them asks for the password. A network address without a password is refused by both. Checked with a stand-in for `systemctl`.
+- **Older variable.** With `OPENCODE_UI_PASSWORD` a foreground or automatic start of the old server was open. Blood asks for the password. Safer and kept, although the command still prints that the interface is unsecured.
+- **An existing profile folder keeps its mode**, as in the old server. In a folder of mode 755 one file of Blood can be read by others, the list of trusted folders. The old server left nine, the message index among them.
+
+## Restart after a crash and the OpenCode that stays
+
+- After a kill the server came back with the same password, address and sessions: password from an argument, a variable and a file, network address, API only, foreground.
+- When another program took the port meanwhile, the server tried ten times and stopped.
+- OpenCode is taken over only if it belongs to this user and was started with the secret of this launch. Another user cannot pass off a process as ours, by reading.
+- Its password is in no argument. It is in the environment of the process, which other users cannot read.
+
+## Events, locks, redirects, attachments
+
+- **Account events** went to every open stream in the old server, with no choice by role, and do so now. The matrix shows that the same callers can open the streams. Recipients compared by reading.
+- **Tunnel and no password.** About 20,000 answers: no address opened, none closed except those in the tables.
+- **Phone, policy and relay refusals.** 43 scenes, 9266 steps: no difference in access beyond what is already decided.
+- **Locks of settings.** A lock is removed only after its owner has let go of it. By reading.
+- **Redirects.** Authorization, cookie and proxy credentials are dropped at the first foreign hop and stay dropped. By reading, with a unit test of the owner that was not run here.
+- **Attachments of GitLab.** Only pictures and videos, with the headers that forbid scripts. By reading.
+
+## Still not confirmed
+
+- Windows: the password record inherits the rights of the profile folder, as the old one did. Read only.
+- macOS: taking over OpenCode after a crash, start through launchd.
+- A start by a real systemd, and `startup enable` from a pnpm installation, which its owner checks.
+- Taking over the real OpenCode was played with a stand-in program.

@@ -80,7 +80,7 @@ const inside = (name: string, value: Json | undefined): Json | undefined => {
   const sorted = [...rows].sort((x, y) => (masked(x) < masked(y) ? -1 : 1));
   return sorted.length === 0 ? undefined : sorted.map((row): Json => JSON.parse(fresh(JSON.stringify(row))));
 };
-const anyOwner = (t: Transcript): Transcript => ({ ...t, took: t.took.map((step) => readTook(JSON.stringify(step).replace(/"ownerPid":\d+/g, '"ownerPid":0'))) });
+const anyOwner = (t: Transcript): Transcript => ({ ...t, took: t.took.map((step) => readTook(JSON.stringify(step).replace(/"ownerPid":\d+/g, '"ownerPid":0').replace(/"pid":[1-9]\d*/g, '"pid":1'))) });
 export function compare(a: Transcript, b: Transcript): string[] {
   const found: string[] = [];
   const files = new Set<string>();
