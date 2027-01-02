@@ -32,8 +32,9 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   patience?: number;
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
-// So many writes to OpenCode since the start look like this, or this question to openchamber.sqlite gives something.
-export type Fact = { sent: string; times?: number } | { sql: string };
+// So many writes to OpenCode since the start look like this, this question to openchamber.sqlite gives something,
+// public services were asked this since the start of the server, or a file in data reads like this.
+export type Fact = { sent: string; times?: number } | { sql: string } | { asked: string } | { file: string; like: string };
 export type Step = Ask
   | { opencode: Control; aside?: boolean }
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
@@ -92,6 +93,8 @@ export type Scene = { id: string; steps: Step[];
   trees?: string[];
   // Public names lead to a stand-in with these answers, and what the server asks there is compared.
   world?: World;
+  // The scene begins once this is true too. What a start does in the background belongs to the start.
+  ready?: Fact[];
   // Events this scene is not about.
   quiet?: string[];
   // A scene of workflows, which go on by themselves between the steps.
@@ -333,8 +336,9 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
   const setWorld = async (answers: World) => { if (world) await fetch(world.world.control(world.number), { method: 'PUT', body: JSON.stringify(answers) }); };
   if (world) { env.NODE_EXTRA_CA_CERTS = world.world.ca; await setWorld(scene.world ?? {}); }
   const asked: string[] = [];
+  const everAsked: string[] = [];
   const gatherWorld = async () => { if (world) for (const item of await (await fetch(world.world.control(world.number))).json() as { method: string; url: string; headers: Record<string, string>; body: string }[])
-    asked.push(names.text(clean(`${item.method} ${item.url} ${JSON.stringify(names.value({ headers: Object.fromEntries(Object.entries(item.headers).filter(([name]) => !['user-agent', 'accept', 'content-type', 'cache-control', 'pragma', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'upgrade-insecure-requests'].includes(name))), body: parse(item.body) }))}`))); };
+    everAsked.push(`${item.method} ${item.url}`), asked.push(names.text(clean(`${item.method} ${item.url} ${JSON.stringify(names.value({ headers: Object.fromEntries(Object.entries(item.headers).filter(([name]) => !['user-agent', 'accept', 'content-type', 'cache-control', 'pragma', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'upgrade-insecure-requests'].includes(name))), body: parse(item.body) }))}`))); };
   let child: Subprocess | undefined;
   let cookie = '';
   const tokens = new Map<Role, string>();
@@ -531,6 +535,8 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
   const until = async (facts: Fact[], within: number) => {
     const holds = (fact: Fact) => {
       if ('sent' in fact) { const like = new RegExp(fact.sent); return writes().filter((item) => like.test([...stub.given].reduce((line, [id, name]) => line.replaceAll(id, name), `${item.method} ${item.path} ${JSON.stringify(item.body)}`))).length >= (fact.times ?? 1); }
+      if ('asked' in fact) return everAsked.some((line) => new RegExp(fact.asked).test(line));
+      if ('file' in fact) { try { return new RegExp(fact.like).test(readFileSync(path.join(root, 'data', fact.file), 'utf8')); } catch { return false; } }
       const file = path.join(root, 'data/openchamber.sqlite');
       if (!existsSync(file)) return false;
       const db = new Database(file, { readonly: true });
@@ -538,9 +544,10 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
       try { return db.query(fact.sql).get() !== null; } catch { return false; } finally { db.close(); }
     };
     for (const end = Date.now() + within; ;) {
+      if (facts.some((fact) => 'asked' in fact)) await gatherWorld();
       const open = facts.find((fact) => !holds(fact));
       if (!open) { await settle(300, 5000); return ''; }
-      if (Date.now() > end) return `${'sent' in open ? `${open.times ?? 1} x ${open.sent}` : open.sql} never came`;
+      if (Date.now() > end) return `${'sent' in open ? `${open.times ?? 1} x ${open.sent}` : 'sql' in open ? open.sql : 'asked' in open ? open.asked : `${open.file} like ${open.like}`} never came`;
       await Bun.sleep(25);
     }
   };
@@ -560,6 +567,8 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
       await Bun.sleep(100); const fresh = filesNow(); same = Object.keys(fresh).length === 0 ? same + 1 : 0;
       if (scene.early) for (const [name, text] of Object.entries(fresh)) if (name.startsWith('workflow-')) begun[name] = text as Json;
     }
+    const late = scene.ready ? await until(scene.ready, 60_000) : '';
+    if (late) throw new Error(`The server did not get ready: ${late}`);
     clock.push(Date.now());
     gather.raw.length = 0;
     stub.log.length = 0;
@@ -586,9 +595,11 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
             if (!name.endsWith('.json')) { busy ||= name.endsWith('.tmp'); continue; }
             let text = '';
             try { text = readFileSync(path.join(folder, name), 'utf8'); } catch { /* being replaced */ }
-            const run = parse(text) as { state?: string; agents?: { state?: string; sessionId?: string }[]; questions?: { answer?: Json }[]; report?: { delivered?: boolean } };
+            const run = parse(text) as { state?: string; logs?: { message?: string }[]; agents?: { state?: string; sessionId?: string }[]; questions?: { answer?: Json }[]; report?: { delivered?: boolean } };
             const waits = (run.agents ?? []).some((agent) => agent.state === 'running' && agent.sessionId) || (run.questions ?? []).some((question) => !question.answer);
-            busy ||= !text || (run.state === 'running' && !waits) || run.report?.delivered === false;
+            // A run that goes on after a restart first repeats what its finished agents said.
+            const again = run.logs?.at(-1)?.message?.startsWith('OpenChamber restarted') && run.agents?.some((agent) => agent.state === 'completed');
+            busy ||= !text || run.state === 'running' && again === true || (run.state === 'running' && !waits) || run.report?.delivered === false;
             all += text;
           }
           return { busy, all };
