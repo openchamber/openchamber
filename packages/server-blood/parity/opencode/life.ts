@@ -41,8 +41,9 @@ for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) proce
 });
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 for (const [name, text] of Object.entries({ 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
-// A machine without network: its name server is known and does not answer.
-for (const [name, text] of Object.entries({ 'lost-resolv.conf': 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n', 'lost-nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files dns\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
+// A machine without network: its name server is known and does not answer. Nobody listens at this address,
+// while the DNS trap of netns.sh at 127.53.0.1 does answer, that there is no such name.
+for (const [name, text] of Object.entries({ 'lost-resolv.conf': 'nameserver 127.53.0.9\noptions timeout:1 attempts:1\n', 'lost-nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files dns\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
 const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version: string }).version;
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
