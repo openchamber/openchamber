@@ -254,7 +254,7 @@ priv fn settle_lost(mut p: Project, s: Scope, key: ocqueue.Task, run_id: str, du
 }
 
 priv fn create_payload(t: std.json.Value, directory: str, now: u64) -> str {
-    let date = std.time.format_rfc3339(std.time.Timestamp { ns: now.to_i64() * 1000000 })
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(now, 9223372036854u64).to_i64() * 1000000 })
     let title = "${text(t,"name")} ${date[0..10]} ${date[11..16]}"
     let payload = std.json.Value.parse(r#"{"metadata":{"openchamber":{"kind":"scheduled"}}}"#) ?? .Null
     let location: std.json.Value = .Null

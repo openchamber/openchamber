@@ -55,7 +55,7 @@ priv fn hook_get(config: Access, key: str) -> Option<std.json.Value> needs { std
 priv fn hook_pruned(row: std.json.Value, now: u64) -> std.json.Value {
     let out = row.clone()
     let seen: Vec<(u64, str)> = []
-    if octasks.get(row, "seen") is .Object { keys, values } { for i in 0..keys.len() { let at = values[i].as_u64() ?? 0; if at + HOOK_SEEN_MS > now { seen.push((at, keys[i].clone())) } } }
+    if octasks.get(row, "seen") is .Object { keys, values } { for i in 0..keys.len() { let at = values[i].as_u64() ?? 0; if std.u64.saturating_add(at, HOOK_SEEN_MS) > now { seen.push((at, keys[i].clone())) } } }
     seen.sort_by({ a, b => a.0.cmp(b.0) })
     let kept: Vec<(str, std.json.Value)> = []
     for i in if seen.len() > 10000 { seen.len() - 10000 } else { 0 }..seen.len() { kept.push((seen[i].1.clone(), .from_u64(seen[i].0))) }

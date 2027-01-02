@@ -1,0 +1,56 @@
+namespace ocext
+
+test "git URL parsing rejects multi-byte URLs without slicing a character" {
+    assert parse_git_url("🔥🔥").is_none()
+    assert parse_git_url("https://example.com/é").is_some()
+    assert !ssh_git_url("git@host.example:é")
+    assert ssh_git_url("git@host.example:owner/repo")
+    assert repository_key("https://host.example/ééa") is .Some(_)
+}
+
+priv layer TrapHost: Host needs { std.sys.Fs } {
+    fn lock(path: str, _wait_ms: u64) -> str {
+        if exists(path) { return "" }
+        if put_new(path, "x", 0o600) { "x" } else { "" }
+    }
+    fn unlock(path: str, _token: str) { std.sys.Fs.remove(path) ?? () }
+    fn stop(_id: str) {}
+    fn forget_options(_id: str) {}
+    fn warn(_text: str) {}
+    fn git(_args: Vec<str>, _timeout_ms: u64) -> Ran { Ran { ok: false } }
+    fn git_network(_source: str, _identity: str, _args: Vec<str>, _timeout_ms: u64) -> Option<Ran> { .None }
+}
+
+priv fn future_cleanup() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocext-scratch")?
+    defer temp.close_quiet()
+    let base = temp.path()
+    let scratch = "$base/openchamber-update-check-123-abc123"
+    std.sys.Fs.create_dir_mode(scratch, 0o700)?
+    let future = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1700000000000000000 } }
+    std.sys.Fs.set_times(scratch, future, future)?
+    let place = Place { file: "$base/extensions.json", home: base.clone(), temp: base.clone() }
+    clear_scratch(place, 0, |_pid, _path| true)
+    clear_scratch(place, std.i64.MIN, |_pid, _path| true)
+    assert(std.sys.Fs.exists(scratch)?)
+
+    let root = "$base/extensions/demo"
+    let packs = "$root/.git/objects/pack"
+    std.sys.Fs.make_dir_all(packs)?
+    let fetched = "$packs/tmp_future"
+    std.sys.write_text(fetched, "x")?
+    std.sys.Fs.set_times(fetched, future, future)?
+    let guest = assign(empty(), "packageRoot", .Str(root))
+    provide { TrapHost } {
+        clear_fetch(place, guest.clone(), 0)
+        clear_fetch(place, guest, std.i64.MIN)
+    }
+    assert(std.sys.Fs.exists(fetched)?)
+}
+
+test "future scratch and fetch files are not removed or trapped on underflow" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try future_cleanup()
+        assert(result.is_some())
+    }
+}

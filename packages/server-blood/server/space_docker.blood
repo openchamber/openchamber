@@ -30,7 +30,7 @@ priv fn space_command_run(cmd: std.sys.Command, timeout_ms: u64, input: [u8], li
     let options = std.sys.SpawnOptions.piped()
     options.own_group = group
     let started = std.sys.Clock.now()
-    let budget = timeout_ms * 1000000
+    let budget = std.u64.saturating_mul(timeout_ms, 1000000)
     let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => { fail space_spawn_fault(cmd.program, kind) } }
     defer std.sys.IoChild.abort(move child)
     // A program that leaves before it read its input still has an answer to give.

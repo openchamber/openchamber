@@ -188,7 +188,7 @@ priv fn trigger_claim(config: Access, slot: str, occurrence: str) -> bool needs 
     for entry in std.sys.Fs.list(folder) ?? [] {
         if !entry.name.starts_with(prefix) || entry.name == name { continue }
         let at = std.num.parse_u64((std.sys.Fs.read_text("$folder/${entry.name}") ?? "0").trim()) ?? 0
-        if now > at + 86400000 { std.sys.Fs.remove("$folder/${entry.name}") ?? () }
+        if now > std.u64.saturating_add(at, 86400000) { std.sys.Fs.remove("$folder/${entry.name}") ?? () }
     }
     true
 }

@@ -126,7 +126,7 @@ pub fn Book.rows(b: Book) -> Vec<Entry> { b.entries.clone() }
 
 pub fn Entry.fetched_at(e: Entry) -> Option<str> {
     if e.fetched_ms == 0 { return .None }
-    .Some(std.time.format_rfc3339(std.time.Timestamp { ns: e.fetched_ms.to_i64() * 1000000 }))
+    .Some(std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(e.fetched_ms, 9223372036854u64).to_i64() * 1000000 }))
 }
 
 pub fn Entry.status(e: Entry) -> Status {

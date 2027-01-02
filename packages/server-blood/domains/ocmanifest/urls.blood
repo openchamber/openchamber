@@ -93,9 +93,11 @@ pub fn widget_url_ok(value: str) -> bool {
     let end: u64 = value.len()
     let tail = end
     while tail > start && value.byte(tail - 1) <= 0x20 { tail -= 1 }
-    for k in start..tail {
-        let b = value.byte(k)
-        if b != 0x09 && b != 0x0a && b != 0x0d { cleaned.push(value[k..k + 1].clone()) }
+    let k = start
+    while k < tail {
+        let next = std.text.decode_char(value, k)
+        if next.c != 0x09 && next.c != 0x0a && next.c != 0x0d { cleaned.push(value[k..k + next.len].clone()) }
+        k += next.len
     }
     let u: std.url.View = try {
         std.url.parse_view(cleaned)?
@@ -125,8 +127,9 @@ pub fn template_url_ok(value: str) -> bool {
                 }
             }
         }
-        replaced.push(value[i..i + 1].clone())
-        i += 1
+        let next = std.text.decode_char(value, i)
+        replaced.push(value[i..i + next.len].clone())
+        i += next.len
     }
     widget_url_ok(replaced)
 }

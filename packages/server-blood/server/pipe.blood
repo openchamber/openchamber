@@ -32,6 +32,8 @@ priv struct Pages {
     local_events: Map<u64, LocalEvents> = Map.new(),
     shared_events: SharedEvents = SharedEvents {},
     priv desktop_token: str = "",
+    // Set once this computer got a new identity while it runs.
+    priv identity: str = "",
     priv desktop_notices: WindowNotices = WindowNotices {},
     priv label_key: Vec<u8> = [],
     // Providers that are being created or get another address.

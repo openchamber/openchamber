@@ -164,7 +164,9 @@ priv fn capital(word: str) -> str {
         let big: u32 = if c >= 0x430 && c <= 0x44f { c - 32 } else if c >= 0x450 && c <= 0x45f { c - 80 } else if c == 0x491 { 0x490 } else if c >= 'a' && c <= 'z' { c - 32 } else { c }
         let out = ""
         std.text.push_scalar(mut out, big)
-        return "$out${word[(if c < 128 { 1 } else { 2 })..]}"
+        let size: u64 = std.text.decode_char(word, 0).len
+        let rest = if size > 0 && size <= word.len() && word.is_char_boundary(size) { word[size..word.len()].clone() } else { "" }
+        return "$out$rest"
     }
     ""
 }

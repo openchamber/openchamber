@@ -24,11 +24,23 @@ priv fn worded(s: str, extra: str) -> bool {
 
 pub struct GitUrl { pub url: str, pub name: str = "" }
 
+priv fn starts_ascii_ci(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        let a = s.byte(i)
+        let b = prefix.byte(i)
+        let al = if a >= 'A' && a <= 'Z' { a + 32 } else { a }
+        let bl = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if al != bl { return false }
+    }
+    true
+}
+
 // An address an extension may be installed from, with its branch, tag or commit after `#`.
 pub fn parse_git_url(raw: str) -> Option<GitUrl> {
     let hash = raw.find("#") ?? raw.len()
     let url = raw[0..hash].clone()
-    if url.len() >= 6 && std.text.ascii_lower_str(url[0..6].clone()) == "ssh://" { url = "ssh://${url[6..url.len()]}" }
+    if starts_ascii_ci(url, "ssh://") { url = "ssh://${url[6..url.len()]}" }
     if !https_git_url(url) && !ssh_git_url(url) { return .None }
     if hash == raw.len() { return .Some(GitUrl { url }) }
     let name = raw[hash + 1..raw.len()].clone()
@@ -46,7 +58,7 @@ priv struct Parts { host: str, path: str, user: bool }
 // The parts of an https address, after what `new URL` does to them.
 priv fn https_parts(raw: str) -> Option<Parts> {
     let url = occonfig.js_trim(raw).replace("\t", "").replace("\n", "").replace("\r", "")
-    if url.len() < 7 || std.text.ascii_lower_str(url[0..6].clone()) != "https:" { return .None }
+    if url.len() < 7 || !starts_ascii_ci(url, "https:") { return .None }
     let rest = url[6..url.len()].clone().replace("\\", "/")
     while rest.starts_with("/") { rest = rest[1..rest.len()].clone() }
     let end = rest.len()
@@ -201,7 +213,7 @@ pub fn allowed_host(raw: str) -> bool {
 // The host of an address Git opens over SSH.
 pub fn ssh_git_url(raw: str) -> bool {
     for c in raw.chars() { if c == '\\' || c == 0 || std.text.is_whitespace(c) || c == 0xfeff { return false } }
-    let uri = raw.len() >= 6 && std.text.ascii_lower_str(raw[0..6].clone()) == "ssh://"
+    let uri = starts_ascii_ci(raw, "ssh://")
     let host = ""
     let user = ""
     let path = ""
@@ -238,7 +250,9 @@ pub fn ssh_git_url(raw: str) -> bool {
     if !allowed_host(host) { return false }
     if !user.is_empty() && (!worded(user, "_.-") || user.starts_with(".") || user.starts_with("-")) { return false }
     let repository = if path.starts_with("/") { path[1..path.len()].clone() } else { path.clone() }
-    if repository.is_empty() || !(alnum(repository.byte(0)) || "_.~".contains(repository[0..1].clone())) || !worded(repository, "_./~-") { return false }
+    if repository.is_empty() { return false }
+    let first = repository.byte(0)
+    if !(alnum(first) || first == '_' || first == '.' || first == '~') || !worded(repository, "_./~-") { return false }
     !path.split("/").contains("..")
 }
 
@@ -264,7 +278,7 @@ pub fn repository_key(raw: str) -> Option<str> {
     }
     while path.starts_with("/") { path = path[1..path.len()].clone() }
     while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
-    if path.len() >= 4 && std.text.ascii_lower_str(path[path.len() - 4..path.len()].clone()) == ".git" { path = path[0..path.len() - 4].clone() }
+    if path.len() >= 4 && path.is_char_boundary(path.len() - 4) && path[path.len() - 4..path.len()].eq_ignore_ascii_case(".git") { path = path[0..path.len() - 4].clone() }
     if path.is_empty() { return .None }
     .Some("${std.text.ascii_lower_str(host)}/$path")
 }
