@@ -1,7 +1,9 @@
+// Usage that extensions report: the list, the reads, what their service is asked, and what windows hear of it.
 import { scene, type Json, type Scene, type Step } from '../scm/build.ts';
 import { dropped, granted, installed, type Guest, type Rule } from '../scm/guest.ts';
-import { credentials, type Entry } from './providers.ts';
+import { credentials } from './providers.ts';
 
+// Answers from a table and keeps what it was asked beside itself.
 const program = `
 import http from 'node:http';
 import fs from 'node:fs';
@@ -25,24 +27,20 @@ const guest = (rule: Rule = { data: good }, more: Partial<Guest> & { providers?:
   const { providers = ['acme'], ...rest } = more;
   return { id: 'acmeuse', name: 'Acme Use', provides: ['quota'], contributes: { quota: { providers } }, rules: { 'usage.read': rule }, ...rest };
 };
-const key = (id: string, value: Record<string, Json>, more: Partial<Pick<Entry, 'label' | 'active'>> = {}) => ({ id: `cred_${id}`, integrationID: id, label: 'Work', active: true, value, ...more });
+const key = (id: string, value: Json, more: Record<string, Json> = {}): Json => ({ id: `cred_${id}`, integrationID: id, label: 'Work', active: true, value, ...more });
 const acme = key('acme', { type: 'key', key: 'invented-key', metadata: { plan: 'big' } });
 const get = (path: string): Step => ({ target: path });
-const send = (method: string, path: string, body?: Json): Step => {
-  const step: Step = { method, target: path };
-  if (body !== undefined) step.body = body;
-  return step;
-};
+const send = (method: string, path: string, body?: Json): Step => ({ method, target: path, ...(body === undefined ? {} : { body }) });
 const extensions = get('/api/quota/extensions'), providers = get('/api/quota/providers'), read = get('/api/quota/ext-acmeuse');
 const all = [extensions, providers, read];
 const enabled = (on: boolean, id = 'acmeuse') => ({ ...send('PUT', `/api/guests/${id}/enabled`, { enabled: on }), settle: 400 });
 const out: Scene[] = [];
-const add = (name: string, steps: Step[], one: Guest | Guest[] = guest(), more: { logins?: Entry[] } = {}) => {
+const add = (name: string, steps: Step[], one: Guest | Guest[] = guest(), more: { logins?: Json[] } = {}) => {
   const guests = Array.isArray(one) ? one : [one];
   const files = installed(...guests);
   for (const { id } of guests) { files[`ext/${id}/service/main.mjs`] = program; files[`ext/${id}/service/asked.txt`] = ''; }
   out.push(scene(`extension usage: ${name}`, [...guests.map((item) => ({ ...granted(item), settle: 400 })), ...steps, ...guests.map((item) => ({ ...dropped(item), settle: 400 }))], {
-    files, core: credentials(more.logins ?? [acme]), look: guests.map(({ id }) => `ext/${id}/service/asked.txt`),
+    files, core: credentials((more.logins ?? [acme]) as Parameters<typeof credentials>[0]), look: guests.map(({ id }) => `ext/${id}/service/asked.txt`),
     listen: { stream: '/api/openchamber/events', only: 'quota-providers' } }));
 };
 add('offered and read', all);

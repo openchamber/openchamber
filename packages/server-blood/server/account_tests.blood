@@ -98,7 +98,8 @@ test "account notifications reach every live window, also one on a phone" {
             pages.calls.insert(3,CallTicket { id:4,browser:4,until:0 })
             control_tick(mut pages,[],[],"/root")
             let batch = http.SseHub.drain_pending()
-            assert batch.len() == 2 && batch.iter().all({ sent => sent.conn.slot != 3 && sent.frame.data == "account" })
+            assert batch.len() == 2
+            for sent in batch { assert sent.conn.slot != 3 && sent.frame.data == "account" }
             assert pages.notice_frames == ["account"]
             assert pages.routing_events.is_empty()
         }
