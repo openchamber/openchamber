@@ -234,6 +234,8 @@ func (b *machineBridge) listen(version string) error {
 			if checked {
 				r = r.WithContext(context.WithValue(r.Context(), bridgeChecked{}, true))
 			}
+			// An answer that names no type keeps none.
+			w.Header()["Content-Type"] = nil
 			proxy.ServeHTTP(w, r)
 		})}
 	b.serving = server

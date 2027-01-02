@@ -81,7 +81,7 @@ priv fn request_proxy_origin(fields: http.ClientHeaders, config: Access) -> str 
 }
 
 // POST /api/push/subscribe remembers the first valid browser origin.
-priv fn push_remember_origin(config: Access, raw: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn push_remember_origin(config: Access, raw: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let origin = raw.trim()
     if !origin.starts_with("http://") && !origin.starts_with("https://") { return false }
     let reader = ocsettings.Reader.new(config.profile.path)

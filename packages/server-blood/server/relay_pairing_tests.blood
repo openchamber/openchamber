@@ -260,3 +260,30 @@ test "inviting, revoking, switching off and a new identity at once agree in the 
         } }?
     }
 }
+
+// The other save ends as soon as somebody waits for it.
+priv layer RelaySaved(held: str): std.sys.Clock needs { std.sys.Clock, std.sys.Fs } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
+    fn sleep(_d: std.time.Duration) { let _ = try std.sys.Fs.remove(held) }
+}
+
+test "Relay is switched on though another setting is being saved at that moment" {
+    if !(std.os.target() is .Linux) { return }
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("relay-busy","",false) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            // Make the identity first: it takes the same lock in its own way.
+            assert app.call(relay_ask("/api/openchamber/relay/enable","{}")).status == 200
+            assert app.call(relay_ask("/api/openchamber/relay/disable","{}")).status == 200 && relay_is(config,false)
+            let held = "${config.profile.path}/settings.json.lock"
+            std.sys.write_text(held,"")?
+            provide { RelaySaved(held) } {
+                let state = ocsettings.Reader.new(config.profile.path)
+                assert relay_load(config,mut state) is .Some(_)
+                assert relay_save(config,state,true,RELAY_AT) && repo_missing(held)
+            }
+        } }?
+    }
+}
