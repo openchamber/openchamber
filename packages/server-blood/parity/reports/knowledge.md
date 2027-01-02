@@ -85,7 +85,6 @@ Eleven scenes `reach-*`, no differences:
 
 ## Differs
 
-- `openchamber:settings-changed` also goes to the general event socket. The old server sent it to `/api/openchamber/events` only. Seen in these scenes and left out of them.
 
 - The old server prints `[memory-dreaming]` lines to its console, the new one does not.
 - Creating a folder under `/proc/1/fd` made the old server hang in Node. The new one answers 500.

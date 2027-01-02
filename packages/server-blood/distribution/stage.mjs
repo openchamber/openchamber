@@ -95,10 +95,12 @@ if (nix) {
     assert.ok(storePath.test(tool) && /^[a-zA-Z0-9_+./-]+$/.test(tool) && resolve(tool) === tool, tool);
   }
 }
+const commands = profile === undefined ? [] : ['openchamber-native', 'npm-owner', 'oc-cli-commands'].map(name => join(stage, name));
+// The command needs libsodium, which the server no longer links and a clean system lacks.
 function dependencies(search = lib) {
-  const listing = execFileSync(loader, ['--library-path', search, '--list', server], { encoding: 'utf8' });
+  const list = file => execFileSync(loader, ['--library-path', search, '--list', file], { encoding: 'utf8' }).trim().split('\n');
   const result = new Map();
-  for (const line of listing.trim().split('\n')) {
+  for (const line of [server, ...commands].flatMap(list)) {
     if (line.trim().startsWith('linux-vdso.so.1 (') || line.trim().startsWith(`${loader} (`)) continue;
     const match = line.trim().match(/^([a-zA-Z0-9._+-]+) => (\/.*) \(0x[\da-f]+\)$/);
     assert.ok(match, line);

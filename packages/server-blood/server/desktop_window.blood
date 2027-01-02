@@ -100,12 +100,10 @@ priv fn desktop_rotate(mut frame: WindowFrame, mut p: Pages, notify: bool) -> i3
 }
 
 priv fn desktop_refresh(mut config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
-    let (token, identity) = pages.with_mutex { mut p => (p.desktop_token.clone(), p.identity.clone()) }
-    if config.desktop_channel { config.token = token }
-    if !identity.is_empty() { config.server_id = identity }
+    if config.desktop_channel { config.token = pages.with_mutex { mut p => p.desktop_token.clone() } }
 }
 
-// The config with the key of the window and the identity of this computer as they are now. The launch key opens nothing once the window sent its own.
+// The config with the key of the window as it is now. The launch key opens nothing once the window sent its own.
 priv fn desktop_now(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Access {
     let now = config.clone()
     desktop_refresh(mut now, pages)

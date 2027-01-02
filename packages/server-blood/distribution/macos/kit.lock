@@ -1,0 +1,11 @@
+all 302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz
+all 90493b3bbd5e10f91d12153198bf1994fd756399b4fec93b49b0c6e2acdeeb3e https://go.dev/dl/go1.27.0.darwin-arm64.tar.gz
+all b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10 https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip
+bun-target-arm64 b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10 https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip
+bun-target-x64 fb0121739a7e80e7511b6bfe4d2116422b48ba18a013acadef0c425348e95891 https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-x64-baseline.zip
+node-host a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz
+node-x64 584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272 https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.gz
+sherpa-arm64 a282cf279c5e437dc66646508952131da7f98c791bdd7c73f7031dcc406c1be0 https://registry.npmjs.org/sherpa-onnx-darwin-arm64/-/sherpa-onnx-darwin-arm64-2.0.4.tgz
+sherpa-x64 59357df99ecbb1ce6a665fd6e848ef8c73336e7c934e8b0078b64dbe2f5df05f https://registry.npmjs.org/sherpa-onnx-darwin-x64/-/sherpa-onnx-darwin-x64-2.0.4.tgz
+all aa81f1c558381733e4506ec7b918d3cd39ad233ab74ed9b90bbeb6d709e47c21 https://ghcr.io/v2/homebrew/core/gnu-tar/blobs/sha256:aa81f1c558381733e4506ec7b918d3cd39ad233ab74ed9b90bbeb6d709e47c21
+all dc102476d12a38edea4be40347f64e317680ba921b39f89d2eb668f74023c3b2 https://ghcr.io/v2/homebrew/core/coreutils/blobs/sha256:dc102476d12a38edea4be40347f64e317680ba921b39f89d2eb668f74023c3b2

@@ -32,9 +32,10 @@ file, `docker-compose.blood.yml` mounts both directly.
 
 Open `http://127.0.0.1:3000`. `OPENCHAMBER_PORT` changes both sides of the
 mapping. Docker sends published traffic to the container's network interface.
-The image requests that listener with `OPENCHAMBER_DOCKER_BIND=1`. Blood
-checks the profile, UI authentication and enterprise network policy before
-binding. Keep the published port on host loopback. `OPENCHAMBER_HOST=127.0.0.1`
+The image starts `openchamber serve --foreground`, which listens on
+`OPENCHAMBER_HOST`, `0.0.0.0` unless set. Without a password it refuses every
+address but loopback, unless `OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`. Blood
+checks the profile and enterprise network policy before binding. Keep the published port on host loopback. `OPENCHAMBER_HOST=127.0.0.1`
 limits access to clients in the container's network namespace. The health
 probe checks the current launch ID and OpenCode readiness.
 
@@ -171,7 +172,7 @@ are required to validate this target.
 ### Assemble the arm64 runner kit on Ubuntu 24.04 x64
 
 Use Ubuntu Clang and Clang++ 18.1.3, `dpkg-deb`, `readelf`, `curl`,
-`unzip` and GNU tar. Pass the verified v3 offline inputs below. The builder
+`unzip` and GNU tar. Pass the verified v4 offline inputs below. The builder
 uses only `blood/pkgs` with receipts and the architecture-independent voice
 sources and data. It checks their manifests and downloads the toolchains,
 Sherpa and Ubuntu packages in `arm64-kit.lock`. The cross compiler uses

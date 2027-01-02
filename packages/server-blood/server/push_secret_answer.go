@@ -22,31 +22,31 @@ func secretAnswer(dir int, in relayFrame) ([]byte, error) {
 		return nil, badPush
 	}
 	defer clear(request.Answer)
-	purpose := func(server string) []byte {
-		// JSON.stringify leaves <, > and & as they are, json.Marshal does not.
-		var aad bytes.Buffer
-		encoder := json.NewEncoder(&aad)
-		encoder.SetEscapeHTML(false)
-		encoder.Encode([]string{server, "secret-answer:" + request.Session + ":" + request.Call})
-		return bytes.TrimSuffix(aad.Bytes(), []byte("\n"))
+	// JSON.stringify leaves <, > and & as they are, json.Marshal does not.
+	var aad bytes.Buffer
+	encoder := json.NewEncoder(&aad)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode([]string{in.ServerID, "secret-answer:" + request.Session + ":" + request.Call}); err != nil {
+		return nil, err
 	}
+	purpose := bytes.TrimSuffix(aad.Bytes(), []byte("\n"))
 	switch in.Op {
 	case "secret-seal":
 		recipient, err := request.Proof.verify(in.ServerID)
 		if err != nil || len(request.Answer) == 0 || request.Answer[0] != '{' {
 			return nil, badPush
 		}
-		sealed, err := projectSeal(recipient, request.Answer, purpose(in.ServerID))
+		sealed, err := projectSeal(recipient, request.Answer, purpose)
 		if err != nil {
 			return nil, err
 		}
 		return json.Marshal(map[string]string{"sealed": sealed})
 	case "secret-open":
-		own, _, key, err := projectKeys(dir)
+		_, key, err := projectKeys(dir, in.ServerID)
 		if err != nil {
 			return nil, err
 		}
-		plain, err := projectOpen(key, request.Sealed, purpose(own))
+		plain, err := projectOpen(key, request.Sealed, purpose)
 		if err != nil {
 			return nil, err
 		}

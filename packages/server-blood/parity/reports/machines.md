@@ -1,13 +1,13 @@
 # other machines, relay and isolated spaces: old server at ee5b826bb2 against Blood
 
-Two computers in a network of their own, a relay and a stand-in Docker between them, all over real connections (`parity/machines`). The recorded case holds 1974 steps in 28 scenes: 1839 of machines and spaces, 29 of a preview on a domain, 106 of chats that move, the last with a real OpenCode 2.7.0.
+Two computers in a network of their own, a relay and a stand-in Docker between them, all over real connections (`parity/machines`). The recorded case holds 1957 steps in 27 scenes: 1822 of machines and spaces, 29 of a preview on a domain, 106 of chats that move, the last with a real OpenCode 2.7.0.
 
 | Pair | Scenes | Steps | Differences |
 |---|---|---|---|
-| old against old | all | 1974 | 0 after the noise below |
-| Blood against Blood | all | 1974 | 0 |
-| Blood with an old machine | of two computers, and moves | 507 | 0 |
-| old with a Blood machine | of two computers, and moves | 507 | 0 |
+| old against old | all | 1957 | 0 after the noise below |
+| Blood against Blood | all | 1957 | 0 |
+| Blood with an old machine | of two computers, and moves | 490 | 0 |
+| old with a Blood machine | of two computers, and moves | 490 | 0 |
 | desktop app, `desktop-host.ts` | updates, SSH port, live updates behind a proxy | 116 | 0 |
 
 Bringing a computer into the account of its person is played by the account stand, chain `brought`: 96 steps, old against old, Blood against Blood and both mixed pairs, 0 differences.
@@ -108,7 +108,7 @@ Sockets and uploads of another machine, `WS /api/terminal/ws` and `POST /api/fs/
 - A plan that an agent shows to a window of another computer (`tool-plan`): only the agent itself can open it, so a Blood test proves the success and the scenes its refusals.
 - Installing Docker on this computer (`POST places/local/setup`): it needs Homebrew on a Mac. Its refusals and its empty state are compared.
 - A real Docker: containers, networks and grants are compared by the exact commands. The image and its health check were not built or run here.
-- Agents of a workflow on another machine are compared in `cases/machines-agents.jsonl`, which the workflows group keeps.
+- Agents of a workflow on another machine: Blood tests only.
 - macOS and Windows.
 
 ## Not differences

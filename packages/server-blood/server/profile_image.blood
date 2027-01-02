@@ -30,7 +30,7 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
         if update.is_array() { return problem(500, "Failed to save settings") }
         if !update.is_object() { return problem(400, "Expected a settings object") }
         if ocsettings.save_failure(update, options) { return problem(500, "Failed to save settings") }
-        update = ocsettings.usable_update(update, occomposer.profile_key)
+        update = ocsettings.canonical_update(ocsettings.usable_update(update, occomposer.profile_key), options.home)
         if !owned && ocsettings.project_change(update) && project_confirms(config) {
             let stored = std.json.Value.parse(reader.with { mut state => state.read(options).json.clone() }) ?? .Null
             update = project_resolved(project_marked(stored, update))
@@ -76,14 +76,14 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
         // its launch folder on first use, leaving existing empty lists alone.
         if config.cli_ui && config.managed && !owned && !update.is_object() {
             let first = state.read(options)
-            if first.settings != .Missing || first.preferences != .Missing { return Option.Some(move first) }
-            if session_project(config, mut state, config.root, true).is_err() { return Option.None }
+            if first.settings == .Missing && first.preferences == .Missing &&
+                session_project(config, mut state, config.root, true).is_err() { return Option.None }
         }
         if update.is_object() {
             let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
             if !tunnel_settings_sync(update, config, meta, pages, now) { return Option.None }
             // The old server had filled these in when it started.
-            if valid_profile(config) && !owned {
+            if valid_profile(config) && !owned && !state.migrated {
                 let _ = state.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
             }
             if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now,

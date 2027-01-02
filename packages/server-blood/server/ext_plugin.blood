@@ -263,7 +263,9 @@ priv fn ext_plugin_route(route: u32, config: Access, pages: std.sync.Shared<std.
             .Ok(.Failed { error, message }) => ext_answer(if error == "vault-unavailable" { 503 } else { 400 }, ocext.assign(ocext.one("error", .Str(error.clone())), "message", .Str(message.clone()))),
             .Ok(.Ok { projected }) => {
                 let applied = ext_plugin_refused(guest).is_none() && delivery == "file" && ext_refresh(config, pages, true)
-                ext_event(pages, "openchamber:guest-plugin-options-changed", ocext.one("guestId", .Str(id.clone())))
+                // Only what the service of an extension changes also goes to the general socket.
+                let told = "{\"type\":\"openchamber:guest-plugin-options-changed\",\"properties\":{\"guestId\":${std.json.encode(id)}}}"
+                pages.with_mutex { mut p => p.control_events.push(told) }
                 ext_answer(200, ocext.assign(ocext.assign(ext_plugin_view(projected, config, pages), "applied", .Bool(applied)), "delivery", .Str(delivery)))
             },
         }

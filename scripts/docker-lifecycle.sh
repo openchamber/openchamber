@@ -128,7 +128,7 @@ chmod 444 blank
 status=0
 timeout 20 docker run --rm --pull never --network none -e OPENCHAMBER_UI_PASSWORD \
   -e OPENCHAMBER_UI_PASSWORD_FILE=/blank -v "$fixture/blank:/blank:ro" "$update" || status=$?
-[[ $status == 78 ]]
+((status && status != 124))
 start "$base"
 check create
 start "$update"

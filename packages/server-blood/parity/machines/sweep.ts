@@ -37,9 +37,7 @@ const variants = (good: Body): [string, Json][] => [['', good], ...Object.keys(g
 
 export const sweep = async (play: Play, node: string) => {
   const key = async (body: Json) => String((await play.send(play.hub, 'POST', '/api/client-auth/clients', { body })).body.token);
-  // A hub of its own: an earlier scene takes the access of the second computer away for good.
-  const device = await key({ label: 'Phone' }); const other = await key({ label: 'Hub', clientKind: 'hub', hubServerId: 'InventedHub'.padEnd(43, 'A') });
-  if (other === 'undefined') throw new Error('the other machine got no key');
+  const device = await key({ label: 'Phone' }); const other = await key({ label: 'Hub', clientKind: 'hub', hubServerId: play.peer.serverId });
   const fill = (address: string, first: string) => { let n = 0; return address.replace(/\{\}/g, () => (n++ === 0 ? first : 'ses_invented0000001')); };
   const one = async (who: string, token: string, route: (typeof addresses)[number], target: string, name: string, body?: Json, raw?: string) => {
     const reply = await play.send(play.hub, route.method, target, { who: token, ...(raw === undefined ? {} : { raw }), ...(body === undefined ? {} : { body }) }).catch((error) => ({ status: 0, headers: {}, body: String(error) }));
