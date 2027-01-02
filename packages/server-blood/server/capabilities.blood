@@ -53,8 +53,10 @@ priv fn rewind_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 priv fn rewind_support(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> occapabilities.Rewind needs { http.Client, std.sys.Clock } {
     if !revert_host(config) { return .Unsupported }
-    if config.upstream == 0 { return .Pending }
-    let result = rewind_read(config, pages, REWIND_ANSWER_MS, REWIND_ANSWER_MS)
+    // The same address as in rewind_loop, or what it learns is not recognised here.
+    let here = opencode_here(config, pages)
+    if here.upstream == 0 { return .Pending }
+    let result = rewind_read(here, pages, REWIND_ANSWER_MS, REWIND_ANSWER_MS)
     if result is .Pending { pages.with_mutex { mut p => p.rewind.late = true } }
     result
 }
