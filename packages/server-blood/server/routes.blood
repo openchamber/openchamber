@@ -1346,7 +1346,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             let folder = if path == "/api/event/ws" { config.root.clone() } else { "" }
             let launch = if config.queue_root.is_empty() { config.root.clone() } else { config.queue_root.clone() }
             if config.managed && !folder.is_empty() {
-                pages.with_mutex { mut p => p.places.looked = 0 }
+                pages.with_mutex { mut p => places_changed(mut p.places) }
             }
             return events.with { mut feeds =>
                 if !ensure_feed(mut feeds, launch) { return http.Outcome.Abort }

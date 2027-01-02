@@ -14,9 +14,9 @@ priv const BELL_LOOK_NS: u64 = 1000000000
 priv fn bell_left(due: u64, now: u64) -> u64 { if due == 0 { BELL_NS } else if due > now { std.num.min(due - now,BELL_NS) } else { 1 } }
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Asks, Satellites, Usage, Machines, Spaces, Nodes }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Asks, Satellites, Usage, Machines, Spaces, Nodes, Told, Roots }
 
-priv const BELL_COUNT: u64 = 42
+priv const BELL_COUNT: u64 = 44
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -62,6 +62,8 @@ priv fn bell_index(at: Bell) -> u64 {
         .Machines => 39,
         .Spaces => 40,
         .Nodes => 41,
+        .Told => 42,
+        .Roots => 43,
     }
 }
 
@@ -153,7 +155,7 @@ priv fn bells_working(bells: std.sync.Shared<Bells>) -> bool { bells.with { b =>
 priv fn bells_rest(bells: std.sync.Shared<Bells>, at: Bell, quiet: bool, step: u64, limit: u64 = BELL_NS) needs { std.sys.Clock } {
     let bit: u64 = 1 << bell_index(at)
     // The index keeps its own pace for as long as search is on, and nothing it
-    // does goes through the reactor.
+    // does goes through the reactor. Neither does a look at the folders.
     let counted = (bell_index(at) < 64 && (bells_own_pace() & bit) == 0)
     if !quiet {
         if counted { bells.with { b => let _ = b.busy.fetch_or(bit,.AcqRel) } }
@@ -352,6 +354,8 @@ priv fn bells_due(view: BellView, ahead: u64) -> u64 needs { std.sys.Clock } {
     }
     view.pages.with_mutex { mut p =>
         if !p.preview.pending.is_empty() { due = due | bell_bit(.Preview) }
+        if !p.tracker_events.is_empty() { due = due | bell_bit(.Told) }
+        if p.places.look { due = due | bell_bit(.Roots) }
         if !p.environment.stale.is_empty() { due = due | bell_bit(.Environment) }
         if p.opencode.wanted || resume_calls(p,now) { due = due | bell_bit(.Opencode) }
         if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { due = due | bell_bit(.Apps) }
@@ -390,7 +394,7 @@ priv fn bells_due(view: BellView, ahead: u64) -> u64 needs { std.sys.Clock } {
 }
 
 // These loops keep their own pace once rung, and nothing they do waits for the reactor.
-priv fn bells_own_pace() -> u64 { (1 << bell_index(.Search)) | (1 << bell_index(.Usage)) | (1 << bell_index(.Spaces)) | (1 << bell_index(.Satellites)) }
+priv fn bells_own_pace() -> u64 { (1 << bell_index(.Search)) | (1 << bell_index(.Usage)) | (1 << bell_index(.Spaces)) | (1 << bell_index(.Satellites)) | (1 << bell_index(.Roots)) }
 
 // Rings the loops that have work. True while one of them should be looked after soon.
 priv fn bells_tick(bells: std.sync.Shared<Bells>) -> bool needs { std.sys.Clock } {
@@ -424,7 +428,7 @@ priv fn pages_told(p: Pages) -> bool {
         p.browser_commands.context_pending || p.warming.changed || p.admission.closed || p.cards_changed || !p.extensions.room.replies.is_empty() ||
         !p.forge.touched.is_empty() || p.forge.follows.is_some() || p.forge.watching.is_some() || p.forge.trackers || p.forge.hosts ||
         !p.agent_asks.is_empty() || !p.desktop_notices.out.is_empty() || ext_sights_told(p) { return true }
-    if p.card_job is .Some(job) && job.done { return true }
+    if p.card_job is .Some(job) && job.done || p.places.found.is_some() { return true }
     for beat in p.browser_commands.beats.values_view() { if !beat.files.is_empty() { return true } }
     for stream in p.notice_streams.values_view() { if !stream.pending.is_empty() { return true } }
     for stream in p.tool_streams.values_view() { if !stream.pending.is_empty() { return true } }

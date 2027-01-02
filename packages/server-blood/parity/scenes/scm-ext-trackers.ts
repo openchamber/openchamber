@@ -31,9 +31,9 @@ const world: World = { [`GET ${site}/*`]: ok({ fine: true }, { etag: '"e"', 'x-r
 const get = (path: string): Step => ({ target: path });
 const send = (method: string, path: string, body?: Json): Step => ({ method, target: path, ...(body === undefined ? {} : { body }) });
 const out: Scene[] = [];
-const add = (name: string, steps: Step[], one: Guest | Guest[] = guest(), more: { world?: World; files?: NonNullable<Scene['files']> } = {}) => {
+const add = (name: string, steps: Step[], one: Guest | Guest[] = guest(), more: { world?: World; mine?: string; files?: NonNullable<Scene['files']> } = {}) => {
   const all = Array.isArray(one) ? one : [one];
-  out.push(scene(`extension trackers: ${name}`, [...all.map(granted), ...steps, ...all.map(dropped)], { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, files: { ...installed(...all), ...more.files } }));
+  out.push(scene(`extension trackers: ${name}`, [...all.map(granted), ...steps, ...all.map(dropped)], { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, ...(more.mine ? { mine: more.mine } : {}), files: { ...installed(...all), ...more.files } }));
 };
 const login = (more: Record<string, Json> = {}) => send('POST', `${T}/auth/token`, { instance: site, token: 'invented-token', ...more });
 const list = get('/api/tracker/providers?patterns=full');
@@ -53,6 +53,27 @@ add('writes', [login(), send('POST', `${T}/items/update`, { id: 'i-5', stateId: 
   send('POST', `${T}/comments`, { identifier: 'ACME-5', body: 'Words', account: 'nobody' }), send('PUT', `${T}/mapping`, { defaultProjectPath: '/p/one', containerProjectPaths: { 'c-1': '/p/two', 'c-9': '/p/nine' } }), get(`${T}/mapping`), send('PUT', `${T}/mapping`, { containerProjectPaths: { 'c-1': 5 } }), send('PUT', `${T}/preferences`, { sessionComments: true }), get(`${T}/preferences`)]);
 add('comments of a chat', [login(), send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5' }), send('PUT', `${T}/preferences`, { sessionComments: true }), send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5', sessionOrigin: 'https://chat.example.com' }),
   send('POST', `${T}/session-status`, { kind: 'started', sessionId: 'ses_a', identifier: 'ACME-5' }), send('POST', `${T}/session-status`, { kind: 'completed', sessionId: 'ses_a' }), send('POST', `${T}/session-status`, { kind: 'failure', sessionId: 'ses_a' }), send('POST', `${T}/session-status`, { kind: 'completed', sessionId: 'ses_none' }), send('POST', `${T}/session-status`, { kind: 'odd', sessionId: 'ses_a' })]);
+// The chat itself tells its item when it ends.
+{
+  const run = process.env.RUN ?? (Math.floor(Date.now() / 1000) % 1e7).toString(36), location = { directory: '/p/project' };
+  const post = (kind: string, sessionId: string) => send('POST', `${T}/session-status`, { kind, sessionId, identifier: 'ACME-5', sessionOrigin: 'https://chat.example.com' });
+  let n = 0;
+  const ends = (name: string, events: [string, Record<string, Json>][], more: { off?: boolean; other?: boolean } = {}) => {
+    const id = `ses_${run}k${n += 1}`, other = `ses_${run}k${n += 1}`;
+    add(`a chat ${name}`, [login(), send('PUT', `${T}/preferences`, { sessionComments: true }), post('started', id), ...(more.off ? [send('PUT', `${T}/preferences`, { sessionComments: false })] : []),
+      ...events.map(([type, data], i): Step => ({ target: '', events: [{ id: `evt_${id}_${i}`, type, created: Date.now(), location, data: { sessionID: more.other ? other : id, ...data } }], settle: 1500 })),
+      get(`${T}/preferences`), { target: '', events: [id, other].map((one) => ({ id: `evt_${one}_gone`, type: 'session.deleted', created: Date.now(), location, data: { sessionID: one } })), settle: 300 }], guest(), { mine: id });
+    const row = { data: { id, title: 'Tidy the shed', agent: 'build', model: { id: 'm', providerID: 'p' }, location, time: { created: 1, updated: 2 }, cost: 0, tokens: {} } };
+    out[out.length - 1]!.skip += '|^GET /api/(session|experimental|credential)';
+    out[out.length - 1]!.core = { [`GET /api/session/${id}`]: { json: row }, [`GET /api/session/${other}`]: { json: { data: { ...row.data, id: other } } }, 'GET /api/session/active': { json: { data: {} } } };
+  };
+  ends('finishes', [['session.execution.succeeded', {}]]);
+  ends('finishes twice', [['session.execution.succeeded', {}], ['session.execution.succeeded', {}]]);
+  ends('fails', [['session.execution.failed', { error: { type: 'provider', message: 'Broken' } }]]);
+  ends('is stopped', [['session.execution.interrupted', { reason: 'user' }]]);
+  ends('finishes, comments off', [['session.execution.succeeded', {}]], { off: true });
+  ends('of another item finishes', [['session.execution.succeeded', {}]], { other: true });
+}
 add('browser sign-in', [send('POST', `${T}/auth/start`, { instance: site }), send('PUT', `${T}/auth/oauth-client`, { instance: site, clientId: 'invented-client', clientSecret: 'invented-secret' }), get(`${T}/auth/status`), { ...send('POST', `${T}/auth/start`, { instance: site }), take: { url: 'url' } }, get(`${T}/oauth/callback?state=odd&code=c`), get(`${T}/oauth/callback?error=access_denied&error_description=No`), send('POST', `${T}/auth/cancel`, { attempt: 'odd' }), send('POST', `${T}/auth/cancel`, {}), get(`${T}/auth/status`), send('PUT', `${T}/auth/oauth-client`, { instance: site, clientId: '' })]);
 add('sign-out and several accounts', [login(), { ...get(`${T}/auth/status`), take: { account: 'accounts.0.id' } }, send('POST', `${T}/auth/activate`, { accountId: '{{account}}' }), send('POST', `${T}/auth/activate`, { accountId: 'nobody' }), send('POST', `${T}/auth/activate`, {}), send('DELETE', `${T}/auth`), get(`${T}/auth/status`), send('DELETE', `${T}/auth`)]);
 add('turned off and on', [login(), send('PUT', '/api/guests/acmetrack/enabled', { enabled: false }), list, ...views.slice(0, 2), send('PUT', '/api/guests/acmetrack/enabled', { enabled: true }), list, ...views.slice(0, 2)]);

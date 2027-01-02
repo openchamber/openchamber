@@ -13,6 +13,7 @@ import { startStub } from './stub.ts';
 import { openWorld } from './world.ts';
 import { ordinaryFolders, PASSWORD, seedFiles, TUNNEL_HOST } from './fixtures.ts';
 import { early } from './early.ts';
+import { clockEnv, clockMount } from './clock.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
@@ -85,6 +86,7 @@ exec sleep 3600
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
     // The Blood server takes a running OpenCode only in its Docker mode, so both run in it.
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
+    ...clockEnv(),
     // Short enough to wait for.
     ...(process.env.PARITY_PERSON ? { OPENCHAMBER_FS_EXEC_TIMEOUT_MS: '2500' } : {}),
     ...Object.fromEntries(rest.filter((item) => item.startsWith('--env=')).map((item) => { const [key = '', ...value] = item.slice(6).split('='); return [key, value.join('=')]; })),
@@ -144,7 +146,7 @@ exec sleep 3600
     ...Object.keys(offline).flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(process.env.PARITY_MODELS ? ['--ro-bind', realpathSync(process.env.PARITY_MODELS), '/models'] : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
-    ...(outside ? outside.binds(number) : []), '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
+    ...(outside ? outside.binds(number) : []), ...clockMount(), '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...(process.env.PARITY_PERSON ? ['/bin/sh', '-c', 'umask 022; exec "$0" "$@"'] : []), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   children.push(child);

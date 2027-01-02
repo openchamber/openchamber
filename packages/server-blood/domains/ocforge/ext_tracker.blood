@@ -11,3 +11,14 @@ pub fn ext_tracker_rows() -> Vec<(std.json.Value, bool)> needs { Host } {
     }
     [(x.clone(), own.contains(t(x, "id"))) for x in rows]
 }
+
+// A chat ended. Each tracker looks by itself whether the chat was started from one of its items.
+pub fn ext_trackers_told(session: str, kind: str) needs { Host } {
+    for row in ext_trackers() {
+        let id = t(row, "id")
+        let post = obj([("kind", s(kind.clone())), ("sessionId", s(session.clone()))])
+        if (try ext_tracker_call(id, "sessionStatus.post", post)) is .Err(why) {
+            Host.log("[trackers] $id: failed to post the session $kind comment: ${why.message}")
+        }
+    }
+}

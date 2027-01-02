@@ -577,13 +577,16 @@ pub fn lab_refresh(origin: str, client_id: str, refresh_token: str) -> LabRefres
 }
 
 // The upload downloader of client.ts follows one storage redirect without the token.
+// The old server passed a file on without a limit. Here it is held in memory, so there is one, well above the
+// 100 MB that GitLab allows unless its owner changed that.
+pub const LAB_FILE_MAX: u64 = 268435456
 pub fn lab_download(api: LabApi, api_path: str, range: str) -> Heard needs { Host } fails { Fail } {
     let url = "${api.origin}/api/v4/$api_path"
     let headers: Vec<(str, str)> = []
     if !range.is_empty() { headers.push(("range", range.clone())) }
     if api.bearer { headers.push(("authorization", "Bearer ${api.token}")) }
     else { headers.push(("private-token", api.token.clone())) }
-    let first = Host.send(Ask { url: url.clone(), method: "GET", headers, ms: 0, redirect: "manual" })
+    let first = Host.send(Ask { url: url.clone(), method: "GET", headers, ms: 0, redirect: "manual", max: LAB_FILE_MAX })
     if first.error.is_empty() && (first.status < 300 || first.status >= 400) { return first }
     if !first.error.is_empty() { fail lab_net_fail(first) }
     let location = first.clone().header("location")
@@ -596,7 +599,7 @@ pub fn lab_download(api: LabApi, api_path: str, range: str) -> Heard needs { Hos
     }
     let again: Vec<(str, str)> = []
     if !range.is_empty() { again.push(("range", range.clone())) }
-    let second = Host.send(Ask { url: next.href(), method: "GET", headers: again, ms: 0, redirect: "error" })
+    let second = Host.send(Ask { url: next.href(), method: "GET", headers: again, ms: 0, redirect: "error", max: LAB_FILE_MAX })
     if !second.error.is_empty() { fail lab_net_fail(second) }
     second
 }

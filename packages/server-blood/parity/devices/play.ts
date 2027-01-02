@@ -8,6 +8,7 @@ import http from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { PASSWORD } from '../fixtures.ts';
+import { clockEnv, clockMount } from '../clock.ts';
 import { startStub } from '../stub.ts';
 import { openWorld } from '../world.ts';
 import { calm, sorted } from './calm.ts';
@@ -61,7 +62,7 @@ const log = () => readFileSync(at('log'), 'utf8').slice(began);
 const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {}) => {
   const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(process.env.OLD_CHECKOUT ?? installed, 'package.json'), 'utf8')) as { version: string }).version;
   // Only what a person's shell holds. Whatever else the server needs, its own command has to give it.
-  const all: Record<string, string> = { PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
+  const all: Record<string, string> = { ...clockEnv(), PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCODE_BINARY: '/p/tools/opencode', OPENCHAMBER_UI_PASSWORD: PASSWORD, OPENCHAMBER_SKIP_ONBOARDING: '1', NODE_EXTRA_CA_CERTS: world.ca,
     ...(kind === 'blood' ? { OPENCHAMBER_VERSION: version } : {}), ...env };
   for (const [key, value] of Object.entries(all)) if (value === '') delete all[key];
@@ -73,7 +74,7 @@ const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {
   began = readFileSync(at('log'), 'utf8').length;
   child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--unshare-uts', '--hostname', 'parity-lab', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--dir', '/etc', ...kept.flatMap((name) => ['--ro-bind', name, name]),
     '--ro-bind', at('nsswitch'), '/etc/nsswitch.conf', '--ro-bind', at('resolv'), '/etc/resolv.conf', ...world.binds(0), '--bind', at('etc'), '/etc/openchamber',
-    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', here, here,
+    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', ...clockMount(), '--ro-bind', here, here,
     ...(kind === 'blood' ? ['--ro-bind', installed, '/opt/openchamber'] : ['--ro-bind', installed, installed]), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     '--bind', at('p'), '/p', '--chdir', '/p/project', '--clearenv', ...Object.entries(all).flatMap(([key, value]) => ['--setenv', key, value]),
     '/bin/sh', '-c', 'umask 022; exec "$0" "$@" >> /p/log 2>&1', ...command, 'serve', '--foreground', '--port', String(PORT), ...args], { env: { PATH: process.env.PATH }, stdout: 'ignore', stderr: 'inherit' });
