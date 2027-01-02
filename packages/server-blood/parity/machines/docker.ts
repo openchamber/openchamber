@@ -9,7 +9,7 @@ import { createFakeDocker } from './daemon.ts';
 type Result = { code: number; stdout: string; stderr: string };
 type Mount = { Name: string; Destination: string; RW: boolean };
 export type Inside = { space: string; method: string; path: string; headers: { [name: string]: string }; body: string };
-export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
+export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean; silent: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
 
 // Goes on the server's PATH. Ask first what to do, because a bridge must not wait for the end of its input.
 export const dockerTool = (port: number) => `#!/usr/bin/node
@@ -39,7 +39,7 @@ export async function startDocker(): Promise<Docker> {
   const calls: Docker['calls'] = [];
   const inside: Inside[] = [];
   const chats: Docker['chats'] = new Map();
-  const down = { all: false, server: false };
+  const down = { all: false, server: false, silent: false };
   const servers = new Map<string, BunServer<unknown>>();
   const listeners = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>();
   let dir = '';
@@ -59,9 +59,11 @@ export async function startDocker(): Promise<Docker> {
         if (url.pathname === '/api/event' || url.pathname === '/api/openchamber/events' || url.pathname === '/stream') {
           const key = `${id} ${url.pathname}`;
           let mine: ReadableStreamDefaultController<Uint8Array>;
+          // A real server is never silent for long.
+          const beat = setInterval(() => { if (!down.silent) try { mine.enqueue(new TextEncoder().encode(': beat\n\n')); } catch { clearInterval(beat); } }, 5000);
           return new Response(new ReadableStream<Uint8Array>({
             start(controller) { mine = controller; listeners.set(key, (listeners.get(key) ?? new Set()).add(controller)); controller.enqueue(new TextEncoder().encode(': hello\n\n')); },
-            cancel() { listeners.get(key)?.delete(mine); },
+            cancel() { clearInterval(beat); listeners.get(key)?.delete(mine); },
           }), { headers: { 'content-type': 'text/event-stream' } });
         }
         if (url.pathname === '/api/session' && request.method === 'GET') return Response.json({ data: rows(), cursor: {} });

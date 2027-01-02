@@ -1,81 +1,6 @@
-// Shared pages: received links, share cards, publication links and their files.
-import { createCipheriv, createHash, hkdfSync } from 'node:crypto';
 import type { Json } from '../../model.ts';
-import type { Ask, Role, Scene, Step } from '../play.ts';
-
-const S = 'ses_scene0001';
-const S2 = 'ses_scene0002';
-const RELAY = 'https://relay.example.com';
-const RELAY_WS = 'wss://relay.example.com/ws';
-const PUBLIC = 'https://share.openchamber.dev';
-const settings = { privateRelay: { enabled: false, relayUrl: RELAY_WS } };
-const R = '/api/openchamber/received-pages';
-const SP = '/api/openchamber/share-pages';
-const base = (session = S, call = 'call_missing') => `/api/openchamber/sessions/${session}/share-pages/${call}`;
-const NO = `rp_${'0'.repeat(32)}`;
-const PIN = '482915';
-const KEY = Buffer.from([...Array(32).keys()]).toString('base64url');
-const KEY2 = Buffer.from([...Array(32).keys()].map((i) => 255 - i)).toString('base64url');
-const SHARE = 'AbCdEfGhIjKlMnOpQrStUv';
-const SHARE2 = 'ZyXwVuTsRqPoNmLkJiHgFe';
-const SHARE3 = 'AbCdEfGhIjKlMnOpQrStUw';
-const shareN = (n: number) => `O${String(n).padStart(2, '0')}${'X'.repeat(19)}`;
-const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-const rpid = (b: string, id: string) => `rp_${sha(`${b}\u0000${id}`).slice(0, 32)}`;
-const RID = rpid(RELAY, SHARE);
-const RID2 = rpid(RELAY, SHARE2);
-const RID3 = rpid(RELAY, SHARE3);
-const gid = (session: string, call: string) => `sp_${sha(`${session}\u0000${call}`).slice(0, 32)}`;
-
-const derive = (info: string, key = KEY, pin = PIN) => Buffer.from(hkdfSync('sha256', Buffer.from(key, 'base64url'), Buffer.from(pin), Buffer.from(info), 32));
-const secrets = (key = KEY, pin = PIN) => ({ auth: derive('openchamber-share-v1 auth', key, pin).toString('base64url'), enc: derive('openchamber-share-v1 enc', key, pin).toString('base64url') });
-const sealDoc = (doc: Json, key = KEY, pin = PIN) => {
-  const iv = Buffer.from([...Array(12).keys()]);
-  const cipher = createCipheriv('aes-256-gcm', derive('openchamber-share-v1 enc', key, pin), iv);
-  cipher.setAAD(Buffer.from('openchamber-share-v1 document'));
-  const ct = Buffer.concat([cipher.update(JSON.stringify(doc), 'utf8'), cipher.final()]);
-  return Buffer.concat([Buffer.from([1]), iv, ct, cipher.getAuthTag()]).toString('base64');
-};
-const DOC = { v: 1, title: ' Pick a schema ', html: '<p>Pick</p>', source: { format: 'ui', text: 'root = Card([])', summary: null } };
-const BLOB = sealDoc(DOC);
-const BLOB_LONG = sealDoc({ v: 1, title: 'Long', html: '<p>Long</p>', source: { format: 'html', text: 'x'.repeat(200_005), summary: 's'.repeat(505) } });
-const BLOB_NOSOURCE = sealDoc({ v: 1, title: '   ', html: '<p>Plain</p>', source: { format: 'nope', text: 7 } });
-
-const NOW = Date.now();
-const get = (path: string, more: Partial<Ask> = {}): Ask => ({ path, ...more });
-const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({ method, path, ...(body === undefined ? {} : { body }), ...more });
-const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => send('POST', path, body, more);
-const raw = (method: string, path: string, text: string, type?: string, more: Partial<Ask> = {}): Ask => ({ method, path, raw: text, ...(type === undefined ? {} : { type }), ...more });
-const head = (path: string, more: Partial<Ask> = {}): Ask => send('HEAD', path, undefined, more);
-const frames = (method: string, path: string, pad = 'x'.repeat(17_000)): Ask[] => [raw(method, path, '[]'), raw(method, path, 'null'), raw(method, path, '{"a"'), raw(method, path, '"x"'), raw(method, path, ''), raw(method, path, '{}', undefined), raw(method, path, '{}', 'text/plain'), raw(method, path, '{}', 'application/json; charset=utf-8'), send(method, path), send(method, path, { pad })];
-const roles: Role[] = ['owner', 'none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'];
-const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `pages-${id}`, steps, settings, watch: ['^share-pages/', '^received-pages/'], ...more });
-const worldStatus = (id: string, answer: Json) => ({ [`GET ${RELAY}/p/${id}/status`]: answer });
-const worldOpen = (id: string, answer: Json) => ({ [`POST ${RELAY}/p/${id}/open`]: answer });
-const OK_OPEN = { status: 200, base64: BLOB, headers: { 'content-type': 'application/octet-stream' } };
-
-const rec = (id: string, more: Record<string, Json> = {}): Json => ({
-  version: 1, id, base: RELAY, shareId: SHARE, host: 'relay.example.com', linkKey: KEY, secrets: null,
-  createdAt: 1700000000000, archivedAt: null, updatedAt: 1700000000000, status: 'open', kind: null, wantsAnswer: false,
-  expiresAt: null, attemptsLeft: null, title: null, source: null, answer: null, via: 'link', account: null, ...more,
-});
-const opened = (id = RID, more: Record<string, Json> = {}): Json => rec(id, { secrets: secrets(), kind: 'questionnaire', wantsAnswer: true, expiresAt: 2000000000000, attemptsLeft: null, title: 'Pick a schema', source: DOC.source, ...more });
-const rfile = (id: string, value: Json) => ({ [`data/received-pages/${id}.json`]: value });
-const rhtml = (id: string, html = '<p>Pick</p>') => ({ [`data/received-pages/${id}.html`]: html });
-
-const acctFields = { ownAccountId: null, contactAccountId: null, shareId: null, pageKey: null, context: null, manifest: null, wrappedDeviceIds: [], wraps: {}, signature: null, posted: false, attempted: false, sealedOnDisk: false };
-const member = (id = 'r1', more: Record<string, Json> = {}): Json => ({
-  recipientId: id, label: `Person ${id}`, pin: PIN, linkKey: KEY, shareId: null, url: null, status: 'preparing',
-  opens: [], answeredAt: null, answer: null, delivery: null, relayClosed: false, error: null, via: 'link', email: null, account: null, ...more,
-});
-const accountMember = (id = 'r1', more: Record<string, Json> = {}): Json => member(id, { label: 'Account person', via: 'account', email: 'user@example.com', account: { ...acctFields }, ...more });
-const group = (call: string, more: Record<string, Json> = {}, session = S): Json => ({
-  version: 1, id: gid(session, call), sessionId: session, callId: call, title: 'Review', kind: 'questionnaire', expectAnswer: true, summary: null,
-  createdAt: 1700000000000, archivedAt: null, expiresAt: 2000000000000, relayBase: RELAY, documentState: 'preparing', recipients: [member()], ...more,
-});
-const gfile = (call: string, more: Record<string, Json> = {}, session = S) => ({ [`data/share-pages/${gid(session, call)}.json`]: group(call, more, session) });
-const ghtml = (call: string, html = '<p>Pick</p>', session = S) => ({ [`data/share-pages/${gid(session, call)}.html`]: html });
-const files = (...parts: Record<string, Json>[]) => Object.assign({}, ...parts);
+import type { Ask, Scene, Step } from '../play.ts';
+import { S, S2, RELAY, RELAY_WS, PUBLIC, R, SP, base, NO, PIN, KEY, KEY2, SHARE, SHARE2, SHARE3, shareN, rpid, RID, RID2, gid, secrets, sealDoc, BLOB_LONG, BLOB_NOSOURCE, NOW, get, send, post, raw, head, frames, roles, scene, worldStatus, worldOpen, OK_OPEN, rec, opened, rfile, rhtml, member, accountMember, group, gfile, ghtml, files, W } from './kit.ts';
 
 export const scenes: Scene[] = [];
 
@@ -293,7 +218,7 @@ const archiveFiles = {
 scenes.push(
   scene('received-archive', [
     ...frames('POST', `${R}/${RID_ARC}/archive`, 'x'.repeat(17_000)).slice(0, 8),
-    ...([null, 7, true, '', [], {}] as Json[]).map((archived) => post(`${R}/${RID_ARC}/archive`, { archived })),
+    ...([null, 7, true, '', [], {}] satisfies Json[]).map((archived) => post(`${R}/${RID_ARC}/archive`, { archived })),
     post(`${R}/${NO}/archive`, { archived: true }),
     post(`${R}/not-an-id/archive`, { archived: true }),
     post(`${R}/${RID_ARC}/archive`, { archived: true }),
@@ -448,7 +373,7 @@ scenes.push(
     get(`${SP}/waiting`),
     get(base(S, 'call_done')),
     ...frames('POST', `${base(S, 'call_ready')}/archive`, 'x'.repeat(17_000)),
-    ...([null, 7, true, '', [], {}] as Json[]).map((archived) => post(`${base(S, 'call_ready')}/archive`, { archived })),
+    ...([null, 7, true, '', [], {}] satisfies Json[]).map((archived) => post(`${base(S, 'call_ready')}/archive`, { archived })),
     post(`${base(S, 'call_ready')}/archive`, { archived: true }),
     get(base(S, 'call_ready')),
     get(`${SP}/sent`),
@@ -480,7 +405,7 @@ const docFiles = files(
 scenes.push(
   scene('share-document', [
     ...frames('POST', `${base(S, 'call_doc')}/document`, 'x'.repeat(17_000)),
-    ...([7, true, [], {}, null, '   ', '\n\t'] as Json[]).map((html) => post(`${base(S, 'call_doc')}/document`, { html })),
+    ...([7, true, [], {}, null, '   ', '\n\t'] satisfies Json[]).map((html) => post(`${base(S, 'call_doc')}/document`, { html })),
     post(`${base(S, 'call_doc')}/document`, { html: '<p>Pick</p>', title: 'Schema', source: { format: 'ui', text: 'root = Card([])', summary: 'Sum' } }),
     get(`${base(S, 'call_doc')}/preview`),
     get(base(S, 'call_doc')),
@@ -517,7 +442,7 @@ scenes.push(
   scene('share-message-send', [
     post(`${base(S, 'call_none')}/send`, { message: 'x' }),
     post(`${base(S, 'call_readydone')}/send`, { message: 'x' }),
-    ...([null, 7, true, '', '   ', [], {}, 'x'.repeat(20_001), 'я'.repeat(20_001)] as Json[]).map((message) => post(`${base(S, 'call_msg')}/send`, { message })),
+    ...([null, 7, true, '', '   ', [], {}, 'x'.repeat(20_001), 'я'.repeat(20_001)] satisfies Json[]).map((message) => post(`${base(S, 'call_msg')}/send`, { message })),
     raw('POST', `${base(S, 'call_msg')}/send`, '{"message"'),
     raw('POST', `${base(S, 'call_msg')}/send`, '"x"'),
     raw('POST', `${base(S, 'call_msg')}/send`, `{"message":"ok","pad":"${'x'.repeat(135_000)}"}`),
@@ -554,7 +479,7 @@ const contactFiles = files(
 scenes.push(
   scene('share-contact', [
     ...frames('POST', `${base(S, 'call_contact')}/recipients/r2/contact`, 'x'.repeat(17_000)),
-    ...([null, 7, true, '', '   ', 'Use-link', 'use-link ', [], {}] as Json[]).map((action) => post(`${base(S, 'call_contact')}/recipients/r2/contact`, { action })),
+    ...([null, 7, true, '', '   ', 'Use-link', 'use-link ', [], {}] satisfies Json[]).map((action) => post(`${base(S, 'call_contact')}/recipients/r2/contact`, { action })),
     post(`${base(S, 'call_contact')}/recipients/r1/contact`, { action: 'use-link' }),
     post(`${base(S, 'call_contact')}/recipients/r2/contact`, { action: 'use-link' }),
     post(`${base(S, 'call_contact')}/recipients/r3/contact`, { action: 'use-link' }),
@@ -685,103 +610,6 @@ scenes.push(
     get(`${SP}/sent/`),
     get(`${SP}/waiting/`),
   ], { files: sentFiles }),
-);
-
-const W = '/api/openchamber/share-pages/walkthrough';
-const wScope = 'project:working-tree:all';
-const wKey = sha(wScope);
-const wExpired = 'stale:scope';
-const wExpiredKey = sha(wExpired);
-const wId = 'w'.repeat(22);
-const wFiles = {
-  'data/share-pages/walkthroughs.json': {
-    [wKey]: { id: wId, access: 'pin', expiresAt: 2000000000000, url: `${RELAY}/w/${wId}`, base: RELAY, key: KEY, pin: PIN, title: 'Published' },
-    [wExpiredKey]: { id: 'e'.repeat(22), access: 'public', expiresAt: 1000000000000, url: `${RELAY}/w/${'e'.repeat(22)}`, base: RELAY, key: KEY2, pin: null, title: 'Expired' },
-  },
-};
-const validCreate = { action: 'create', scope: 'new:scope', access: 'pin', hours: 24, title: 'T', html: '<p>x</p>' };
-const wBad: Json[] = [
-  null, [], 7, true, '', {}, { action: 'read' }, { scope: wScope }, { scope: '', action: 'read' }, { scope: 7, action: 'read' }, { scope: null, action: 'read' },
-  { scope: 'x'.repeat(300), action: 'nope' }, { scope: 'new:scope', action: null },
-  { ...validCreate, access: 'link' }, { ...validCreate, hours: 0 }, { ...validCreate, hours: 2 }, { ...validCreate, hours: 23 }, { ...validCreate, hours: 25 }, { ...validCreate, hours: 169 }, { ...validCreate, hours: '24' },
-  { ...validCreate, title: 7 }, { ...validCreate, title: 't'.repeat(2049) }, { ...validCreate, html: '' }, { ...validCreate, html: 7 },
-  { ...validCreate, action: 'update' }, { ...validCreate, action: 'update', id: 'short' }, { ...validCreate, action: 'revoke' }, { ...validCreate, action: 'revoke', id: 'short' },
-  { scope: 'x'.repeat(16385), action: 'read' },
-];
-scenes.push(
-  scene('share-walkthrough', [
-    raw('POST', W, '{"action"'),
-    raw('POST', W, '"x"'),
-    post(W),
-    ...wBad.map((body) => post(W, body)),
-    post(W, { action: 'create', ...validCreate, scope: wScope }),
-    post(W, { scope: 'x'.repeat(16384), action: 'read' }),
-    post(W, { scope: '   ', action: 'read', extra: 1 }),
-    post(W, { scope: 'new:scope', action: 'read' }),
-    post(W, { scope: wExpired, action: 'read' }),
-    post(W, { scope: wScope, action: 'update', id: 'x'.repeat(22), title: 'T', html: '<p>x</p>' }),
-    post(W, { scope: wScope, action: 'revoke', id: 'x'.repeat(22) }),
-    post(W, { scope: 'new:scope', action: 'read', unknown: true }),
-    post(`${W}?x=1`, { scope: 'new:scope2', action: 'read' }),
-    post(`${W}/`, { scope: 'new:scope3', action: 'read' }),
-    raw('POST', W, '{"action":"read","scope":"x"}', 'text/plain'),
-    raw('POST', W, '{"action":"read","scope":"x"}'),
-    raw('POST', W, `{"action":"read","pad":"${'x'.repeat(42_000_000)}"}`),
-    get(W),
-    head(W),
-    { restart: 'stop' },
-    post(W, { scope: wExpired, action: 'read' }),
-    post(W, { scope: 'new:scope4', action: 'read' }),
-  ], { files: wFiles }),
-);
-
-const woScope = 'other:scope';
-const woKey = sha(woScope);
-const woId = 'o'.repeat(22);
-const wOtherFiles = {
-  ...wFiles,
-  'data/share-pages/walkthroughs.json': {
-    ...(wFiles['data/share-pages/walkthroughs.json'] as Record<string, Json>),
-    [woKey]: { id: woId, access: 'pin', expiresAt: 2000000000000, url: `https://other.example.com/w/${woId}`, base: 'https://other.example.com', key: KEY, pin: PIN, title: 'Other' },
-  },
-};
-scenes.push(
-  scene('walkthrough-enterprise-off', [
-    post(W, { scope: 'new:scope', action: 'read' }),
-    post(W, { ...validCreate, scope: 'new:scope' }),
-    post(W, { scope: wScope, action: 'read' }),
-    post(W, { scope: wScope, action: 'update', id: wId, title: 'T', html: '<p>x</p>' }),
-    post(W, { scope: wScope, action: 'revoke', id: wId }),
-    post(W, { scope: woScope, action: 'read' }),
-    post(W, { action: 'read' }),
-    post(W, {}),
-    post(W, { scope: 'x', action: 'nope' }),
-    post(W, { scope: 'x'.repeat(16385), action: 'read' }),
-    post(W, { action: 'revoke' }),
-    post(W, { scope: 'x', action: 'read' }),
-    post(W, { scope: 'another', action: 'read' }),
-    post(W, { scope: woScope, action: 'update', id: woId, title: 'T', html: '<p>x</p>' }),
-    get(W),
-  ], { files: wOtherFiles, env: { OPENCHAMBER_ENTERPRISE_MODE: '1' } }),
-);
-scenes.push(
-  scene('walkthrough-enterprise-pinned', [
-    post(W, { scope: 'new:scope', action: 'read' }),
-    post(W, { scope: wScope, action: 'update', id: 'x'.repeat(22), title: 'T', html: '<p>x</p>' }),
-    post(W, { scope: wScope, action: 'revoke', id: 'x'.repeat(22) }),
-    post(W, { action: 'create', ...validCreate, scope: wScope }),
-    post(W, { scope: woScope, action: 'read' }),
-    post(W, { scope: woScope, action: 'update', id: woId, title: 'T', html: '<p>x</p>' }),
-    post(W, { scope: woScope, action: 'revoke', id: woId }),
-    post(W, { scope: 'new:scope5', action: 'read' }),
-    post(W, { scope: '', action: 'read' }),
-    post(W, { scope: 'x', action: 'read' }),
-    post(W, {}),
-    post(W, { action: 'create', ...validCreate, scope: wScope }),
-    post(W, { action: 'create', ...validCreate, scope: 'new:scope6' }),
-    post(W, { scope: 'new:scope7', action: 'read' }),
-    get(W),
-  ], { files: wOtherFiles, env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_RELAY_URL: RELAY_WS } }),
 );
 
 const entShareFiles = files(
@@ -927,14 +755,12 @@ scenes.push(
 
 const HAND_CALL = 'call_hand';
 const RID_HAND = rpid(RELAY, shareN(91));
-const handGroupFile = gfile(HAND_CALL, {
+const handGroup = group(HAND_CALL, {
   documentState: 'ready', extraTop: 'remove', archivedAt: null,
   recipients: [member('r1', { status: 'open', url: `${RELAY}/p/${SHARE}`, sentAt: 1700000000100, extraRec: 1 })],
 });
-const handGroup = handGroupFile[`data/share-pages/${gid(S, HAND_CALL)}.json`] as Record<string, Json>;
-handGroup.extraTop = 'remove';
 const handFiles = {
-  [`data/share-pages/${gid(S, HAND_CALL)}.json`]: { ...handGroup, extraTop: 'remove' },
+  [`data/share-pages/${gid(S, HAND_CALL)}.json`]: handGroup,
   'data/share-pages/contacts.json': { keep: 1 },
   [`data/received-pages/${RID_HAND}.json`]: {
     ...rec(RID_HAND, { shareId: shareN(91), extraRec: 1, secrets: secrets(), title: 'Hand', source: { format: 'ui', text: 'Card', summary: 'Sum', extraSource: 1 }, answer: { summary: 'A', data: { x: 1 }, submittedAt: 1700000000000 } }),
