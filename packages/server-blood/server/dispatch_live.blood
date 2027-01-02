@@ -101,7 +101,10 @@ priv fn dispatch_history(config: Access, id: str, previous: str, back: u64 = 0) 
     let size: u64 = 0
     let fence = if previous.starts_with("@lead-by-time:") { previous["@lead-by-time:".len()..previous.len()].parse_u64() ?? return .None } else { 0 }
     let left: Option<u64> = .None
+    let span = ocdispatch.new_span()
+    let ended = false
     for _ in 0..32 {
+        if size > 16777216 { break }
         let path = "/api/session/$id/message?limit=100"
         if cursor.is_empty() { path.push("&order=desc") }
         else {
@@ -110,16 +113,17 @@ priv fn dispatch_history(config: Access, id: str, previous: str, back: u64 = 0) 
         }
         let .Some(doc) = dispatch_get(config, path) else { return .None }
         size += doc.encode().len()
-        if size > 16777216 { return .None }
         let rows = doc.get("data") ?? return .None
         if !rows.is_array() { return .None }
         for i in 0..rows.len() {
             let .Some(row) = rows.at_view(i) else { return .None }
             if (row.get("sessionID") ?? .Str(id.clone())) != .Str(id.clone()) || field_text(row, "type").is_empty() { return .None }
             records.push(row.to_owned())
-            if field_text(row, "type") != "idle" || previous.is_empty() { continue }
-            if left is .Some(more) { left = .Some(more - 1) }
+            if field_text(row, "type") != "idle" || previous.is_empty() { span.add(field_text(row, "type")); continue }
+            ended = true
+            if left is .Some(more) { if span.turn() { left = .Some(more - 1) } }
             else if field_text(row, "id") == previous || previous == LAST_TURN || (fence != 0 && ended_before(row.to_owned(),fence)) { left = .Some(back) }
+            span = ocdispatch.new_span()
             if left == .Some(0) { return .Some(.List { items: records }) }
         }
         let paging = doc.get("cursor") ?? .Null
@@ -133,7 +137,10 @@ priv fn dispatch_history(config: Access, id: str, previous: str, back: u64 = 0) 
         cursor = next.as_str() ?? return .None
         if rows.len() == 0 || cursor.is_empty() || cursor.len() > 4096 || !seen.insert(cursor.clone()) { return .None }
     }
-    .None
+    // A turn can be longer than what is read. Every end seen here came after `previous`, so it stands right below them.
+    if !ended || back != 0 || previous.is_empty() || previous == LAST_TURN { return .None }
+    records.push(squad_fields([("id", .Str(previous.clone())), ("type", .Str("idle"))]))
+    .Some(.List { items: records })
 }
 
 priv fn ended_before(row: std.json.Value, at: u64) -> bool {
@@ -284,7 +291,7 @@ priv fn dispatch_last(config: Access, mut owner: ResultOwner, entry: ocdispatch.
     }
     if !save_results(mut owner,config) { return false }
     let status: u16 = 200
-    if entry.remote is .Some(remote) { if !remote_put(config,remote,outgoing,true,true) { return false } }
+    if entry.remote is .Some(remote) { if !remote_put(config,remote,outgoing,true,deleted) { return false } }
     else if !(defer_post(outgoing,parent) ?? return false) {
         if !dispatch_allowed(config) { return false }
         let reply = execute(config,"/api/session/${entry.parent}/synthetic",.Some(outgoing.shown())) ?? return true
@@ -371,11 +378,11 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             if !dispatch_last(config,mut owner,entry,parent,live,false,defer_post) { return false }
             continue
         }
-        if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived && (followed || entry.remote.is_some()) {
+        if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived && followed {
             if entry.remote.is_some() && entry.follow && !child.archived {
                 let notice = "Taken over on ${server_label(config)}: the user works in this session there now, so its answers no longer come here."
                 let last = ocdispatch.Parting { title: child.title.clone(), chosen_by_auto: if entry.remote is .Some(remote) { remote.auto } else { false } }
-                if entry.saved_turn.is_empty() && dispatch_history(config,entry.child,entry.cursor) is .Some(rows) {
+                if entry.saved_turn.is_empty() && !entry.cursor.starts_with("@") && dispatch_history(config,entry.child,entry.cursor) is .Some(rows) {
                     let live = ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: "", allowed: true, idle: true,
                         previous: entry.cursor.clone(), turn: "", outcome: "", answer: "", message: "" }
                     if live.read(rows,true) {
@@ -390,7 +397,7 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             if !save_results(mut owner, config) { return false }
             continue
         }
-        if !followed && child.parent == entry.parent {
+        if !followed && !child.archived && child.parent == entry.parent {
             // The server before this one marked an agent as followed only when it first looked at it.
             owner.file.journal.follow(entry.parent,entry.child)
             if !save_results(mut owner,config) { return false }

@@ -28,6 +28,8 @@ priv struct WebRules {
     // No password at all.
     open: bool = false,
     session_ms: u64 = 0,
+    // OPENCHAMBER_VERBOSE_REQUEST_LOGS names every request in the server log.
+    log: bool = false,
 }
 
 // Same browser write rule as the old common-request-middleware: app origins,
@@ -103,6 +105,7 @@ priv fn web_rules(config: Access) -> WebRules needs { std.sys.Env } {
         clear_session: config.web_session && !config.open_ui,
         open: config.open_ui, session_ms: config.session_ms,
         accounts: !config.image.api.is_empty(),
+        log: web_on("OPENCHAMBER_VERBOSE_REQUEST_LOGS"),
     }
 }
 
@@ -662,7 +665,30 @@ priv fn web_options(rules: WebRules, ask: WebAsk) -> Option<http.Response> {
     .Some(http.Response { status: 200, content_type: "text/plain", headers: "Allow: $allowed\r\nX-Oc-No-Etag: 1\r\n", body: .Text(allowed.clone()) })
 }
 
-priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.sys.Random, std.sys.Clock, ocsqueeze.Native } {
+// The address of a request for the log: no query, and no part of the path that opens something by itself.
+priv fn web_logged_path(path: str) -> str {
+    let lower = std.text.ascii_lower_str(path)
+    for prefix in ["/api/browser-control/uploads/", "/api/hooks/"] {
+        if !lower.starts_with(prefix) { continue }
+        let rest = path[prefix.len()..path.len()]
+        let end = rest.find("/") ?? rest.len()
+        return "${path[0..prefix.len()]}***${rest[end..rest.len()]}"
+    }
+    path.clone()
+}
+
+// Sockets and allowed preflights never reached the line of the old server.
+priv fn web_log(rules: WebRules, ask: WebAsk, req: http.Request) needs { std.sys.Clock, std.sys.Stdio } {
+    if !rules.log || req.header("upgrade").is_some() || (req.method() == http.Method.Options && web_origin(ask.origin, rules.dev)) { return }
+    std.sys.Stdio.write_out("${space_iso(std.time.wall_ns() / 1000000)} - ${http.method_name(req.method())} ${web_logged_path(ask.path)}\n") ?? ()
+}
+
+// Neither did a write that another site sent.
+priv fn web_foreign(answer: http.Response) -> bool {
+    answer.status == 403 && answer.body is .Text(text) && text.contains("Cross-origin request denied")
+}
+
+priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.sys.Random, std.sys.Clock, std.sys.Stdio, ocsqueeze.Native } {
     let asks: std.sync.Mutex<Map<u32, WebAsk>> = std.sync.Mutex.new(Map.new())
     // Answers that leave in pieces and are compressed on the way.
     let pulls: std.sync.Mutex<Map<u64, SqueezePull>> = std.sync.Mutex.new(Map.new())
@@ -671,15 +697,22 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
         match move http.Exchange.intercept(meta, req) {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
-            other => other,
+            // The request passes to `check_head` and is logged there.
+            .Pass => .Pass,
+            .Wait => .Wait,
+            .Reply(answer) => {
+                if !web_foreign(answer) { web_log(rules, ask, req) }
+                .Reply(web_reply(rules, ask, move answer))
+            },
+            other => { web_log(rules, ask, req); other },
         }
     }
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
-        if req.method() == http.Method.Options { if web_options(rules, ask) is .Some(answer) { return .Reply(move answer) } }
+        if req.method() == http.Method.Options { if web_options(rules, ask) is .Some(answer) { web_log(rules, ask, req); return .Reply(move answer) } }
         let verdict = http.Exchange.check_head(meta, req)
+        if !(verdict is .Reply(answer) && web_foreign(answer)) { web_log(rules, ask, req) }
         match move verdict {
             .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
             .Proceed => .Proceed,

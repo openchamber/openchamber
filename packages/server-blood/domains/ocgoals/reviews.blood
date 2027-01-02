@@ -138,6 +138,15 @@ pub fn Reviews.holds(s: Reviews, original: str) -> bool {
     s.slots[i].run.status == "running"
 }
 
+// How long until a running review has something to do.
+pub fn Reviews.rest(s: Reviews, now: u64, most: u64) -> u64 {
+    let left = most
+    for slot in s.slots {
+        if slot.flight == 0 && slot.run.status == "running" && slot.due is .Some(due) { left = std.num.min(left, if due > now { due - now } else { 0 }) }
+    }
+    left
+}
+
 pub fn Reviews.pending(s: Reviews) -> bool {
     for slot in s.slots {
         if slot.run.status == "running" { return true }

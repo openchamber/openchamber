@@ -111,6 +111,9 @@ pub fn Directory.busy(owner: Directory) -> u64 {
     count
 }
 
+/// Whether anything was heard of this session since the stream opened.
+pub fn Directory.knows(owner: Directory, id: str) -> bool { owner.entries.contains(id) }
+
 pub fn Directory.status(owner: Directory, id: str) -> Status {
     let .Some(entry) = owner.entries.get_view(id) else { return .Idle }
     entry.status.clone()

@@ -196,6 +196,7 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
             let frames = pages.with_mutex { mut p => if p.opencode.shared { [] } else { resume_begin(mut p, machine_time()) } }
             show_notices(mut e, frames)
         }
+        pages.with_mutex { mut p => places_unsure(mut p.places) }
         e.starts = starts
         e.failures = 0
         e.retry = now
@@ -235,6 +236,7 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
             }
             pages.with_mutex { mut p =>
                 p.connected = false
+                places_unsure(mut p.places)
                 p.lead_time.lose(machine_time())
                 p.page_work.touched = true
                 search_gap(mut p.indexing)

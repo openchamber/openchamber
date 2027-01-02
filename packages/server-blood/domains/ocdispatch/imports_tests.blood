@@ -47,6 +47,11 @@ test "answers the old server held are read again from the chat" {
     let state = journal.entries[0].standing ?? fail std.NotFound {}
     assert state.held == .Some(9) && state.reminded == "two" && state.reminder == "msg_ABCDEFGH12" && state.passed == ["Before"]
     assert state.waiting is .Some(wait) && wait.minutes == .Some(1) && wait.checked && wait.on is .Some(items) && items.len() == 1
+    // A compaction between them ended without an answer.
+    let pressed = lost.clone()
+    pressed.rewind("ses_lead","ses_held",std.json.Value.parse(r#"[{"type":"idle","id":"two"},{"type":"assistant"},{"type":"idle","id":"small"},{"type":"compaction"},
+        {"type":"idle","id":"one"},{"type":"assistant"},{"type":"idle","id":"zero"}]"#)?,false)
+    assert pressed.entries[0].cursor == "zero"
     // The page does not reach them, so the copies go out.
     lost.rewind("ses_lead","ses_held",std.json.Value.parse("[]")?,true)
     let copy = lost.entries[0].standing ?? fail std.NotFound {}

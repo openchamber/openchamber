@@ -282,3 +282,17 @@ test "every window hears a retry and its end" {
         }?
     }
 }
+
+test "an old look at the folders says nothing about an OpenCode that restarted" {
+    let places = ChatPlaces {}
+    places.refused = .Some(false)
+    let before = places.refusals
+    places_unsure(mut places)
+    assert places.refused.is_none() && places.refusals != before
+    let turn = places.turn
+    places_changed(mut places)
+    places.found = .Some((turn, ["/closed"]))
+    assert event_roots_found(mut places, 1000).is_none() && places.look && places.looked == 0
+    places.found = .Some((places.turn, ["/open"]))
+    assert event_roots_found(mut places, 1000) == .Some(["/open"]) && places.roots == ["/open"]
+}
