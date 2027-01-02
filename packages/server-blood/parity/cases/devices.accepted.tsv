@@ -5,7 +5,6 @@ policy, permissions	^PUT /api/permission-auto-accept	.	The old server needs an a
 ^(policy, pairing/|launch, .*/pairing$)	^POST /api/client-auth/pairing/sessions as (phone|hub)	.	A blocked device that makes a link is refused as a stranger, 401, before the policy is named.
 policy, updates	^asked outside$	opencode%2Fcli|registry.npmjs.org/npm	Blood asks for the latest OpenCode only when it could install it.
 ^policy, relay	^POST /api/openchamber/relay/enable	lastError	The field is left out where the old server wrote null.
-^what a connected phone hears$	^types on control events$	session-todos	One more word to read the tasks again after OpenCode connected. The old server sends it too, before the phone listens.
 ^policy, extensions	^GET /api/config/skills/catalog/source	Cloning into	The words of git about its own folder.
 ^(policy, (pairing|providers|machines)/|launch, .*/(pairing|providers|machines)$)	^(GET|POST|PATCH|DELETE) /api/(client-auth|integration|openchamber/nodes)	^\.cache-control \(nothing\)	The refusal says no-store. The old one left it out.
 ^policy, webhooks/	^POST /api/hooks/	starting|503|deliver again	Both servers ask to come back while they start. Which request meets that moment is chance.
