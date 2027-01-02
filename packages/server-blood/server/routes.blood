@@ -816,7 +816,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             }
         }
         if !learned.is_empty() || !changes.is_empty() || !queued.is_empty() || !shown.is_empty() || !expired.is_empty() { lively = true; stirred = true }
-        if !lively { lively = pages.with_mutex { mut p => p.uploads_open != 0 } || !octerminal.idle(reg) || !peers.with({ mut list => list.is_empty() }) }
+        if !lively { lively = pages.with_mutex { mut p => p.uploads_open != 0 } || !terminals_rest(reg,peers,mut []) }
         if !lively { lively = ext_sockets_lively(panels) }
         if !lively { lively = previews.with { mut t => !t.live.is_empty_linear() || t.waiting.len() != 0 } }
         if !lively && config.native_voice { lively = voice.with_mutex({ mut h => !h.streams.is_empty() }) || !voice_sockets.with({ mut list => list.is_empty() }) }
@@ -873,6 +873,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             }
         }
         panels.with { mut t => ext_sockets_watched(t,mut sockets) }
+        if !terminals_rest(reg,peers,mut sockets) { return http.TickRest {} }
         if config.desktop_channel {
             let window = DesktopChannel.watch()
             if window >= 0 { sockets.push(window) } else { deep = false }

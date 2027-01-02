@@ -49,6 +49,9 @@ priv shareable extern service FetchNative {
     // Waits until more than `seen` outside requests have ended or outside_stir is called. Returns the new count.
     fn outside_wait(seen: u64) -> u64 = "ocfetch_outside_wait"
     fn outside_stir() = "ocfetch_outside_stir"
+    // The same for poll: a descriptor to wait for, -1 on Windows, and the word that the news was taken.
+    fn outside_pipe() -> i32 = "ocfetch_outside_pipe"
+    fn outside_heard() = "ocfetch_outside_heard"
     fn models_state(id: u64) -> i64 = "ocfetch_models_state"
     fn models_read(id: u64, mut out: [u8]) = "ocfetch_models_read"
     fn models_stop() = "ocfetch_models_stop"

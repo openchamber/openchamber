@@ -503,7 +503,7 @@ priv const EXT_CREW: u64 = 24
 
 // Hands out what is to be asked of the services.
 priv fn ext_workers(config: Access, rules: WebRules, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
-    needs { occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna, ocsqueeze.Native } {
+    needs { PreviewIO, occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna, ocsqueeze.Native } {
     let ready = std.sync.Channel.unbounded<ExtTask>()
     defer ready.release()
     scope {

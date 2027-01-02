@@ -129,10 +129,17 @@ priv fn ext_room_pause(pages: std.sync.Shared<std.sync.Mutex<Pages>>, turns: Vec
 }
 
 // Rings ext_workers whenever a request to a service has its answer.
-priv fn ext_fetches(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>) needs { FetchNative } {
+priv fn ext_fetches(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>) needs { FetchNative, PreviewIO } {
     let seen: u64 = 0
+    let news = FetchNative.outside_pipe()
     while !pages.with_mutex({ mut p => p.extensions.services.closed }) {
-        seen = FetchNative.outside_wait(seen)
+        if news >= 0 {
+            let rows = std.bytes.Bytes.new()
+            node_poll_row(mut rows,news,true,false)
+            let size = rows.len()
+            let _ = PreviewIO.poll(mut rows.slice_mut(0,size),60000)
+            FetchNative.outside_heard()
+        } else { seen = FetchNative.outside_wait(seen) }
         bells_ring(bells, .Panels)
     }
 }
