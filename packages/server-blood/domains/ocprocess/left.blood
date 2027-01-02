@@ -8,7 +8,8 @@ priv struct Owner { secret: str, launch: str, port: u64 = 0, pid: u64 = 0 }
 priv struct Left {
     priv pid: u64 = 0,
     priv fd: i32 = -1,
-    // The kernel has no handle to give, Linux before 5.3. Then the number has to do, as it did for web.
+    // The kernel has no handle to give, Linux before 5.3. Then `fd` is the folder of the process in /proc, which
+    // stays empty after its end even when the number is given to another one.
     priv bare: bool = false,
     // Whether the process leads its group, so the group's number is its own.
     priv leads: bool = false,

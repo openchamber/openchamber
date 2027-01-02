@@ -38,6 +38,7 @@ static inline int oc_process_watch(pid_t pid,uint32_t notes) {
     return queue;
 }
 static inline int oc_exit_watch(pid_t pid) { return oc_process_watch(pid,NOTE_EXIT); }
+static inline int oc_process_open(pid_t pid) { return oc_exit_watch(pid); }
 
 static inline int oc_process(pid_t pid,struct proc_bsdinfo *info) {
     return pid>1 && proc_pidinfo(pid,PROC_PIDTBSDINFO,0,info,sizeof *info)==(int)sizeof *info &&
@@ -126,8 +127,9 @@ static inline int oc_adopt_orphans(void) { return 0; }
 #include <sys/prctl.h>
 #include <sys/random.h>
 
-// Use oc_process_ended, not poll, see linux-floor.h.
-static inline int oc_exit_watch(pid_t pid) { return oc_process_open(pid); }
+// For poll. Needs Linux 5.3, so only the private Account launch uses it. What has
+// to start on older kernels takes oc_process_open and oc_process_ended.
+static inline int oc_exit_watch(pid_t pid) { return (int)syscall(oc_sys_pidfd_open,pid,0); }
 static inline int oc_child_bind(pid_t parent) {
     return prctl(PR_SET_PDEATHSIG,SIGKILL) || getppid()!=parent?-1:0;
 }

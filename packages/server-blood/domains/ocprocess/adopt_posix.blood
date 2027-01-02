@@ -19,16 +19,23 @@ priv fn left_hold(pid: u64) -> i32 needs { Native } {
     Native.syscall(PIDFD_OPEN, pid.to_i64(), 0, 0).to_i32()
 }
 
-priv fn left_open(pid: u64) -> Option<Left> needs { Native, std.sys.Fs } {
+priv fn left_open(pid: u64) -> Option<Left> needs { Native, std.os.Libc } {
     let fd = left_hold(pid)
-    if fd < 0 && identity(pid).is_empty() { return .None }
-    .Some(Left { pid, fd, bare: fd < 0 })
+    if fd >= 0 { return .Some(Left { pid, fd }) }
+    if !(std.os.target() is .Linux) { return .None }
+    let folder = std.os.DirFd.open_dir("/proc/$pid") ?? return .None
+    let left = Left { pid, fd: std.os.DirFd.into_raw(move folder), bare: true }
+    if left_gone(left) { left_close(left); return .None }
+    .Some(left)
 }
 
-// Linux only, an adopted process exists nowhere else.
-priv fn left_gone(pid: u64) -> bool needs { std.os.Libc } {
-    let _ = std.os.lstat("/proc/$pid") ?? return true
-    false
+// A process that ended has no program any more, also while nobody has collected it.
+priv fn left_gone(left: Left) -> bool needs { std.os.Libc } {
+    let folder = std.os.DirFd.from_raw(left.fd)
+    let name = std.bytes.Bytes.zeroed(4096)
+    let size = std.os.readlinkat(folder, "exe", mut name.slice_mut(0, 4096)) ?? 0
+    let _ = std.os.DirFd.into_raw(move folder)
+    size == 0
 }
 
 priv fn left_close(left: Left) needs { std.os.Libc } {
@@ -37,10 +44,10 @@ priv fn left_close(left: Left) needs { std.os.Libc } {
 
 // Waits for the end of the process. True also while nobody has collected it.
 priv fn left_ended(left: Left, wait_ms: i32) -> bool needs { std.os.Libc } {
-    if left.fd < 0 {
-        if !left.bare { return true }
+    if left.fd < 0 { return true }
+    if left.bare {
         let waited: i32 = 0
-        while !left_gone(left.pid) {
+        while !left_gone(left) {
             if waited >= wait_ms { return false }
             // No descriptor to watch, only time passes.
             let pause = std.os.poll_batch(-1, std.os.POLLIN)

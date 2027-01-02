@@ -19,6 +19,8 @@ done
 [[ $(blood --version) == 'blood 0.0.30 '* ]]
 [[ $(go env GOVERSION) == go1.27* && $(go env GOARCH) == "$(dpkg --print-architecture)" ]]
 [[ $(bun --version) == 1.4.5 && $(bun -e 'console.log(process.arch)') == "$arch" ]]
+# The package carries this Bun. The usual one of x64 needs AVX2.
+cmp "$(realpath "$(command -v bun)")" "$kit/bin/bun"
 [[ $(/usr/bin/node -p 'process.versions.node.split(".")[0]+":"+process.arch') == "24:$arch" ]]
 {
   echo "OC_BLOOD_KIT=$kit"

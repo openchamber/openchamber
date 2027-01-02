@@ -438,7 +438,7 @@ static int lookup(int port, Record *rec) {
     }
     // A record outlives a crash, a reboot and a copy of the profile. By then the number can belong to another
     // program, and nothing of ours runs. Web dropped such a record and started.
-    int fd = oc_exit_watch(rec->pid);
+    int fd = oc_process_open(rec->pid);
     if (fd < 0 || exited(fd, 0) || start_ticks(rec->pid) != rec->ticks) {
         if (fd >= 0) close(fd);
         forget(rec);

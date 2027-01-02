@@ -45,7 +45,9 @@ static inline int oc_close_range(unsigned first, int on_exec) {
             int fd = 0;
             for (const char *c = entry->d_name; *c; c++) fd = fd * 10 + (*c - '0');
             if ((unsigned)fd < first || fd == dir) continue;
-            if (on_exec ? fcntl(fd, F_SETFD, FD_CLOEXEC) : close(fd)) { close(dir); return -1; }
+            // Like the call itself, closing reports no error of a file system.
+            if (!on_exec) close(fd);
+            else if (fcntl(fd, F_SETFD, FD_CLOEXEC)) { close(dir); return -1; }
         }
     }
     close(dir);
@@ -111,7 +113,21 @@ static inline int oc_process_signal(int handle, int number) {
     return kill(pid, number);
 }
 
-// Opens a path below `dir` without following a link or leaving the file system.
+// Names the mount a descriptor is on, -1 when it cannot be read.
+static inline long oc_mount(int fd) {
+    char path[48], text[512];
+    snprintf(path, sizeof path, "/proc/self/fdinfo/%d", fd);
+    int info = open(path, O_RDONLY | O_CLOEXEC);
+    if (info < 0) return -1;
+    ssize_t n = read(info, text, sizeof text - 1);
+    close(info);
+    if (n <= 0) return -1;
+    text[n] = 0;
+    const char *id = strstr(text, "mnt_id:");
+    return id ? strtol(id + 7, NULL, 10) : -1;
+}
+
+// Opens a path below `dir` without following a link or entering a mount.
 static inline int oc_open_beneath(int dir, const char *path, int flags) {
     const struct { uint64_t flags, mode, resolve; } how = {
         // RESOLVE_NO_XDEV, RESOLVE_NO_SYMLINKS and RESOLVE_BENEATH.
@@ -119,9 +135,9 @@ static inline int oc_open_beneath(int dir, const char *path, int flags) {
     };
     long opened = syscall(oc_sys_openat2, dir, path, &how, sizeof how);
     if (opened >= 0 || !oc_missing()) return (int)opened;
-    struct stat top, here;
     if (*path == '/' || !*path) { errno = *path ? EXDEV : ENOENT; return -1; }
-    if (fstat(dir, &top)) return -1;
+    long mount = oc_mount(dir);
+    if (mount < 0) { errno = ENOSYS; return -1; }
     int at = dir;
     while (*path) {
         char part[NAME_MAX + 1];
@@ -134,13 +150,13 @@ static inline int oc_open_beneath(int dir, const char *path, int flags) {
             part[size] = 0;
             if (!strcmp(part, "..")) errno = EXDEV;
             else fd = openat(at, part, last ? flags | O_CLOEXEC | O_NOFOLLOW | (path[size] ? O_DIRECTORY : 0)
-                                            : O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+                                            : O_PATH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         }
         int error = errno;
         if (at != dir) close(at);
         if (fd < 0) { errno = error; return -1; }
         at = fd;
-        if (fstat(at, &here) || here.st_dev != top.st_dev) { close(at); errno = EXDEV; return -1; }
+        if (oc_mount(at) != mount) { close(at); errno = EXDEV; return -1; }
         path += next;
     }
     return at;

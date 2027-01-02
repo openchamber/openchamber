@@ -27,7 +27,15 @@ var systemSymbols string
 // imports lists the symbols a program cannot start without.
 func imports(im image) []string {
 	file := get(macho.NewFile(bytes.NewReader(im.data)))
-	libraries := get(file.ImportedLibraries())
+	// Symbols count every kind of library, in the order of the load commands.
+	var libraries []string
+	for _, load := range file.Loads {
+		b := load.Raw()
+		switch le.Uint32(b) & 0x7fffffff {
+		case 0x0c, 0x18, 0x1f, 0x20, 0x23:
+			libraries = append(libraries, strings.SplitN(string(b[le.Uint32(b[8:]):]), "\x00", 2)[0])
+		}
+	}
 	var names []string
 	for _, symbol := range file.Symtab.Syms {
 		if symbol.Type&0xe0 != 0 || symbol.Type&0x0e != 0 || symbol.Type&1 == 0 || symbol.Value != 0 || symbol.Desc&0x40 != 0 {

@@ -292,7 +292,7 @@ static int launch(int port, const char *host, bool api_only, const LocalEnv *env
     close(output);
     rec.pid = pid;
     rec.ticks = start_ticks(pid);
-    int fd = oc_exit_watch(pid);
+    int fd = oc_process_open(pid);
     if (!rec.ticks || fd < 0) fail("Cannot identify new process");
     journal(&rec);
     if (write(gate[1], "Y", 1) != 1) fail("Cannot release launch gate");

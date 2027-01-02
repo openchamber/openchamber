@@ -62,7 +62,7 @@ deps=$scratch/mac-deps
 go -C "$platform/mac-deps" build -o "$deps" .
 cd "$work"
 MACOSX_DEPLOYMENT_TARGET=$("$deps" accept "$kit/native" "$kit/native.json" "$3")
-export MACOSX_DEPLOYMENT_TARGET
+export MACOSX_DEPLOYMENT_TARGET OC_MAC_FLOOR=$MACOSX_DEPLOYMENT_TARGET
 cp -R "$kit/native/lib" lib
 cp -R "$kit/native/include/." include/
 GOARCH=$goarch CGO_ENABLED=1 CC=clang CGO_CFLAGS="-arch $arch" CGO_LDFLAGS="-arch $arch" \
@@ -154,7 +154,7 @@ while IFS= read -r -d '' file; do
       else sign "$file"; fi ;;
   esac
 done < <(find libexec/opencode-server -type f -print0)
-"$deps" floor "$root"
+if [[ -z ${OC_NIX_MAC_CC:-} ]]; then "$deps" floor "$root"; fi
 sha256sum libexec/server > ui-server.sha256
 cat "$ui/ui-dist.sha256" >> ui-server.sha256
 node "$mac/direct.mjs" seal

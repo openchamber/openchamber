@@ -26,8 +26,8 @@ fi
 bash isolated.sh bun --no-install distribution/guest-page.mjs "$stage"
 if [[ ${OC_DEV:-} == 1 ]]; then
   # Keep the two independent tools warm across edits to server.main.
-  npm=$(sha256sum integration/native-npm-owner/{build.sh,owner/*.{blood,c}} "$compiler" "${BLOOD_CC:-$(command -v clang)}")
-  workflow=$(sha256sum integration/native-workflow-host/{build.sh,engine.mjs,probe.c} \
+  npm=$(sha256sum integration/linux-floor.h integration/native-npm-owner/{build.sh,owner/*.{blood,c}} "$compiler" "${BLOOD_CC:-$(command -v clang)}")
+  workflow=$(sha256sum integration/linux-floor.h integration/native-workflow-host/{build.sh,engine.mjs,probe.c} \
     integration/workflow-native-engine/compiler.mjs distribution/{resources.sh,workflow-vm.mjs} \
     "$compiler" "$(command -v clang)" "$(command -v bun)")
   workflow+=$(find integration/native-workflow-host/src "${sources[@]}" -type f \

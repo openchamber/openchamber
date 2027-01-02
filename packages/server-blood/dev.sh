@@ -11,7 +11,7 @@ slot=${OC_BLOOD_SLOT:-}
 [[ ${slot:-default} =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo 'Invalid OC_BLOOD_SLOT' >&2; exit 2; }
 arch=x64
 if [[ $(uname -m) == aarch64 ]]; then arch=arm64; fi
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v4}
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-$([[ $arch == arm64 ]] && echo v5 || echo v4)}
 if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.30/blood ]]; then
   BLOOD=$HOME/.local/opt/blood-0.0.30/blood
 fi
