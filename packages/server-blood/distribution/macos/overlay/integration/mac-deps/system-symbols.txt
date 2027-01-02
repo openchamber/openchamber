@@ -94,6 +94,7 @@ __ZTVSt12length_error
 __ZTVSt12out_of_range
 __ZdlPv
 __Znwm
+____chkstk_darwin
 ___assert_rtn
 ___bzero
 ___chkstk_darwin
@@ -199,8 +200,10 @@ _freeifaddrs
 _fseek
 _fstat
 _fstat$INODE64
+_fstat64
 _fstatat
 _fstatat$INODE64
+_fstatat64
 _fsync
 _ftell
 _ftruncate
@@ -251,6 +254,7 @@ _longjmp
 _lseek
 _lstat
 _lstat$INODE64
+_lstat64
 _mach_absolute_time
 _mach_host_self
 _mach_port_deallocate
@@ -359,6 +363,7 @@ _read
 _readdir
 _readdir$INODE64
 _readdir_r
+_readdir_r$INODE64
 _readlink
 _readlinkat
 _realloc
@@ -372,6 +377,7 @@ _renameatx_np
 _renamex_np
 _rewind
 _rewinddir
+_rewinddir$INODE64
 _rmdir
 _sandbox_init
 _sched_yield
@@ -429,6 +435,7 @@ _sqlite3_wal_checkpoint_v2
 _sscanf
 _stat
 _stat$INODE64
+_stat64
 _statvfs
 _strcasecmp
 _strcat
