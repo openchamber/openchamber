@@ -87,14 +87,14 @@ export const scenes: Scene[] = [
       await Bun.sleep(1000);
       note('opencode after kill -9', place.opencodes());
       place.model.hold = 0;
-      const restarted = await place.start();
+      const restarted = await place.start({ port: first.port });
       note('ready after restart', await restarted.ready());
       note('opencode after restart', place.opencodes());
       await place.stop(restarted);
       await Bun.sleep(1000);
       note('opencode after stop', place.opencodes());
       rmSync(path.join(place.root, 'package'), { recursive: true, force: true });
-      const updated = await place.start();
+      const updated = await place.start({ port: first.port });
       note('ready after update', await updated.ready());
       note('opencode after update', place.opencodes());
       await place.stop(updated);

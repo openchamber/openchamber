@@ -220,7 +220,7 @@ netconf=$(mktemp -d "$kept/.net.XXXXXX")
 trap 'rm -rf "$netconf"; rm -f "$log"; [[ -z ${filtered:-} ]] || rm -rf "$filtered"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
 printf 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n' > "$netconf/resolv.conf"
 printf 'passwd: files\ngroup: files\nhosts: files dns\n' > "$netconf/nsswitch.conf"
-box=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind "$netconf/resolv.conf" /etc/resolv.conf --ro-bind "$netconf/nsswitch.conf" /etc/nsswitch.conf --symlink usr/bin /bin --symlink usr/sbin /sbin
+box=(bwrap --die-with-parent --cap-drop ALL --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind "$netconf/resolv.conf" /etc/resolv.conf --ro-bind "$netconf/nsswitch.conf" /etc/nsswitch.conf --symlink usr/bin /bin --symlink usr/sbin /sbin
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME")
 if [[ $group == files ]]; then
   # Names, links and modes on disk are compared too, so the server runs where /p is its own folder. A relative path of
