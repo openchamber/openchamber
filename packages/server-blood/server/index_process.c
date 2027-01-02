@@ -530,17 +530,14 @@ static int step(operation *op) {
     }
 #ifdef _WIN32
     if (!op->pid) return -1;
-    if (!op->ended && win_child_exit(&op->child, &op->code)) {
-        op->ended = 1;
-        // Hook children must not keep the streams open after Git has left.
-        win_child_stop(&op->child);
-    }
-    int eof = 0, moved = 0;
+    // A program that a hook left behind may hold the output open. Once Git has
+    // ended, one more read takes everything it wrote.
+    if (!op->ended && win_child_exit(&op->child, &op->code)) op->ended = 1;
+    int moved = 0;
     for (int i = 0; i < 2; i++) {
         char chunk[65536];
         int64_t n = win_child_read(op->streams[i], chunk, sizeof chunk);
         if (n < -1) return -1;
-        if (n < 0) eof++;
         if (n <= 0) continue;
         moved = 1;
         size_t next = op->size[i]+n;
@@ -551,10 +548,12 @@ static int step(operation *op) {
         op->data[i] = buf;
         op->size[i] = next;
     }
-    if (eof != 2 || !op->ended || !win_child_empty(&op->child)) {
+    if (!op->ended) {
         if (!moved) Sleep(5);
         return -2;
     }
+    // As under web, that program goes on.
+    win_child_leave(&op->child);
     finish(op);
     return op->code < 255 ? (int)op->code : -1;
 #else
