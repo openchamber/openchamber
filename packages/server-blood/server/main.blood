@@ -1135,6 +1135,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                         if !active { let _ = review_wake.recv() ?? break }
                         pages.with_mutex { mut p => p.review_watching = true }
                         review_tick(config,pages,reviews,queue)
+                        turn_over()
                         active = reviews.with_mutex { mut owner => review_pending(owner) }
                         if !active {
                             pages.with_mutex { mut p =>

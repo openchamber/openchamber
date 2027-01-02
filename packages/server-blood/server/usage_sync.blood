@@ -171,6 +171,7 @@ priv fn usage_listen(reports: std.sync.Shared<std.sync.Mutex<Reports>>, pages: s
             if kind.is_empty() { state.history.reconnected(now) } else { state.history.event(kind, session, now) }
         }
     }
+    pages.with_mutex { mut p => p.usage_moved = true }
 }
 
 // Whoever began a run carries it to its end, the background or a request.
@@ -237,6 +238,7 @@ priv fn usage_loop(config: Access, reports: std.sync.Shared<std.sync.Mutex<Repor
     if !valid_profile(config) { return }
     while !bells_over(bells) {
         usage_listen(reports, pages)
+        pages.with_mutex { mut p => p.usage_moved = false }
         let step = reports.with_mutex { mut state => state.history.tick(machine_time().to_i64()) }
         if step is .Fetch(_) {
             let done = usage_drive(reports, move step, config, pages)
@@ -245,6 +247,6 @@ priv fn usage_loop(config: Access, reports: std.sync.Shared<std.sync.Mutex<Repor
         let now = machine_time().to_i64()
         let due = reports.with_mutex { mut state => state.history.due() }
         let left = if due <= now { 250000000 } else { std.num.min((due - now).to_u64() * 1000000,BELL_LOOK_NS * 10) }
-        bells_rest(bells,.Usage,pages.with_mutex({ mut p => p.usage_events.is_empty() }),250000000,left)
+        bells_rest(bells,.Usage,pages.with_mutex({ mut p => !usage_calls(p) }),250000000,left)
     }
 }

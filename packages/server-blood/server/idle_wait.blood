@@ -311,6 +311,8 @@ priv fn places_asked(config: Access) -> bool { config.managed && config.supervis
 
 priv fn places_calls(config: Access, p: Pages) -> bool { places_asked(config) && p.places.wanted.len() != 0 }
 
+priv fn usage_calls(p: Pages) -> bool { !p.usage_events.is_empty() || p.usage_moved }
+
 // The index also has pauses of its own, which search_loop waits for itself.
 priv fn search_calls(p: Pages) -> bool {
     p.connected && p.indexing.generation != 0 && (!p.indexing.events.is_empty() || p.indexing.seen != p.indexing.stream)
@@ -409,7 +411,7 @@ priv fn pages_due(p: Pages, config: Access, ahead: u64) -> u64 needs { std.sys.C
     if session_recovery_calls(p) { due = due | bell_bit(.Recovery) }
     if asks_called(p) { due = due | bell_bit(.Asks) }
     if p.satellites.calls(now) { due = due | bell_bit(.Satellites) }
-    if !p.usage_events.is_empty() { due = due | bell_bit(.Usage) }
+    if usage_calls(p) { due = due | bell_bit(.Usage) }
     if !p.node_events.hurry.is_empty() { due = due | bell_bit(.Machines) }
     if p.node_events.reload { due = due | bell_bit(.Nodes) }
     due
@@ -450,7 +452,7 @@ priv fn pages_told(p: Pages) -> bool {
     if !p.ended_clients.is_empty() || !p.review_events.is_empty() || !p.routing_events.is_empty() || p.global_memory_changed || p.guests_changed ||
         !p.merge_notices.is_empty() || !p.notice_frames.is_empty() || !p.socket_events.is_empty() || !p.control_events.is_empty() ||
         !p.folder_events.is_empty() || !p.live_notices.is_empty() || !p.node_events.notices.is_empty() || !p.action_chats.is_empty() ||
-        p.browser_commands.context_pending || p.warming.changed || p.admission.closed || p.cards_changed || !p.extensions.room.replies.is_empty() ||
+        p.browser_commands.context_pending || (p.warming.changed && p.warming.scoped.is_some()) || p.admission.closed || !p.extensions.room.replies.is_empty() ||
         !p.forge.touched.is_empty() || p.forge.follows.is_some() || p.forge.watching.is_some() || p.forge.trackers || p.forge.hosts ||
         !p.agent_asks.is_empty() || !p.desktop_notices.out.is_empty() || ext_sights_told(p) { return true }
     if p.card_job is .Some(job) && job.done || places_news(p) { return true }

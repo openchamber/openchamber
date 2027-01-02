@@ -253,10 +253,11 @@ priv fn review_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 
 // A brief changed on disk: windows hear it and the lead has it in its context.
 priv fn brief_changed(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str)
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native } {
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
     let row = team_row(config,id) ?? return
     if !lead_marked(row) { return }
     queue.with_mutex { mut q => q.events.push("{\"type\":\"openchamber:lead-brief-changed\",\"properties\":{\"sessionId\":${std.json.encode(id)}}}") }
+    turn_over()
     let file = local_brief(config.profile.path,id)
     if file.status != 200 { return }
     let raw = field_text(file.body,"body")
