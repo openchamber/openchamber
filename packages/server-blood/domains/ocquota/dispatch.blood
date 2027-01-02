@@ -46,6 +46,7 @@ pub enum Response {
     LoginExpired(Login),
     Malformed(str),
     Route { status: u16, code: str, message: str },
+    Guest(GuestUsage),
 }
 
 priv struct Cached {
@@ -347,6 +348,7 @@ priv fn Registry.conclude(mut r: Registry, ticket: u64, response: Response, sele
         .LoginExpired(login) => result(a, now, selection, true, "Claude session expired. Open Claude Code to sign in again.", .Expired(login)),
         .Malformed(detail) => malformed(a, now, selection, detail),
         .Route { status, code, message } => route(status, code, message),
+        .Guest(row) => guest_result(a, now, row),
     })
 }
 

@@ -36,7 +36,7 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh $group  writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=roles,notices,updates,keys,names,walks,usage,logins,resets,saved,providers
+  scenes=roles,notices,updates,keys,names,walks,usage,logins,resets,saved,providers,extusage
   own=()
   if [[ $group == speech ]]; then
     scenes=speech

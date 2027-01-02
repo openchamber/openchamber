@@ -94,7 +94,10 @@ priv fn ext_list(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
     let listed = ocext.installed(ext_place(config), mut memory)?
     ext_settle(pages, memory)
     let (hosts, trackers) = ocforge.guests_served(listed.guests)
-    pages.with_mutex { mut p => forge_served(mut p.forge, hosts, trackers) }
+    pages.with_mutex { mut p =>
+        forge_served(mut p.forge, hosts, trackers)
+        usage_guests_settle(mut p.usage_guests, listed.guests)
+    }
     for id in listed.recovered { ext_activated(pages, id) }
     .Some(listed.guests.clone())
 }

@@ -1,0 +1,193 @@
+namespace ocquota
+
+// Usage that the service of an extension reports: version 1 of `usage.read`, checked as strictly as the SDK's schema.
+
+priv fn guest_field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn guest_has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+
+priv fn guest_keys(v: std.json.Value) -> Vec<str> {
+    let .Object { keys, .. } = v else { return [] }
+    let out: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        out.push(key.clone())
+    }
+    out
+}
+
+// Counted in UTF-16 units, as zod counts.
+priv fn guest_length(s: str) -> u64 {
+    let units: u64 = 0
+    for c in s.chars() { units += if c > 65535 { 2 } else { 1 } }
+    units
+}
+
+priv fn guest_words(v: std.json.Value, low: u64, high: u64) -> bool {
+    let .Some(s) = v.as_str() else { return false }
+    let size = guest_length(s)
+    size >= low && size <= high
+}
+
+priv fn guest_amount(v: std.json.Value) -> bool {
+    let .Some(n) = v.as_f64() else { return false }
+    v.is_number() && n.is_finite() && n >= 0.0
+}
+
+priv fn guest_whole(v: std.json.Value, low: f64) -> bool {
+    let .Some(n) = v.as_f64() else { return false }
+    v.is_number() && n.is_finite() && std.f64.floor(n) == n && n >= low && n <= 9007199254740991.0
+}
+
+// An object that has nothing besides these fields.
+priv fn guest_shape(v: std.json.Value, fields: str) -> bool {
+    if !v.is_object() { return false }
+    let known = fields.split(" ")
+    for name in guest_keys(v) { if !known.contains(name) { return false } }
+    true
+}
+
+priv fn guest_value(v: std.json.Value) -> bool {
+    match text(v, "kind") {
+        "requests" => guest_shape(v, "kind count") && guest_amount(guest_field(v, "count")),
+        "spend" => {
+            let limit = v.get("limit") ?? return false
+            guest_shape(v, "kind spent limit") && guest_amount(guest_field(v, "spent")) &&
+                (limit.is_null() || guest_amount(limit) && (limit.as_f64() ?? 0.0) > 0.0)
+        },
+        _ => false,
+    }
+}
+
+priv fn guest_windows(v: std.json.Value, at: At) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let names = guest_keys(v)
+    if names.len() > 32 { return .None }
+    let rows: Vec<Row> = []
+    for name in names {
+        if !guest_name(name) { return .None }
+        let row = guest_field(v, name)
+        if !guest_shape(row, "usedPercent windowSeconds resetAt valueLabel value creditsUsed") { return .None }
+        let used = row.get("usedPercent") ?? return .None
+        let seconds = guest_field(row, "windowSeconds")
+        let reset = guest_field(row, "resetAt")
+        let label = guest_field(row, "valueLabel")
+        let value = row.get("value") ?? .Null
+        if !used.is_null() && !guest_amount(used) || !seconds.is_null() && !guest_whole(seconds, 1.0) || !reset.is_null() && !guest_whole(reset, 0.0) ||
+            !label.is_null() && !guest_words(label, 0, 128) || guest_has(row, "value") && !guest_value(value) ||
+            guest_has(row, "creditsUsed") && !guest_amount(guest_field(row, "creditsUsed")) { return .None }
+        rows.push(Row { key: name.clone(), window: Window { used: used.as_f64(), seconds: seconds.as_f64(), reset: reset.as_f64(),
+            label: label.as_str() ?? "", value, spent: guest_field(row, "creditsUsed").as_f64() } })
+    }
+    .Some(windows_json(rows, at))
+}
+
+priv fn guest_name(name: str) -> bool {
+    let size = guest_length(name)
+    size > 0 && size <= 128 && name != "__proto__" && name != "constructor" && name != "prototype"
+}
+
+/// What the service of an extension answered to `usage.read`, as JSON.
+pub fn guest_usage(answer: std.json.Value, at: At) -> Response {
+    let unusable = Response.Malformed("not a usage answer")
+    let fields = guest_keys(answer)
+    if fields.len() != 2 { return unusable }
+    let ok = guest_field(answer, "ok").as_bool() ?? return unusable
+    if !ok {
+        let error = answer.get("error") ?? return unusable
+        if !guest_shape(error, "message status code") || !guest_words(guest_field(error, "message"), 1, 2000) { return unusable }
+        if guest_has(error, "status") {
+            let status = guest_field(error, "status")
+            if !guest_whole(status, 400.0) || (status.as_f64() ?? 0.0) > 599.0 { return unusable }
+        }
+        if guest_has(error, "code") {
+            let code = guest_field(error, "code").as_str() ?? return unusable
+            if code.is_empty() || code.len() > 64 { return unusable }
+            for c in code.chars() { if c != '_' && (c < 'A' || c > 'Z') { return unusable } }
+        }
+        return .Failed(text(error, "message"))
+    }
+    let data = answer.get("data") ?? return unusable
+    let wrong = Response.Malformed("usage.read does not match its schema")
+    if !guest_shape(data, "ok configured error planLabel usage") { return wrong }
+    let done = guest_field(data, "ok").as_bool() ?? return wrong
+    let configured = guest_field(data, "configured").as_bool() ?? return wrong
+    if guest_has(data, "error") && !guest_words(guest_field(data, "error"), 1, 2000) { return wrong }
+    let plan = guest_field(data, "planLabel")
+    if !plan.is_null() && !guest_words(plan, 0, 128) { return wrong }
+    let usage = data.get("usage") ?? return wrong
+    let shown = std.json.Value.Null
+    if !usage.is_null() {
+        if !guest_shape(usage, "windows models") { return wrong }
+        let out = std.json.object()
+        out.push("windows", guest_windows(guest_field(usage, "windows"), at) ?? return wrong)
+        if guest_has(usage, "models") {
+            let models = guest_field(usage, "models")
+            if !models.is_object() { return wrong }
+            let names = guest_keys(models)
+            if names.len() > 64 { return wrong }
+            let rows = std.json.object()
+            for name in names {
+                let model = guest_field(models, name)
+                if !guest_name(name) || !guest_shape(model, "windows") { return wrong }
+                let row = std.json.object()
+                row.push("windows", guest_windows(guest_field(model, "windows"), at) ?? return wrong)
+                rows.push(name, row.finish())
+            }
+            out.push("models", rows.finish())
+        }
+        shown = out.finish()
+    }
+    .Guest(GuestUsage { ok: done, configured, error: text(data, "error"), plan: plan.as_str() ?? "", usage: shown })
+}
+
+pub struct GuestUsage { priv ok: bool, priv configured: bool, priv error: str, priv plan: str, priv usage: std.json.Value }
+
+priv fn guest_result(a: Adapter, at: u64, row: GuestUsage) -> Reply {
+    let out = std.json.object()
+    out.push("providerId", .Str(a.id.clone()))
+    out.push("providerName", .Str(a.name.clone()))
+    out.push("ok", .Bool(row.ok))
+    out.push("configured", .Bool(row.configured))
+    out.push("usage", row.usage)
+    out.push("fetchedAt", std.json.Value.from_u64(at))
+    if !row.error.is_empty() { out.push("error", .Str(row.error.clone())) }
+    if !row.plan.is_empty() { out.push("planLabel", .Str(row.plan.clone())) }
+    Reply { body: std.json.encode(out.finish()) }
+}
+
+/// An agent gets the refusal of an extension as the error of its row.
+pub fn guest_refusal(a: Adapter, reply: Reply, at: u64) -> Option<Reply> {
+    if a.guest.is_none() || reply.status == 200 { return .None }
+    let doc = std.json.Value.parse(reply.body) ?? return .None
+    .Some(result(a, at, "", true, text(doc, "error"), .None))
+}
+
+/// The logins an extension asked for, as OpenCode once kept them in auth.json.
+pub fn guest_logins(entries: std.json.Value, providers: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for n in 0..providers.len() {
+        let id = (providers.at(n) ?? .Null).as_str() ?? continue
+        let login: Option<std.json.Value> = .None
+        for i in 0..entries.len() {
+            let row = entries.at(i) ?? continue
+            if text(row, "integrationID") != id || guest_field(row, "active").as_bool() != .Some(true) { continue }
+            let value = guest_field(row, "value")
+            let meta = guest_field(value, "metadata")
+            let entry = std.json.object()
+            if text(value, "type") == "key" {
+                entry.push("type", .Str("api"))
+                entry.push("key", guest_field(value, "key"))
+                if !meta.is_null() { entry.push("metadata", meta) }
+            } else {
+                entry.push("type", .Str("oauth"))
+                for key in ["access", "refresh", "expires", "methodID"] { if guest_has(value, key) { entry.push(key, guest_field(value, key)) } }
+                for (from, to) in [("accountID", "accountId"), ("enterpriseUrl", "enterpriseUrl"), ("server", "server"), ("orgID", "orgID")] {
+                    if guest_field(meta, from).as_str() is .Some(held) { entry.push(to, .Str(held.clone())) }
+                }
+            }
+            login = .Some(entry.finish())
+        }
+        if login is .Some(held) { out.push(id, held) }
+    }
+    out.finish()
+}
