@@ -5,11 +5,19 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { phoneAccountApiUrl } from '@/lib/account/phoneAccountSwitch';
 import { getClientPlatform } from '@/lib/platform';
 import type { ApnsTokenPayload } from '@/lib/api/push';
+import { isApplyingServerSettings, type SettingsSyncedDetail } from '@/lib/persistence';
 import { useUIStore } from '@/stores/useUIStore';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
-import { MOBILE_CONNECTIONS_CHANGED_EVENT } from './mobileConnections';
-import { loadStoredPushToken, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
+import { findActiveConnection, MOBILE_CONNECTIONS_CHANGED_EVENT } from './mobileConnections';
+import {
+  forgetPushTokenForConnection,
+  isPushSignOffPending,
+  loadStoredPushToken,
+  markPushSignOffPending,
+  nativePushHasTarget,
+  syncPushTokenToSavedConnections,
+} from './mobilePushTokens';
 
 const getApnsEnvironment = (): 'sandbox' | 'production' | undefined => {
   if (typeof window === 'undefined') return undefined;
@@ -56,26 +64,32 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
   const syncQueueRef = React.useRef<Promise<void>>(Promise.resolve());
   const serverPushRef = React.useRef(true);
 
-  const syncToken = React.useCallback((tokenPayload: ApnsTokenPayload, action: 'register' | 'unregister'): Promise<void> => {
-    const run = async () => {
-      const payload = { ...tokenPayload };
-      const accounts = phoneAccountApiUrl() !== null;
-      if (accounts && action === 'register' && (payload.platform === 'ios' || payload.platform === 'android')) {
-        await accountActions.registerPush({ token: payload.token, platform: payload.platform, apnsEnv: payload.environment });
-        const accountDeviceIds = await accountActions.deviceIds();
-        if (accountDeviceIds.length > 0) payload.accountDeviceIds = accountDeviceIds;
-      }
-      if (accounts && action === 'unregister') await accountActions.unregisterPush();
-      if (action === 'register' && !serverPushRef.current) return;
-      const activeCovered = await syncPushTokenToSavedConnections(payload, action).catch(() => false);
-      if (activeCovered) return;
-      const apis = getRegisteredRuntimeAPIs();
-      if (action === 'register') await apis?.push?.registerApnsToken?.(payload);
-      else await apis?.push?.unregisterApnsToken?.(payload);
-    };
-    syncQueueRef.current = syncQueueRef.current.then(run, run).catch(() => undefined);
-    return syncQueueRef.current;
+  const enqueue = React.useCallback((job: () => Promise<void>): void => {
+    syncQueueRef.current = syncQueueRef.current.then(job).catch(() => undefined);
   }, []);
+
+  const sendToken = React.useCallback(async (tokenPayload: ApnsTokenPayload, action: 'register' | 'unregister'): Promise<void> => {
+    if (action === 'register' && !useUIStore.getState().nativeNotificationsEnabled) return;
+    const payload = { ...tokenPayload };
+    const accounts = phoneAccountApiUrl() !== null;
+    if (accounts && action === 'register' && (payload.platform === 'ios' || payload.platform === 'android')) {
+      await accountActions.registerPush({ token: payload.token, platform: payload.platform, apnsEnv: payload.environment });
+      const accountDeviceIds = await accountActions.deviceIds();
+      if (accountDeviceIds.length > 0) payload.accountDeviceIds = accountDeviceIds;
+    }
+    if (accounts && action === 'unregister') await accountActions.unregisterPush();
+    if (action === 'register' && (!serverPushRef.current || !useUIStore.getState().nativeNotificationsEnabled)) return;
+    if (action === 'unregister' && !isPushSignOffPending()) return;
+    const activeCovered = await syncPushTokenToSavedConnections(payload, action).catch(() => false);
+    if (activeCovered) return;
+    const apis = getRegisteredRuntimeAPIs();
+    if (action === 'register') await apis?.push?.registerApnsToken?.(payload);
+    else await apis?.push?.unregisterApnsToken?.(payload);
+  }, []);
+
+  const registerToken = React.useCallback((payload: ApnsTokenPayload): void => {
+    enqueue(() => sendToken(payload, 'register'));
+  }, [enqueue, sendToken]);
 
   React.useEffect(() => {
     if (!enabled || !nativeNotificationsEnabled || !isNativePushPlatform()) {
@@ -103,18 +117,18 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
         }
 
         if (tokenPayloadRef.current) {
-          void syncToken(tokenPayloadRef.current, 'register');
+          registerToken(tokenPayloadRef.current);
         } else {
           void loadStoredPushToken().then((stored) => {
             if (disposed || !stored || tokenPayloadRef.current) return;
             tokenPayloadRef.current = stored;
-            void syncToken(stored, 'register');
+            registerToken(stored);
           });
         }
 
         const handleConnectionsChanged = () => {
           const payload = tokenPayloadRef.current;
-          if (payload && useUIStore.getState().nativeNotificationsEnabled) void syncToken(payload, 'register');
+          if (payload && useUIStore.getState().nativeNotificationsEnabled) registerToken(payload);
         };
         window.addEventListener(MOBILE_CONNECTIONS_CHANGED_EVENT, handleConnectionsChanged);
         cleanup.push(() => window.removeEventListener(MOBILE_CONNECTIONS_CHANGED_EVENT, handleConnectionsChanged));
@@ -130,7 +144,7 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
             };
             if (pushKey) payload.pushKey = pushKey;
             tokenPayloadRef.current = payload;
-            void syncToken(payload, 'register');
+            registerToken(payload);
           });
         });
 
@@ -157,20 +171,40 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
       disposed = true;
       cleanup.forEach((remove) => remove());
     };
-  }, [enabled, nativeNotificationsEnabled, options.enabled, signedIn, syncToken]);
+  }, [enabled, nativeNotificationsEnabled, options.enabled, signedIn, registerToken]);
 
   React.useEffect(() => {
-    if (nativeNotificationsEnabled) return;
-    const token = lastTokenRef.current;
-    const payload: ApnsTokenPayload | null = tokenPayloadRef.current ?? (token ? { token } : null);
-    if (payload) {
+    if (!isNativePushPlatform()) return;
+    const signOffEverywhere = async () => {
+      const token = lastTokenRef.current;
+      const payload: ApnsTokenPayload | null = tokenPayloadRef.current ?? (token ? { token } : await loadStoredPushToken());
+      if (!payload || !isPushSignOffPending() || useUIStore.getState().nativeNotificationsEnabled) return;
       lastTokenRef.current = null;
       tokenPayloadRef.current = null;
-      void syncToken(payload, 'unregister');
-      return;
-    }
-    void loadStoredPushToken().then((stored) => {
-      if (stored && !useUIStore.getState().nativeNotificationsEnabled) void syncToken(stored, 'unregister');
+      await sendToken(payload, 'unregister');
+    };
+
+    const unsubscribe = useUIStore.subscribe((state, previous) => {
+      const on = state.nativeNotificationsEnabled;
+      if (on === previous.nativeNotificationsEnabled || isApplyingServerSettings()) return;
+      markPushSignOffPending(!on);
+      if (!on) enqueue(signOffEverywhere);
     });
-  }, [nativeNotificationsEnabled, syncToken]);
+
+    const handleSettingsSynced = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      const detail: SettingsSyncedDetail = event.detail;
+      const server = detail.settings.nativeNotificationsEnabled === false ? findActiveConnection() : null;
+      enqueue(async () => {
+        if (isPushSignOffPending()) await signOffEverywhere();
+        else if (server) await forgetPushTokenForConnection(server);
+      });
+    };
+    window.addEventListener('openchamber:settings-synced', handleSettingsSynced);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('openchamber:settings-synced', handleSettingsSynced);
+    };
+  }, [enqueue, sendToken]);
 };
