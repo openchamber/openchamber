@@ -59,6 +59,11 @@ const socket = (play: Play, target: string, more: { [name: string]: string }) =>
 });
 // A setup or a history that is still on its way in the background is part of the answer, so it is waited for where it matters.
 const settled = (id: string) => (body: any) => { const row = body?.spaces?.find((one: any) => one.id === id); return Boolean(row) && !['creating', 'starting', 'stopping', 'removing', 'unreachable'].includes(row.state) && !row.step; };
+// A place that did not answer is left alone for 15 seconds and more. The list does not say so, the log does.
+const answering = (play: Play) => {
+  const log = ['log.txt', 'err.txt'].map((file) => readFileSync(path.join(play.hub.dir, file), 'utf8')).join('\n');
+  return log.split('[spaces] every place answers again').length >= log.split(/\[spaces\] place \S+ cannot be asked/).length;
+};
 const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {}): Promise<Made> => {
   const docker = await daemon(play);
   await tools.app('app', { 'src/b.txt': 'new\n' });
@@ -110,9 +115,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     docker.down.all = false;
     for (let left = 200; left > 0; left -= 1) {
       const { spaces: rows = [] } = (await play.send(play.hub, 'GET', SPACES)).body ?? {};
-      // A place that did not answer is left alone for 15 seconds and more. The list does not say so, the log does.
-      const answers = ['log.txt', 'err.txt'].some((file) => readFileSync(path.join(play.hub.dir, file), 'utf8').includes('[spaces] every place answers again'));
-      if (rows.length === 0 && answers) break;
+      if (rows.length === 0 && answering(play)) break;
       for (const row of rows) await play.send(play.hub, 'DELETE', `${SPACES}/${row.id}?unsavedChats=delete`);
       await Bun.sleep(500);
     }
@@ -179,6 +182,19 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
       await end(play, made);
     }
   },
+  // A line to a space with no byte for 20 seconds is opened again, the one of its server waits a minute.
+  'a silent space': async (play) => {
+    const windows = await play.listen(play.hub, '/api/openchamber/events');
+    const events = await play.listen(play.hub, '/api/event');
+    const made = await make(play, toolsOf(play));
+    await events.wait((event) => event.type === 'openchamber:space-stream', 30);
+    made.docker.down.silent = true;
+    await Bun.sleep(30_000);
+    made.docker.down.silent = false;
+    play.note('its chats', events.events.filter((event: any) => event.type === 'openchamber:space-stream'));
+    play.note('its server', windows.events.filter((event: any) => event.type === 'openchamber:space-queue-stream'));
+    await end(play, made);
+  },
   'requests, chats and events of a space': async (play) => {
     // The server starts to listen to a space as soon as it is ready, so a window opened after that may come too late for the first news.
     const windows = await play.listen(play.hub, '/api/openchamber/events');
@@ -231,6 +247,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await Bun.sleep(2500);
     await play.ask('docker away', play.hub, 'GET', '/api/echo/one', { headers: into });
     docker.down.all = false;
+    for (let left = 200; left > 0; left -= 1) { await play.send(play.hub, 'GET', SPACES); if (answering(play)) break; await Bun.sleep(500); }
     await Bun.sleep(2500);
     docker.inside.splice(0); docker.calls.splice(0);
     await end(play, made);

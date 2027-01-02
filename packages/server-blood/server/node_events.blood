@@ -239,7 +239,7 @@ priv fn node_event_open(peer: MachinePeer, key: str) -> Option<NodeRead>
     request = request.with_header("accept","text/event-stream") ?? return .None
     request = request.with_header("cache-control","no-cache") ?? return .None
     request = request.with_header("accept-encoding","identity") ?? return .None
-    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:5000,idle_ms:45000,total_ms:0 })
+    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:5000,idle_ms:if control { 60000 } else { 20000 },total_ms:0 })
         .with_max_response_bytes(1073741824)
     let core = http.ClientReactorCore.open(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)) ?? return .None
     let prepared: Option<http.PreparedOpen> = try core.config().prepare_request(move request,.None,["127.0.0.1"])
