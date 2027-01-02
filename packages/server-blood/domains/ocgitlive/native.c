@@ -1,6 +1,9 @@
 #include <ctype.h>
 #include "libocgittransport.h"
+// Windows has no signal masks, and a Go DLL installs no signal handling.
+#ifndef _WIN32
 #include "server-signals.h"
+#endif
 #include <git2.h>
 #include <stdint.h>
 #include <stdio.h>
