@@ -250,9 +250,10 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
         }
     }
     let peers = std.mem.replace(mut e.sockets, Vec.new_linear<Peer>())
+    let wall = machine_time()
     peers.drain_with { move peer =>
         let ok = peer.closing || read_frames(mut peer, reg)
-        event_heartbeat(mut peer, now, e.since != 0)
+        event_heartbeat(mut peer, now, e.since != 0, wall)
         let frames = peer.deltas.due(now)
         for frame in frames { event_frame(mut peer, frame) }
         send_lines(mut peer)
@@ -265,13 +266,12 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
     }
 }
 
-priv fn event_heartbeat(mut peer: Peer, now: u64, connected: bool) needs { std.sys.Clock } {
+priv fn event_heartbeat(mut peer: Peer, now: u64, connected: bool, wall: u64) {
     if now < peer.beat { return }
     if connected {
-        let ms = std.sys.Clock.wall().ns / 1000000
-        event_frame(mut peer, "{\"type\":\"event\",\"directory\":\"global\",\"payload\":{\"type\":\"openchamber:heartbeat\",\"timestamp\":$ms}}")
+        event_frame(mut peer, "{\"type\":\"event\",\"directory\":\"global\",\"payload\":{\"type\":\"openchamber:heartbeat\",\"timestamp\":$wall}}")
     } else if peer.aware { event_frame(mut peer, r#"{"type":"upstream-unavailable"}"#) }
-    peer.beat = now + peer.interval - ((now - peer.beat) % peer.interval)
+    peer.beat = beat_again(now, wall, peer.interval)
 }
 
 priv fn close_events(move e: Events) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {

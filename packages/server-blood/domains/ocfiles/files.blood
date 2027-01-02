@@ -279,28 +279,28 @@ pub fn open_folder(root: str, path: str) -> std.os.DirFd needs { std.os.Libc } f
     }
 }
 
-// A folder below an opened one. `rel` holds real names, "" for the same folder.
+// A folder below an opened one, opened for listing. `rel` holds real names, ""
+// for the same folder.
 pub fn open_below(top: std.os.DirFd, rel: str) -> std.os.DirFd needs { std.os.Libc } fails { Error } {
+    let cut = std.bytes.rfind_byte(std.bytes.of_str(rel), '/')
     try {
-        let dir = ocdirlock.enter(top, ".")?
-        errdefer std.os.DirFd.close_quiet(move dir)
-        for name in rel.split("/") {
-            if name.is_empty() { continue }
-            std.os.DirFd.close_quiet(std.mem.replace(mut dir, ocdirlock.enter(dir, name)?))
+        let .Some(at) = cut else { return top.open_dir_at_nofollow(if rel.is_empty() { "." } else { rel })? }
+        let parents = rel[0..at].clone()
+        let names = parents.split("/")
+        let dir = ocdirlock.enter(top, names[0])?
+        defer std.os.DirFd.close_quiet(move dir)
+        for i in 1..names.len() {
+            std.os.DirFd.close_quiet(std.mem.replace(mut dir, ocdirlock.enter(dir, names[i])?))
         }
-        dir
+        dir.open_dir_at_nofollow(rel[at + 1..rel.len()])?
     } catch { std.os.Errno { code } => { fail os_error(code) } }
 }
 
-/// Names of an opened folder, sorted. Links are not followed.
+/// Names of a folder from `open_below`, sorted. Links are not followed.
 pub fn folder_names(dir: std.os.DirFd) -> Vec<std.sys.DirEntry> needs { std.os.Libc } fails { Error } {
-    try {
-        let folder = dir.open_dir_at_nofollow(".")?
-        defer std.os.DirFd.close_quiet(move folder)
-        let entries = folder.list_dir()?
-        entries.sort_by { a, b => a.name.cmp(b.name) }
-        entries
-    } catch { std.os.Errno { code } => { fail os_error(code) } }
+    let entries = dir.list_dir() catch { std.os.Errno { code } => { fail os_error(code) } }
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    entries
 }
 
 // `folder` is the real path `dir` was opened by.

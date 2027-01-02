@@ -181,6 +181,7 @@ priv enum Encoding { Detect, Utf8, Little, Big }
 
 priv struct Decoder {
     encoding: Encoding = .Detect,
+    ended: bool = false,
     pending: Vec<u16> = [],
 }
 
@@ -191,7 +192,9 @@ priv fn Decoder.read(mut decoder: Decoder, fd: std.os.Fd, mut block: Vec<u8>)
 {
     loop {
         block.clear()
-        let eof = block.read_from_fd_upto(fd, 65536)? == 0
+        if decoder.ended { return }
+        let got = block.read_from_fd_upto(fd, 65536)?
+        let eof = got == 0
         let start: u64 = 0
         if decoder.encoding is .Detect {
             while !eof && block.len() < 3 {
@@ -211,6 +214,8 @@ priv fn Decoder.read(mut decoder: Decoder, fd: std.os.Fd, mut block: Vec<u8>)
             }
         }
         if decoder.encoding is .Utf8 {
+            // Only the last read of a regular file is short.
+            decoder.ended = got < 65536
             if block.is_empty() && !eof { continue }
             return
         }
@@ -244,19 +249,43 @@ priv fn Decoder.read(mut decoder: Decoder, fd: std.os.Fd, mut block: Vec<u8>)
 priv fn spans_lines(options: Options) -> bool {
     if !options.regex { return true }
     let query = options.query.replace("(?:", "(")
-    for part in ["^", "$", "(?", r"\A", r"\z", r"\D", r"\W", r"\S", r"\P", r"\x", r"\u", r"\0"] {
+    for part in ["^", "$", "(?", r"\A", r"\z", r"\D", r"\W", r"\S", r"\P", r"\x", r"\u", r"\0", r"\s", r"\p", "[:", r"\t-"] {
         if query.contains(part) { return false }
     }
     true
 }
 
-priv struct Seeker { matcher: regex.Matcher, leaps: bool, limit: u64 }
+// `plain` text is found in broken UTF-8 too, so such a search needs no look at
+// the encoding of files that do not hold it.
+priv struct Seeker { matcher: regex.Matcher, leaps: bool, plain: bool, limit: u64 }
+
+// Workers of one batch. `last` is the tile whose lines fill the limit together
+// with those before it, so later ones have nothing to add.
+priv linear struct Batch { rows: std.sync.Mutex<Vec<u64>>, last: std.sync.Atomic<u64>, left: u64 }
+
+priv fn add_rows(batch: Batch, tile: u64, count: u64) {
+    batch.rows.with { mut rows =>
+        rows[tile] = count
+        let total: u64 = 0
+        for i in 0..rows.len() {
+            total += rows[i]
+            if total >= batch.left {
+                if i < batch.last.load(.Acquire) { batch.last.store(i, .Release) }
+                break
+            }
+        }
+    }
+}
+
+// Lines of a file that turned out binary after its first blocks. They count
+// only when they fill the limit, because then the rest is never read.
+priv struct Late { at: u64, rows: Vec<ContentMatch> }
 
 // Whole lines of a file. Lines without a match cost one pass over the block.
 priv fn take_lines(mut result: Matches, seeker: Seeker, bytes: [u8], base: str, rel: str, mut number: u64, cancel: Cancel)
     needs { std.sys.Clock } fails { Error }
 {
-    let clean = (try std.bytes.validate_utf8(bytes)).is_ok()
+    let clean = seeker.plain || (try std.bytes.validate_utf8(bytes)).is_ok()
     let leaps = clean && seeker.leaps
     let at: u64 = 0
     while at < bytes.len() {
@@ -281,23 +310,26 @@ priv fn take_lines(mut result: Matches, seeker: Seeker, bytes: [u8], base: str, 
     if at < bytes.len() { number += std.bytes.count_byte(bytes[at..bytes.len()], 10) }
 }
 
-priv fn scan_file(mut result: Matches, fd: std.os.Fd, base: str, rel: str, seeker: Seeker, mut block: Vec<u8>, cancel: Cancel)
+priv fn scan_file(mut part: Part, fd: std.os.Fd, base: str, rel: str, seeker: Seeker, batch: Batch, tile: u64, mut block: Vec<u8>, cancel: Cancel)
     needs { std.os.Libc, std.sys.Clock } fails { Error, std.os.Errno }
 {
-    let before = result.matches.len()
+    let before = part.matches.matches.len()
     let line: Vec<u8> = []
     let decoder = Decoder {}
     let number: u64 = 1
     loop {
         check_cancel(cancel)?
+        if batch.last.load(.Acquire) < tile { return }
         decoder.read(fd, mut block)?
         let count = block.len()
         if count == 0 {
-            if !line.is_empty() { take_lines(mut result, seeker, line, base, rel, mut number, cancel)? }
+            if !line.is_empty() { take_lines(mut part.matches, seeker, line, base, rel, mut number, cancel)? }
             return
         }
         if std.bytes.find_byte(block, 0, count, 0) != count {
-            result.matches.truncate(before)
+            let rows = part.matches.matches.slice(before, part.matches.matches.len())
+            part.matches.matches.truncate(before)
+            if !rows.is_empty() { part.late.push(Late { at: before, rows }) }
             return
         }
         let .Some(last) = std.bytes.rfind_byte(block, 10) else {
@@ -305,56 +337,99 @@ priv fn scan_file(mut result: Matches, fd: std.os.Fd, base: str, rel: str, seeke
             continue
         }
         if line.is_empty() {
-            take_lines(mut result, seeker, block[0..last + 1], base, rel, mut number, cancel)?
+            take_lines(mut part.matches, seeker, block[0..last + 1], base, rel, mut number, cancel)?
         } else {
             line.push_bytes(block[0..last + 1])
-            take_lines(mut result, seeker, line, base, rel, mut number, cancel)?
+            take_lines(mut part.matches, seeker, line, base, rel, mut number, cancel)?
             line.clear()
         }
-        if result.matches.len() >= seeker.limit { return }
+        if part.matches.matches.len() >= seeker.limit { return }
         line.push_bytes(block[last + 1..count])
     }
 }
 
-// Folders and files a worker takes at a time. Results keep the order of the
-// walk, so a search that stops at its limit gives the same lines every time.
-priv const FOLDERS: u64 = 256
+// Folders are read first, then their files are searched in one go: threads meet
+// after every batch and wait for the slowest. Batches grow, so a search that
+// fills its limit early reads little. Results keep the order of the walk, and a
+// search that stops at its limit gives the same lines every time.
+priv const FIRST_BATCH: u64 = 128
+priv const LAST_BATCH: u64 = 16384
 priv const NAMES: u64 = 32
-priv const TILES: u64 = 128
 
-priv struct Tile { folder: u64, layer: u64, from: u64 }
+priv struct Walked {
+    files: Vec<str> = [],
+    folders: Vec<Pending> = [],
+    ruled: Ruled = Ruled {},
+}
+
+priv struct Tile { folder: u64, files: Vec<str> }
 
 priv struct Part {
     matches: Matches = Matches {},
-    folders: Vec<Pending> = [],
+    late: Vec<Late> = [],
     failed: bool = false,
     stop: Option<Error> = .None,
 }
 
-priv fn scan_names(mut part: Part, rules: Rules, base: str, top: std.os.DirFd, at: Pending, entries: [std.sys.DirEntry], layer: u64,
-    options: Options, seeker: Seeker, cancel: Cancel) needs { std.os.Libc, std.sys.Clock } fails { Error }
+// What one folder adds to the walk: its rules, its files and the folders below.
+priv fn walk_folder(rules: Rules, top: std.os.DirFd, root: str, at: Pending, options: Options, cancel: Cancel) -> Walked
+    needs { std.os.Libc, std.sys.Clock }
 {
-    let dir = ocfiles.open_below(top, at.prefix) catch { _ => { part.failed = true; return } }
+    let found = Walked {}
+    // The caller looks at the token again before it reads the answer.
+    if (try check_cancel(cancel)).is_err() { return found }
+    let dir = ocfiles.open_below(top, at.prefix) catch { error => { found.ruled.fault = .Some(error); return found } }
     defer std.os.DirFd.close_quiet(move dir)
-    let block: Vec<u8> = []
-    for entry in entries {
-        check_cancel(cancel)?
+    let names = ocfiles.folder_names(dir) catch { error => { found.ruled.fault = .Some(error); return found } }
+    if options.respect_gitignore { found.ruled = folder_rules(rules, root, dir, at, names) }
+    for entry in names {
         let folder = entry.kind is .Dir
         if !folder && !(entry.kind is .File) || entry.name == ".git" || entry.name == "node_modules" { continue }
         let path = std.path.join(at.dir, entry.name)
-        if excluded(rules, layer, path, folder, !options.include_hidden && entry.name.starts_with(".")) { continue }
-        let rel = std.path.join(at.prefix, entry.name)
+        let hidden = !options.include_hidden && entry.name.starts_with(".")
+        if content_verdict(rules, at.parent, found.ruled, path, folder) ?? hidden { continue }
         if folder {
-            part.folders.push(Pending { dir: path, prefix: rel, parent: layer })
-            continue
-        }
-        if part.matches.matches.len() >= seeker.limit { continue }
-        let fd = ocfiles.open_named(dir, at.dir, entry.name) catch { _ => { part.failed = true; continue } }
+            found.folders.push(Pending { dir: path, prefix: std.path.join(at.prefix, entry.name), parent: 0 })
+        } else { found.files.push(entry.name.clone()) }
+    }
+    found
+}
+
+priv fn scan_names(mut part: Part, seeker: Seeker, batch: Batch, tile: u64, top: std.os.DirFd, base: str, at: Pending,
+    names: [str], cancel: Cancel) needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    if batch.last.load(.Acquire) < tile { return }
+    check_cancel(cancel)?
+    let dir = ocfiles.open_below(top, at.prefix) catch { _ => { part.failed = true; return } }
+    defer std.os.DirFd.close_quiet(move dir)
+    let block: Vec<u8> = []
+    for name in names {
+        check_cancel(cancel)?
+        if part.matches.matches.len() >= seeker.limit || batch.last.load(.Acquire) < tile { return }
+        let fd = ocfiles.open_named(dir, at.dir, name) catch { _ => { part.failed = true; continue } }
         defer std.os.close_quiet(move fd)
-        scan_file(mut part.matches, fd, base, rel, seeker, mut block, cancel) catch {
+        let before = part.matches.matches.len()
+        scan_file(mut part, fd, base, std.path.join(at.prefix, name), seeker, batch, tile, mut block, cancel) catch {
             std.os.Errno { .. } => { part.failed = true },
             _ => ?,
         }
+        if part.matches.matches.len() > before { add_rows(batch, tile, part.matches.matches.len()) }
+    }
+}
+
+priv fn take_part(mut result: Matches, part: Part, limit: u64) {
+    let late: u64 = 0
+    for i in 0..part.matches.matches.len() + 1 {
+        while late < part.late.len() && part.late[late].at == i {
+            if result.matches.len() + part.late[late].rows.len() >= limit {
+                for row in part.late[late].rows {
+                    if result.matches.len() < limit { result.matches.push(row.clone()) }
+                }
+                return
+            }
+            late += 1
+        }
+        if i < part.matches.matches.len() && result.matches.len() < limit { result.matches.push(part.matches.matches[i].clone()) }
     }
 }
 
@@ -362,68 +437,72 @@ priv fn collect(mut result: Matches, root: str, path: str, options: Options, see
     needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { Error }
 {
     let scan = start_scan(root, path, options, true, cancel)?
+    let limit = seeker.limit
     let top = ocfiles.open_folder(root, scan.queue[0].dir) catch { reason => { fail .File(reason) } }
     defer std.os.DirFd.close_quiet(move top)
-    let workers = std.num.clamp(std.tasks.Tasks.width(), 1, 12)
+    // Other requests and the watcher that stops this search need a thread too.
+    let width = std.num.min(std.tasks.Tasks.width(), 16)
+    let workers = std.num.max(1, width - std.num.min(width, std.num.max(1, width / 8)))
     let failed = false
-    while scan.next_dir < scan.queue.len() && result.matches.len() < seeker.limit {
-        check_cancel(cancel)?
-        let first = scan.next_dir
-        let count = std.num.min(scan.queue.len() - first, FOLDERS)
-        scan.next_dir += count
-        let opened = std.tasks.for_n_bounded(count, workers) { i =>
-            open_ruled(scan.rules, top, root, scan.queue[first + i], options.respect_gitignore)
-        }
+    let size = FIRST_BATCH
+    while scan.next_dir < scan.queue.len() && result.matches.len() < limit {
         let tiles: Vec<Tile> = []
-        let names: Vec<Vec<std.sys.DirEntry>> = []
-        for i in 0..count {
-            let folder = std.mem.replace(mut opened[i], Ruled {})
-            if folder.fault is .Some(reason) {
-                // Never blame the requested folder for an unreadable one inside it.
-                if scan.queue[first + i].prefix.is_empty() || reason is .OutsideRoot { fail .File(reason) }
-                scan.skipped = true
+        while scan.next_dir < scan.queue.len() && tiles.len() < size {
+            let first = scan.next_dir
+            let count = std.num.min(scan.queue.len() - first, size)
+            scan.next_dir += count
+            let walked = std.tasks.for_n_bounded(count, workers) { i =>
+                walk_folder(scan.rules, top, root, scan.queue[first + i], options, cancel)
             }
-            names.push(std.mem.take(mut folder.names))
-            let layer = if options.respect_gitignore { admit(mut scan.rules, move folder) } else { 0 }
-            let from: u64 = 0
-            while from < names[i].len() {
-                tiles.push(Tile { folder: i, layer, from })
-                from += NAMES
+            check_cancel(cancel)?
+            for i in 0..count {
+                let found = std.mem.replace(mut walked[i], Walked {})
+                if found.ruled.fault is .Some(reason) {
+                    // Never blame the requested folder for an unreadable one inside it.
+                    if first + i == 0 || reason is .OutsideRoot { fail .File(reason) }
+                    failed = true
+                }
+                let layer = admit(mut scan.rules, std.mem.replace(mut found.ruled, Ruled {}))
+                for folder in found.folders { scan.queue.push(Pending { dir: folder.dir.clone(), prefix: folder.prefix.clone(), parent: layer }) }
+                let from: u64 = 0
+                while from < found.files.len() {
+                    let to = std.num.min(found.files.len(), from + NAMES)
+                    tiles.push(Tile { folder: first + i, files: found.files.slice(from, to) })
+                    from = to
+                }
             }
         }
-        let next: u64 = 0
-        while next < tiles.len() && result.matches.len() < seeker.limit {
-            let start = next
-            next = std.num.min(tiles.len(), start + TILES)
-            let parts = std.tasks.for_n_bounded(next - start, workers) { i =>
-                let tile = tiles[start + i]
-                let held: [std.sys.DirEntry] = names[tile.folder]
-                let part = Part {}
-                scan_names(mut part, scan.rules, scan.base, top, scan.queue[first + tile.folder],
-                    held[tile.from..std.num.min(held.len(), tile.from + NAMES)], tile.layer, options, seeker, cancel) catch {
+        size = std.num.min(size * 8, LAST_BATCH)
+        let batch = Batch { rows: std.sync.Mutex.new(Vec.filled(tiles.len(), 0)), last: std.sync.Atomic.new<u64>(std.u64.MAX),
+            left: limit - result.matches.len() }
+        let parts = std.tasks.for_n_bounded(tiles.len(), workers) { i =>
+            let part = Part {}
+            let tile = tiles.get_view(i)
+            if tile is .Some(now) {
+                scan_names(mut part, seeker, batch, i, top, scan.base, scan.queue[now.folder], now.files, cancel) catch {
                     error => { part.stop = .Some(error) },
                 }
-                part
             }
-            for part in parts {
-                for row in part.matches.matches {
-                    if result.matches.len() < seeker.limit { result.matches.push(row.clone()) }
-                }
-                for folder in part.folders { scan.queue.push(folder.clone()) }
-                failed = failed || part.failed
-                if part.stop is .Some(error) { fail error.clone() }
-            }
+            part
+        }
+        let Batch { rows, .. } = move batch
+        let _ = std.sync.Mutex.into_inner(move rows)
+        for part in parts {
+            take_part(mut result, part, limit)
+            if result.matches.len() == limit { break }
+            failed = failed || part.failed
+            if part.stop is .Some(error) { fail error.clone() }
         }
     }
     check_cancel(cancel)?
-    if result.matches.len() == seeker.limit { result.stopped = .Some("limit") }
-    if (failed || scan.skipped) && result.matches.is_empty() { fail .Failed }
+    if result.matches.len() == limit { result.stopped = .Some("limit") }
+    if failed && result.matches.is_empty() { fail .Failed }
 }
 
 pub fn find_in_files(root: str, path: str, options: Options, cancel: Cancel) -> Matches
     needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { Error }
 {
-    let seeker = Seeker { matcher: compile(options)?, leaps: spans_lines(options), limit: std.num.clamp(options.limit ?? 200, 1, 500) }
+    let seeker = Seeker { matcher: compile(options)?, leaps: spans_lines(options), plain: !options.regex && !options.query.contains("�"), limit: std.num.clamp(options.limit ?? 200, 1, 500) }
     let result = Matches {}
     collect(mut result, root, path, options, seeker, cancel) catch {
         Error.Deadline => { result.stopped = .Some("deadline") },

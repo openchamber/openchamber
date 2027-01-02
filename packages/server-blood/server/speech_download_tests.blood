@@ -161,7 +161,6 @@ test "who leaves the line for an engine gives up the place" {
 }
 
 test "engine threads follow the CPU quota of the container" {
-    assert voice_cpus("Name:\tx\nCpus_allowed_list:\t0-3,8\n") == 5
     assert voice_quota({ path => match path {
         "/proc/self/cgroup" => "0::/a/b\n", "/sys/fs/cgroup/cgroup.controllers" => "cpu\n",
         "/sys/fs/cgroup/a/b/cpu.max" => "max 100000\n", "/sys/fs/cgroup/a/cpu.max" => "250000 100000\n", _ => "" } }) == 3

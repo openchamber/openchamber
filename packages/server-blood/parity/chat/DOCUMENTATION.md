@@ -65,6 +65,7 @@ Blood runs a fixed number of tasks, and one more used to start never, without a 
 - The page for a broken body quotes the parser and the source of Express, which only the old server has.
 - Newer versions of Git add advice, and how much SQLite keeps in its log depends on when it last folded it in.
 - The number of the server process hangs on how many processes its start took.
+- How long the model took to sort a message is measured, and a quick answer takes 0 ms. Without an answer of the model the time has to be 0.
 - Heartbeats come whenever they like, and frames carry a clock and IDs of their own. Which fields a save changed is a set.
 - News of a workflow run is paced by a timer, so of a run that goes on only the fact counts. Background writers announce themselves when they are done, so their order against the turn is chance. The order of a queue against the events of OpenCode is chance too, the order of its own changes is not.
 - The new server names its prompts, its queued messages and the chats of squad workers itself, so that a repeated request or a crash cannot send one twice. An ID the scene gave has to arrive.
