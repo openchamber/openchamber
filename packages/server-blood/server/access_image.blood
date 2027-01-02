@@ -421,8 +421,9 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             ws_allowed = socket_opens(req)
         }
     }
-    // Managing devices takes a signed-in browser or a device key anywhere, a tunnel included.
-    let own_way = device_route(req.route_id) && holds_session(fields, session, std.sys.Clock.now())
+    // Managing devices takes a signed-in browser or a device key anywhere, a tunnel included. Only the switch for
+    // agents of a machine asks for the session of the tunnel.
+    let own_way = device_route(req.route_id) && req.route_id != 1808 && holds_session(fields, session, std.sys.Clock.now())
     if in_tunnel {
         let tunnel_ok = scope_state.tunnel_session || hub_present || own_way || ws_allowed
         if req.route_id == 3 {

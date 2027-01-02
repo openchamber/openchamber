@@ -38,6 +38,10 @@ const serve = (world) => async (req, res) => {
   const payload = answer.base64 !== undefined ? Buffer.from(answer.base64, 'base64') : answer.json !== undefined ? JSON.stringify(answer.json) : answer.text ?? '';
   try {
     res.writeHead(answer.status ?? 200, out);
+    // Breaks off after the first part, which has time to arrive.
+    if (answer.part) { res.write(payload); setTimeout(() => (req.stream ?? req.socket).destroy(), 300); return; }
+    // Its first half, and the rest this much later.
+    if (answer.slow) { const half = Buffer.from(payload); res.write(half.subarray(0, half.length >> 1)); setTimeout(() => res.end(half.subarray(half.length >> 1)), answer.slow); return; }
     res.end(payload);
   } catch { /* the caller left */ }
 };

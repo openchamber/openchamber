@@ -136,13 +136,14 @@ priv fn space_entry(meta: http.RequestMeta, req: http.Request, fields: http.Clie
         current.stale = stale
         current.space = true
         defer { current.stale = false; current.space = false }
-        if state.scope is .Local && local(fields,config,req.route_id,path) {
+        let carried = state.scope is .Local || ws
+        if carried && local(fields,config,req.route_id,path) {
             if config.web_session && fields.get("cookie").is_some() { let _ = restore_browser(fields,config,mut current,ws) }
             if (fields.get("authorization") ?? "").starts_with("Bearer oc_client_") {
                 restore_device(fields,if config.desktop_channel { scope } else { config },mut current)
             }
         }
-        let key: Option<UrlPass> = if state.scope is .Local { url_pass(req,config,mut current) } else { .None }
+        let key: Option<UrlPass> = if carried { url_pass(req,config,mut current) } else { .None }
         current.keyed = key
         current.tunnel = state.tunnel_session
         let first = key_admission(req,scope,mut current,state)
