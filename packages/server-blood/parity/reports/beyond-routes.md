@@ -235,7 +235,7 @@ new diff_status=500 diff_line=Failed to get git diff: Failed to read Git diff
 
 After `9596d69c0d`, `integration/cli-commands/keep_tests.blood` adds seven named tests: kept launch settings on restart (password, host, API-only, env), refusal when `--launch-settings` cannot be read, `oc_replace_file` atomic write/link/mode, stale lock takeover, release lock error, and the record keeping the password where the old command reads it.
 
-`parity/reports/cli.md` (Linux x64, real npm packages and old/new commands beside each other) and `parity/reports/cli-windows.md` (Windows under Wine, byte comparison of output, errors, JSON and exit codes) were added on 2 January. They supersede the earlier CLI rows that had no proof. `cli.md` also states that the `openchamber status` addition listing a direct `node build/server/index.js` server is new, and that profile files and logs keep existing modes. The supervised restart for crashes (`253745cf94` and its review follow-up) is included in row 6 below; the CLI stand table in `cli.md` predates it.
+`parity/reports/cli.md` (Linux x64, real npm packages and old/new commands beside each other) and `parity/reports/cli-windows.md` (Windows under Wine, byte comparison of output, errors, JSON and exit codes) were added on 2 January. They supersede the earlier CLI rows that had no proof. `cli.md` also states that the `openchamber status` addition listing a direct `node build/server/index.js` server is new, and that profile files and logs keep existing modes. The supervised restart for crashes (the three `fix(server): ... crash supervision`/`stop-signal` commits on this branch) is included in row 6 below; the CLI stand table in `cli.md` predates it.
 
 ### Crash supervision proof lines (test build with deliberate `bounds_check` trap in `ReadWorker` at `server/worker.blood:104`; Linux, 2 January 2027)
 
@@ -243,58 +243,60 @@ Evidence file `/tmp/opencode/crash-proof.out`:
 
 ```
 === direct archive ===
-supervisor=3593578 worker1=3593619 worker2=3594031 login=200 recovery_ms=634 supervisor_same=yes
+supervisor=4053138 worker1=4053149 worker2=4053402 login=200 recovery_ms=816 supervisor_same=yes
 blood trap: bounds_check in server:server.ReadWorker at server/worker.blood:104
 OpenChamber server crashed (exit code 101); restarting (1 of 10 in 60 seconds)
-stop_exit=0 children_left=0
+direct stop_exit=0 children_left=0
 === CLI daemon ===
-pidfile_pid=3594422 worker1=3594427 worker2=3595010 login=200 recovery_ms=671 pidfile_same=yes
-status: port 44802 (PID: 3594422) mode: daemon
-stop_exit=0 processes_left=0
->10 crashes: stopped_after_11=true ... OpenChamber server crashed 11 times in 60 seconds (signal SIGKILL (9)); stopping
+pidfile_pid=4054349 worker1=4054390 worker2=4055874 login=200 recovery_ms=988 pidfile_same=yes
+port 44802 (PID: 4054349) mode: daemon; stop_exit=0 processes_left=0
+>10 crashes: stopped_after_11=true ... crashed 11 times in 60 seconds (signal SIGKILL (9)); stopping
 === CLI foreground ===
-foreground pid=3599552 worker1=3599557 worker2=3599823 login=200 recovery_ms=575 pid_same=yes
+foreground pid=4061768 worker1=4061780 worker2=4062285 login=200 recovery_ms=655 pid_same=yes
 foreground term_exit=143 processes_left=0
 === busy first start ===
 busy_exit=1; Server I/O failed on port 44804 (Address already in use); ... failed before it began listening (exit code 1)
 === supervisor SIGKILL / hung worker ===
 orphan=none; hung_worker=gone supervisor_killed=yes health=000
 === port 0 ===
-port0 port=43859 relisten_port=43859 same_port=yes worker1=3587709 worker2=3588017 recovery_ms=1013 login=200
+port0 port=33277 relisten_port=33277 same_port=yes worker1=4122134 worker2=4122604 recovery_ms=525 login=200
 === CLI daemon session discovery (after trap restart) ===
-pidfile_pid=3588330 worker1=3588349 worker2=3588864 recovery_ms=906 owners_pid=3588330
+pidfile_pid=4123031 worker1=4123045 worker2=4123924 recovery_ms=583 owners_pid=4123031
 Go session CLI reached server after sign-in (UnexpectedStatus: 502 with OpenCode disabled), not "Local owner sign-in failed"
 === CLI foreground status/stop ===
-status_pid=3589397 status_ok=supervisor; foreground_stop_exit=0 supervisor_alive=no server_procs=0 health=000
+status_pid=4124418 status_ok=supervisor; foreground_stop_exit=0 supervisor_alive=no server_procs=0 health=000
+=== stop during restart / first startup ===
+restart_stuck=0 (8 signals right after "restarting": 6 exit 143, 2 exit 0, every child gone)
+startup_bad=0 (7 signals 50-200 ms after launch: exit 143, no 141/SIGPIPE)
 === systemd Restart=always ===
-mainpid1=3600534 mainpid2=3601077 changed=yes children_under_main=0/0
+mainpid1=4063650 mainpid2=4064140 changed=yes children_under_main=0/0
 blood trap: bounds_check ... server/worker.blood:104
 === desktop app ===
-recovered=true ms=702 api=200 service_pid_changed=true
+recovered=true ms=682 api=200 service_pid_changed=true
 server.log: blood trap ... server/worker.blood:104; [service] lost the OpenChamber server; restarting it
 >10 crashes: app_crashes=11 restarts=10 gaveUp=true health_after=closed
 [service] the OpenChamber server crashed more than 10 times in 60 seconds; giving up
 === embedded npm API ===
-trap=answered-502 recovered=true ms=1374 status=200
+trap=answered-502 recovered=true ms=563 status=200
 [openchamber] blood trap ... server/worker.blood:104; [openchamber] server crashed (exit code 101); restarting (1 of 10 in 60 seconds)
 >10 crashes: restarts_ok=10 stopped_after_11=true; server crashed 11 times in 60 seconds (exit code 101); stopping
 === Docker ===
-supervisor PID 3820477 unchanged, worker 3820625 -> 3821031, recovery_ms=145, stop_exit=0
+supervisor PID 4066949 unchanged, worker 4067024 -> 4067234, recovery_ms=148, stop_exit=0
 >10 crashes: running=false exit=1; crashed 11 times in 60 seconds (exit code 101); stopping
 === trap during a real managed-OpenCode agent turn (local provider) ===
-worker1=3712306 worker2=3714521 opencode1=3712650 opencode_alive=yes recovery_ms=993
-Going on with the OpenCode of an earlier server: process 3712650
+worker1=4069805 worker2=4071611 opencode1=4070333 opencode_alive=yes recovery_ms=813
+Going on with the OpenCode of an earlier server: process 4070333
 turn_finish=stop text='Working in progress ... done.' provider_requests=1
 same_supervisor=yes opencode_same=yes
 === global npm owner ===
-owner_pid=3812938 server1=3812943 server2=3813631 ms=512 health=200
+owner_pid=4110890 server1=4110893 server2=4111522 ms=1124 health=200
 blood trap ... server/worker.blood:104; OpenChamber server crashed (exit code 101); restarting (1 of 10 in 60 seconds)
 stop -> no_child
 === classification ===
 iscrash cases ok (exit75 no restart)
 ```
 
-Embedded host SIGKILL and desktop service+host SIGKILL: Blood child gone (`orphan=none`, health 000). Direct server under systemd: one process under systemd, no child supervisor. `clang -Wall -Wextra -Werror -fsyntax-only -U__linux__ -D__APPLE__` with stub `crt_externs.h`/`mach-o/dyld.h` passes for `server_signals.c`; macOS runtime/launchd not run. Go session CLI tests pass and cross-compile for Darwin/Windows. Windows launcher cross-compiles; the earlier Windows Wine check covered codes 0/1/78, NTSTATUS restart and peer pipe/job cleanup, but the later bound-port and trap-101 additions were not run under Wine. Real Windows, Windows OpenCode/terminal descendants and a Windows trap runtime exit were not run here.
+Embedded host SIGKILL and desktop service+host SIGKILL: Blood child gone (`orphan=none`, health 000). Direct server under systemd: one process under systemd, no child supervisor. `clang -Wall -Wextra -Werror -fsyntax-only` passes for `server_signals.c` on Linux and on the `__APPLE__` path with stub `crt_externs.h`/`mach-o/dyld.h`; macOS runtime/launchd not run. Go session CLI tests pass and cross-compile for Darwin/Windows. Windows launcher cross-compiles; the earlier Windows Wine check covered codes 0/1/78, NTSTATUS restart and peer pipe/job cleanup, but the later bound-port and trap-101 additions were not run under Wine. Real Windows, Windows OpenCode/terminal descendants and a Windows trap runtime exit were not run here.
 
 ## Appendix A: every environment variable the old server read (from `launch-env.md`)
 

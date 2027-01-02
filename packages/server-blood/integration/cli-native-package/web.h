@@ -105,6 +105,33 @@ static void web_forget(int port) {
     }
 }
 
+static bool web_executable(pid_t pid, char *out, size_t cap) {
+#ifdef __APPLE__
+    return proc_pidpath(pid, out, (uint32_t)cap) > 0;
+#else
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/exe", pid);
+    ssize_t n = readlink(path, out, cap - 1);
+    if (n <= 0 || (size_t)n >= cap) return false;
+    static const char deleted[] = " (deleted)";
+    size_t tail = sizeof deleted - 1;
+    if ((size_t)n > tail && !strcmp(out + n - tail, deleted)) n -= (ssize_t)tail;
+    out[n] = 0;
+    return true;
+#endif
+}
+
+// True when parent is the same program as its server child, or npm-owner.
+static bool web_supervisor(pid_t parent, pid_t child) {
+    char a[PATH_MAX], b[PATH_MAX];
+    if (parent <= 1 || child <= 1 || !web_executable(parent, a, sizeof a) ||
+        !web_executable(child, b, sizeof b)) return false;
+    if (!strcmp(a, b)) return true;
+    static const char owner[] = "/npm-owner";
+    size_t n = strlen(a), m = sizeof owner - 1;
+    return n >= m && !strcmp(a + n - m, owner);
+}
+
 // True when child is the direct child of parent in this user's processes.
 static bool web_parent(pid_t child, pid_t parent) {
 #ifdef __APPLE__
@@ -149,7 +176,7 @@ static int web_lookup(int port, Running *out) {
     // 1 is the server itself in a container without an init. A supervisor keeps
     // its recorded PID while its child answers the probe.
     if (confirmed && who.pid > 0 && (who.pid > 1 || web_command(1))) {
-        if (!(pid > 0 && web_parent(who.pid, pid))) pid = who.pid;
+        if (!(pid > 0 && web_parent(who.pid, pid) && web_supervisor(pid, who.pid))) pid = who.pid;
     }
     *out = (Running){.web = true, .fd = pid > 0 ? oc_exit_watch(pid) : -1};
     Record *rec = &out->record;

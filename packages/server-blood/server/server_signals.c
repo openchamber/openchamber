@@ -280,6 +280,15 @@ static double monotonic_ms(void) {
     return (double)now.tv_sec * 1000.0 + (double)now.tv_nsec / 1000000.0;
 }
 
+static void stop_signal_set(sigset_t *set) {
+    sigemptyset(set);
+    sigaddset(set, SIGHUP);
+    sigaddset(set, SIGINT);
+    sigaddset(set, SIGQUIT);
+    sigaddset(set, SIGTERM);
+    sigaddset(set, SIGUSR2);
+}
+
 static void parent_handlers(void) {
     struct sigaction action;
     memset(&action, 0, sizeof action);
@@ -293,12 +302,7 @@ static void parent_handlers(void) {
     sigaction(SIGUSR2, &action, 0);
     // The Blood runtime blocks these before main. The supervisor owns them.
     sigset_t unblock;
-    sigemptyset(&unblock);
-    sigaddset(&unblock, SIGHUP);
-    sigaddset(&unblock, SIGINT);
-    sigaddset(&unblock, SIGQUIT);
-    sigaddset(&unblock, SIGTERM);
-    sigaddset(&unblock, SIGUSR2);
+    stop_signal_set(&unblock);
     sigprocmask(SIG_UNBLOCK, &unblock, NULL);
 }
 
@@ -314,11 +318,17 @@ static void child_handlers_default(void) {
     sigaction(SIGUSR2, &action, 0);
 }
 
-static pid_t start_worker(char *exe, char **argv, int ready_write, int ready_read) {
+static pid_t start_worker(char *exe, char **argv, int ready_write, int ready_read, sigset_t *previous) {
+    // Keep stop signals blocked across fork, handler reset and pid publication,
+    // so a signal cannot run the supervisor handler inside the new child.
+    sigset_t stops;
+    stop_signal_set(&stops);
+    sigprocmask(SIG_BLOCK, &stops, previous);
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid != 0) return pid;
     child_handlers_default();
+    sigprocmask(SIG_UNBLOCK, &stops, NULL);
     if (ready_read >= 0) close(ready_read);
     char number[32];
     if (ready_write >= 0) {
@@ -387,17 +397,21 @@ static int supervisor_loop(char *exe) {
         }
         if (first) (void)fcntl(ready_pipe[0], F_SETFD, FD_CLOEXEC);
         supervisor_child = 0;
-        pid_t pid = start_worker(exe, saved_argv, first ? ready_pipe[1] : -1, first ? ready_pipe[0] : -1);
+        sigset_t previous_mask;
+        pid_t pid = start_worker(exe, saved_argv, first ? ready_pipe[1] : -1, first ? ready_pipe[0] : -1, &previous_mask);
         if (pid < 0) {
+            sigprocmask(SIG_SETMASK, &previous_mask, NULL);
             log_line("OpenChamber supervisor: cannot start server: %s", strerror(errno));
             if (first) { close(ready_pipe[0]); close(ready_pipe[1]); }
             _exit(1);
         }
         supervisor_child = (sig_atomic_t)pid;
-        // A stop that arrived between fork and the stored child was not forwarded yet.
+        // A stop that arrived before the stored child was not forwarded yet.
         if (supervisor_signal) kill(pid, supervisor_signal);
+        sigprocmask(SIG_SETMASK, &previous_mask, NULL);
         if (first) close(ready_pipe[1]);
         int status = 0, got_status = 0, ready = 0, ready_port = 0;
+        int held_reader = -1;
         if (first) {
             int reader = ready_pipe[0];
             char line[16];
@@ -425,7 +439,8 @@ static int supervisor_loop(char *exe) {
                     } else if (got == 0) break;
                 }
             }
-            close(reader);
+            if (ready) close(reader);
+            else held_reader = reader;
         }
         if (!got_status) {
             for (;;) {
@@ -435,6 +450,7 @@ static int supervisor_loop(char *exe) {
                 if (waited < 0) { status = 1 << 8; got_status = 1; break; }
             }
         }
+        if (held_reader >= 0) close(held_reader);
         supervisor_child = 0;
         if (first && !ready) {
             if (supervisor_signal) {
