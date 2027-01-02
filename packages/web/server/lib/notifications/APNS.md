@@ -16,10 +16,10 @@ that registered them — so a leaked device token alone can't be used to push.
    (`getOrCreateRelayKeypair`, persisted in settings like the VAPID keys). The relay records
    `token → serverId` where `serverId = SHA-256(publicKey)`, one row per `(token, serverId)`
    (`migrations/0012_push_token_servers.sql`), so a registration never takes the token from
-   another server. `DELETE /api/push/apns-token` removes this server's row through
-   `POST /v1/push/unregister-token`, signed over `unregister.ts.token`, when this server held
-   the token and no UI session on it holds it any more; the other servers keep theirs. A token
-   the server never stored (a home-network-only phone) never goes to the relay.
+   another server. `DELETE /api/push/apns-token` removes the token from every UI session on the
+   server and, when one of them held it, this server's row through
+   `POST /v1/push/unregister-token`, signed over `unregister.ts.token`; the other servers keep
+   theirs. A token the server never stored (a home-network-only phone) never goes to the relay.
 3. On a trigger (ready/error/question/permission), the server composes **generic, content-free**
    clear text (a phone with a push key also gets the real text sealed, see *Data confidentiality*) — a fixed scenario title ("Agent response is ready" / "Agent needs your input" / "Agent
    needs permission" / "Agent hit an error") + the **session name** as the body, no model/project/
