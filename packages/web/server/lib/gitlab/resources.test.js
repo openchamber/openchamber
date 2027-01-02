@@ -54,7 +54,7 @@ describe('GitLab resource service', () => {
     const upload = { secret: '66dbcd21ec5d24ed6ea225176098d52b', filename: 'demo clip.mp4', range: 'bytes=0-' };
 
     await service.readUpload('/repo', { owner: 'team', name: 'repo' }, 'origin', upload);
-    expect(download).toHaveBeenCalledWith('projects/2/uploads/66dbcd21ec5d24ed6ea225176098d52b/demo%20clip.mp4', { range: 'bytes=0-', signal: undefined });
+    expect(download).toHaveBeenCalledWith(expect.objectContaining({ id: '2', owner: 'team', name: 'repo' }), { ...upload, signal: undefined });
 
     await expect(service.readUpload('/repo', { owner: 'other', name: 'secret' }, 'origin', upload)).rejects.toMatchObject({ status: 404 });
     expect(download).toHaveBeenCalledOnce();

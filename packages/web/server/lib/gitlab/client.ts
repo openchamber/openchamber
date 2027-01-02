@@ -134,25 +134,47 @@ function createRequesterFn(fetchImpl: NonNullable<GitLabClientOptions['fetch']>)
 }
 
 export interface GitLabDownloadOptions {
+  secret: string;
+  filename: string;
   range?: string | undefined;
   signal?: AbortSignal | undefined;
 }
 
+const discard = async (response: Response) => { await response.body?.cancel().catch(() => {}); };
+const asksToSignIn = (response: Response) => /\/users\/sign_in(?:[?#]|$)/.test(response.headers.get('location') ?? '');
+
 export function createGitLabDownloader({ origin, token, tokenType = 'token', fetch: fetchImpl = (request) => fetch(request) }: GitLabClientOptions) {
   const credential: Record<string, string> = tokenType === 'oauth' ? { authorization: `Bearer ${token}` } : { 'private-token': token === undefined ? 'undefined' : token };
-  return async (apiPath: string, { range, signal }: GitLabDownloadOptions = {}) => {
+  return async (project: { id: string; owner: string; name: string }, { secret, filename, range, signal }: GitLabDownloadOptions) => {
+    const upload = `uploads/${secret}/${encodeURIComponent(filename)}`;
     const headers: Record<string, string> = range ? { range } : {};
-    const url = new URL(`api/v4/${apiPath}`, `${origin}/`);
-    const response = await fetchImpl(new Request(url, { headers: { ...headers, ...credential }, redirect: 'manual', signal: signal ?? null }));
-    if (response.status < 300 || response.status >= 400) return response;
-    await response.body?.cancel().catch(() => {});
-    const location = response.headers.get('location');
-    const next = location ? new URL(location, url) : null;
-    const leavesOrigin = next?.origin !== url.origin;
-    if (!next || (leavesOrigin && (next.protocol !== 'https:' || isInsecureHttpOrigin(url.origin)))) {
-      throw new Error('GitLab redirected the file to an address it may not be read from');
+    const read = async (path: string, auth: Record<string, string> = {}) => {
+      const url = new URL(path, `${origin}/`);
+      const response = await fetchImpl(new Request(url, { headers: { ...headers, ...auth }, redirect: 'manual', signal: signal ?? null }));
+      return { url, response };
+    };
+    const followStorage = async ({ url, response }: { url: URL; response: Response }) => {
+      if (response.status < 300 || response.status >= 400) return response;
+      await discard(response);
+      const location = response.headers.get('location');
+      const next = location ? new URL(location, url) : null;
+      const leavesOrigin = next?.origin !== url.origin;
+      if (!next || (leavesOrigin && (next.protocol !== 'https:' || isInsecureHttpOrigin(url.origin)))) {
+        throw new Error('GitLab redirected the file to an address it may not be read from');
+      }
+      return fetchImpl(new Request(next, { headers, redirect: 'error', signal: signal ?? null }));
+    };
+
+    const api = await read(`api/v4/projects/${project.id}/${upload}`, credential);
+    if (api.response.status !== 404) return followStorage(api);
+    await discard(api.response);
+    // external: https://gitlab.com/gitlab-org/gitlab/-/merge_requests/164441 GitLab before 17.4 serves an upload only from its web address, which ignores API credentials; 17.2 and 17.3 serve new uploads only under `/-/project/:id`.
+    for (const path of [`${project.owner}/${project.name}/${upload}`, `-/project/${project.id}/${upload}`]) {
+      const web = await read(path);
+      if (web.response.status !== 404 && !asksToSignIn(web.response)) return followStorage(web);
+      await discard(web.response);
     }
-    return fetchImpl(new Request(next, { headers, redirect: 'error', signal: signal ?? null }));
+    return new Response(null, { status: 404 });
   };
 }
 
