@@ -1,6 +1,6 @@
 // packages/sdk/examples/opencode-plugin/plugin/index.ts
 var TEAPOT_STATUS = "The teapot is warm and holds 418 ml. It refuses to brew coffee.";
-var index_default = {
+var plugin_default = {
   id: "teapot-tools",
   setup: async (ctx) => {
     await ctx.tool.transform((tools) => {
@@ -17,5 +17,5 @@ var index_default = {
   }
 };
 export {
-  index_default as default
+  plugin_default as default
 };

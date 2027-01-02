@@ -4,6 +4,8 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -48,4 +50,34 @@ time_t time(time_t *out) {
     clock_gettime(CLOCK_REALTIME, &now);
     if (out) *out = now.tv_sec;
     return now.tv_sec;
+}
+
+// A program reads the moved clock, adds its timeout and hands the sum to the
+// kernel, which compares it with the real one. With the clock moved back every
+// such wait ends at once, and threads that wait in a loop (the collector of Bun)
+// take whole processors. So a moved deadline is moved back before the wait.
+// A condition may count by the monotonic clock instead. That one starts near
+// zero with the computer, so a deadline after 2001 belongs to the wall clock.
+static const struct timespec *real_deadline(const struct timespec *moved, struct timespec *out) {
+    if (!shift || !moved || moved->tv_sec < 1000000000) return moved;
+    int64_t by = *shift, ns = moved->tv_nsec - (by % 1000) * 1000000;
+    out->tv_sec = moved->tv_sec - by / 1000 + (ns >= 1000000000) - (ns < 0);
+    out->tv_nsec = ns < 0 ? ns + 1000000000 : ns % 1000000000;
+    return out;
+}
+
+int pthread_cond_timedwait(pthread_cond_t *restrict cond, pthread_mutex_t *restrict lock, const struct timespec *restrict until) {
+    static int (*real)(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
+    // glibc on x86-64 keeps an older condition under the same name, and dlsym may give that one.
+    if (!real) real = dlvsym(RTLD_NEXT, "pthread_cond_timedwait", "GLIBC_2.3.2");
+    if (!real) real = dlsym(RTLD_NEXT, "pthread_cond_timedwait");
+    struct timespec own;
+    return real(cond, lock, real_deadline(until, &own));
+}
+
+int sem_timedwait(sem_t *restrict sem, const struct timespec *restrict until) {
+    static int (*real)(sem_t *, const struct timespec *);
+    if (!real) real = dlsym(RTLD_NEXT, "sem_timedwait");
+    struct timespec own;
+    return real(sem, real_deadline(until, &own));
 }
