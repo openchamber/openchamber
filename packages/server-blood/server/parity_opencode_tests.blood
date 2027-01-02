@@ -306,23 +306,6 @@ test "parity opencode agent ask stays alive while its call is in the map" {
     }
 }
 
-// parity opencode tools_unshaped: opencode-life.json "plugins of a chosen program" and
-// "extension gives a plugin to a chosen program" (the managed plugin keeps the shape guard).
-test "parity opencode managed plugin keeps the tool shape guard" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
-        let config = file_fixture("parity-shape")?
-        defer cleanup_fixture(config.clone())
-        config.opencode_binary = "/app/opencode-server/serve.mjs"
-        config.shell_generation = "0123456789abcdef0123456789abcdef"
-        config.limit_generation = config.shell_generation.clone()
-        config.limit_token = "${config.shell_generation}${config.shell_generation}"
-        let limits = ocprocess.RetryPlugin { config: "{\"plugins\":[${std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")}]}" }
-        let .Some(plugin) = environment_plugin(config, move limits) else { assert(false); return }
-        assert(team_plugin(config, mut plugin))
-        assert(plugin.preload.contains("if (!known) return tool"))
-        assert(plugin.preload.contains("return { ...tool, ...words, execute }"))
-    }
-}
 
 // parity opencode restart_forgets_chats: opencode-life.json "restart cuts chats short"
 // (an interrupted chat resumes after the one minute grace, not ten minutes).

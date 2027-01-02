@@ -41,7 +41,7 @@ priv fn file_search_limit(text: str) -> Option<u64> {
 
 // `shown` is the folder as the request names it, `path` its real name.
 priv fn search_files(route: u32, path: str, shown: str, options: ocfilesearch.Options, cancel: ocfilesearch.Cancel) -> http.Response
-    needs { std.os.Libc, std.sys.Clock, ModelCollation } {
+    needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
     if route == 1780 {
         let found = ocfilesearch.repositories("/", shown, cancel) catch { error => return search_problem(error, route) }
         return file_said(200, found.json(shown))

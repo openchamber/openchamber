@@ -12,7 +12,7 @@ test "the whole set of plugins fits the command line and the variables of Window
         let .Some(plugin) = environment_plugin(config, move limits) else { assert false; return }
         assert team_plugin(config, mut plugin)
         // Less would mean that some plugin is missing here.
-        assert plugin.preload.len() > 80000 && plugin.preload.contains(SECRET_PRELOAD)
+        assert plugin.preload.len() > 40000
         assert ocprocess.windows_line("C:/Program Files/OpenChamber/resources/openchamber-native/libexec/opencode-server", plugin).len() < 32767
         for line in ocprocess.preload_lines(plugin.preload) { assert line.len() < 32767 }
     }
@@ -29,15 +29,12 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
-const entries = {}, initialSecret = false, initialWorkflow = false, usageEnabled = false, renderEnabled = false, terminalEnabled = true
-const profilePath = '.', actions = ['session.messages','session.status','session.send','squad.status','squad.message','squad.knowledge','projects.list']
-const frames = []
+const entries = {}, renderEnabled = false, profilePath = '.'
 const peer = createServer(socket => {
   createInterface({input:socket}).on('line', line => {
     const frame = JSON.parse(line)
     if (frame.hello) return socket.write(JSON.stringify({hello:createHmac('sha256',
       JSON.parse(readFileSync('openchamber-tools.json')).key).update(frame.hello).digest('hex')})+'\n')
-    if (frame.input) frames.push(frame.input)
     if (frame.leadCompaction) {
       const summary = frame.sessionID === 'ses_slept' ? 'Open cards' : null
       return socket.write(JSON.stringify({summary}) + '\n')
@@ -102,37 +99,11 @@ for (const body of ['{"metadata":{}}','<120 bytes>','{"title":"…']) {
 }
 assert.equal(await check('opencode_api','PATCH /api/session/ses_owned',JSON.stringify({metadata:{openchamber:link,custom:1}})),'allow')
 assert.equal(await check('opencode_api','POST /api/session','{"parentID":"ses_owned"}'),'deny')
-const call = (action,parameters,codemode=false) => tools.openchamber.execute({action,parameters},
-  {sessionID:'ses_a',signal:new AbortController().signal,codemode})
-const controlSchema = tools.openchamber.input.properties
-assert.equal(controlSchema.action.enum,undefined)
-assert.match(controlSchema.action.description,/session.messages:/)
-assert.doesNotMatch(controlSchema.action.description,/undefined|schedule\./)
-for (const legacy of ['last','lastAssistant','answerNow']) assert.equal(controlSchema.parameters.properties[legacy],undefined)
-await call('status',{sessionId:'ses_other'})
-assert.deepEqual(frames.pop(),{action:'session.status',sessionId:'ses_other'})
-await call('send',{sessionId:'ses_other',answerNow:'true',prompt:'Continue'})
-assert.equal(frames.pop().action,'session.send')
-await assert.rejects(call('status',{}),/Unsupported action/)
-await call('squad.message',{squad:{squadId:'Peer',text:'Question'}})
-assert.deepEqual(frames.pop(),{action:'squad.message',squadId:'Peer',squad:{text:'Question'}})
-await call('session.messages',{lastAssistant:true,last:5})
-assert.deepEqual(frames.pop(),{action:'session.messages',lastAssistant:true})
-await assert.rejects(call('projects.list',{},true),/projects.list was refused: Nothing was saved/)
-await call('session.messages',{lastAssistant:'true',last:3})
-assert.deepEqual(frames.pop(),{action:'session.messages',lastAssistant:true})
-const panel = tools.openchamber_terminal
-assert.equal(panel.options.codemode,true)
-assert.equal(panel.input.properties.parameters.properties.maxBytes.maximum,262144)
-const read = codemode => panel.execute({action:'terminal.read',parameters:{terminalId:'term-1'}},
-  {sessionID:'ses_a',signal:new AbortController().signal,codemode})
-await assert.rejects(read(true),/terminal.read was refused: Nothing was saved/)
-assert.equal(JSON.parse((await read(false)).content).ok,false)
-assert.deepEqual(frames.pop(),{action:'terminal.read',terminalId:'term-1'})
+assert.deepEqual(tools,{})
 writeFileSync('verified','ok')
 process.exit(0)
 "###
-        std.sys.write_text("${home.path()}/verify.mjs","$setup\n$SECRET_PRELOAD\n$TEAM_PRELOAD\n$verify")?
+        std.sys.write_text("${home.path()}/verify.mjs","$setup\n$TEAM_PRELOAD\n$verify")?
         let cmd = std.sys.command(std.sys.Env.var("OC_TEST_NODE") ?? "node")
         cmd.cwd = home.path().clone()
         cmd.args = ["verify.mjs"]

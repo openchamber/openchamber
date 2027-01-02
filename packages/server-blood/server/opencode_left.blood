@@ -4,7 +4,7 @@ namespace server
 // go on with an old plugin, other switches or a folder that nobody checked now.
 priv fn opencode_mark(config: Access, binary: str, plugin: ocprocess.RetryPlugin, switches: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let text = std.sys.Fs.read_text(switches) ?? return ""
-    let extra: Vec<str> = [config.root.clone(), text, SHELL_SOURCE.clone(), limit_source(), SECRET_PRELOAD.clone(), TEAM_PRELOAD.clone(), std.json.encode(occaller.control_actions())]
+    let extra: Vec<str> = [config.root.clone(), text, SHELL_SOURCE.clone(), limit_source(), TEAM_PRELOAD.clone(), std.json.encode(occaller.control_actions())]
     ocprocess.launch_mark(binary, own_path(config,"opencode"), plugin, switches, config.opencode_env, std.json.encode(extra))
 }
 
