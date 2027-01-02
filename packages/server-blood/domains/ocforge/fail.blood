@@ -29,6 +29,8 @@ pub struct Answer {
     // Anything but JSON.
     pub bytes: Vec<u8> = []
     pub kind: str = ""
+    // A file that the host passes on, see Ask.stream.
+    pub stream: u64 = 0
     pub headers: Vec<(str, str)> = []
 }
 pub fn ok(body: std.json.Value) -> Answer { Answer { body: body.clone() } }

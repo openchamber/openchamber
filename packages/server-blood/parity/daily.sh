@@ -9,8 +9,9 @@ cd "$(dirname "$0")"
 group=${1:-settings}
 [[ ${1:-} != --accept ]] || group=${2:-settings}
 # Every stand and player sees one stable day, away from midnight. Files keep the real time: the disk
-# stamps a new folder with it, and the server compares that with its own clock.
-if [[ $group == files ]]; then unset LD_PRELOAD PARITY_CLOCK PARITY_CLOCK_DIR PARITY_CLOCK_SHIFT_MS
+# stamps a new folder with it, and the server compares that with its own clock. So does the account:
+# its Go part asks the system for the time past the library, and the rest of the server checks that time.
+if [[ $group == files || $group == account ]]; then unset LD_PRELOAD PARITY_CLOCK PARITY_CLOCK_DIR PARITY_CLOCK_SHIFT_MS
 elif [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
   eval "$(env -u LD_PRELOAD -u PARITY_CLOCK bun clock.ts env)"
 fi

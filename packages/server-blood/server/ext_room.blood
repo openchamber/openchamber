@@ -159,8 +159,7 @@ priv layer ExtParking(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.
     fn is_active() -> bool { http.WorkerLane.is_active() }
     fn is_closed() -> bool { http.WorkerLane.is_closed() }
     // A panel may take as many bytes at once as the old server gave it, after a short head.
-    // The largest answer of any address: a file attached in GitLab.
-    fn max_response_bytes() -> u64 { std.num.max(http.WorkerLane.max_response_bytes(), ocforge.LAB_FILE_MAX + 4096) }
+    fn max_response_bytes() -> u64 { std.num.max(http.WorkerLane.max_response_bytes(), EXT_BYTES_MAX + 4096) }
     fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(id, move wake) }
     fn release_reactor(id: u64) { http.WorkerLane.release_reactor(id) }
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {

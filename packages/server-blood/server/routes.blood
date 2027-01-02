@@ -1078,6 +1078,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         // A waiting body is asked again on every turn. Desktop work and notices come from the feed.
         if meta.route_id != 1597 && meta.route_id != 1760 && meta.route_id != 181 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
         if meta.route_id == 18 || meta.route_id == 1783 { return chat_pull(pages, meta.request_id, mut out) }
+        if forge_wide(meta.route_id) { return forge_pull(pages, meta.request_id, mut out) }
         if meta.route_id == 2 || meta.route_id == 407 { return node_event_pull(meta,config,pages,mut out) }
         if meta.route_id == 1760 { return pages.with_mutex { mut p => notice_pull(mut p,meta.request_id,std.sys.Clock.now(),mut out) } }
         if meta.route_id == 181 { return pages.with_mutex { mut p => ask_pull(mut p.agent_asks, meta.request_id, std.sys.Clock.now(), mut out) } }
@@ -1109,6 +1110,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             if static_route(meta.route_id) { let _ = p.shell_requests.remove(meta.request_id) }
             let _ = p.diagnostic_routes.remove(meta.request_id)
             if meta.route_id == 18 || meta.route_id == 1783 { chat_close(mut p, meta.request_id) }
+            if p.forge_streams.remove(meta.request_id) is .Some(stream) { FetchNative.stream_close(stream) }
             if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id {
                 let _ = p.calls.remove(meta.conn_id.slot)
                 if ticket.writing && !ticket.endless { p.written_at = std.sys.Clock.now() }
