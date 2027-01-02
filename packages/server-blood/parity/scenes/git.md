@@ -36,3 +36,7 @@ Files that the setup left out arrive later through the repair button, or the per
 The scenes that ask OpenCode whether the project has commands left to run are played live only.
 
 A checkout whose clone left file contents on the server gets those of the new folder.
+
+## History
+
+`read_log_folder_beside_files` adds a folder next to files whose names start the same. libgit2 loses such a folder when the server asks it for changed folders instead of files.

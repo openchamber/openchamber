@@ -47,7 +47,12 @@ request *ocrepo_new(void) {
     // The first start of the library reads every system certificate. Keep it
     // started, or each look at a repository pays for that again.
     static int kept;
-    if (!__atomic_exchange_n(&kept,1,__ATOMIC_ACQ_REL)) git_libgit2_init();
+    if (!__atomic_exchange_n(&kept,1,__ATOMIC_ACQ_REL)) {
+        git_libgit2_init();
+        // Git does not hash an object again each time it reads one. Packs are
+        // still verified when they arrive.
+        git_libgit2_opts(GIT_OPT_ENABLE_STRICT_HASH_VERIFICATION,0);
+    }
     r->dir = r->lock = -1;
     return r;
 }

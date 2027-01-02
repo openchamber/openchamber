@@ -8,13 +8,14 @@ priv struct SbCandidate {
 }
 
 // Windows keeps no such mode, and web asks for none there.
-priv fn sb_key_private(path: str, info: std.sys.CStat) -> bool {
-    std.os.target() is .Windows || private_mode(path,info,0o077)
+priv fn sb_key_private(info: std.sys.CStat) -> bool {
+    if std.os.target() is .Windows { return true }
+    std.sys.stat_meta(info).mode & 0o077 == 0
 }
 
 priv fn sb_candidate_identity(path: str) -> Option<str> needs { std.os.Libc } {
     let info = std.os.lstat(path) ?? return .None
-    if std.sys.stat_meta(info).kind != .File || !sb_key_private(path,info) { return .None }
+    if std.sys.stat_meta(info).kind != .File || !sb_key_private(info) { return .None }
     .Some("${std.sys.stat_dev(info)}:${std.sys.stat_ino(info)}")
 }
 
@@ -44,7 +45,7 @@ priv fn sb_discover(profile: str, mut candidates: Map<str,SbCandidate>, phrase: 
         let path = "$root/$name"
         let info = std.os.lstat(path) ?? continue
         if std.sys.stat_meta(info).kind != .File { continue }
-        if !sb_key_private(path,info) {
+        if !sb_key_private(info) {
             let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,131072) ?? continue
             let raw = bytes.to_str() ?? continue
             if raw.contains("PRIVATE KEY-----") {

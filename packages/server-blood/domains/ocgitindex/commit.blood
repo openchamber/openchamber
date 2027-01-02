@@ -74,6 +74,12 @@ priv fn select(status: str, requested: Vec<str>, explicit: bool, stage_files: Ve
     result
 }
 
+// A staged removal may be one half of a rename that only the whole status shows.
+priv fn moved(status: str) -> bool {
+    for row in status.split("\0") { if row.starts_with("D") || row.starts_with("R") || row.starts_with("C") { return true } }
+    false
+}
+
 priv fn commit(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, body: std.json.Value) -> ocrepo.Reply needs { ocrepo.Native } fails { Failure } {
     if body is .Null { fail .Reject(500, "Request body is missing") }
     let message = text(body, "message")
@@ -92,7 +98,10 @@ priv fn commit(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: 
         let requested = paths(repo, run, prefix, files, true)?
         let explicit = stage_files.is_array()
         let extra: Vec<str> = if explicit { paths(repo, run, prefix, stage_files, false)? } else { [] }
-        let status = checked(execute(repo, run, ["status", "--porcelain", "-u", "-z"])?)?
+        let asked: Vec<str> = ["status", "--porcelain", "-u", "-z"]
+        // Looking for untracked files everywhere costs more than the commit.
+        let status = checked(execute(repo, run, if explicit { asked.clone() } else { specs(asked.clone(), requested) })?)?
+        if !explicit && moved(status) { status = checked(execute(repo, run, asked)?)? }
         let chosen = select(status, requested, explicit, extra)?
         if !chosen.add.is_empty() { checked(execute(repo, run, specs(["add"], chosen.add))?)? }
         if explicit {

@@ -24,7 +24,9 @@ Use `Dep { name: "ocgitlog", allow_ffi: true }`, `ffi: Ffi { symbols: [] }` and
 walk, and omits the body text. It reads detached HEADs from the shared Git
 directory and its `worktrees` entries without opening sibling worktrees.
 Only the current checkout contributes a HEAD label. UTC appears as `+0000`
-in `all` and `Z` in regular history. The branch list itself belongs to `ocgit`.
+in `all`. Regular history writes it as the installed Git does: `Z` since 2.45
+(`zulu`), `+00:00` before. A comparison names only the changed files to
+libgit2, which otherwise walks both trees in full. The branch list itself belongs to `ocgit`.
 `commit_files` uses `Files.json()` to omit absent `previousPath`. Encode
 `Log`, `Content` and `Diff` with `std.json.encode`.
 
