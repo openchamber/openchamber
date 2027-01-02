@@ -28,6 +28,7 @@
 #else
 #include <openssl/evp.h>
 #include <sys/prctl.h>
+#include "../../linux-floor.h"
 #endif
 
 // Single-threaded launcher. The only inherited descriptor for a child
@@ -398,7 +399,7 @@ static int make_pair(int fds[2]) {
 }
 #else
 static int child_bind(void) { return prctl(PR_SET_PDEATHSIG, SIGKILL); }
-static int close_from(int first) { return close_range(first, UINT_MAX, 0); }
+static int close_from(int first) { return oc_close_range((unsigned)first, 0); }
 static int make_pipe(int fds[2]) { return pipe2(fds, O_CLOEXEC); }
 static int make_pair(int fds[2]) { return socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds); }
 #endif

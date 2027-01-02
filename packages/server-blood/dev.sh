@@ -217,7 +217,7 @@ fi
     voice=$(sha256sum distribution/{voice.sh,verify-voice.sh,voice.sha256} integration/kokoro-ffi/native/{frontend.hpp,sherpa.cpp} \
       "$(command -v g++)")
     voice+="${OC_VOICE_SDK:-} ${OC_VOICE_SOURCE:-}"
-    voice+=" ${OC_VOICE_ARM64_SHA256:-}"
+    voice+=$(sha256sum distribution/voice-release.sha256)
     if [[ ! -f $work/voice.key || $(<"$work/voice.key") != "$voice" || ! -s $work/lib/liboc_kokoro.so ||
           ! -s $work/data/espeak-ng-data/phondata || ! -s $work/include/frontend.hpp ]]; then
       echo 'Building voice libraries'

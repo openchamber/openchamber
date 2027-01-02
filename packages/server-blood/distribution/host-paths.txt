@@ -83,7 +83,7 @@
 1 linux domains/ocgitdiff/diff.blood
 1 linux domains/ocgitindex/hunk.blood
 4 linux domains/ocnodes/resources.blood
-8 linux domains/ocprocess/adopt_posix.blood
+9 linux domains/ocprocess/adopt_posix.blood
 3 linux domains/ocprocess/lib_image.blood
 1 linux domains/ocsettings/migrate.blood
 2 linux domains/octerminal/cleanup.blood

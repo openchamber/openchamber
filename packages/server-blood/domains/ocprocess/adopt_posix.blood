@@ -19,13 +19,36 @@ priv fn left_hold(pid: u64) -> i32 needs { Native } {
     Native.syscall(PIDFD_OPEN, pid.to_i64(), 0, 0).to_i32()
 }
 
+priv fn left_open(pid: u64) -> Option<Left> needs { Native, std.sys.Fs } {
+    let fd = left_hold(pid)
+    if fd < 0 && identity(pid).is_empty() { return .None }
+    .Some(Left { pid, fd, bare: fd < 0 })
+}
+
+// Linux only, an adopted process exists nowhere else.
+priv fn left_gone(pid: u64) -> bool needs { std.os.Libc } {
+    let _ = std.os.lstat("/proc/$pid") ?? return true
+    false
+}
+
 priv fn left_close(left: Left) needs { std.os.Libc } {
     if left.fd >= 0 { std.os.DirFd.close_quiet(std.os.DirFd.from_raw(left.fd)) }
 }
 
 // Waits for the end of the process. True also while nobody has collected it.
 priv fn left_ended(left: Left, wait_ms: i32) -> bool needs { std.os.Libc } {
-    if left.fd < 0 { return true }
+    if left.fd < 0 {
+        if !left.bare { return true }
+        let waited: i32 = 0
+        while !left_gone(left.pid) {
+            if waited >= wait_ms { return false }
+            // No descriptor to watch, only time passes.
+            let pause = std.os.poll_batch(-1, std.os.POLLIN)
+            let _ = std.os.Libc.poll(mut pause, std.ffi.CNfds.from_u64(1), 20) ?? 0
+            waited += 20
+        }
+        return true
+    }
     let batch = std.os.poll_batch(left.fd, std.os.POLLIN)
     (std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), wait_ms) ?? 0) > 0
 }
@@ -81,8 +104,7 @@ pub fn identity(pid: u64) -> str needs { std.sys.Fs } {
 /// Ends exactly the process that `known`, from `identity`, names. False when it still works.
 pub fn end_known(pid: u64, known: str) -> bool needs { Native, std.sys.Process, std.sys.Fs, std.os.Libc } {
     if known.is_empty() || identity(pid) != known { return true }
-    let left = Left { pid, fd: left_hold(pid) }
-    if left.fd < 0 { return identity(pid) != known }
+    let .Some(left) = left_open(pid) else { return identity(pid) != known }
     if identity(pid) != known { left_close(left); return true }
     let leads = proc_group(pid)
     left_end(left, 2000)
@@ -219,8 +241,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
         group = seen.ours.clone()
         if seen.strange.is_empty() && first.len() < 2 {
             if pid == 0 { release(move lock); return .None }
-            let left = Left { pid, fd: left_hold(pid) }
-            if left.fd < 0 { continue }
+            let .Some(left) = left_open(pid) else { continue }
             // Read again now that the number cannot change hands.
             left.env = proc_env(pid)
             left.leads = proc_group(pid)

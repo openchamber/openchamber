@@ -122,15 +122,16 @@ static inline int oc_random(void *out,size_t size) { return getentropy(out,size)
 // a profile after running a child that could have left descendants.
 static inline int oc_adopt_orphans(void) { return 0; }
 #else
-#include <sys/pidfd.h>
+#include "../linux-floor.h"
 #include <sys/prctl.h>
 #include <sys/random.h>
 
-static inline int oc_exit_watch(pid_t pid) { return pidfd_open(pid,0); }
+// Use oc_process_ended, not poll, see linux-floor.h.
+static inline int oc_exit_watch(pid_t pid) { return oc_process_open(pid); }
 static inline int oc_child_bind(pid_t parent) {
     return prctl(PR_SET_PDEATHSIG,SIGKILL) || getppid()!=parent?-1:0;
 }
-static inline int oc_close_from(int first) { return close_range(first,~0U,0); }
+static inline int oc_close_from(int first) { return oc_close_range((unsigned)first,0); }
 static inline int oc_pipe(int fds[2],int nonblock) {
     return pipe2(fds,O_CLOEXEC|(nonblock?O_NONBLOCK:0));
 }

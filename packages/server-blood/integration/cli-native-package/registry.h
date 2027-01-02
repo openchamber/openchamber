@@ -348,10 +348,8 @@ static bool exited(int fd, int timeout) {
     if (rc < 0 || (rc && ((event.flags & EV_ERROR) || !(event.fflags & NOTE_EXIT))))
         fail("Cannot query local process");
 #else
-    struct pollfd p = {fd, POLLIN, 0};
-    int rc;
-    do rc = poll(&p, 1, timeout); while (rc < 0 && errno == EINTR);
-    if (rc < 0 || (p.revents & POLLNVAL)) fail("Cannot query local process");
+    int rc = oc_process_ended(fd, timeout);
+    if (rc < 0) fail("Cannot query local process");
 #endif
     return rc > 0;
 }

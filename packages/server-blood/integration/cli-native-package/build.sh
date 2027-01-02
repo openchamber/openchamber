@@ -8,7 +8,7 @@ for name in openchamber-native oc-cli-commands; do [[ ! -e $out/$name && ! -L $o
 version=$(jq -er '.version' "$here/../../../../package.json")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]]
 sodium=-lsodium
-if [[ $(gcc -print-file-name=libsodium.so) == libsodium.so ]]; then sodium=-l:libsodium.so.23; fi
+if [[ -z ${OC_KIT_TOOLCHAIN:-} && $(gcc -print-file-name=libsodium.so) == libsodium.so ]]; then sodium=-l:libsodium.so.23; fi
 gcc -O2 -Wall -Wextra -Werror "-DOC_VERSION=\"$version\"" "$here/cli.c" \
   "$sodium" '-Wl,-rpath,$ORIGIN/../lib' -o "$out/openchamber-native"
 bash "$here/../cli-commands/build.sh" "$out"

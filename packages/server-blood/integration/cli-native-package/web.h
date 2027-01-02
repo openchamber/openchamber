@@ -167,7 +167,7 @@ static int web_signal(const Running *item, int number) {
     if (start_ticks(item->record.pid) != item->record.ticks) return errno = ESRCH, -1;
     return kill(item->record.pid, number);
 #else
-    return pidfd_send_signal(item->fd, number, NULL, 0);
+    return oc_process_signal(item->fd, number);
 #endif
 }
 

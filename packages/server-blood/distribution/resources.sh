@@ -73,7 +73,7 @@ bash isolated.sh bun --no-install distribution/workflow-vm.mjs "$work" "$stage" 
 ;;
 *) exit 2 ;;
 esac
-clang -I"$stage/include" -I"${OC_OPENSSL_INCLUDE:-/usr/include/node}" server/automation_vm.c \
+clang -I"$stage/include" -Iintegration -I"${OC_OPENSSL_INCLUDE:-/usr/include/node}" server/automation_vm.c \
   integration/native-workflow-host/probe.c -l:libcrypto.so.3 -o "$stage/wf-probe"
 printf '%s' '{"op":"check","script":"export const meta={name:\"probe\",description:\"Probe\"};return 1"}' |
   "$stage/wf-probe" | grep -q '"kind":"compiled"'

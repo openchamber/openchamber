@@ -11,8 +11,7 @@ static int child_dir(int dir, const char *name) {
 #include <errno.h>
 #include <fcntl.h>
 #ifndef __APPLE__
-#include <linux/openat2.h>
-#include <sys/syscall.h>
+#include <linux-floor.h>
 #endif
 #include <stdint.h>
 #include <string.h>
@@ -43,13 +42,7 @@ static int child_dir(int dir, const char *name) {
 // the same error, and opening it as a directory then fails.
 static int is_dir_error(int error) { return error == EPERM || error == EISDIR; }
 #else
-static int child_dir(int dir, const char *name) {
-    struct open_how how = {
-        .flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY,
-        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV,
-    };
-    return syscall(SYS_openat2, dir, name, &how, sizeof how);
-}
+static int child_dir(int dir, const char *name) { return oc_open_beneath(dir, name, O_RDONLY | O_DIRECTORY); }
 
 #endif
 #endif
