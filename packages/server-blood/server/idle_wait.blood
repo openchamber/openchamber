@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Told, Roots }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Told, Roots, Rewind }
 
-priv const BELL_COUNT: u64 = 38
+priv const BELL_COUNT: u64 = 39
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -52,6 +52,7 @@ priv fn bell_index(at: Bell) -> u64 {
         .Voices => 35,
         .Told => 36,
         .Roots => 37,
+        .Rewind => 38,
     }
 }
 
@@ -267,6 +268,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if !p.preview.pending.is_empty() { bells_ring(bells,.Preview); rung = true }
         if !p.environment.stale.is_empty() { bells_ring(bells,.Environment); rung = true }
         if p.opencode.wanted || resume_calls(p,now) { bells_ring(bells,.Opencode); rung = true }
+        if p.rewind.late { bells_ring(bells,.Rewind); rung = true }
         if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { bells_ring(bells,.Apps); rung = true }
         if !p.shell_orders.is_empty() { bells_ring(bells,.Shells); rung = true }
         if via_writes(p,now) { bells_ring(bells,.Via); rung = true }

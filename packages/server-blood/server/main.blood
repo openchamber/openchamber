@@ -245,6 +245,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     bells_rest(bells,.Children,links.with_mutex({ mut owner => owner.index.idle(std.sys.Clock.now() / 1000000) }),25000000)
                 }
             }
+            let rewinding = fork { rewind_loop(config, pages, queue, bells) }
             let stopper = fork { git_stop_loop(line, handle, queue, bells, pages) }
             let v8_cache_root = compile_cache_root()
             let refresh = fork {
@@ -489,6 +490,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move context)
                 std.tasks.Task.join_ok<()>(move messages)
                 std.tasks.Task.join_ok<()>(move indexer)
+                std.tasks.Task.join_ok<()>(move rewinding)
                 std.tasks.Task.join_ok<()>(move stopper)
                 std.tasks.Task.join_ok<()>(move refresh)
                 std.tasks.Task.join_ok<()>(move dispatch)
