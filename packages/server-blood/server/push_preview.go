@@ -221,6 +221,8 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 	}
 	target := fmt.Sprintf("127.0.0.1:%d", local)
 	asked := previewPlain.Replace(r.Host + r.RequestURI)
+	// Go would guess a type for an answer that names none, and only when its body comes with the head.
+	w.Header()["Content-Type"] = nil
 	(&httputil.ReverseProxy{
 		Transport: previewTransport,
 		Rewrite: func(p *httputil.ProxyRequest) {
@@ -257,8 +259,6 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(err.Error(), "malformed") {
 				status = 502
 			}
-			// Without this Go would name a type the old server never named.
-			w.Header()["Content-Type"] = nil
 			w.WriteHeader(status)
 			io.WriteString(w, "Error occurred while trying to proxy: "+asked)
 		},

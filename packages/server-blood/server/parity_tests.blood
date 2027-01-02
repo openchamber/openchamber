@@ -253,10 +253,12 @@ priv layer ParityFront(shared: std.sync.Shared<std.sync.Mutex<ParityPlay>>): Fro
                 .header("sec-fetch-site","same-origin").body_json("{\"password\":\"${play.password}\"}")) }
             if play.at >= play.cases.len() { return .None }
             if play.step == 0 {
-                // Another writer replaces a file, it does not write into it.
+                // Another writer replaces a file, it does not write into it. Most requests change none,
+                // and saving all of them again waited for the disk thousands of times.
                 for (name,text) in play.state {
                     let file = "${play.data}/$name"
-                    std.sys.write_text("$file.parity.tmp",text) ?? return .None
+                    if (std.sys.Fs.read_text(file) ?? "") == text { continue }
+                    std.sys.Fs.write("$file.parity.tmp",std.bytes.of_str(text)) ?? return .None
                     std.sys.Fs.rename("$file.parity.tmp",file) ?? return .None
                 }
             }

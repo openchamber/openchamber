@@ -33,7 +33,7 @@ priv fn absent_edit(data: str, name: str, wanted: std.json.Value, kept: std.json
 }
 
 pub fn Reader.remember_public_origin(reader: Reader, dev: u64, inode: u64, origin: str) -> bool
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     store_instance_edit(reader.directory, dev, inode, |data| try public_origin_edit(data, origin)) ?? return false
     true
 }
@@ -41,7 +41,7 @@ pub fn Reader.remember_public_origin(reader: Reader, dev: u64, inode: u64, origi
 // The pair browsers subscribe with. A new one would end every subscription,
 // so a whole pair always stays.
 pub fn Reader.keep_vapid_keys(reader: Reader, dev: u64, inode: u64, made: std.json.Value) -> bool
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     store_instance_edit(reader.directory, dev, inode, |data| try absent_edit(data, "vapidKeys", made, |old|
         field(old, "publicKey").is_str() && field(old, "privateKey").is_str())) ?? return false
     true
