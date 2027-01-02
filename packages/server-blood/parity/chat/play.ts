@@ -191,6 +191,8 @@ export class Names {
       .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
       .replace(/(?<=workflow-webhook-events\/)[\w-]{16}(?=\.json)/g, (all) => this.name('letter', all))
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
+      // A chat without a project lives in the folder of the day it began. Only this day, or the one before when midnight came meanwhile.
+      .replace(/(?<=\/chats\/)\d{4}-\d\d-\d\d(?=\/)/g, (all) => !this.timeline && [0, 120_000].some((ago) => new Date(Date.now() - ago).toISOString().startsWith(all)) ? '<today>' : all)
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
       .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
   }
