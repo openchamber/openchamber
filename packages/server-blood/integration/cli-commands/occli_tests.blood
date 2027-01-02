@@ -232,6 +232,7 @@ test "startup environment snapshot rules" {
     assert should_persist_startup_env("OPENAI_API_KEY", "secret", true)
     assert should_persist_startup_env("OPENCHAMBER_LAN_URL", "http://x", true)
     assert !should_persist_startup_env("PATH", "/usr/bin", true)
+    assert !should_persist_startup_env("OPENCHAMBER_CLI_PROGRAM", "C:/a/openchamber.exe", false)
     assert !should_persist_startup_env("path", "/usr/bin", true)
     assert !should_persist_startup_env("KEY", "line1\nline2", true)
     assert !should_persist_startup_env("KEY", "line1\rline2", true)

@@ -9,6 +9,8 @@ __attribute__((constructor(150)))
 static void oc_git_server_signals(void) {
     sigset_t signals;
     if (sigemptyset(&signals) || sigaddset(&signals, SIGINT) ||
-        sigaddset(&signals, SIGTERM) || pthread_sigmask(SIG_BLOCK, &signals, NULL))
+        sigaddset(&signals, SIGTERM) || sigaddset(&signals, SIGHUP) ||
+        sigaddset(&signals, SIGQUIT) || sigaddset(&signals, SIGUSR2) ||
+        pthread_sigmask(SIG_BLOCK, &signals, NULL))
         abort();
 }

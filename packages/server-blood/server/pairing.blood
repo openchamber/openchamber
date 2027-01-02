@@ -9,10 +9,12 @@ priv fn store_for(config: Access) -> ocpairing.Store {
 priv fn owner_request(req: http.Request, config: Access) -> bool needs { occrypt.Crypto } {
     // Called only after admission, which turned away every cookie but a live one.
     let auth = req.header("authorization") ?? ""
+    // npm-owner asks with this key whether the server it started is its own, with or without a password.
+    if !config.token.is_empty() && occrypt.same(auth, "Bearer ${config.token}") { return true }
     if auth.is_empty() || (config.open_ui && !auth.starts_with("Bearer oc_client_")) {
         return (config.open_ui || !config.ui_password.is_empty()) && (req.route_id == 22 || (req.route_id >= 33 && req.route_id <= 35) || device_route(req.route_id))
     }
-    !config.token.is_empty() && occrypt.same(req.header("authorization") ?? "", "Bearer ${config.token}")
+    false
 }
 
 priv fn hub(req: http.Request, config: Access) -> Option<ocpairing.Hub> needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {

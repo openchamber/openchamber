@@ -124,6 +124,12 @@ priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.V
     p.node_events.remotes.insert(id.clone(),move remote)
 }
 
+priv fn node_cut(mut p: Pages, id: str) {
+    let old: Set<str> = Set.new()
+    if p.node_events.remotes.get_view(id) is .Some(remote) { for session in remote.activity.session_ids() { let _ = old.insert(session.clone()) } }
+    p.node_events.cut.insert(id.clone(),move old)
+}
+
 // Nobody reads a machine without an open window, so its state would grow old.
 priv fn node_remotes_keep(mut p: Pages, kept: Set<str>, linked: Vec<str>) {
     let gone: Vec<str> = []
@@ -329,6 +335,7 @@ priv fn node_status_apply(mut p: Pages, node: str, binding: str, held: ocsync.Re
     for (id,row) in node_status_rows(doc,"sessions") { if field_text(row,"status") == "retry" { state.complete = false } }
     let remote = node_remote(mut p,node,binding)
     let change = remote.activity.finish_remote(held,state,now)
+    let _ = p.node_events.cut.remove(node)
     p.node_events.remotes.insert(node.clone(),move remote)
     for row in change.statuses {
         if foreign.contains(row.id) { continue }

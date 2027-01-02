@@ -121,8 +121,9 @@ export const brought: { [scene: string]: (play: Play) => Promise<void> } = {
   // Nobody brings it here: it signs in by itself, and the computer it is paired with vouches for it.
   'a paired computer that signs in by itself': async (play) => {
     const device = (play.read(play.b, 'openchamber-account.json')?.accounts ?? [])[0]?.deviceId as string;
-    await play.send(play.b, 'POST', '/accounts/acc_first/sign-out', { body: {} });
+    // Removed while it can still be reached: a computer that is away holds the answer until the relay gives up.
     await play.send(play.a, 'DELETE', `${NODES}/${await nodeOf(play)}`);
+    await play.send(play.b, 'POST', '/accounts/acc_first/sign-out', { body: {} });
     const added = await play.send(play.a, 'POST', NODES, { body: { method: 'password', url: play.b.server.url, password: PASSWORD } });
     play.note('added', added.status);
     await play.ask('allowed for good', play.b, 'PUT', ACCESS, { body: { allowAccountHubs: true } });

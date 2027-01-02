@@ -1,6 +1,8 @@
 // What people do with isolated spaces. Docker is a stand-in, the commands inside a space and Git are real.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startDocker, dockerTool, type Docker } from './docker.ts';
 import type { Play } from './play.ts';
@@ -106,9 +108,11 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await play.ask('off again', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: false } });
     // The next scene starts without what this one could not finish.
     docker.down.all = false;
-    for (let left = 40; left > 0; left -= 1) {
-      const { spaces: rows = [], unknown } = (await play.send(play.hub, 'GET', SPACES)).body ?? {};
-      if (rows.length === 0 && !unknown) break;
+    for (let left = 200; left > 0; left -= 1) {
+      const { spaces: rows = [] } = (await play.send(play.hub, 'GET', SPACES)).body ?? {};
+      // A place that did not answer is left alone for 15 seconds and more. The list does not say so, the log does.
+      const answers = ['log.txt', 'err.txt'].some((file) => readFileSync(path.join(play.hub.dir, file), 'utf8').includes('[spaces] every place answers again'));
+      if (rows.length === 0 && answers) break;
       for (const row of rows) await play.send(play.hub, 'DELETE', `${SPACES}/${row.id}?unsavedChats=delete`);
       await Bun.sleep(500);
     }
@@ -176,11 +180,12 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     }
   },
   'requests, chats and events of a space': async (play) => {
+    // The server starts to listen to a space as soon as it is ready, so a window opened after that may come too late for the first news.
+    const windows = await play.listen(play.hub, '/api/openchamber/events');
+    const events = await play.listen(play.hub, '/api/event');
     const made = await make(play, toolsOf(play));
     const { docker, id, folder } = made;
     docker.calls.splice(0); docker.inside.splice(0);
-    const windows = await play.listen(play.hub, '/api/openchamber/events');
-    const events = await play.listen(play.hub, '/api/event');
     await Bun.sleep(4000);
     const into = { 'x-opencode-directory': folder };
     await play.send(play.hub, 'PUT', '/api/config/settings', { body: { nativeNotificationsEnabled: true, notificationMode: 'always' } });
@@ -212,7 +217,8 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await Bun.sleep(5000);
     docker.say(id, '/api/event', { id: 'e9', type: 'session.execution.failed', data: { ...chat, error: { message: 'It broke' } }, location: { directory: folder } });
     await Bun.sleep(3000);
-    const mine = (list: Json[]) => list.filter((item) => /inside|foreign|space|invented/.test(JSON.stringify(item))) as Json;
+    // How a space is made is the matter of other scenes.
+    const mine = (list: Json[]) => list.filter((item: any) => /inside|foreign|space|invented/.test(JSON.stringify(item)) && item?.type !== 'openchamber:space-progress') as Json;
     // A finished chat and a question are told on their own, so either may come first.
     const order = (item: any) => `${item.type} ${item.properties?.tag ?? ''}`;
     play.note('window events', (mine(windows.events) as Json[]).sort((one, two) => order(one).localeCompare(order(two))));

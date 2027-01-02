@@ -3,6 +3,7 @@ namespace occli
 // Small file helpers with names of their own.
 
 pub fn oc_dirname(path: str) -> str {
+    if on_windows() { return path_dir(path) }
     let last: Option<u64> = .None
     for i in 0..path.len() {
         if path.byte(i) == '/' { last = .Some(i) }
@@ -26,6 +27,65 @@ pub fn oc_write_file(path: str, text: str, mode: u32) -> () needs { std.sys.Fs }
     let closed = try std.sys.Fs.close(move fd)
     written?
     closed?
+}
+
+// Readers see the old file or the new one, never a part. A link keeps leading to the same file.
+pub fn oc_replace_file(path: str, text: str, mode: u32) -> () needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let target = std.sys.Fs.resolve(path) ?? path.clone()
+    let temp = "$target.tmp-${release_uuid()}"
+    let written: Result<(), std.sys.IoError> = try {
+        oc_write_file(temp, text, mode)?
+        std.sys.Fs.rename(temp, target)?
+    }
+    if written.is_err() { std.sys.Fs.remove(temp) ?? () }
+    written?
+}
+
+// The lock web and the server take around settings.json. Empty when it stays busy for ten seconds.
+pub fn oc_lock_file(path: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } {
+    let here = std.sys.Env.hostname() ?? ""
+    let until = oc_now_ms() + 10000
+    loop {
+        let made = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNew, 0o600)
+        match move made {
+            .Ok(fd) => {
+                let owner = "{\"pid\":${std.sys.Process.pid()},\"host\":${json_quote(here)},\"at\":${oc_now_ms()},\"nonce\":${json_quote(release_uuid())}}\n"
+                let _ = try std.sys.Fs.write_all(fd, std.bytes.of_str(owner))
+                let _ = try std.sys.Fs.close(move fd)
+                return true
+            }
+            .Err(error) => if error.kind != .Exists { return false },
+        }
+        if oc_lock_left(path, here) {
+            // One clears at a time, or the slower one would remove the lock just taken.
+            let guard = "$path.guard"
+            let held = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(guard), .ReadWriteCreateNew, 0o600)
+            if move held is .Ok(fd) {
+                let _ = try std.sys.Fs.close(move fd)
+                if oc_lock_left(path, here) { std.sys.Fs.remove(path) ?? () }
+                std.sys.Fs.remove(guard) ?? ()
+                continue
+            }
+            if oc_file_age(guard) > 10000 { std.sys.Fs.remove(guard) ?? () }
+        }
+        if oc_now_ms() >= until { return false }
+        std.time.sleep(std.time.millis(20))
+    }
+}
+
+priv fn oc_file_age(path: str) -> i64 needs { std.sys.Fs, std.sys.Clock } {
+    let st = std.sys.Fs.lstat(path) ?? return 0
+    oc_now_ms() - st.modified.ns / 1_000_000
+}
+
+priv fn oc_lock_left(path: str, here: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let stale = oc_file_age(path) > 300000
+    let owner = std.json.Value.parse(oc_read_text(path) ?? return false) ?? return stale
+    if owner.get_view("released") is .Some(field) { if field.as_bool() == .Some(true) { return true } }
+    let pid = (json_f64(owner, "pid") ?? 0.0).to_i64()
+    if pid <= 0 || here.is_empty() || json_str(owner, "host") != .Some(here.clone()) { return stale }
+    let alive = try std.sys.Process.kill(pid.to_u64(), 0)
+    if alive is .Err(error) { error.code == std.os.ESRCH } else { false }
 }
 
 pub fn oc_read_text(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -92,9 +152,9 @@ pub fn oc_unique_paths(paths: Vec<str>) -> Vec<str> {
 }
 
 pub fn oc_resolve_path(path: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    if path.starts_with("/") { return std.path.normalize(path) }
+    if path_abs(path) { return path_clean(path) }
     let cwd = std.path.resolve(".") catch { std.sys.IoError { .. } => "/" }
-    std.path.normalize(std.path.join(cwd, path))
+    path_clean(path_join(cwd, path))
 }
 
 pub fn oc_strip_trailing_slashes(text: str) -> str {

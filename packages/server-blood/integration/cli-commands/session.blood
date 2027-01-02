@@ -129,7 +129,7 @@ pub fn control_action(port: u64, action: str, input: ControlFields, options: Opt
     }
 }
 
-pub fn control_port(options: Options) -> u64 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+pub fn control_port(options: Options) -> u64 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
     resolve_target_port(TargetOptions { port: options.port, explicit_port: options.explicit_port, host: options.host.clone() })?
 }
 

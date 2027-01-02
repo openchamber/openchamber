@@ -23,10 +23,12 @@ pub fn native_arguments(command: str, options: Options) -> Vec<str> {
 }
 
 priv fn hand_back(command: str, options: Options) -> bool needs { std.sys.Env, std.os.Libc } {
-    let fd = (std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_CLI_ARGUMENTS_FD") ?? "") ?? 0u64).to_i32()
-    if fd < 3 { return false }
+    let pipe = std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_CLI_ARGUMENTS_FD") ?? "") ?? 0u64
+    if pipe < 3 { return false }
     let text = ""
     for argument in native_arguments(command, options) { text.push("$argument\0") }
+    if on_windows() { return windows_write(pipe, std.bytes.of_str(text)) }
+    let fd = pipe.to_i32()
     let bytes = std.bytes.of_str(text)
     let sent = 0
     while sent < bytes.len() {

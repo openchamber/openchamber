@@ -166,17 +166,20 @@ priv fn unavailable(reason: str) -> std.json.Value {
 }
 
 /// Sessions that answered, run nothing and owe nothing. The one idle the longest comes first.
-pub fn Journal.make_room(mut journal: Journal, running: Set<str>) {
+/// `unread` tells whether a chat ended a turn after this cursor that nobody was told about yet.
+pub fn Journal.make_room(mut journal: Journal, running: Set<str>, unread: (str,str) -> bool) {
+    let kept = running.clone()
     while journal.entries.len() >= 200 {
         let chosen: Option<u64> = .None
         for i in 0..journal.entries.len() {
             let e = journal.entries[i]
-            if !e.follow || e.due || e.cursor.is_empty() || running.contains(e.child) || !e.message.is_empty() || !e.idle.is_empty() || !e.outgoing.is_empty() { continue }
+            if !e.follow || e.due || e.cursor.is_empty() || kept.contains(e.child) || !e.message.is_empty() || !e.idle.is_empty() || !e.outgoing.is_empty() { continue }
             if e.standing is .Some(s) { if s.waiting.is_some() || s.held.is_some() || s.watching || !s.reminder.is_empty() { continue } }
             if chosen is .Some(at) { if journal.entries[at].cursor <= e.cursor { continue } }
             chosen = .Some(i)
         }
         let at = chosen ?? return
+        if unread(journal.entries[at].child,journal.entries[at].cursor) { let _ = kept.insert(journal.entries[at].child.clone()); continue }
         let _ = journal.entries.remove(at) ?? return
     }
 }

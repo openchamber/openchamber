@@ -299,7 +299,7 @@ func runLifecycle(args []string) bool {
 			o.hostnameFlag = strings.TrimSpace(value)
 		case "--ui-password":
 			o.supplied = true
-			if hasInline && inline != "" {
+			if hasInline {
 				o.password = inline
 			} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
@@ -387,10 +387,7 @@ func (o *options) showJSON(value any) {
 
 func (o *options) showVersion() {
 	var version string
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
+	exe, err := realExecutable()
 	if err != nil {
 		o.fail(1, "Cannot locate native CLI.")
 	}
@@ -565,6 +562,9 @@ func (s launch) environment(i installation) []string {
 	if s.Password != "" {
 		values["OPENCHAMBER_LOCAL_UI_PASSWORD"] = s.Password
 	}
+	if s.Foreground {
+		values["OPENCHAMBER_CLI_FOREGROUND"] = "1"
+	}
 	for _, name := range localSettings {
 		if v, ok := s.Settings[name]; ok {
 			values[name] = v
@@ -576,7 +576,7 @@ func (s launch) environment(i installation) []string {
 		key = strings.ToUpper(key)
 		if _, ok := values[key]; ok || slices.Contains(localSettings, key) || key == "OPENCHAMBER_UI_PASSWORD" ||
 			key == "OPENCHAMBER_UI_PASSWORD_FILE" || key == "OPENCHAMBER_LOCAL_UI_PASSWORD" || key == "OPENCHAMBER_VERSION" ||
-			key == "OPENCHAMBER_API_ONLY" {
+			key == "OPENCHAMBER_API_ONLY" || key == "OPENCHAMBER_CLI_FOREGROUND" {
 			continue
 		}
 		env = append(env, entry)
@@ -637,10 +637,19 @@ func (i installation) startDaemon(s launch) (locator, error) {
 	}
 	defer windows.CloseHandle(l.Section)
 	l.Identity = s.Identity
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW,
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_BREAKAWAY_FROM_JOB,
 		AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(l.Section)}}
 	if err = cmd.Start(); err != nil {
-		return l, err
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return l, err
+		}
+		cmd = i.command(s)
+		cmd.Stdout, cmd.Stderr = log, log
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW,
+			AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(l.Section)}}
+		if err = cmd.Start(); err != nil {
+			return l, err
+		}
 	}
 	ok := false
 	defer func() {
@@ -1691,9 +1700,17 @@ func (o *options) execute() error {
 		} else {
 			defer logFile.Close()
 		}
+		// The server entry of the npm package runs this for the old command's update. No process
+		// manager starts that server again, so restart has to.
+		background := os.Getenv("OPENCHAMBER_SERVER_ENTRY") != ""
+		os.Unsetenv("OPENCHAMBER_SERVER_ENTRY")
+		s.Foreground = !background
 		cmd, l, err := i.beginForeground(s, logFile)
 		if err != nil {
 			return err
+		}
+		if background {
+			l.LaunchMode = "daemon"
 		}
 		if networkWarning != "" && !o.quiet {
 			humanWarning(networkWarning)

@@ -538,6 +538,7 @@ func (c *command) run() object {
 }
 
 func main() {
+	companion()
 	if runLifecycle(os.Args[1:]) {
 		return
 	}

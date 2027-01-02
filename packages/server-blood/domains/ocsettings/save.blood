@@ -589,15 +589,7 @@ priv fn publish_settings(reader: Reader, dev: u64, inode: u64, update: std.json.
         }
         break
     }
-    let lock = loop {
-        break ocdirlock.owner_take(dir, SETTINGS_LOCK) catch {
-            std.os.Errno { code } => {
-                if code != std.os.EEXIST || std.sys.Clock.now() >= until { fail std.os.Errno { code } }
-                std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
-                continue
-            }
-        }
-    }
+    let lock = settings_lock(dir)?
     defer ocdirlock.owner_release(dir, SETTINGS_LOCK, move lock)
     let old = current_data(dir, SETTINGS)?
     if seed_icon && !old.is_empty() {

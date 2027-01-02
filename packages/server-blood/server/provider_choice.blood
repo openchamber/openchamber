@@ -79,7 +79,7 @@ priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return bad
     defer dir.close_quiet()
     if !writer_dir(config, dir) { return bad }
-    let lock = ocdirlock.owner_take(dir, "settings.json.lock") ?? return bad
+    let lock = icon_settings_lock(dir) ?? return bad
     defer ocdirlock.owner_release(dir, "settings.json.lock", move lock)
     let .Some(files) = choice_files(config, icons) else { return bad }
     let before = files.values.clone()
