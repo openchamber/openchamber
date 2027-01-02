@@ -63,8 +63,13 @@ async function startSsh(root: string, serve: string) {
   const port = await new Promise<number>((done) => { const probe = net.createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); }); });
   const config = path.join(dir, 'sshd_config');
   writeFileSync(config, `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${dir}/host\nAuthorizedKeysFile ${dir}/person.pub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile none\nForceCommand ${give}\n`);
-  const child = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', config], { stdio: ['ignore', 'ignore', process.env.PARITY_DEBUG ? 'inherit' : 'ignore'] });
-  return { port, key: readFileSync(path.join(dir, 'person'), 'utf8'), stop() { child.kill(); } };
+  // A stand with a network of its own runs as root there, and sshd of root wants a system set up for it.
+  const person = process.getuid?.() === 0 ? readFileSync('/proc/self/uid_map', 'utf8').trim().split(/\s+/)[1] ?? '0' : String(process.getuid?.());
+  const user = spawnSync('id', ['-un', person]).stdout.toString().trim();
+  const command = ['/usr/sbin/sshd', '-D', '-e', '-f', config];
+  if (process.getuid?.() === 0) command.unshift('unshare', '-U', `--map-user=${person}`);
+  const child = spawn(command[0] as string, command.slice(1), { stdio: ['ignore', 'ignore', process.env.PARITY_DEBUG ? 'inherit' : 'ignore'] });
+  return { port, user, key: readFileSync(path.join(dir, 'person'), 'utf8'), stop() { child.kill(); } };
 }
 
 export function startGitWorld() {

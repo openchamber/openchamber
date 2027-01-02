@@ -10,6 +10,7 @@ import { calm, parse, walk, quietFiles } from '../compare.ts';
 import type { Server } from '../stand.ts';
 import { randomNames } from './random-names.ts';
 import type { Canon, CanonEntry, Json, Scene, Step } from './types.ts';
+import { clockEnv, clockMount } from '../clock.ts';
 
 const HERE = path.dirname(import.meta.dir);
 const SCENES = import.meta.dir;
