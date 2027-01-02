@@ -792,19 +792,20 @@ func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, lo
 	return nil, l, fmt.Errorf("Local server failed to start. Check %s.", i.log(s.Port))
 }
 
-func (i installation) removeLocator(port int, identity string) {
+func (i installation) removeLocator(l locator) {
 	lock, err := i.lock()
 	if err != nil {
 		return
 	}
 	defer lock.Close()
+	i.removeWebRecord(l)
 	live, err := i.loadLive(false)
 	if err != nil {
 		return
 	}
 	var entries []locator
 	for _, entry := range live {
-		if entry.Port == port && entry.Identity == identity {
+		if entry.Port == l.Port && entry.Identity == l.Identity {
 			entry.Close()
 			continue
 		}
@@ -831,10 +832,10 @@ func (i installation) waitForeground(cmd *exec.Cmd, l locator) error {
 			windows.WaitForSingleObject(child, 5000)
 			windows.CloseHandle(child)
 		}
-		i.removeLocator(l.Port, l.Identity)
+		i.removeLocator(l)
 		os.Exit(130)
 	case err := <-done:
-		i.removeLocator(l.Port, l.Identity)
+		i.removeLocator(l)
 		if err != nil {
 			code := 1
 			if exited, ok := err.(*exec.ExitError); ok {
@@ -1206,6 +1207,7 @@ func (o *options) execute() error {
 		next := entries[:0]
 		for _, entry := range entries {
 			if entry.Port == port && entry.Identity == identity {
+				i.removeWebRecord(entry)
 				continue
 			}
 			next = append(next, entry)
@@ -1573,6 +1575,7 @@ func (o *options) execute() error {
 			if err := writeEntries(); err != nil {
 				return err
 			}
+			i.writeWebRecord(next, item.s)
 			results = append(results, restartResult{FromPort: item.target.Port, ToPort: next.Port, LaunchMode: mode, OK: true})
 			if human {
 				humanLog(f.success, fmt.Sprintf("port %d restarted\nmode: %s", next.Port, mode))
@@ -1721,6 +1724,7 @@ func (o *options) execute() error {
 			cmd.Wait()
 			return err
 		}
+		i.writeWebRecord(l, s)
 		closeLock()
 		if o.quiet {
 			line := strconv.Itoa(l.Port)
@@ -1741,6 +1745,7 @@ func (o *options) execute() error {
 	if err := writeEntries(); err != nil {
 		return err
 	}
+	i.writeWebRecord(next, s)
 	if networkWarning != "" {
 		messages = append(messages, cliMessage{Level: "warning", Code: "UI_PASSWORD_MISSING", Message: networkWarning})
 		if !o.json && !o.quiet {

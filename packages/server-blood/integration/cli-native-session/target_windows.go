@@ -184,8 +184,9 @@ func (i installation) lock() (*os.File, error) {
 	return f, nil
 }
 
-// Only this locator reaches disk. The launch settings live in an unnamed
-// pagefile mapping held by the existing job owner until its process exits.
+// The commands of this package read only this locator. The launch settings live in an
+// unnamed pagefile mapping held by the existing job owner until its process exits.
+// web_record_windows.go writes the copy the packages/web command reads.
 type locator struct {
 	Parent, PID, Port     int
 	Started, ChildStarted int64
