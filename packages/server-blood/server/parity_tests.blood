@@ -215,7 +215,11 @@ priv fn parity_judge(play: ParityPlay, step: std.json.Value, reply: http.TestRes
     let out: Vec<str> = []
     let status = (parity_field(step,"status").as_u64() ?? 0).to_u16()
     // The in-memory front has no socket peer, so /connect uses the 5-attempt no-ip bucket.
-    if field_text(step,"target") == "/connect" && status == 401 && reply.status == 429 && (reply.header("retry-after") ?? "") == "600" { return [] }
+    if field_text(step,"target") == "/connect" && status == 401 && reply.status == 429 {
+        // What is left of its ten minutes: less than all of them in a slow run.
+        let left = std.num.parse_u64(reply.header("retry-after") ?? "") ?? 0
+        if left > 0 && left <= 600 { return [] }
+    }
     // Another status explains everything after it.
     if reply.status != status { return ["status: $status -> ${reply.status}"] }
     // Recorded on a server whose folders were below /p.
