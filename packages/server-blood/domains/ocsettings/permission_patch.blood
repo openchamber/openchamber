@@ -175,9 +175,8 @@ priv fn commit_patch(path: str, dev: u64, inode: u64, expected: std.json.Value, 
     needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
     let dir = profile_dir(path, dev, inode)?
     defer dir.close_quiet()
-    let lock = exclusive(dir, SETTINGS_LOCK)?
-    defer std.os.close_quiet(move lock)
-    errdefer unlink_owned(dir, SETTINGS_LOCK, lock)
+    let lock = ocdirlock.owner_take(dir, SETTINGS_LOCK)?
+    defer ocdirlock.owner_release(dir, SETTINGS_LOCK, move lock)
     let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
     let before = read_instance(dir)?
     let next = permission_edit(before.data, expected, pending, safety)?
@@ -202,7 +201,6 @@ priv fn commit_patch(path: str, dev: u64, inode: u64, expected: std.json.Value, 
     let start: u64 = if next.starts_with("\u{feff}") { 3 } else { 0 }
     let parsed = std.json.Doc.parse_with(next[start..next.len()], std.json.ParseOptions { max_depth: 1024 }) ?? fail Refused {}
     if !owned(dir, SETTINGS_LOCK, lock) { fail Refused {} }
-    dir.unlink_at(SETTINGS_LOCK, 0)?
     parsed.to_value()
 }
 

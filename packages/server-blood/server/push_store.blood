@@ -16,8 +16,13 @@ priv shareable extern service PushDisk {
 
 priv const PUSH_TAGS: str = "push-open-tags.json"
 
-priv fn push_profile_lock(config: Access) -> i32 needs { PushDisk } {
+priv fn push_profile_lock(config: Access) -> i32 needs { PushDisk, std.os.Libc } {
     provide { std.mem.Arena } {
+        // The identity takes this lock too, and waits for it at every start.
+        if (try std.os.DirFd.open_dir(config.profile.path)) is .Ok(dir) {
+            let _ = ocdirlock.owner_settle(dir, "settings.json.lock")
+            dir.close_quiet()
+        }
         let path = std.ffi.CStr.from_str(config.profile.path) ?? return -1
         PushDisk.lock(path,config.profile.dev,config.profile.inode)
     }

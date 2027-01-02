@@ -55,17 +55,10 @@ priv fn sd_rotate(config: Access, dir: std.os.DirFd, pin: Profile, mut raw: str,
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let file = "source-control-auth.json"
     let lock = "$file.renew.lock"
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
-    let fd = dir.open_at_bytes(std.bytes.of_str(lock),flags,0o600) ?? return .Stale
-    defer std.os.close_quiet(move fd)
+    let fd = ocdirlock.owner_take(dir,lock) ?? return .Stale
+    defer ocdirlock.owner_release(dir,lock,move fd)
     let st = fd.fstat() ?? return .Stale
     let held = Profile { path: lock.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
-    defer {
-        let current: Option<std.sys.CStat> = try dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW)
-        if current is .Some(last) {
-            if writer_stat(last,held) { dir.unlink_at(lock,0) ?? () }
-        }
-    }
     let options = sd_options(config,false,state.instance) ?? return .Stale
     let (client,_) = options
     if !writer_stat(dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW) ?? return .Stale,held) ||

@@ -99,9 +99,8 @@ priv fn store_instance_edit(path: str, dev: u64, inode: u64, edit: str -> Option
     needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
     let dir = profile_dir(path, dev, inode)?
     defer dir.close_quiet()
-    let lock = exclusive(dir, SETTINGS_LOCK)?
-    defer std.os.close_quiet(move lock)
-    defer unlink_owned(dir, SETTINGS_LOCK, lock)
+    let lock = ocdirlock.owner_take(dir, SETTINGS_LOCK)?
+    defer ocdirlock.owner_release(dir, SETTINGS_LOCK, move lock)
     let before = catalog_data(dir)?
     let data = if before is .Some(old) { old.data.clone() } else { "{}" }
     let .Some(next) = edit(data) else { fail Refused {} }
