@@ -69,11 +69,8 @@ priv fn memory_request(req: http.Request, meta: http.RequestMeta, config: Access
     store_done(turn)
     page_done(pages, MEMORY_TURN)
     if reply.changed {
-        pages.with_mutex { mut p =>
-            let _ = p.account_edits.insert("memory")
-            if ctx.scope == "global" { p.global_memory_changed = true }
-            else { project_memory_event(mut p,ocknowledge.clean(ctx.project_id)) }
-        }
+        // Windows hear only what an agent or a dream changed. The panel reads its own edit again.
+        pages.with_mutex { mut p => let _ = p.account_edits.insert("memory") }
     }
     json(reply.status, move reply.body)
 }

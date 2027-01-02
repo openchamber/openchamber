@@ -5,7 +5,7 @@
 #include <ftw.h>
 #include <git2.h>
 #ifndef __APPLE__
-#include <linux/openat2.h>
+#include <linux-floor.h>
 #endif
 #include <stdint.h>
 #include <stdio.h>
@@ -23,13 +23,7 @@
 #ifdef __APPLE__
 #include "clone_darwin.h"
 #else
-static int beneath(int parent, const char *path, int flags) {
-    struct open_how how = {
-        .flags = flags | O_CLOEXEC | O_NOFOLLOW,
-        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV,
-    };
-    return syscall(SYS_openat2, parent, path, &how, sizeof how);
-}
+static int beneath(int parent, const char *path, int flags) { return oc_open_beneath(parent, path, flags); }
 #endif
 
 #include "clone_checkout.h"

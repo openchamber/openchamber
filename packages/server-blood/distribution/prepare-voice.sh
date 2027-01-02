@@ -27,12 +27,9 @@ sha256sum --strict -c - <<'SUM'
 94af108efdf70695bb666f4d04d1d5b3670fe2c7f4cdd1091e6c2a237230d70a  phon.sha256
 ac9faac0cfdb1234d78d794cda532c0293920f6828038fd257b66417b9ab3875  sdk/data/SHA256SUMS
 SUM
-target=$(uname -m)
-if [[ -n ${3:-} ]]; then
-  [[ $3 == /* && -d $3/usr/lib/aarch64-linux-gnu ]]
-  target=aarch64
-fi
-bash "$here/phonemizer.sh" sdk/lib "${3:-}"
+# A kit names its processor and has its own compiler on PATH.
+target=${3:-$(uname -m)}
+bash "$here/phonemizer.sh" sdk/lib
 cd sdk
 bash "$here/verify-voice.sh" "$PWD" "$target"
 mv -T --no-clobber "$work/sdk" "$out"

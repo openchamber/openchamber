@@ -87,9 +87,8 @@ priv fn consent_list(book: ConsentBook, now: u64) -> str {
     "{\"requests\":[${std.text.join(rows, ",")}]}"
 }
 
-// Phones may answer too, so the event is not limited to the owner's windows.
-priv fn consent_changed(mut p: Pages) needs { std.sys.Clock } {
-    let _ = queue_window_event(mut p, r#"{"type":"openchamber:account-consent.changed","properties":{}}"#, false)
+priv fn consent_changed(mut p: Pages) {
+    node_window_notice(mut p, r#"{"type":"openchamber:account-consent.changed","properties":{}}"#)
 }
 
 /// Whether the hub behind this request may use the account here.

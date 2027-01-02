@@ -97,7 +97,7 @@ priv fn hosted_report(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     let held = outbox_hold(config) ?? return false
     defer held.close_quiet()
     if !outbox_put(config, held.dir, entry, now) { return false }
-    pages.with_mutex { mut p => p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(h.hub)}}}") }
+    pages.with_mutex { mut p => outbox_hint(mut p, h.hub) }
     true
 }
 

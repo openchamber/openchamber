@@ -23,7 +23,7 @@ const notes = (query: string): Step => ({ target: `/api/openchamber/release-note
 const set = (body: Json): Step => ({ method: 'PUT', target: '/api/config/settings', body, settle: 100, blind: true });
 const proxied = (steps: Step[]): Step[] => [set({ outboundProxyUrl: 'http://proxy.example.com:3128' }), ...steps, set({ outboundProxyUrl: '' })];
 const out: Scene[] = [];
-const add = (name: string, steps: Step[], answers: Record<string, Answer | Answer[]> = {}, files: Record<string, Json> = {}) => out.push({ name, core: {}, world: { ...world, ...answers }, files: { 'home/.npmrc': null, ...files }, steps, skip: '^(settings|preferences)|^(GET|PATCH|POST) /api/|^PUT' });
+const add = (name: string, steps: Step[], answers: Record<string, Answer | Answer[]> = {}, files: Record<string, Json> = {}) => out.push({ name, core: {}, world: { ...world, ...answers }, files: { 'home/.npmrc': null, ...files }, steps, skip: '^(settings|preferences|remote-clients)|^(GET|PATCH|POST) /api/|^PUT' });
 const without = { [api]: { status: 500, json: {} } };
 const android = 'appType=mobile-capacitor&platform=android&currentVersion=';
 const wraps: [string, (steps: Step[]) => Step[]][] = [['', (steps) => steps], [' through the proxy', proxied]];

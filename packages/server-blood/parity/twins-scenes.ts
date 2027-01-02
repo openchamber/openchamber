@@ -1,6 +1,8 @@
 // What two servers on one profile must do. A note is compared between the old server and Blood, so it holds only
 // what both can answer alike: no ids, ports or times.
 import type { Place, Scene, Twin } from './twins.ts';
+import { rmSync } from 'node:fs';
+import path from 'node:path';
 import { until } from './twins.ts';
 
 const id = (answer: { body: any }) => answer.body?.id ?? answer.body?.data?.id ?? answer.body?.session?.id ?? '';
@@ -67,6 +69,37 @@ export const scenes: Scene[] = [
       await place.stop(again, 'SIGKILL');
       const alone = await place.start();
       note('alone', [alone.exit(), await alone.ready(), await seen(alone, one)]);
+    },
+  },
+  {
+    // OpenCode 2.7.0 names its process differently: kill the server, start it again, update it, and stop it.
+    name: 'OpenCode processes through kill, restart, update and stop',
+    async play(place, note) {
+      const first = await place.start();
+      note('ready first', await first.ready());
+      note('opencode after start', place.opencodes());
+      const session = await chat(place, first);
+      place.model.hold = 60_000;
+      await busy(place, first, session, 'mid-run');
+      await until(() => asked(place, 'mid-run') > 0, 20);
+      await Bun.sleep(1000);
+      await place.stop(first, 'SIGKILL');
+      await Bun.sleep(1000);
+      note('opencode after kill -9', place.opencodes());
+      place.model.hold = 0;
+      const restarted = await place.start();
+      note('ready after restart', await restarted.ready());
+      note('opencode after restart', place.opencodes());
+      await place.stop(restarted);
+      await Bun.sleep(1000);
+      note('opencode after stop', place.opencodes());
+      rmSync(path.join(place.root, 'package'), { recursive: true, force: true });
+      const updated = await place.start();
+      note('ready after update', await updated.ready());
+      note('opencode after update', place.opencodes());
+      await place.stop(updated);
+      await Bun.sleep(1000);
+      note('opencode after final stop', place.opencodes());
     },
   },
   {

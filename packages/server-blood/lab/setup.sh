@@ -10,7 +10,7 @@ set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$here/../../.." && pwd -P)
-[[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Linux x64 only. For arm64 see distribution/arm64-kit.sh, for macOS distribution/macos.' >&2; exit 1; }
+[[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Linux x64 only. For arm64 see distribution/linux-kit.sh, for macOS distribution/macos.' >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 

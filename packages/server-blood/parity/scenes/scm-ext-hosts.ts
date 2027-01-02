@@ -121,7 +121,7 @@ const caps = (more: Record<string, Json | undefined> = {}) => ({
   reviewThreads: { reply: true, resolve: true }, reviewDrafts: { fileComments: true }, reviewDismiss: 'others', reviewUndismiss: true,
   changeRequestPatch: true, liveSummaries: true, reviewModel: 'verdict', revisions: true, ...more,
 });
-const offer = (more: Record<string, Json | undefined> = {}) => ({
+export const offer = (more: Record<string, Json | undefined> = {}) => ({
   sourceControl: {
     wire: 1, label: 'Acme Git',
     terminology: { changeRequest: 'pullRequest', ci: 'checks' },

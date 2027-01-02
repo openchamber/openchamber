@@ -127,6 +127,8 @@ pub fn Directory.restored(d: Directory, id: str, now_ms: u64) -> Option<str> {
     .Some(status_notice(id, label, reported_metadata(d, id), d.started_at(id), now_ms))
 }
 
+pub fn Directory.cools_any(d: Directory) -> bool { !d.cooling.is_empty() }
+
 /// Two seconds after a turn its session is plainly idle again.
 /// A session that ended its turn is about to be shown as idle.
 pub fn Directory.cooling_any(d: Directory) -> bool { !d.cooling.is_empty() }
