@@ -25,6 +25,8 @@ priv fn tree_pin_list_valid(value: str) -> bool {
 
 // Only a change of the index waits for the others of its checkout, as under web.
 priv fn git_index_route(id: u32) -> bool { id >= 235 && id <= 239 }
+// Lists of stashes and conflicts and a look at a worktree that could be made change nothing and wait for nobody.
+priv fn git_look_route(id: u32) -> bool { id == 249 || id == 250 || id == 261 || id == 270 || id == 271 }
 
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
@@ -42,7 +44,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     let deadline = std.u64.MAX
     let begun = git_begun(meta)
     // A commit whose hook takes minutes must not stop work in the other checkouts of the repository.
-    while !git_index_route(meta.route_id) && (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
+    while !git_index_route(meta.route_id) && !git_look_route(meta.route_id) && (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
         if !call_live(pages, begun) { return problem(401, "Authentication required") }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
