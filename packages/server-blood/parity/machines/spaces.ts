@@ -230,9 +230,10 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
       docker.say(id, '/api/event', { id: `e${n}`, type, data: { ...chat, ...data }, location: { directory: folder } });
       await Bun.sleep(300);
     }
-    await Bun.sleep(5000);
+    const rang = (tag: string) => windows.wait((event) => String(event.properties?.tag ?? '').startsWith(tag), 60);
+    for (const tag of ['ready-', 'permission-', 'question-']) await rang(tag);
     docker.say(id, '/api/event', { id: 'e9', type: 'session.execution.failed', data: { ...chat, error: { message: 'It broke' } }, location: { directory: folder } });
-    await Bun.sleep(3000);
+    await rang('error-');
     // How a space is made is the matter of other scenes.
     const mine = (list: Json[]) => list.filter((item: any) => /inside|foreign|space|invented/.test(JSON.stringify(item)) && item?.type !== 'openchamber:space-progress') as Json;
     // A finished chat and a question are told on their own, so either may come first.
