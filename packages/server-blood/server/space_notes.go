@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -34,6 +35,7 @@ type spaceFollower struct {
 	argv     []string
 	ctx      context.Context
 	cancel   context.CancelFunc
+	silent   atomic.Bool
 }
 
 const (
@@ -90,7 +92,8 @@ func followStart(id, path string, argv []string) bool {
 	go func() {
 		defer spaceRegistry.running.Done()
 		why := f.run()
-		stopped := f.ctx.Err() != nil
+		// Nobody stopped a line that went silent: it was lost.
+		stopped := f.ctx.Err() != nil && !f.silent.Load()
 		f.cancel()
 		spaceFollow.Lock()
 		defer spaceFollow.Unlock()
@@ -196,7 +199,10 @@ func (f *spaceFollower) run() string {
 	if f.path == followEvents {
 		quiet = followStall
 	}
-	stall := time.AfterFunc(quiet, f.cancel)
+	stall := time.AfterFunc(quiet, func() {
+		f.silent.Store(true)
+		f.cancel()
+	})
 	defer stall.Stop()
 	f.frames(bufio.NewReaderSize(res.Body, 65536), func() { stall.Reset(quiet) })
 	return ""
