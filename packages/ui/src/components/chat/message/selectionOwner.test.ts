@@ -121,6 +121,16 @@ describe('ownsSelection', () => {
         wrapper.remove();
     });
 
+    test('a button and hidden text between a triple-clicked paragraph and the end of its range are not taken', () => {
+        const { wrapper, container, last, scrollbar } = preview();
+        scrollbar.insertAdjacentHTML('beforebegin', '<button style="user-select: none"><span style="user-select: auto">Copy</span></button><div style="display: none"><p>Hidden</p></div><p style="visibility: hidden">Hidden</p>');
+        const range = document.createRange();
+        range.setStart(last, 0);
+        range.setEnd(scrollbar, 0);
+        expect(rangeWithinContainer(container, range)?.toString().trim()).toBe('Last paragraph');
+        wrapper.remove();
+    });
+
     test('a preview selection that starts outside or takes following text is rejected', () => {
         const { wrapper, container, last } = preview();
         const before = wrapper.querySelector('#before')?.firstChild;

@@ -26,12 +26,18 @@ const addsNothingAfter = (container: HTMLElement, range: Range): boolean => {
   const beyond = container.ownerDocument.createRange();
   beyond.setStartAfter(container);
   beyond.setEnd(range.endContainer, range.endOffset);
-  const takes = (node: Node): boolean => {
+  const takes = (node: Node, parentSelect?: string): boolean => {
     const isEnd = node === range.endContainer;
     if (!isEnd && !beyond.intersectsNode(node)) return false;
-    if (node.nodeType === 3) return /\S/.test((node.textContent ?? '').slice(0, isEnd ? range.endOffset : undefined));
-    if (!isEnd && node instanceof Element && node.matches(MEDIA_SELECTOR)) return true;
-    for (let child = node.firstChild; child; child = child.nextSibling) if (takes(child)) return true;
+    const element = elementOf(node);
+    const style = element && container.ownerDocument.defaultView?.getComputedStyle(element);
+    if (style?.display === 'none') return false;
+    const ownSelect = style?.userSelect ?? style?.webkitUserSelect;
+    const select = ownSelect === 'auto' ? parentSelect : ownSelect;
+    const selectable = select !== 'none' && style?.visibility !== 'hidden';
+    if (node.nodeType === 3) return selectable && /\S/.test((node.textContent ?? '').slice(0, isEnd ? range.endOffset : undefined));
+    if (selectable && !isEnd && node instanceof Element && node.matches(MEDIA_SELECTOR)) return true;
+    for (let child = node.firstChild; child; child = child.nextSibling) if (takes(child, select)) return true;
     return false;
   };
   return !takes(beyond.commonAncestorContainer);
