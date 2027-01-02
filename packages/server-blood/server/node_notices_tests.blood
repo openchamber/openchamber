@@ -90,7 +90,7 @@ test "a turn on another computer is followed from its own events" {
 test "an agent there counts as unknown from a broken stream until its machine answers again" {
     let pages = std.sync.Shared.new_mutex(pages_new())
     defer pages.release_mutex()
-    provide { std.sys.Host, std.os.Libc } {
+    let rows = provide { std.sys.Host, std.os.Libc } {
         pages.with_mutex { mut p =>
             let doc = std.json.Value.parse(r#"{"complete":true,"sessions":{"ses_there":{"status":"busy","turnStartedAt":7}}}"#) ?? .Null
             let rows: Vec<oclead.Remote> = []
@@ -105,9 +105,10 @@ test "an agent there counts as unknown from a broken stream until its machine an
                 far_heard(p,mut item)
                 rows.push(item)
             }
-            assert(rows[0].known && rows[0].busy)
-            assert(!rows[1].known && !rows[1].busy && !rows[1].linked)
-            assert(rows[2].known && rows[2].busy)
+            rows
         }
     }
+    assert(rows[0].known && rows[0].busy)
+    assert(!rows[1].known && !rows[1].busy && !rows[1].linked)
+    assert(rows[2].known && rows[2].busy)
 }
