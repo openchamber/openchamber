@@ -7,6 +7,8 @@ import { Window } from 'happy-dom';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { Session } from '@/lib/opencode/model';
 import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { toast } from '@/components/ui';
+import * as queueServer from '@/stores/messageQueueServer';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -449,6 +451,82 @@ test('the queued row Send that fails puts the message back in the composer with 
     useSessionGoalArmStore.getState().setArmed(false);
     take.mockRestore();
     send.mockRestore();
+  }
+});
+
+test('a row the server could not confirm says so, and its Send is left to the server', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const shown = spyOn(toast, 'error');
+  const queued = { id: 'queued-unanswered', content: 'queued again', text: 'queued again', createdAt: 1, unanswered: true, sendConfig: { providerID: 'provider', modelID: 'model' } };
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
+  const again = spyOn(queueServer, 'sendUnanswered')
+    .mockRejectedValueOnce(Object.assign(new Error('Message queue request failed (502)'), { status: 502 }))
+    .mockRejectedValueOnce(Object.assign(new Error('Message queue request failed (410)'), { status: 410 }));
+  try {
+    await withComposer(async ({ sessionId, container, view }) => {
+      const identity = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
+      expect(container.textContent).toContain('Not confirmed by OpenCode');
+      await clickQueuedSend(container);
+      await clickQueuedSend(container);
+      expect(again.mock.calls.map(([, id]) => id)).toEqual(['queued-unanswered', 'queued-unanswered']);
+      expect([take.mock.calls.length, send.mock.calls.length, view.state.doc.toString()]).toEqual([0, 0, '']);
+      expect(shown.mock.calls.map(([message]) => message)).toEqual([
+        'Couldn\'t send the queued message. Please try again.',
+        'OpenCode has already received this message.',
+      ]);
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    again.mockRestore();
+    take.mockRestore();
+    shown.mockRestore();
+    send.mockRestore();
+  }
+});
+
+test('Edit on a row the server could not confirm warns that the first copy may still arrive', async () => {
+  const warned = spyOn(toast, 'warning');
+  const queued = { id: 'queued-unconfirmed-edit', content: 'edit me', text: 'edit me', createdAt: 1, unanswered: true, sendConfig: { providerID: 'provider', modelID: 'model' } };
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
+  try {
+    await withComposer(async ({ sessionId, container, view }) => {
+      const identity = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
+      const button = Array.from(container.querySelectorAll('[aria-label="Queued messages"] button')).find((entry) => entry.textContent?.trim() === 'edit');
+      await act(async () => button?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      await settle();
+      expect(view.state.doc.toString()).toBe('edit me');
+      expect(warned.mock.calls.map(([message]) => message)).toEqual(['OpenCode may still receive the first copy of this message.']);
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    take.mockRestore();
+    warned.mockRestore();
+  }
+});
+
+test('a full queue says so and puts the message back in the composer', async () => {
+  const shown = spyOn(toast, 'error');
+  const add = spyOn(useMessageQueueStore.getState(), 'addToQueue')
+    .mockRejectedValue(Object.assign(new Error('Message queue request failed (409)'), { status: 409 }));
+  const { followUpBehavior } = useMessageQueueStore.getState();
+  try {
+    await withComposer(async ({ sessionId, view, type }) => {
+      await act(async () => {
+        useMessageQueueStore.setState({ followUpBehavior: 'queue' });
+        getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: { [sessionId]: { type: 'busy' } } });
+      });
+      await type('one too many');
+      await act(async () => view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+      await settle();
+      expect(view.state.doc.toString()).toBe('one too many');
+      expect(shown.mock.calls.map(([message]) => message)).toEqual(['The queue is full. Your message is back in the message field.']);
+    });
+  } finally {
+    await act(async () => useMessageQueueStore.setState({ followUpBehavior }));
+    add.mockRestore();
+    shown.mockRestore();
   }
 });
 

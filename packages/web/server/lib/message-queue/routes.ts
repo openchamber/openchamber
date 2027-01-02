@@ -2,7 +2,7 @@ import { isString } from '../shared/object-guards.js';
 import type { Application, Response as HttpResponse } from '../shared/http-contracts.js';
 import { hasReadableFields, isInteger, type createMessageQueueRuntime } from './runtime.js';
 
-const hasQueueBody = (value: unknown): value is { item?: unknown; directory?: unknown; itemIds?: unknown; clientKey?: unknown } => value !== null && value !== undefined;
+const hasQueueBody = (value: unknown): value is { item?: unknown; directory?: unknown; itemIds?: unknown; clientKey?: unknown; edit?: unknown } => value !== null && value !== undefined;
 const hasScheduledTaskField = (value: unknown): value is { scheduledTask?: unknown } => value !== null && value !== undefined;
 
 export function registerMessageQueueRoutes(app: Application, runtime: ReturnType<typeof createMessageQueueRuntime>) {
@@ -58,9 +58,17 @@ export function registerMessageQueueRoutes(app: Application, runtime: ReturnType
 
   app.post('/api/message-queue/sessions/:sessionId/items/:itemId/take', async (req, res) => {
     try {
-      res.json(await runtime.take(req.params.sessionId, req.params.itemId));
+      res.json(await runtime.take(req.params.sessionId, req.params.itemId, hasQueueBody(req.body) && req.body.edit === true));
     } catch (error) {
       respondError(res, error, 'Failed to take queued message');
+    }
+  });
+
+  app.post('/api/message-queue/sessions/:sessionId/items/:itemId/send', async (req, res) => {
+    try {
+      res.json(await runtime.send(req.params.sessionId, req.params.itemId));
+    } catch (error) {
+      respondError(res, error, 'Failed to send queued message');
     }
   });
 

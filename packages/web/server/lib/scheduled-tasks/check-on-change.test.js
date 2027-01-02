@@ -134,6 +134,7 @@ describe('a session scheduling itself', () => {
     found('95% full');
     await server.fire(task.id);
     expect(prompts()).toEqual([{
+      id: expect.any(String),
       text: 'Scheduled task "Disk watch":\n\nFree some space\n\nOutput of this task\'s check command:\n\n```\n95% full\n```',
       metadata: { source: 'openchamber-schedule', schedule: { id: task.id, name: 'Disk watch' } },
     }]);

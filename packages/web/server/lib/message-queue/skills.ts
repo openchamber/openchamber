@@ -9,7 +9,10 @@ interface FetchOptions {
   method?: string;
   body?: object;
   query?: Record<string, string>;
+  onLost?: () => void;
 }
+
+type PromptPost = (request: (onLost: () => void) => Promise<void>) => Promise<void>;
 
 interface ResolvedSkills {
   attached: { id: string; name: string }[];
@@ -27,6 +30,7 @@ interface SkillCarrier {
 }
 
 interface PromptBody {
+  id?: string;
   text: string;
   files?: { uri: string; name?: string }[];
   agents?: { name: string }[];
@@ -125,19 +129,17 @@ export function createQueuedSkills<Result>({ openCodeFetch, persist, now }: {
         });
       }
     };
-    const prompt = (body: PromptBody) => openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
-      directory,
-      method: 'POST',
-      body,
-    });
-
     return {
       commitStagedRevert,
       admitUnresolved: async () => {
         if (skills.unresolved.length > 0) await admitInstructions(skills.unresolved);
       },
-      sendPrompt: async (text: string, files: NonNullable<PromptBody['files']>, agentMention: string | undefined, metadata?: ScheduledPromptMetadata) => {
+      sendPrompt: async (text: string, files: NonNullable<PromptBody['files']>, agentMention: string | undefined, metadata: ScheduledPromptMetadata | undefined, id: string | undefined, post: PromptPost) => {
+        const prompt = (request: PromptBody) => post(async (onLost) => {
+          await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/prompt`, { directory, method: 'POST', body: request, onLost });
+        });
         const body: PromptBody = { text };
+        if (id) body.id = id;
         if (metadata) body.metadata = metadata;
         if (files.length > 0) body.files = files;
         if (agentMention) body.agents = [{ name: agentMention }];

@@ -660,6 +660,12 @@ provider and model. Both appear in the same queue. Scheduled items allow reorder
 and removal, but not editing or manual send. Bulk take leaves them queued.
 Typed actions follow the same take rule, so manually sending ordinary rows
 cannot remove a compaction waiting behind or between them.
+A row whose prompt may already have reached OpenCode carries `unanswered`. The
+strip and the folded activity pill say so, its × warns that the first copy may
+still arrive, and its Send asks the server to send the saved message
+(`sendUnanswered` in `messageQueueServer.ts`) instead of taking it into the composer. `410` from either
+means OpenCode already has it
+(`packages/web/server/lib/message-queue/DOCUMENTATION.md`).
 `sync/message-queue-sync.ts` receives queue events through the shared control SSE
 stream at `/api/openchamber/events`, including while OpenCode uses SSE fallback.
 It adds no poller or per-session connection. Either stream reconnecting requests

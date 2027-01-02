@@ -26,6 +26,7 @@ const makeDataDir = () => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -64,6 +65,10 @@ const createOpenCode = () => {
     // Runs the next compaction and drops its response.
     loseCompactResponse: false,
     failCompactLookup: false,
+    // Prompts OpenCode holds, by the id the caller gave. As OpenCode, a repeated id answers the first record.
+    prompts: new Set(),
+    // Fails the next prompt: 'answer-lost' admits it and times out, 'hang' admits it and never answers, 'unanswered' times out before admitting, 'refused' never connects.
+    losePrompt: null,
   };
   // v2 wraps `/api/*` payloads in `{ location, data }`; a message page is
   // `{ data, cursor }` and lists newest first.
@@ -102,6 +107,7 @@ const createOpenCode = () => {
     }
     if (pathname.includes('/message/')) {
       const id = pathname.split('/').at(-1);
+      if (state.prompts.has(id)) return Response.json({ data: { id, type: 'user' } });
       return state.recordedCompactions.has(id) ? Response.json({ data: { id, type: 'compaction' } }) : Response.json({ _tag: 'MessageNotFoundError' }, { status: 404 });
     }
     if (method === 'POST' && pathname.endsWith('/compact')) {
@@ -136,7 +142,22 @@ const createOpenCode = () => {
       if (missing) return Response.json({ _tag: 'InvalidRequestError', message: `Skill not found: ${missing.id}`, field: 'skills' }, { status: 400 });
       if (pathname.endsWith('/synthetic') && state.admitted.has(body.id)) return wrapped({ id: body.id });
       if (pathname.endsWith('/synthetic')) state.admitted.add(body.id);
-      state.sent.push({ path: pathname, body });
+      if (pathname.endsWith('/prompt')) {
+        const lose = state.losePrompt;
+        state.losePrompt = null;
+        if (lose === 'refused') throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+        if (lose === 'unanswered') throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        if (state.prompts.has(body.id)) return wrapped({ id: body.id });
+        if (body.id) state.prompts.add(body.id);
+        if (lose === 'answer-lost' || lose === 'hang') {
+          state.sent.push({ path: pathname, body });
+          if (lose === 'hang') return new Promise(() => {});
+          throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        }
+      }
+      // `sent` keeps what was said; the prompt's id is asserted through `sendPosts`.
+      const { id, ...said } = body;
+      state.sent.push({ path: pathname, body: pathname.endsWith('/prompt') ? said : { id, ...said } });
       return wrapped({ id: `msg_${state.sent.length}` });
     }
     return new Response('not found', { status: 404 });
@@ -206,9 +227,14 @@ const createRuntime = ({ dataDir = makeDataDir(), openCode = createOpenCode(), k
 };
 
 /** Every send POST, landed or not: the fake keeps a repeated synthetic id out of `sent`, so `sent` alone hides a duplicate. */
-const sendPosts = (openCode) => openCode.fetchImpl.mock.calls
+const sendPosts = (openCode, { withPromptId = false } = {}) => openCode.fetchImpl.mock.calls
   .filter(([url, init]) => init?.method === 'POST' && /\/(prompt|command|synthetic)$/.test(new URL(url).pathname))
-  .map(([url, init]) => ({ path: new URL(url).pathname, body: JSON.parse(init.body) }));
+  .map(([url, init]) => {
+    const { pathname } = new URL(url);
+    const body = JSON.parse(init.body);
+    if (!withPromptId && pathname.endsWith('/prompt')) delete body.id;
+    return { path: pathname, body };
+  });
 
 const settle = async (ms = 30) => {
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -770,7 +796,7 @@ describe('queued model', () => {
   it('[issue-7456] a model and agent the composer only showed leave the session on its own', async () => {
     const { runtime, openCode, emit, replayAfterSend } = createRuntime();
     runtime.start();
-    openCode.state.statuses = { [SESSION]: { type: 'busy' } };
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     await runtime.enqueue(SESSION, DIRECTORY, item({
       content: 'shown', text: 'shown',
       sendConfig: { providerID: 'openai', modelID: 'gpt-old', agent: 'build', keepSessionModel: true, keepSessionAgent: true },
@@ -780,7 +806,7 @@ describe('queued model', () => {
       sendConfig: { providerID: 'openai', modelID: 'gpt-picked', agent: 'plan' },
     }));
 
-    openCode.state.statuses = {};
+    openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
     await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION)).toMatchObject({ items: [expect.anything()], sendingId: null }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
@@ -800,13 +826,13 @@ describe('auto routing', () => {
       : null));
     const { runtime, openCode, emit, replayAfterSend } = createRuntime({ resolveAutoSelection });
     runtime.start();
-    openCode.state.statuses = { [SESSION]: { type: 'busy' } };
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     openCode.state.commands = [{ name: 'review', template: 'Review $ARGUMENTS' }];
     const auto = { providerID: 'openchamber', modelID: 'auto', agent: 'build' };
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'plain', text: 'plain', sendConfig: auto }));
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review src', text: '/review src', sendConfig: auto }));
 
-    openCode.state.statuses = {};
+    openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
     await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION)).toMatchObject({ items: [expect.anything()], sendingId: null }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
@@ -831,12 +857,12 @@ describe('auto routing', () => {
     const resolveAutoSelection = vi.fn(async () => null);
     const { runtime, openCode, emit } = createRuntime({ resolveAutoSelection });
     runtime.start();
-    openCode.state.statuses = { [SESSION]: { type: 'busy' } };
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     const auto = { providerID: 'openchamber', modelID: 'auto', agent: 'build' };
     const image = { id: 'a', filename: 'shot.png', mimeType: 'image/png', size: 1, source: 'local', dataUrl: 'data:image/png;base64,AAAA' };
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: "what's wrong?", text: "what's wrong?", attachments: [image], sendConfig: auto }));
 
-    openCode.state.statuses = {};
+    openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
     await vi.waitFor(() => expect(resolveAutoSelection.mock.calls[0][0].requestText).toBe("what's wrong?\n\n[The user attached an image: shot.png]"));
   });
@@ -1041,6 +1067,7 @@ describe('message queue runtime', () => {
     expect(openCode.state.sent).toHaveLength(0);
 
     emit({ type: 'session.updated', properties: { sessionID: SESSION, info: { id: SESSION, directory: '/repo/moved', projectID: 'project-1' } } });
+    await runtime.flush();
     expect(runtime.sessionSnapshot(SESSION).directory).toBe('/repo/moved');
     expect(broadcasts.at(-1)).toMatchObject({
       properties: { session: { sessionId: SESSION, directory: '/repo/moved', items: [{ content: 'after the move' }] } },
@@ -1138,12 +1165,15 @@ describe('message queue runtime', () => {
   });
 
   it('keeps a failed item and retries with backoff', async () => {
-    const { runtime, openCode, emit, broadcasts, replayAfterSend } = createRuntime({ retryDelayMs: () => 20 });
+    const { runtime, openCode, emit, broadcasts, replayAfterSend } = createRuntime({ retryDelayMs: () => 200 });
     runtime.start();
     await runtime.enqueue(SESSION, DIRECTORY, item());
     openCode.state.failNext = /\/prompt$/;
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle(10);
+    await vi.waitFor(() => {
+      expect(sendPosts(openCode)).toHaveLength(1);
+      expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull();
+    });
     expect(openCode.state.sent).toHaveLength(0);
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
     expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull();
@@ -1343,7 +1373,8 @@ describe('message queue runtime', () => {
   });
 
   it('take hands back the full payload and leaves the rest queued', async () => {
-    const { runtime } = createRuntime();
+    const { runtime, openCode } = createRuntime();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     runtime.start();
     const attachment = { id: 'a1', filename: 'shot.png', mimeType: 'image/png', size: 3, source: 'local', dataUrl: 'data:image/png;base64,AAA=' };
     const first = await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'with image', attachments: [attachment] }));
@@ -1404,7 +1435,8 @@ describe('message queue runtime', () => {
   });
 
   it('reorders only with a complete permutation', async () => {
-    const { runtime } = createRuntime();
+    const { runtime, openCode } = createRuntime();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     runtime.start();
     const a = await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'a' }));
     const b = await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'b' }));
@@ -1418,6 +1450,7 @@ describe('message queue runtime', () => {
     runtime.start();
     await runtime.enqueue(SESSION, DIRECTORY, item());
     emit({ type: 'session.deleted', properties: { info: { id: SESSION } } });
+    await runtime.flush();
     expect(runtime.snapshot().sessions).toEqual([]);
     expect(broadcasts.at(-1).properties.session).toMatchObject({ sessionId: SESSION, items: [] });
   });
@@ -1455,8 +1488,10 @@ describe('message queue runtime', () => {
     const { runtime, openCode, emit, replayAfterSend } = createRuntime();
     runtime.start();
     openCode.state.commands = [{ name: 'review' }];
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review\nsrc', text: '/review\nsrc' }));
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review\tsrc', text: '/review\tsrc' }));
+    openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
     await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
@@ -1472,8 +1507,10 @@ describe('message queue runtime', () => {
     const { runtime, openCode, emit, replayAfterSend } = createRuntime();
     runtime.start();
     openCode.state.commands = [{ name: 'clash' }, { name: 'Clash' }];
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/Clash Exact', text: '/Clash Exact' }));
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/CLASH Keep Raw', text: '/CLASH Keep Raw' }));
+    openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
     await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
@@ -1493,9 +1530,11 @@ describe('message queue runtime', () => {
       { id: 'reflect-upper', name: 'Reflect' },
       { id: 'shared-same', name: 'shared' },
     ];
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/Reflect Exact Skill', text: '/Reflect Exact Skill' }));
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/REFLECT Conflict', text: '/REFLECT Conflict' }));
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/Shared Same Name', text: '/Shared Same Name' }));
+    openCode.state.active = {};
     for (let count = 1; count <= 3; count += 1) {
       emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
       await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(count));
@@ -2089,5 +2128,596 @@ describe('message queue runtime', () => {
     await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
     runtime.stop();
     await runtime.flush();
+  });
+});
+
+describe('the queue delivers each message once and drops none', () => {
+  const posts = (openCode, route = 'prompt') => sendPosts(openCode, { withPromptId: true }).filter((post) => post.path.endsWith(`/${route}`));
+  const lookups = (openCode) => openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.includes('/message/msg_')).length;
+  const busy = (openCode) => { openCode.state.active = { [SESSION]: { type: 'running' } }; };
+  const emptied = (runtime) => vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION)).toMatchObject({ items: [], sendingId: null }));
+  const end = async (...runtimes) => {
+    for (const runtime of runtimes) {
+      runtime.stop();
+      await runtime.flush();
+    }
+  };
+
+  it('does not send a second message when the answer to the first takes too long', async () => {
+    const results = createRuntime({ retryDelayMs: () => 1 });
+    const { runtime, openCode } = results;
+    openCode.state.losePrompt = 'answer-lost';
+    await runtime.enqueue(SESSION, DIRECTORY, item({ context: [{ kind: 'synthetic', text: 'quoted' }] }));
+    await emptied(runtime);
+
+    expect(posts(openCode)).toHaveLength(1);
+    expect(posts(openCode)[0].body.id).toMatch(/^msg_/);
+    // The repeat applies nothing again.
+    expect(openCode.state.switched).toHaveLength(2);
+    expect(posts(openCode, 'synthetic')).toHaveLength(1);
+    await end(runtime);
+  });
+
+  it('does not send again after a restart between the send and its record', async () => {
+    const first = createRuntime();
+    first.openCode.state.losePrompt = 'answer-lost';
+    await first.runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(posts(first.openCode)).toHaveLength(1));
+    await end(first.runtime);
+
+    const second = createRuntime({ dataDir: first.dataDir, openCode: first.openCode });
+    second.runtime.start();
+    await second.runtime.load();
+    await emptied(second.runtime);
+    expect(posts(first.openCode)).toHaveLength(1);
+    await end(second.runtime);
+  });
+
+  it('holds an unanswered prompt that OpenCode does not have, also after a restart, and settles it when it appears', async () => {
+    const first = createRuntime({ retryDelayMs: () => 1 });
+    const { openCode } = first;
+    openCode.state.losePrompt = 'unanswered';
+    await first.runtime.enqueue(SESSION, DIRECTORY, item());
+    // Cancelled in the terminal or still on its way: either way it must not be posted again.
+    await vi.waitFor(() => expect(lookups(openCode)).toBeGreaterThanOrEqual(3));
+    await end(first.runtime);
+
+    const second = createRuntime({ dataDir: first.dataDir, openCode, retryDelayMs: () => 1 });
+    second.runtime.start();
+    const before = lookups(openCode);
+    await vi.waitFor(() => expect(lookups(openCode)).toBeGreaterThanOrEqual(before + 3));
+    expect(posts(openCode)).toHaveLength(1);
+    expect(second.runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
+
+    openCode.state.prompts.add(posts(openCode)[0].body.id);
+    await emptied(second.runtime);
+    expect(posts(openCode)).toHaveLength(1);
+    await end(second.runtime);
+  });
+
+  it('lets the messages behind an unanswered one go out once, and leaves that one out of take all', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 1 });
+    busy(openCode);
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'first', text: 'first' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'second', text: 'second' }));
+    openCode.state.losePrompt = 'unanswered';
+    openCode.state.active = {};
+    runtime.release(SESSION);
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items.map((entry) => entry.content)).toEqual(['first']));
+    expect(posts(openCode).map((post) => post.body.text)).toEqual(['first', 'second']);
+    // The first is looked up once more before the second passes it.
+    const urls = openCode.fetchImpl.mock.calls.map(([url]) => new URL(url).pathname);
+    expect(urls.findIndex((url) => url.includes('/message/msg_'))).toBeLessThan(urls.findLastIndex((url) => url.endsWith('/prompt')));
+
+    busy(openCode);
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull());
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'third', text: 'third' }));
+    const taken = await runtime.takeAll(SESSION);
+    expect(taken.items.map((entry) => entry.content)).toEqual(['third']);
+    expect(taken.session.items.map((entry) => entry.content)).toEqual(['first']);
+    expect(posts(openCode)).toHaveLength(2);
+    await end(runtime);
+  });
+
+  it('posts again when the request that got no answer was not the prompt', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 1 });
+    // The prompt is refused for a skill OpenCode does not have, then the instruction that replaces it times out.
+    openCode.state.skills = [{ id: 'removed', name: 'removed' }];
+    openCode.state.knownSkillIds = [];
+    let lost = false;
+    openCode.state.onPost = (pathname) => {
+      if (lost || !pathname.endsWith('/synthetic')) return;
+      lost = true;
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    };
+    await runtime.enqueue(SESSION, DIRECTORY, item({ skills: ['removed'] }));
+    await emptied(runtime);
+    expect(openCode.state.sent.at(-1).path).toMatch(/\/prompt$/);
+    await end(runtime);
+  });
+
+  it.each([
+    ['OpenCode was never reached', (state) => { state.losePrompt = 'refused'; }],
+    ['OpenCode answered with an error', (state) => { state.failNext = /\/prompt$/; }],
+  ])('sends again under the same id when %s', async (_label, arrange) => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 1 });
+    arrange(openCode.state);
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    await emptied(runtime);
+    const [first, second, ...more] = posts(openCode);
+    expect(more).toEqual([]);
+    expect(first.body.id).toMatch(/^msg_/);
+    expect(second.body.id).toBe(first.body.id);
+    await end(runtime);
+  });
+
+  it('answers a repeated post of a delivered message without a new row, also after a restart', async () => {
+    const first = createRuntime();
+    await first.runtime.enqueue(SESSION, DIRECTORY, item(), 'client-delivered');
+    await emptied(first.runtime);
+    await expect(first.runtime.enqueue(SESSION, DIRECTORY, item(), 'client-delivered')).resolves.toMatchObject({ itemId: null, settled: 'delivered' });
+    await end(first.runtime);
+
+    const second = createRuntime({ dataDir: first.dataDir, openCode: first.openCode });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(second.runtime.enqueue(SESSION, DIRECTORY, item(), 'client-delivered')).resolves.toMatchObject({ itemId: null, settled: 'delivered' });
+    }
+    await expect(second.runtime.cancelEnqueue(SESSION, 'client-delivered')).rejects.toMatchObject({ status: 409, message: 'message was already sent' });
+    expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]);
+    expect(posts(first.openCode)).toHaveLength(1);
+    await end(second.runtime);
+  });
+
+  it.each([
+    ['removed', 'removed', (runtime, id) => runtime.remove(SESSION, id)],
+    ['taken back', 'removed', (runtime, id) => runtime.take(SESSION, id)],
+    ['taken with the rest', 'removed', (runtime) => runtime.takeAll(SESSION)],
+    ['cleared', 'removed', (runtime) => runtime.clear(SESSION)],
+    ['cancelled', 'removed', (runtime) => runtime.cancelEnqueue(SESSION, 'client-withdrawn')],
+    ['cancelled before it arrived', 'removed', null],
+  ])('makes no row when a message %s is posted again', async (_label, settled, withdraw) => {
+    const first = createRuntime();
+    busy(first.openCode);
+    if (withdraw) {
+      const { itemId } = await first.runtime.enqueue(SESSION, DIRECTORY, item(), 'client-withdrawn');
+      await withdraw(first.runtime, itemId);
+    } else {
+      await first.runtime.cancelEnqueue(SESSION, 'client-withdrawn');
+    }
+    await end(first.runtime);
+
+    const second = createRuntime({ dataDir: first.dataDir, openCode: first.openCode });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(second.runtime.enqueue(SESSION, DIRECTORY, item(), 'client-withdrawn')).resolves.toMatchObject({ itemId: null, settled });
+    }
+    expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]);
+    await end(second.runtime);
+  });
+
+  it('keeps a bounded number of settled keys', async () => {
+    const { runtime, dataDir } = createRuntime();
+    for (let index = 0; index <= 500; index += 1) await runtime.cancelEnqueue(SESSION, `client-${String(index).padStart(4, '0')}`);
+    const stored = JSON.parse(fs.readFileSync(path.join(dataDir, 'message-queue.json'), 'utf8'));
+    expect(Object.keys(stored.settled)).toHaveLength(500);
+    await end(runtime);
+  });
+
+  it('answers only after the file is written, and sends nothing before', async () => {
+    const { runtime, openCode, dataDir } = createRuntime();
+    await runtime.load();
+    const rename = fs.promises.rename.bind(fs.promises);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const spy = vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async (from, to) => { await held; return rename(from, to); });
+    let answered = false;
+    const first = runtime.enqueue(SESSION, DIRECTORY, item(), 'client-double').then((result) => { answered = true; return result; });
+    const again = runtime.enqueue(SESSION, DIRECTORY, item(), 'client-double');
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    await new Promise((resolve) => setImmediate(resolve));
+    const early = { answered, posts: posts(openCode).length };
+    release();
+    const [one, two] = await Promise.all([first, again]);
+
+    expect(early).toEqual({ answered: false, posts: 0 });
+    expect(two.itemId).toBe(one.itemId);
+    await emptied(runtime);
+    expect(posts(openCode)).toHaveLength(1);
+    expect(fs.existsSync(path.join(dataDir, 'message-queue.json'))).toBe(true);
+    await end(runtime);
+    spy.mockRestore();
+  });
+
+  it('refuses a message it cannot write, and keeps one it cannot remove', async () => {
+    const first = createRuntime();
+    busy(first.openCode);
+    const { runtime, openCode } = first;
+    const kept = await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'kept' }), 'client-kept');
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValue(new Error('disk full'));
+
+    await expect(runtime.enqueue(SESSION, DIRECTORY, item(), 'client-lost')).rejects.toThrow('disk full');
+    await expect(runtime.enqueue('ses_other', DIRECTORY, item())).rejects.toThrow('disk full');
+    await expect(runtime.remove(SESSION, kept.itemId)).rejects.toThrow('disk full');
+    await expect(runtime.take(SESSION, kept.itemId)).rejects.toThrow('disk full');
+    await expect(runtime.takeAll(SESSION)).rejects.toThrow('disk full');
+    await expect(runtime.clear(SESSION)).rejects.toThrow('disk full');
+    await expect(runtime.cancelEnqueue(SESSION, 'client-kept')).rejects.toThrow('disk full');
+    expect(runtime.snapshot().sessions.map((session) => session.items.map((entry) => entry.content))).toEqual([['kept']]);
+    spy.mockRestore();
+
+    // Nothing of the failed writes was remembered: the same post is admitted now.
+    await expect(runtime.enqueue(SESSION, DIRECTORY, item(), 'client-lost')).resolves.toMatchObject({ itemId: expect.any(String) });
+    expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(2);
+    expect(posts(openCode)).toEqual([]);
+    await end(runtime);
+  });
+
+  it('does not send a delivered command again when its removal cannot be written', async () => {
+    const { runtime, openCode } = createRuntime();
+    openCode.state.commands = [{ name: 'review' }];
+    busy(openCode);
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review', text: '/review' }), 'client-command');
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValue(new Error('disk full'));
+    openCode.state.active = {};
+    runtime.release(SESSION);
+    await emptied(runtime);
+    runtime.release(SESSION);
+    await runtime.flush();
+    expect(posts(openCode, 'command')).toHaveLength(1);
+    await end(runtime);
+    spy.mockRestore();
+  });
+
+  it('refuses a message when the chat or the queue is full, and drops none', async () => {
+    const { runtime, openCode } = createRuntime();
+    openCode.state.active = Object.fromEntries([SESSION, ...Array.from({ length: 49 }, (_, index) => `ses_full_${index + 1}`)].map((id) => [id, { type: 'running' }]));
+    for (let index = 0; index < 20; index += 1) await runtime.enqueue(SESSION, DIRECTORY, item({ content: `m${index}` }));
+    await expect(runtime.enqueue(SESSION, DIRECTORY, item())).rejects.toMatchObject({ status: 409, message: 'message queue is full' });
+    for (let index = 1; index < 50; index += 1) await runtime.enqueue(`ses_full_${index}`, DIRECTORY, item());
+    await expect(runtime.enqueue('ses_full_50', DIRECTORY, item())).rejects.toMatchObject({ status: 409, message: 'message queue is full' });
+    expect(runtime.snapshot().sessions).toHaveLength(50);
+    expect(runtime.sessionSnapshot(SESSION).items.map((entry) => entry.content)).toEqual(Array.from({ length: 20 }, (_, index) => `m${index}`));
+    await end(runtime);
+  });
+
+  const stored = (dataDir) => JSON.parse(fs.readFileSync(path.join(dataDir, 'message-queue.json'), 'utf8')).sessions[SESSION]?.items ?? [];
+  // A first look-up soon after the lost answer, then none during the test.
+  const checkOnce = (failures) => (failures < 2 ? 1 : 10_000_000);
+  const setAsideRow = async ({ runtime, openCode }) => {
+    await vi.waitFor(() => expect(lookups(openCode)).toBeGreaterThanOrEqual(1));
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull());
+  };
+
+  it('does not send again when the server stops before the answer and the prompt is then cancelled or reverted', async () => {
+    const first = createRuntime();
+    const { openCode } = first;
+    openCode.state.losePrompt = 'hang';
+    await first.runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(posts(openCode)).toHaveLength(1));
+    // The server dies here: nothing more is written.
+    first.runtime.stop();
+    // A cancel in the terminal or a committed revert leaves OpenCode with no record of it.
+    openCode.state.prompts.clear();
+
+    const second = createRuntime({ dataDir: first.dataDir, openCode, retryDelayMs: () => 1 });
+    second.runtime.start();
+    await vi.waitFor(() => expect(lookups(openCode)).toBeGreaterThanOrEqual(3));
+    expect(posts(openCode)).toHaveLength(1);
+    expect(second.runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
+    await end(second.runtime);
+  });
+
+  it('has the mark on the disk before the prompt leaves, and sends nothing when it cannot write it', async () => {
+    const { runtime, openCode, dataDir } = createRuntime({ retryDelayMs: () => 1 });
+    const onDisk = [];
+    openCode.state.onPost = (pathname) => { if (pathname.endsWith('/prompt')) onDisk.push(stored(dataDir)[0]?.unanswered); };
+    busy(openCode);
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    const spy = vi.spyOn(fs.promises, 'rename').mockRejectedValue(new Error('disk full'));
+    openCode.state.active = {};
+    runtime.release(SESSION);
+    await vi.waitFor(() => expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(posts(openCode)).toEqual([]);
+    spy.mockRestore();
+    await emptied(runtime);
+    expect(onDisk).toEqual([true]);
+    await end(runtime);
+  });
+
+  it('sends after a restart when the prompt was refused before it', async () => {
+    const first = createRuntime({ retryDelayMs: () => 10_000_000 });
+    first.openCode.state.failNext = /\/prompt$/;
+    await first.runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(posts(first.openCode)).toHaveLength(1));
+    await vi.waitFor(() => expect(first.runtime.sessionSnapshot(SESSION).sendingId).toBeNull());
+    await end(first.runtime);
+
+    const second = createRuntime({ dataDir: first.dataDir, openCode: first.openCode });
+    second.runtime.start();
+    await second.runtime.load();
+    await emptied(second.runtime);
+    expect(posts(first.openCode)).toHaveLength(2);
+    await end(second.runtime);
+  });
+
+  it.each([502, 503, 504])('does not send again when a gateway answers %s in place of OpenCode', async (status) => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 1 });
+    openCode.state.failStatus = status;
+    openCode.state.failNext = /\/prompt$/;
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(lookups(openCode)).toBeGreaterThanOrEqual(3));
+    expect(posts(openCode)).toHaveLength(1);
+    expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
+    await end(runtime);
+  });
+
+  it('looks first when the user sends or edits an unanswered row, and settles one OpenCode has', async () => {
+    for (const ask of ['send', 'take']) {
+      const created = createRuntime({ retryDelayMs: checkOnce });
+      const { runtime, openCode } = created;
+      openCode.state.losePrompt = 'unanswered';
+      const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item(), `client-late-${ask}`);
+      await setAsideRow(created);
+
+      // While OpenCode cannot be asked, the row stays, and OpenCode's own 410 does not read as "received".
+      openCode.state.failStatus = 410;
+      openCode.state.failNext = /\/inbox$/;
+      await expect(runtime[ask](SESSION, itemId)).rejects.toMatchObject({ status: 502 });
+      expect(runtime.sessionSnapshot(SESSION).items).toMatchObject([{ unanswered: true }]);
+
+      // OpenCode admitted it late.
+      openCode.state.prompts.add(posts(openCode)[0].body.id);
+      await expect(runtime[ask](SESSION, itemId)).rejects.toMatchObject({ status: 410 });
+      expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
+      await expect(runtime.enqueue(SESSION, DIRECTORY, item(), `client-late-${ask}`)).resolves.toMatchObject({ settled: 'delivered' });
+      expect(posts(openCode)).toHaveLength(1);
+      await end(runtime);
+    }
+  });
+
+  it('says that a row was received also when the user sends one of several waiting rows', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: checkOnce });
+    openCode.state.onPost = (pathname) => { if (pathname.endsWith('/prompt')) openCode.state.losePrompt = 'unanswered'; };
+    busy(openCode);
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'first', text: 'first' }));
+    const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'second', text: 'second' }));
+    openCode.state.active = {};
+    runtime.release(SESSION);
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION)).toMatchObject({ sendingId: null, items: [{ unanswered: true }, {}] }));
+    runtime.release(SESSION);
+    await vi.waitFor(() => expect(posts(openCode)).toHaveLength(2));
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION)).toMatchObject({ sendingId: null, items: [{ unanswered: true }, { unanswered: true }] }));
+
+    await settle();
+    openCode.state.prompts.add(posts(openCode)[1].body.id);
+    await expect(runtime.send(SESSION, itemId)).rejects.toMatchObject({ status: 410 });
+    expect(runtime.sessionSnapshot(SESSION).items.map((entry) => entry.content)).toEqual(['first']);
+    await end(runtime);
+  });
+
+  it('sends the saved message again, under the saved ids, when the user sends an unanswered row', async () => {
+    const created = createRuntime({ retryDelayMs: checkOnce });
+    const { runtime, openCode } = created;
+    openCode.state.losePrompt = 'unanswered';
+    const context = [{ kind: 'context', text: 'wrapper', metadata: { openchamberContext: { kind: 'chat-quote' } }, instructions: 'read this' }];
+    const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item({ context }));
+    await setAsideRow(created);
+    const first = sendPosts(openCode, { withPromptId: true });
+
+    // A turn is running: the user's Send steers it, as from any other row.
+    busy(openCode);
+    await runtime.send(SESSION, itemId);
+    expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
+    expect(sendPosts(openCode, { withPromptId: true }).slice(first.length)).toEqual(first);
+    await end(runtime);
+  });
+
+  it('refuses a take of an unconfirmed row unless it is for Edit', async () => {
+    const created = createRuntime({ retryDelayMs: checkOnce });
+    created.openCode.state.losePrompt = 'unanswered';
+    const { itemId } = await created.runtime.enqueue(SESSION, DIRECTORY, item());
+    await setAsideRow(created);
+
+    await expect(created.runtime.take(SESSION, itemId)).rejects.toMatchObject({ status: 409 });
+    expect(created.runtime.sessionSnapshot(SESSION).items).toMatchObject([{ id: itemId, unanswered: true }]);
+    await expect(created.runtime.take(SESSION, itemId, true)).resolves.toMatchObject({ item: { id: itemId } });
+    await end(created.runtime);
+  });
+
+  it('keeps an unconfirmed prompt a prompt when a command of its name appears', async () => {
+    const created = createRuntime({ retryDelayMs: checkOnce });
+    const { runtime, openCode } = created;
+    openCode.state.losePrompt = 'unanswered';
+    const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review a', text: '/review a' }));
+    await setAsideRow(created);
+
+    openCode.state.commands = [{ name: 'review' }];
+    await runtime.send(SESSION, itemId);
+    const sent = sendPosts(openCode, { withPromptId: true });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    await end(runtime);
+  });
+
+  it('does not answer a Send as done when a Remove took the row first', async () => {
+    const created = createRuntime({ retryDelayMs: checkOnce });
+    const { runtime, openCode } = created;
+    openCode.state.losePrompt = 'unanswered';
+    const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item());
+    await setAsideRow(created);
+
+    const sending = runtime.send(SESSION, itemId);
+    const removing = runtime.remove(SESSION, itemId);
+    await expect(sending).rejects.toMatchObject({ status: 404, message: 'message was not sent' });
+    await removing;
+    expect(posts(openCode)).toHaveLength(1);
+    await end(runtime);
+  });
+
+  it('keeps the row and its mark when the user\'s send is refused, also over a restart', async () => {
+    const created = createRuntime({ retryDelayMs: checkOnce });
+    const { runtime, openCode, dataDir } = created;
+    openCode.state.losePrompt = 'unanswered';
+    const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item());
+    await setAsideRow(created);
+
+    openCode.state.failNext = /\/prompt$/;
+    await expect(runtime.send(SESSION, itemId)).rejects.toMatchObject({ status: 502 });
+    expect(runtime.sessionSnapshot(SESSION)).toMatchObject({ sendingId: null, items: [{ id: itemId, unanswered: true }] });
+    // The first request may still arrive, so the queue itself must go on leaving the row alone.
+    expect(stored(dataDir)[0].unanswered).toBe(true);
+    await end(runtime);
+  });
+
+  it('shows no waiting mark on the item it is sending', async () => {
+    const { runtime, openCode } = createRuntime();
+    openCode.state.losePrompt = 'hang';
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(posts(openCode)).toHaveLength(1));
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    expect(runtime.sessionSnapshot(SESSION).items[0]).not.toHaveProperty('unanswered');
+    runtime.stop();
+  });
+
+  it('waits for the turn to end when only a timer fired while the item before was being sent', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const answer = openCode.fetchImpl.getMockImplementation();
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      if (new URL(url).pathname.endsWith('/prompt')) await held;
+      return answer(url, init);
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'first', text: 'first' }));
+    await vi.waitFor(() => expect(posts(openCode)).toHaveLength(1));
+    // Queued while the first is in flight: its timer is no sign that a turn ended.
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'second', text: 'second' }));
+    await settle();
+    release();
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION)).toMatchObject({ sendingId: null, items: [{ content: 'second' }] }));
+    await settle();
+    expect(posts(openCode)).toHaveLength(1);
+
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await emptied(runtime);
+    expect(posts(openCode)).toHaveLength(2);
+    await end(runtime);
+  });
+
+  it('lets the next message pass an unanswered one that cannot be looked up', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 1 });
+    openCode.state.losePrompt = 'unanswered';
+    busy(openCode);
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'first', text: 'first' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'second', text: 'second' }));
+    // From now on every look-up of the first fails.
+    const answer = openCode.fetchImpl.getMockImplementation();
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      const first = posts(openCode)[0]?.body.id;
+      return first && new URL(url).pathname.endsWith(`/message/${first}`) ? new Response('boom', { status: 500 }) : answer(url, init);
+    });
+    openCode.state.active = {};
+    runtime.release(SESSION);
+
+    await vi.waitFor(() => expect(posts(openCode).map((post) => post.body.text)).toEqual(['first', 'second']));
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items.map((entry) => entry.content)).toEqual(['first']));
+    await end(runtime);
+  });
+
+  it('holds the prompt back when a Stop arrives while its mark is being written', async () => {
+    const { runtime, openCode, emit, dataDir } = createRuntime({ retryDelayMs: () => 10_000_000 });
+    runtime.start();
+    const writeFile = fs.promises.writeFile.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, payload, options) => {
+      if (String(payload).includes('"unanswered":true')) emit({ type: 'session.idle', properties: { sessionID: SESSION, aborted: true } });
+      return writeFile(file, payload, options);
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(spy.mock.calls.some(([, payload]) => String(payload).includes('"unanswered":true'))).toBe(true));
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull());
+    await runtime.flush();
+    expect(posts(openCode)).toEqual([]);
+    // Nothing left: the row is an ordinary one again.
+    expect(stored(dataDir)[0]).not.toHaveProperty('unanswered');
+    spy.mockRestore();
+    await end(runtime);
+  });
+
+  it('sends the next message when another chat\'s slow write held up the record of the one before', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    busy(openCode);
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'first', text: 'first' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'second', text: 'second' }));
+    openCode.state.active = { ses_other: { type: 'running' } };
+    const rename = fs.promises.rename.bind(fs.promises);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    let spy;
+    let other;
+    openCode.state.onPost = (pathname) => {
+      if (spy || !pathname.endsWith('/prompt')) return;
+      spy = vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async (from, to) => { await held; return rename(from, to); });
+      other = runtime.enqueue('ses_other', DIRECTORY, item());
+    };
+    runtime.release(SESSION);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    // The turn of the first message ends while its removal still waits for the disk.
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await settle(0);
+    release();
+    await other;
+
+    await vi.waitFor(() => expect(posts(openCode).map((post) => post.body.text)).toEqual(['first', 'second']));
+    await end(runtime);
+    spy.mockRestore();
+  });
+
+  it('looks every held row up in turn', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 1 });
+    openCode.state.onPost = (pathname) => { if (pathname.endsWith('/prompt')) openCode.state.losePrompt = 'unanswered'; };
+    busy(openCode);
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'first', text: 'first' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'second', text: 'second' }));
+    openCode.state.active = {};
+    runtime.release(SESSION);
+    await vi.waitFor(() => expect(posts(openCode)).toHaveLength(2));
+
+    openCode.state.prompts.add(posts(openCode)[1].body.id);
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items.map((entry) => entry.content)).toEqual(['first']));
+    expect(posts(openCode)).toHaveLength(2);
+    await end(runtime);
+  });
+
+  it('does not send a scheduled prompt cancelled while its mark is being written', async () => {
+    const results = [];
+    const { runtime, openCode } = createRuntime({ onScheduledTaskResult: (_task, status) => results.push(status) });
+    const writeFile = fs.promises.writeFile.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, payload, options) => {
+      if (String(payload).includes('"unanswered":true')) void runtime.cancelScheduledTask('project-1', 'task-1');
+      return writeFile(file, payload, options);
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, item({ sendConfig: {}, scheduledTask: { projectId: 'project-1', taskId: 'task-1' } }));
+    await emptied(runtime);
+    expect(posts(openCode)).toEqual([]);
+    expect(spy.mock.calls.some(([, payload]) => String(payload).includes('"unanswered":true'))).toBe(true);
+    await end(runtime);
+    spy.mockRestore();
+  });
+
+  it('loads a queue file of the old form and gives its message an id before the first send', async () => {
+    const dataDir = makeDataDir();
+    fs.writeFileSync(path.join(dataDir, 'message-queue.json'), JSON.stringify({
+      version: 1, revision: 7, sessions: { [SESSION]: { directory: DIRECTORY, items: [{ id: 'queued-old', createdAt: 1, ...item() }] } },
+    }));
+    const { runtime, openCode } = createRuntime({ dataDir, retryDelayMs: () => 1 });
+    openCode.state.losePrompt = 'answer-lost';
+    runtime.start();
+    await runtime.load();
+    await emptied(runtime);
+    expect(posts(openCode)).toHaveLength(1);
+    expect(posts(openCode)[0].body.id).toMatch(/^msg_/);
+    expect(JSON.parse(fs.readFileSync(path.join(dataDir, 'message-queue.json'), 'utf8'))).toMatchObject({ version: 1, sessions: {} });
+    await end(runtime);
   });
 });
