@@ -1,8 +1,7 @@
-// An extension's OpenCode plugin options and its entry in the global config.
-import { seedFiles, seeds, simple, withFiles, pluginKeyFile } from './fixtures.ts';
+import { seedFiles, seeds, simple, withFiles, pluginKeyFile, type ManifestOptions } from './fixtures.ts';
 import { del, get, patch, post, put, type Scene } from './scenes.ts';
 
-const app = (id: string, more: Record<string, unknown> = {}) => seedFiles(id, { name: id, opencodePlugin: true, ...more } as never, {}, { grants: [], storageId: '44444444-4444-4444-8444-444444444444' });
+const app = (id: string, more: ManifestOptions = {}) => seedFiles(id, { name: id, opencodePlugin: true, ...more }, {}, { grants: [], storageId: '44444444-4444-4444-8444-444444444444' });
 const grant = (id = 'plugin') => put(`/api/guests/${id}/capabilities`, { granted: ['opencodePlugin'] });
 
 export const plugin = (): Scene[] => [

@@ -18,6 +18,8 @@ priv enum ExtThen {
     Scheduled { id: str, entry: str },
     Frame { work: ExtPanelWork, after: u64 },
     Job { work: ExtPanelWork, job: ExtPanelJob },
+    // An action of an agent in the browser of an extension, see browser_provided.
+    Browser { conn: http.ConnId, request: u64, id: str, name: str, command: ocbrowser.Command },
 }
 
 priv struct ExtTurn { guest: std.json.Value, ask: ExtAsk, open: ExtOpen, then: ExtThen, ticket: u64 = 0, seq: u64 = 0, fetch: u64 = 0, left: bool = false }
@@ -72,6 +74,7 @@ priv fn ext_turn_left(pages: std.sync.Shared<std.sync.Mutex<Pages>>, then: ExtTh
     match then {
         .Reply { conn, ask, frame } => frame && ext_call_left(pages, conn, ask.id),
         .Page { conn, request } => ext_call_left(pages, conn, request),
+        .Browser { conn, request, .. } => ext_call_left(pages, conn, request),
         .Frame { work, .. } => !ext_surface_turn(pages, work),
         _ => false,
     }

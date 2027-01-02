@@ -1,6 +1,6 @@
 import type { Scene } from '../types.ts';
-import { get, post, sh } from './steps.ts';
-import { cancel, coords, execute, fetchPlan, origin, pullPlan, pushPlan, readOp, wrongSha } from './network-plans.ts';
+import { post, sh } from './steps.ts';
+import { cancel, coords, execute, fetchPlan, pullPlan, pushPlan, readOp, wrongSha } from './network-plans.ts';
 import { coordsIn, look, pushSide, syncPlan, wt } from './network-worktrees.ts';
 
 export const networkWorktreeScenes: Scene[] = [

@@ -284,7 +284,10 @@ export async function startServer(name: string, kind: 'old' | 'blood', options: 
     env.OPENCHAMBER_UI_PASSWORD = password;
   }
   ordinaryFolders(dir);
+  writeFileSync(path.join(root, 'resolv.conf'), 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n', { mode: 0o644 });
+  writeFileSync(path.join(root, 'nsswitch.conf'), 'passwd: files\ngroup: files\nhosts: files dns\n', { mode: 0o644 });
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
+    '--ro-bind', path.join(root, 'resolv.conf'), '/etc/resolv.conf', '--ro-bind', path.join(root, 'nsswitch.conf'), '/etc/nsswitch.conf',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     ...clockMount(), '--ro-bind', checkout, checkout, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     '--ro-bind', root, root, '--bind', dir, '/p', ...(real ? ['--ro-bind', program, '/oc/opencode'] : []), ...binds, '--chdir', '/p/project', '--clearenv',

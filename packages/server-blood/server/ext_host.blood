@@ -112,8 +112,7 @@ priv fn ext_activated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) {
     pages.with_mutex { mut p => p.extensions.stale = true; p.extensions.duties.moved = true }
 }
 // `removed` when it is gone for good, not only switched off.
-priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { std.sys.Clock } {
-    ext_announce(pages)
+priv fn ext_deactivated(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, name: str) needs { FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let marked = pages.with_mutex { mut p =>
         if !(p.forge.gone.any { x => x.0 == id }) { p.forge.gone.push((id.clone(), false)) }
         p.extensions.stale = true
@@ -123,6 +122,8 @@ priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) 
     }
     if marked { ext_marks_moved(pages) }
     ext_surface_end(pages, id, 0, "extension-unavailable")
+    if field_text(service_settings(config), "browserProvider").trim() == id { browser_reset(config, pages, id, if name.is_empty() { id } else { name }) }
+    ext_announce(pages)
 }
 
 // ---- Git

@@ -1,4 +1,3 @@
-// Messages that wait for the agent to finish.
 import type { Json } from '../../model.ts';
 import type { Ask, Scene, Step } from '../play.ts';
 
@@ -7,11 +6,21 @@ const chat = (id = S, more: Record<string, Json> = {}) => ({ do: 'chat' as const
 const config = { providerID: 'stub', modelID: 'alpha', agent: 'build' };
 const item = (text: string, more: Record<string, Json> = {}): Json => ({ content: text, text, attachments: [], context: [], sendConfig: config, ...more });
 const at = (id = S) => `/api/message-queue/sessions/${id}`;
-const add = (text: string, more: Record<string, Json> = {}, keep?: string, outer: Record<string, Json> = {}): Ask => ({ path: `${at()}/items`, body: { directory: '/p/project', item: item(text, more), ...outer }, ...(keep ? { keep: { [keep]: 'itemId' } } : {}) });
+const add = (text: string, more: Record<string, Json> = {}, keep?: string, outer: Record<string, Json> = {}): Ask => {
+  const ask: Ask = { path: `${at()}/items`, body: { directory: '/p/project', item: item(text, more), ...outer } };
+  if (keep) ask.keep = { [keep]: 'itemId' };
+  return ask;
+};
 const all: Ask = { path: '/api/message-queue' };
 const sent: Step = { until: { sent: '/prompt' } };
 const busy: Step = { opencode: { do: 'start', id: S } };
 const end = (text = 'Done.'): Step => ({ opencode: { do: 'end', id: S, text } });
+const refusedItems: Json[] = [
+  null, 'x', {}, { content: 'x' }, { content: 'x', sendConfig: { providerID: 'stub' } }, { content: '  ', sendConfig: config }, { content: 'x'.repeat(200_001), sendConfig: config },
+  { content: 'x', sendConfig: config, attachments: [{}] }, { content: 'x', sendConfig: config, attachments: ['a'] }, { content: 'x', sendConfig: config, context: [{ kind: 'other', text: 'a' }] }, { content: 'x', sendConfig: config, context: [{ kind: 'context', text: 'a' }] },
+  { content: 'x', sendConfig: config, goal: 'a' }, { content: 'x', sendConfig: config, goal: { tokenBudget: -1 } }, { content: 'x', sendConfig: config, goal: { tokenBudget: 1.5 } }, { content: '', attachments: [{ dataUrl: 'data:text/plain;base64,YQ==', filename: 'a.txt', mimeType: 'text/plain' }], sendConfig: config, goal: {} },
+  { action: 'compact', content: 'x', context: [{ kind: 'instruction', text: 'a' }] }, { action: 'compact', actionSelection: 'captured' }, { content: 'x', sendConfig: config, scheduledTask: { projectId: 'p', taskId: 't' } },
+];
 
 export const scenes: Scene[] = [
   { id: 'queue-idle-chat-sends-at-once', chats: [chat()], steps: [all, add('One'), sent, all, end(), all] },
@@ -21,13 +30,7 @@ export const scenes: Scene[] = [
     { method: 'PUT', path: `${at()}/order`, body: { itemIds: ['{{three}}', '{{one}}', '{{two}}'] } }, { method: 'PUT', path: `${at()}/order`, body: { itemIds: ['{{three}}'] } }, { method: 'PUT', path: `${at()}/order`, body: { itemIds: 'x' } },
     { method: 'POST', path: `${at()}/items/{{one}}/take` }, { method: 'POST', path: `${at()}/items/{{one}}/take` }, { method: 'DELETE', path: `${at()}/items/{{two}}` }, { method: 'DELETE', path: `${at()}/items/{{two}}` },
     add('Four'), { method: 'POST', path: `${at()}/take` }, { method: 'POST', path: `${at()}/take` }, add('Five'), { method: 'DELETE', path: at() }, { method: 'DELETE', path: at() }, all] },
-  // Everything the parser refuses or repairs.
-  { id: 'queue-refuses-bad-items', chats: [chat()], steps: [busy, ...([
-    null, 'x', {}, { content: 'x' }, { content: 'x', sendConfig: { providerID: 'stub' } }, { content: '  ', sendConfig: config }, { content: 'x'.repeat(200_001), sendConfig: config },
-    { content: 'x', sendConfig: config, attachments: [{}] }, { content: 'x', sendConfig: config, attachments: ['a'] }, { content: 'x', sendConfig: config, context: [{ kind: 'other', text: 'a' }] }, { content: 'x', sendConfig: config, context: [{ kind: 'context', text: 'a' }] },
-    { content: 'x', sendConfig: config, goal: 'a' }, { content: 'x', sendConfig: config, goal: { tokenBudget: -1 } }, { content: 'x', sendConfig: config, goal: { tokenBudget: 1.5 } }, { content: '', attachments: [{ dataUrl: 'data:text/plain;base64,YQ==', filename: 'a.txt', mimeType: 'text/plain' }], sendConfig: config, goal: {} },
-    { action: 'compact', content: 'x', context: [{ kind: 'instruction', text: 'a' }] }, { action: 'compact', actionSelection: 'captured' }, { content: 'x', sendConfig: config, scheduledTask: { projectId: 'p', taskId: 't' } },
-  ] as Json[]).map((body): Ask => ({ path: `${at()}/items`, body: { directory: '/p/project', item: body } })),
+  { id: 'queue-refuses-bad-items', chats: [chat()], steps: [busy, ...refusedItems.map((body): Ask => ({ path: `${at()}/items`, body: { directory: '/p/project', item: body } })),
     { path: `${at()}/items`, body: { item: item('no folder') } }, { path: `${at()}/items`, body: { directory: 7, item: item('number folder') } }, { path: `${at()}/items`, body: [] }, { path: `${at()}/items`, raw: '{' }, { path: `${at()}/items`, raw: 'x', type: 'text/plain' },
     { path: `${at('no')}/items`, body: { directory: '/p/project', item: item('short id') } }, { path: `${at('ses_a%2Fb')}/items`, body: { directory: '/p/project', item: item('slash id') } }, add('bad key', {}, undefined, { clientKey: 'short' }), add('bad key', {}, undefined, { clientKey: 5 }), all] },
   { id: 'queue-keeps-what-it-knows', chats: [chat()], steps: [busy,
@@ -35,7 +38,6 @@ export const scenes: Scene[] = [
     add('', { attachments: [{ id: 'att1', filename: 'a.txt', mimeType: 'text/plain', size: 1, dataUrl: 'data:text/plain;base64,YQ==', source: 'local', more: 1 }] }, 'att'), add('Variant', { sendConfig: { ...config, variant: 'high', agent: ' plan ', extra: 1 } }),
     add('Context', { context: [{ kind: 'context', text: 'First line\nSecond', metadata: { openchamberContext: { text: 'Shown\nmore' } }, instructions: ' Do so ' }, { kind: 'instruction', text: 'Hidden' }, { kind: 'synthetic', text: 'Note', id: 'msg_scene00000001' }, { kind: 'synthetic', text: 'Note', id: 'bad' }] }, 'ctx'),
     all, { method: 'POST', path: `${at()}/items/{{att}}/take` }, { method: 'POST', path: `${at()}/items/{{ctx}}/take` }, { method: 'POST', path: `${at()}/take` }] },
-  // A recap is written a second after each turn, in the middle of the next message. Other scenes cover it.
   { id: 'queue-sends-everything-it-holds', settings: { sessionRecapEnabled: false, sessionSuggestionEnabled: false }, chats: [chat()], steps: [busy,
     add('Look', { agentMention: 'explore', attachments: [{ id: 'att1', filename: 'a.txt', mimeType: 'text/plain', size: 1, dataUrl: 'data:text/plain;base64,YQ==', source: 'local' }, { filename: 'b c.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,YQ==' }], sendConfig: { ...config, variant: 'high' } }),
     add('Context', { context: [{ kind: 'context', text: 'Given', metadata: { a: 1 }, instructions: 'Do so' }, { kind: 'instruction', text: 'Hidden' }, { kind: 'synthetic', text: 'Note', id: 'msg_scene00000001' }] }),
@@ -56,7 +58,6 @@ export const scenes: Scene[] = [
     { method: 'PUT', path: `${at('ses_scene0009')}/order`, body: { itemIds: [' '] } }, { method: 'DELETE', path: at('no') }, { method: 'POST', path: `${at('no')}/take` }] },
   { id: 'queue-chat-goes-away', chats: [chat(), chat('ses_scene0002')], steps: [busy, { opencode: { do: 'start', id: 'ses_scene0002' } }, add('Lost'), { path: `${at('ses_scene0002')}/items`, body: { directory: '/p/project', item: item('Moves') } }, { method: 'DELETE', path: `/api/session/${S}` }, all,
     { opencode: { do: 'emit', type: 'session.moved', data: { sessionID: 'ses_scene0002', location: { directory: '/p/other' }, projectID: 'project-other' }, directory: '/p/other' } }, all] },
-  // The prompt waits for two seconds, and meanwhile the chat moves. Its next message goes to the new folder.
   ...([200, 500] as const).map((status): Scene => ({ id: status === 200 ? 'queue-chat-moves-while-sending' : 'queue-chat-moves-and-send-fails', chats: [chat()], steps: [{ opencode: { do: 'answer', match: 'POST .*/prompt', delay: 2000, ...(status === 500 && { status }), times: 1 } }, add('First'), add('Second'), { until: { sent: '/prompt' } },
     { opencode: { do: 'start', id: S } }, { opencode: { do: 'chat', chat: { id: S, title: 'Scene', directory: '/p/other' } } },
     { opencode: { do: 'emit', type: 'session.moved', data: { sessionID: S, location: { directory: '/p/other' }, projectID: 'project-other' }, directory: '/p/other' } }, { sleep: 3500 }, all, end(), { sleep: 2500 }, all] })),
@@ -65,7 +66,7 @@ export const scenes: Scene[] = [
   { id: 'queue-at-once', racing: true, chats: [chat()], steps: [busy, add('One', {}, 'one'), add('Two', {}, 'two'), { together: [{ method: 'DELETE', path: `${at()}/items/{{one}}` }, { method: 'POST', path: `${at()}/items/{{two}}/take` }] }, all, { together: [{ method: 'DELETE', path: at() }, all] }, all] },
   { id: 'queue-and-draft-at-once', chats: [chat()], steps: [busy, { together: [add('Queued'), { method: 'PUT', path: '/api/session-drafts/one', body: { directory: '/p/project', text: 'Typing' } }] }, all, { path: '/api/session-drafts' }, { restart: 'stop' }, all, { path: '/api/session-drafts' }, end(), sent, all] },
   { id: 'queue-opencode-away', chats: [chat()], steps: [busy, add('Waits'), { opencode: { do: 'stream', open: false } }, { sleep: 400 }, add('More'), all, { opencode: { do: 'stream', open: true } }, { sleep: 6000 }, end(), sent, all] },
-  { id: 'queue-unfinished-tail', chats: [chat('ses_scene0001', { messages: undefined } as never)], steps: [{ opencode: { do: 'chat', chat: { id: S, title: 'Scene', directory: '/p/project' }, messages: [{ id: 'msg_scene0001', type: 'assistant', content: [], time: { created: 1700000000000 } }] } }, add('Old tail does not matter'), sent, all] },
+  { id: 'queue-unfinished-tail', chats: [chat(S)], steps: [{ opencode: { do: 'chat', chat: { id: S, title: 'Scene', directory: '/p/project' }, messages: [{ id: 'msg_scene0001', type: 'assistant', content: [], time: { created: 1700000000000 } }] } }, add('Old tail does not matter'), sent, all] },
   { id: 'queue-file-of-the-old-server', chats: [chat(), { do: 'start', id: S }], files: { 'data/message-queue.json': { version: 1, revision: 5, sessions: { [S]: { directory: '/p/project', items: [{ id: 'queued-1700000000000-abcdefg', createdAt: 1700000000000, content: 'Left over', text: 'Left over', attachments: [], context: [], sendConfig: config }, { id: 'broken' }] }, x: { directory: '/p/project', items: [] }, ses_bad: 4 } } }, steps: [all, end(), sent, all] },
   { id: 'queue-broken-file', files: { 'data/message-queue.json': '{' }, steps: [all, { look: 'data/message-queue.json' }] },
   { id: 'queue-callers', chats: [chat()], steps: [busy, ...(['none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'] as const).flatMap((as): Ask[] => [{ ...all, as }, { ...add(`From ${as}`), as }, { method: 'POST', path: `${at()}/take`, as }, { method: 'DELETE', path: at(), as }, { method: 'PUT', path: `${at()}/order`, body: { itemIds: [] }, as }, { path: `${at()}/items`, raw: '{', as }]), all] },

@@ -96,7 +96,7 @@ test "admitted call keeps the control envelope on asynchronous failure" {
         let b = Broker.new("fixture")
         let call = occaller.Call { caller: .Agent, action: "browser.snapshot", input: std.json.object().finish(),
             directory: "/project", session: "s" }
-        let .Ok(t) = b.control(call,0,false) else { assert(false); return }
+        let .Ok(t) = b.start(Command { action: call.action.clone(), input: call.input.clone(), directory: call.directory.clone(), session: call.session.clone() },0,false) else { assert(false); return }
         let .Some(done) = b.cancel(t.id) else { assert(false); return }
         let reply = control_reply(call,done.outcome)
         let body = std.json.Value.parse(reply.body) ?? .Null

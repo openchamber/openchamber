@@ -1,4 +1,3 @@
-// Installed extension list and the files an extension serves.
 import { packageOf, simple, full, seedFiles, withFiles, pluginKeyFile } from './fixtures.ts';
 import { everyone, get, post, put, del, send, type Scene } from './scenes.ts';
 

@@ -1,5 +1,5 @@
 import type { Scene } from '../types.ts';
-import { createWt, del, get, post, put, sh, waitFailed, waitReady } from './worktrees-build.ts';
+import { createWt, del, get, post, put, sh, waitReady } from './worktrees-build.ts';
 
 export const worktreesListScenes: Scene[] = [
   {

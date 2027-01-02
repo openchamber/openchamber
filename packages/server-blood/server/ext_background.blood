@@ -418,6 +418,7 @@ priv fn ext_task(config: Access, rules: WebRules, pages: std.sync.Shared<std.syn
                 .Frame { work, after } => ext_surface_seen(config, pages, work, after, said),
                 .Job { work, job } => { ext_surface_answered(pages, work, job, said); ext_surface_drain(config, pages, work) },
                 .Reply { conn, ask, frame } => { ext_replied(pages, rules, conn, ask, frame, said); bells_wake(bells) },
+                .Browser { id, name, command, .. } => { browser_said(config, pages, id, name, command, said); bells_wake(bells) },
                 .Page { .. } => (),
             },
         }
