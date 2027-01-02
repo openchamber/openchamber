@@ -106,9 +106,12 @@ if [[ $group == opencode ]]; then
   bun stand.ts "$out/state.json" "$place" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
   rc=0
-  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl || rc=$?
+  local rrc=0
+  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rrc=$?
+  if [[ -n ${PARITY_ONLY:-} && $rrc == 2 ]]; then rrc=0; fi
+  (( rrc == 0 )) || rc=$rrc
   kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
-  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json || rc=$?
+  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
   [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
   exit "$rc"
 fi
