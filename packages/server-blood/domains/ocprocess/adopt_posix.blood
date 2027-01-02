@@ -118,6 +118,21 @@ priv fn proc_env(pid: u64) -> Vec<(str, str)> needs { std.sys.Fs } {
     out
 }
 
+// The process of the record. OpenCode calls itself `OpenCode`, and then nothing of its command line is left, so the
+// name and the arguments prove nothing. A launcher script may have ended and left the program it ran, which has the
+// port of the record. The arguments only find a program that has neither yet.
+priv fn proc_recorded(pid: u64, profile: str, owner: Owner) -> bool needs { occrypt.Crypto, std.sys.Fs } {
+    if !proc_secret(proc_env(pid), owner) { return false }
+    if pid == owner.pid { return owner.born.is_empty() || identity(pid) == owner.born }
+    (owner.port != 0 && proc_ports(pid).contains(owner.port)) || proc_ours(pid, profile, owner.pid)
+}
+
+priv fn proc_secret(env: Vec<(str, str)>, owner: Owner) -> bool needs { occrypt.Crypto } {
+    let secret = proc_value(env, "OPENCODE_PASSWORD")
+    secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD") &&
+        occrypt.same(std.enc.hex_32(occrypt.sha256(secret)), owner.secret)
+}
+
 // The folder and the arguments `begin` gives. An interpreter may stand before them.
 priv fn proc_ours(pid: u64, profile: str, started: u64) -> bool needs { std.sys.Fs } {
     // One that works in a folder of the user names its private folder instead. What runs in a terminal of OpenCode
@@ -149,16 +164,11 @@ priv fn proc_uid(pid: u64) -> bool needs { std.os.Libc } {
 // Only adopt a listener reachable directly on loopback. A specific interface
 // needs a fresh authenticated local transport, so retire it and launch anew.
 priv fn proc_ports(pid: u64) -> Vec<u64> needs { std.sys.Fs } {
-    let words = proc_words(pid, "cmdline")
-    if words.len() < 6 { return [] }
-    let host = words[words.len() - 3].clone()
-    if host != "127.0.0.1" && host != "0.0.0.0" { return [] }
-    let prefix = if host == "0.0.0.0" { "00000000:" } else { "0100007F:" }
     let links = proc_links(pid)
     let out: Vec<u64> = []
     for line in (std.sys.Fs.read_text("/proc/$pid/net/tcp") ?? "").lines() {
         let f = line.split(" ").filter { s => !s.is_empty() }
-        if f.len() < 10 || f[3] != "0A" || !f[1].starts_with(prefix) || !links.contains("socket:[${f[9]}]") { continue }
+        if f.len() < 10 || f[3] != "0A" || !(f[1].starts_with("0100007F:") || f[1].starts_with("00000000:")) || !links.contains("socket:[${f[9]}]") { continue }
         let raw = std.enc.hex_decode_vec(f[1][9..f[1].len()]) ?? continue
         if raw.len() == 2 { out.push(raw[0].to_u64() * 256 + raw[1].to_u64()) }
     }
@@ -184,12 +194,13 @@ priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs 
     for row in std.sys.Fs.list("/proc") ?? [] {
         let pid = std.num.parse_u64(row.name) ?? continue
         if !proc_uid(pid) { continue }
+        if owner is .Some(o) {
+            if proc_recorded(pid, profile, o) { seen.ours.push(pid); continue }
+            // A command OpenCode started. It ends with the group.
+            if proc_secret(proc_env(pid), o) { continue }
+        }
         if proc_ours(pid, profile, started) {
-            let env = proc_env(pid)
-            let secret = proc_value(env, "OPENCODE_PASSWORD")
-            let proven = if owner is .Some(o) { secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD") &&
-                occrypt.same(std.enc.hex_32(occrypt.sha256(secret)), o.secret) } else { false }
-            if proven { seen.ours.push(pid) } else { seen.strange.push(pid) }
+            seen.strange.push(pid)
         } else if search {
             for link in proc_links(pid) { if link.starts_with(database) && link.contains(".db") { seen.strange.push(pid); break } }
         }
@@ -207,6 +218,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
     let lock: Option<ocdirlock.Held> = .Some(open_profile(profile)?)
     errdefer release(move lock)
     let owner = owner_read(profile)
+    let known = if owner is .Some(o) { o.pid } else { 0 }
     let pid: u64 = 0
     let group: Vec<u64> = []
     for turn in 0..21 {
@@ -214,7 +226,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
         if turn > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 50000000 }) }
         let seen = left_scan(profile, owner, home)
         // A launcher script and the program it runs carry the same password. The script leads.
-        let first = seen.ours.filter { p => !seen.ours.contains(proc_parent(p)) }
+        let first = if seen.ours.contains(known) { let leader: Vec<u64> = [known]; leader } else { seen.ours.filter { p => !seen.ours.contains(proc_parent(p)) } }
         pid = if !seen.strange.is_empty() { seen.strange[0] } else if first.is_empty() { 0 } else { first[0] }
         group = seen.ours.clone()
         if seen.strange.is_empty() && first.len() < 2 {
@@ -226,7 +238,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
             left.leads = proc_group(pid)
             let secret = proc_value(left.env, "OPENCODE_PASSWORD")
             let .Some(o) = owner else { left_close(left); continue }
-            if !proc_ours(pid, profile, o.pid) || std.enc.hex_32(occrypt.sha256(secret)) != o.secret || left_ended(left, 0) {
+            if !proc_recorded(pid, profile, o) || left_ended(left, 0) {
                 left_close(left)
                 continue
             }
