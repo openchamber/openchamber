@@ -64,7 +64,14 @@ const tree = (server: Server, folder: string): Json => (existsSync(at(server, fo
     return [name, existsSync(file) ? `${(statSync(file).mode & 0o777).toString(8)} ${readFileSync(file).toString('base64')}` : 'none'];
   })),
 } : 'no folder');
-const journal = (play: Play, step: string) => { for (const server of [play.hub, play.peer]) play.file(`${step} ${server === play.hub ? 'hub' : 'machine'}`, server, 'machine-work/session-moves.json'); };
+// A Blood job also names the process that carries it, so that two servers on one machine never both take it up. The old
+// server had no such field, and its id would shift every id after it.
+const journal = (play: Play, step: string) => {
+  for (const server of [play.hub, play.peer]) play.file(`${step} ${server === play.hub ? 'hub' : 'machine'}`, server, 'machine-work/session-moves.json', '', (value) => {
+    const jobs = isFields(value) ? value.jobs : undefined;
+    for (const job of isFields(jobs) ? Object.values(jobs) : []) if (isFields(job)) delete job.server;
+  });
+};
 
 const ID = 'ses_7d1e1f2d66ffeaaaaaaaaaaaa';
 const message = (id: string, which: string) => `msg_7d1e0${{ one: 'd355001', two: 'd637001', three: 'db49001' }[which]}${id.slice(-14)}`;

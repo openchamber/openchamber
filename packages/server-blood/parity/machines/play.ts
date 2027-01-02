@@ -124,10 +124,10 @@ export class Play {
     }
     this.records.push({ step: `${step}: sent to the machine`, value: Object.fromEntries([...shown].sort(([a], [b]) => a.localeCompare(b))) });
   }
-  file(step: string, server: Server, name: string, key = '') {
+  file(step: string, server: Server, name: string, key = '', without: (value: Json) => void = () => {}) {
     const file = path.join(server.dir, 'data', name);
     let value: Json = '<missing>';
-    if (existsSync(file)) { const text = readFileSync(file, 'utf8'); try { value = parsed(text); } catch { value = text; } }
+    if (existsSync(file)) { const text = readFileSync(file, 'utf8'); try { value = parsed(text); without(value); } catch { value = text; } }
     this.note(`${step}: ${name}`, key ? ((isFields(value) ? value[key] : undefined) ?? '<missing>') : value);
   }
   calls(step: string, server: Server, program: string) { this.note(`${step}: ${program}`, callsOf(server, program).map((item) => item.args)); }
