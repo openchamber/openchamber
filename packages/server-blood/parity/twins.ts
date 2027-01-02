@@ -49,7 +49,8 @@ export class Place {
     writeFileSync(path.join(this.project, 'a.txt'), 'one\n');
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid', ...args], { cwd: this.project, env: { PATH: '/usr/bin:/bin', HOME: this.home, GIT_CONFIG_NOSYSTEM: '1' } });
     git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'first');
-    writeFileSync(path.join(this.data, 'settings.json'), JSON.stringify({ projects: [{ id: this.projectId, path: this.project, label: 'Lab', addedAt: 1700000000000 }], activeProjectId: this.projectId, lastDirectory: this.project }));
+    const opencode = path.join(homedir(), '.opencode/bin/opencode');
+    writeFileSync(path.join(this.data, 'settings.json'), JSON.stringify({ projects: [{ id: this.projectId, path: this.project, label: 'Lab', addedAt: 1700000000000 }], activeProjectId: this.projectId, lastDirectory: this.project, ...(existsSync(opencode) ? { opencodeBinary: opencode } : {}) }));
     this.openModel();
   }
   // A model provider on this machine, so a turn really runs and can be held open.
