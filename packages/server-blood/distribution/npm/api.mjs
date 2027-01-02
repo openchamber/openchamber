@@ -396,6 +396,7 @@ async function startCommand(options) {
       console.log(`Waiting for the older OpenChamber server to stop (PID: ${older.join(', ')})`);
       process.send(message);
       while (older.some(alive)) await new Promise(resolve => setTimeout(resolve, 100));
+      env.OPENCHAMBER_SERVER_ENTRY = 'waited';
     }
   }
   // Bun has no execve.
