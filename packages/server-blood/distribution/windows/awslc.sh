@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build the AWS-LC of domains/occrypt for Windows from its pinned source, on Linux.
 #
-#   awslc.sh PACKAGE-CACHE x64|arm64
+#   awslc.sh PACKAGE-CACHE x64|arm64 [--check]
+#
+# --check builds nothing. It fails and names the command when the cache has none or one built another way.
 #
 # The published x64 archive needs the static CRT of Visual Studio, which a frozen
 # kit does not have, and there is none for arm64. Zig brings the headers and the
@@ -19,14 +21,24 @@ manifest=$here/../../domains/occrypt/package.blood
 hash=$(sed -n "/target: \"windows-$arch\"/,/}/s/.*sha256: \"\([0-9a-f]*\)\".*/\1/p" "$manifest")
 source=$(sed -n "/target: \"windows-$arch\"/,/}/s/.*url: \"\([^\"]*\)\".*/\1/p" "$manifest")
 [[ ${#hash} == 64 ]]
-# Both targets come from the same source, so the directory says which one it is, and with which additions.
-compat=$(sha256sum < "$here/awslc-compat.c" | cut -d' ' -f1)
+# Both targets come from the same source, so the directory says which one it is, and how it was built.
+compat=$(cat "$here/awslc.sh" "$here/awslc-compat.c" "$here/../awslc.sh" | sha256sum | cut -d' ' -f1)
+# A second run waits for the first and finds its result.
+if [[ ${3:-} != --check ]]; then
+  mkdir -p "$pkgs/native"
+  exec 9> "$pkgs/native/.windows.lock"
+  flock 9
+fi
 if [[ -s $pkgs/native/$hash/.archive-sha256 ]]; then
   if [[ $(<"$pkgs/native/$hash/target") != "$arch" ]]; then
     echo "$pkgs already has AWS-LC for the other Windows target" >&2
     exit 1
   fi
   [[ ! -s $pkgs/native/$hash/compat || $(<"$pkgs/native/$hash/compat") != "$compat" ]] || exit 0
+fi
+if [[ ${3:-} == --check ]]; then
+  printf 'The AWS-LC in this package cache is missing or out of date. Run once, with network:\n  bash %q %q %s\n' "$here/awslc.sh" "$pkgs" "$arch" >&2
+  exit 1
 fi
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/awslc
 mkdir -p "$cache" "$pkgs/native"

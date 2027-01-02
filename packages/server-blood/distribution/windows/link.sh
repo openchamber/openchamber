@@ -14,6 +14,8 @@ esac
 out=$(realpath -m "$4")
 [[ ! -e $out && ! -L $4 && ! -e $kit/allow-unbacked && ! -L $kit/allow-unbacked ]]
 cmp "$kit/include/winfs.h" "$stage/domains/ocdirlock/winfs.h"
+# An old one links only by luck, and this step may have no network to build another.
+bash "$here/awslc.sh" "${BLOOD_CACHE_DIR:-$HOME/.cache/blood}/v1/pkgs" "$3" --check
 tmp=$(mktemp -d "$(dirname "$out")/.link.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
