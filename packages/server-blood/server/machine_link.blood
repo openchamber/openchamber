@@ -26,7 +26,7 @@ priv struct MachineBook {
 // stays the same, the loop has nothing to read.
 priv struct MachineLook { stamp: str = "", none: bool = false }
 
-priv fn MachineLook.still(mut look: MachineLook, config: Access) -> bool needs { std.os.Libc } {
+fn MachineLook.still(mut look: MachineLook, config: Access) -> bool needs { std.os.Libc } {
     let stamp = match (try std.os.lstat("${config.profile.path}/nodes/nodes.json")) {
         .Ok(st) => {
             let time = std.sys.stat_mtime(st)
@@ -41,7 +41,7 @@ priv fn MachineLook.still(mut look: MachineLook, config: Access) -> bool needs {
     same
 }
 
-priv fn MachineLook.settle(mut look: MachineLook, book: Option<MachineBook>) {
+fn MachineLook.settle(mut look: MachineLook, book: Option<MachineBook>) {
     // Without a book the file may still name machines that the policy hides for now.
     look.none = match book { .Some(found) => found.rows.is_empty() && found.hidden.is_empty(), .None => look.stamp == "none" }
 }

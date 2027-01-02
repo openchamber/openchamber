@@ -235,6 +235,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let refresh = fork {
                 let baseline = if valid_profile(config) { octhemes.fingerprint(config.profile.path) } else { "" }
                 let settings_watch = SettingsWatch {}
+                let followed = ""
                 let next_theme_scan = std.sys.Clock.now() + 1000000000
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     skill_tick(config, skills)
@@ -246,7 +247,11 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                             bells_wake(bells)
                         }
                         settings_look(mut settings_watch, config, pages)
-                        identities_follow(config, pages)
+                        // Projects are in the settings, so the same file has the same ones.
+                        if followed.is_empty() || settings_watch.stamp != followed {
+                            followed = settings_watch.stamp.clone()
+                            identities_follow(config, pages)
+                        }
                         next_theme_scan = std.sys.Clock.now() + 1000000000
                     }
                     let clock = std.sys.Clock.now()

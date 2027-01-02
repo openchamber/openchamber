@@ -3,7 +3,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -195,30 +194,4 @@ int32_t ocpreview_near(int32_t fd) {
 int32_t ocpreview_poll(void *rows, uint64_t len, int32_t ms) {
     int rc = poll(rows, len / sizeof(struct pollfd), ms);
     return rc < 0 && errno != EINTR ? -1 : rc < 0 ? 0 : rc;
-}
-
-// The last good looks at a folder, each for a second. `keep` records one, otherwise the answer says whether it
-// still counts. Windows has its own in ocdirlock.
-int32_t ocpreview_look(const uint8_t *key, uint64_t length, int32_t keep) {
-    enum { LOOKS = 8, LOOK_KEY = 8192 };
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static struct { uint64_t until, length; uint8_t key[LOOK_KEY]; } looks[LOOKS];
-    static unsigned next;
-    struct timespec at;
-    if (!length || length > LOOK_KEY || clock_gettime(CLOCK_MONOTONIC, &at)) return 0;
-    uint64_t now = (uint64_t)at.tv_sec * 1000 + (uint64_t)at.tv_nsec / 1000000;
-    int32_t good = 0;
-    pthread_mutex_lock(&lock);
-    unsigned i = 0;
-    while (i < LOOKS && (looks[i].length != length || memcmp(looks[i].key, key, (size_t)length))) i++;
-    if (keep) {
-        if (i == LOOKS) {
-            i = next++ % LOOKS;
-            looks[i].length = length;
-            memcpy(looks[i].key, key, (size_t)length);
-        }
-        looks[i].until = now + 1000;
-    } else good = i < LOOKS && now < looks[i].until;
-    pthread_mutex_unlock(&lock);
-    return good;
 }

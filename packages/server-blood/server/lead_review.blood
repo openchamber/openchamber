@@ -296,6 +296,13 @@ priv fn review_leftovers(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     }
 }
 
+priv fn lead_reviews_rest(r: LeadReviews, now: u64) -> bool {
+    if !r.due.is_empty() { return false }
+    for (_,at) in r.left { if at <= now { return false } }
+    for (_,at) in r.retry.entries() { if at <= now { return false } }
+    true
+}
+
 priv fn lead_review_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, stop: std.sync.Channel<u8>)
     needs { http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } {
@@ -304,9 +311,12 @@ priv fn lead_review_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     let recovered = false
     while dream_pause(stop,500) {
         let here = opencode_here(config,pages)
-        if !valid_profile(here) { continue }
         let connected = pages.with_mutex { mut p => p.connected && p.lead_time.ready }
         let leading = leads(here)
+        // Nothing of this needs the profile as long as no brief changed and no review is due.
+        if recovered && leading && connected && briefs is .Some(old) && team_files(here,".md") is .Some(files) &&
+            team_changed(old,files).is_empty() && pages.with_mutex({ mut p => lead_reviews_rest(p.lead_reviews,machine_time()) }) { continue }
+        if !valid_profile(here) { continue }
         if !leading { briefs = .None }
         else if team_files(here,".md") is .Some(files) {
             if briefs is .Some(old) { for id in team_changed(old,files) { if !id.ends_with(".team") && connected { provide { TimerGate(here,pages) } { brief_changed(here,pages,queue,id) } } } }

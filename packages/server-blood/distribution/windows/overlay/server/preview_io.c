@@ -250,6 +250,3 @@ int32_t ocpreview_poll(void *rows, uint64_t len, int32_t ms) {
     if (rc == SOCKET_ERROR) return WSAGetLastError() == WSAEINTR ? 0 : -1;
     return rc;
 }
-
-// See ocdl_look.
-int32_t ocpreview_look(const uint8_t *key, uint64_t length, int32_t keep) { (void)key; (void)length; (void)keep; return 0; }
