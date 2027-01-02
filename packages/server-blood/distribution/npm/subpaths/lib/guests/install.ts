@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { binding } from '../../native.js';
@@ -30,7 +30,7 @@ const register = binding<(store: Store, id: string, root: string, source: Source
   storageId: StorageId, portable: ExtensionSource | null) => Store>('spaces.registerGuest');
 const unregister = binding<(store: Store, id: string, preserve: boolean) => Store>('spaces.unregisterGuest');
 const fail = (code: string, id?: string) => ({ ok: false, code, ...(id && { id }) } as const);
-const remove = (root: string) => rm(root, { force: true, recursive: true });
+const remove = (root: string) => fsp.rm(root, { force: true, recursive: true });
 const text = z.string().trim().min(1);
 const request = z.object({ path: text.optional(), url: text.optional(), gitIdentityId: text.max(128).optional(),
   replace: z.boolean().optional() }).refine(value => Boolean(value.path) !== Boolean(value.url));
@@ -120,7 +120,7 @@ async function copied(file: string, options: Options, input: Buffer | GitOrigin)
   const origin = Buffer.isBuffer(input) ? undefined : input;
   const source = origin ? 'git' : 'zip';
   const copies = guestCopiesDir(file);
-  await mkdir(copies, { recursive: true });
+  await fsp.mkdir(copies, { recursive: true });
   const stage = join(copies, `.tmp-${process.pid}-${randomUUID()}`);
   try {
     const prepared = Buffer.isBuffer(input) ? await extractZipBuffer(input, stage)
@@ -142,7 +142,7 @@ async function copied(file: string, options: Options, input: Buffer | GitOrigin)
     async function publish(): Promise<Result> {
       const dest = join(copies, id);
       const store = await readExtensionStore(file);
-      const actual = await realpath(dest).catch(async () => join(await realpath(copies).catch(() => copies), id));
+      const actual = await fsp.realpath(dest).catch(async () => join(await fsp.realpath(copies).catch(() => copies), id));
       const exists = store.paths.some(entry => [dest, actual].includes(resolve(entry)));
       if (exists) {
         if (!replace) return fail('already-installed', id);
@@ -150,15 +150,15 @@ async function copied(file: string, options: Options, input: Buffer | GitOrigin)
         if (!result.ok) return result;
       }
       if (sync) {
-        if (await lstat(dest).catch((error: NodeJS.ErrnoException) => {
+        if (await fsp.lstat(dest).catch((error: NodeJS.ErrnoException) => {
           if (error.code === 'ENOENT') return null;
           throw error;
         })) return fail('checkout-exists');
       } else await remove(dest);
-      await rename(root, dest);
+      await fsp.rename(root, dest);
       let keep = false;
       try {
-        const result = await persist(guest, await realpath(dest), source, file, options, origin, portable);
+        const result = await persist(guest, await fsp.realpath(dest), source, file, options, origin, portable);
         keep = result.ok;
         return result.ok && exists ? { ...result, replaced: true } : result;
       } finally { if (!keep) await remove(dest); }
@@ -173,11 +173,11 @@ export const installGuestFromGitSource: typeof API.installGuestFromGitSource = (
 });
 export const installGuestFromPath: typeof API.installGuestFromPath = async (path, file, { openchamberVersion, replace, folders } = {}) => {
   if (!isAbsolute(path)) return fail('invalid-path');
-  const info = await stat(path).catch(() => null);
+  const info = await fsp.stat(path).catch(() => null);
   if (!info) return fail('not-found');
   const options = { openchamberVersion, replace, folders };
   if (info.isFile() && path.toLowerCase().endsWith('.zip')) {
-    const data = info.size > archiveLimit ? null : await readFile(path).catch(() => null);
+    const data = info.size > archiveLimit ? null : await fsp.readFile(path).catch(() => null);
     return data ? copied(file, options, data) : fail('not-found');
   }
   const root = await resolveGuestPackageRoot(path);

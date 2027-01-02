@@ -1,10 +1,8 @@
-// Projects that are not the top of an ordinary checkout: a folder inside one, a submodule, a worktree of a
-// bare repository, a checkout its group may write to and one whose settings include another file.
 import type { Scene, Step } from './types.ts';
 
 const git = 'git -c user.name=a -c user.email=a@b.c -c protocol.file.allow=always';
 const identity = 'git config user.name a; git config user.email a@b.c';
-const shapes: Record<string, { make: string; folder: string }> = {
+const shapes = {
   inside: { folder: 'top/sub', make: `git init -q -b main top; cd top; ${identity}; mkdir sub; echo 1 > f; echo 1 > sub/f; echo 1 > sub/g; ${git} add -A; ${git} commit -q -m first; echo 2 >> f; echo 2 >> sub/g` },
   submodule: { folder: 'top/mod', make: `git init -q -b main lib; (cd lib; echo 1 > f; echo 1 > g; ${git} add -A; ${git} commit -q -m lib); git init -q -b main top; cd top; ${git} submodule add -q ../lib mod 2> /dev/null; ${git} commit -q -m mod; cd mod; ${identity}; echo 2 >> f; echo 2 >> g` },
   bare: { folder: 'store/one', make: `git init -q -b main lib; (cd lib; echo 1 > f; echo 1 > g; ${git} add -A; ${git} commit -q -m lib); git clone -q --bare lib store/.bare; printf 'gitdir: ./.bare\\n' > store/.git; cd store; ${identity}; git worktree add -q one -b one; echo 2 >> one/f; echo 2 >> one/g` },

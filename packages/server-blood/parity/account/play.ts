@@ -1,10 +1,8 @@
-// One chain of scenes on one pair of computers, with the account service both of them talk to.
-// It runs in a network of its own, because the address of the service is fixed.
-//   unshare -rn sh -c 'ip link set lo up; bun account/play.ts <chain> <kind-kind> <old checkout> <blood binary> <out.json>'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { z } from 'zod';
 import { hubIdentity, peerIdentity, startRelay, startServer, stopAll, type Server } from '../machines/world.ts';
 import { PASSWORD } from '../fixtures.ts';
 import type { Json } from '../model.ts';
@@ -21,20 +19,27 @@ export type Kind = 'old' | 'blood';
 const quiet = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag', 'vary']);
 type Options = { old: string; blood: string; binds: string[] };
 const BASE = '/api/openchamber-account';
+const credentialInput = z.object({ id: z.string().optional(), integrationID: z.string(), label: z.string().optional(), value: z.any(), activate: z.boolean().optional() }).loose();
+const packageJson = z.object({ version: z.string() }).loose();
+const kitAnswer = z.object({ kit: z.string() }).loose();
+const signedInAccount = z.object({ deviceId: z.string() }).loose();
+const pairKinds = z.tuple([z.enum(['old', 'blood']), z.enum(['old', 'blood'])]);
+const isNumber = (value: Json): value is number => value === Number(value);
+const isText = (value: Json): value is string => value === String(value);
+const isRecord = (value: Json): value is { [key: string]: Json } => value !== null && Object(value) === value && !Array.isArray(value);
 
-// What OpenCode keeps about sign-ins to providers. Keys reach a server only through it.
 type Credential = { id: string; integrationID: string; label: string; active: boolean; value: Json };
 const openCode = () => {
   const list: Credential[] = [];
   let made = 0;
-  const reply = (value: unknown, status = 200) => Response.json(value, { status });
+  const reply = <T>(value: T, status = 200) => Response.json(value, { status });
   return {
     list,
     add(integrationID: string, value: Json, label = 'API key') { made += 1; const item = { id: `cred_invented${made}`, integrationID, label, active: true, value }; list.push(item); return item; },
     answer: (method: string, at: string, body: string): Response | undefined => {
       if (at === '/api/credential' && method === 'GET') return reply({ data: list });
       if (at === '/api/credential' && method === 'POST') {
-        const input = JSON.parse(body) as { id?: string; integrationID: string; label?: string; value: Json; activate?: boolean };
+        const input = credentialInput.parse(JSON.parse(body));
         made += 1;
         if (input.activate !== false) for (const item of list) if (item.integrationID === input.integrationID) item.active = false;
         const item = { id: input.id ?? `cred_made${made}`, integrationID: input.integrationID, label: input.label ?? 'API key', active: input.activate !== false, value: input.value };
@@ -47,10 +52,10 @@ const openCode = () => {
     },
   };
 };
+type Draft = { kind: Kind; code: ReturnType<typeof openCode>; events: Json[]; from: number };
 export type Machine = { server: Server; kind: Kind; code: ReturnType<typeof openCode>; events: Json[]; from: number; listening: AbortController };
 
-// The old checkout and this one: a release must not show as a difference.
-const versions = new Set([path.join(process.argv[2] ?? '.', 'package.json'), path.join(import.meta.dir, '../../../../package.json')].filter(existsSync).map((file) => JSON.parse(readFileSync(file, 'utf8')).version as string));
+const versions = new Set([path.join(process.argv[2] ?? '.', 'package.json'), path.join(import.meta.dir, '../../../../package.json')].filter(existsSync).map((file) => packageJson.parse(JSON.parse(readFileSync(file, 'utf8'))).version));
 
 export class Play {
   records: Record[] = [];
@@ -66,13 +71,10 @@ export class Play {
     if (!found) { found = `<${kind} ${[...this.names.values()].filter((item) => item.startsWith(`<${kind} `)).length + 1}>`; this.names.set(value, found); }
     return found;
   }
-  // Keys, codes and sealed bytes are random. The same value keeps its name, so a mixed up one still shows.
-  // Names are given in the order of sorted fields: two servers may write the same object in another order.
   calm(value: Json, key = ''): Json {
-    // A sealed object is a few bytes longer or shorter by what its random ids compress to.
-    if (key === 'size' && typeof value === 'number') return `<about ${Math.round(value / 64) * 64}>`;
-    if (typeof value === 'number') return Math.abs(value - Date.now()) < 8 * 86_400_000 || Math.abs(value * 1000 - Date.now()) < 8 * 86_400_000 ? '<now>' : value;
-    if (typeof value === 'string') {
+    if (key === 'size' && isNumber(value)) return `<about ${Math.round(value / 64) * 64}>`;
+    if (isNumber(value)) return Math.abs(value - Date.now()) < 8 * 86_400_000 || Math.abs(value * 1000 - Date.now()) < 8 * 86_400_000 ? '<now>' : value;
+    if (isText(value)) {
       if (['signature', 'sig', 'tag', 'enrolNonce', 'wrap', 'recoveryWrap', 'recoveryBox', 'keyring', 'selfWrap', 'hashKey', 'lanSig', 'nonce', 'secret', 'codeKey', 'commitId', 'bytes', 'admission', 'recoveryAdmissionHash', 'commit', 'digest', 'd'].includes(key) && /^[\w-]{8,}$/.test(value)) return `<${key} ${value.length > 1000 ? 'long' : value.length}>`;
       if (key === 'token' && /^[\w-]{43}$/.test(value)) return '<token>';
       if ((key === 'x' || key === 'y') && value.length === 43) return `<${key}>`;
@@ -84,7 +86,6 @@ export class Play {
       if (/version$/i.test(key) && versions.has(text)) return '<version>';
       return text.replace(/ssh_candidate_\w+/g, 'ssh_candidate_<id>').replace(/SHA256:[\w+/]{43}/g, (found) => this.name('fingerprint', found)).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<now>')
         .replace(/\b1[789]\d{11}\b/g, '<now>').replace(/openchamber-export-\d{4}-\d\d-\d\d/g, 'openchamber-export-<day>')
-        // Express prints its own stack there, with paths on the disk.
         .replace(/<pre>[\s\S]*<\/pre>/g, '<pre><an error page></pre>')
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/OCK1(-[0-9A-Z]{4,5})+|(?:[0-9A-Z]{4,5}-){6,}[0-9A-Z]{1,5}/g, (found) => this.name('kit', found))
@@ -96,10 +97,9 @@ export class Play {
         .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{12}\b/g, (found) => this.name('node', found))
         .replace(/\b127\.0\.0\.1:\d+\b/g, '127.0.0.1:<port>').replace(/localhost:\d+/g, 'localhost:<port>');
     }
-    // Tasks of another machine arrive in the order of their sealed names, which are random.
     if (Array.isArray(value) && ['tasks', 'scheduledTasks'].includes(key)) value = [...value].sort((a: any, b: any) => (String(a?.id) < String(b?.id) ? -1 : 1));
     if (Array.isArray(value)) return value.map((item) => this.calm(item, key));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([name, item]) => [this.calm(name) as string, this.calm(item, name)]));
+    if (isRecord(value)) return Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([name, item]) => [String(this.calm(name)), this.calm(item, name)]));
     return value;
   }
   note(step: string, value: Json) {
@@ -110,7 +110,7 @@ export class Play {
   }
   async send(at: Machine, method: string, target: string, { body, raw, who = 'owner', headers = {}, timeout = 60_000 }: Ask = {}): Promise<Answer> {
     const server = at.server;
-    const all: { [key: string]: string } = { 'accept-encoding': 'identity', origin: server.url, 'sec-fetch-site': 'same-origin', ...headers };
+    const all = { 'accept-encoding': 'identity', origin: server.url, 'sec-fetch-site': 'same-origin', ...headers };
     if (who === 'owner') all.cookie = server.cookie;
     else if (who !== 'none') all.authorization = `Bearer ${who}`;
     const payload = raw ?? (body === undefined ? undefined : JSON.stringify(body));
@@ -126,30 +126,32 @@ export class Play {
   }
   async ask(step: string, at: Machine, method: string, target: string, options: Ask = {}, fits: (body: any) => boolean = () => true): Promise<Answer> {
     const send = () => this.send(at, method, target, options).catch((error): Answer => ({ status: 0, headers: {}, body: String(error), text: '' }));
-    // The answer that fits is the one compared: a second question may already meet the next state.
     const end = Date.now() + 20_000;
     let reply = await send();
     while (!fits(reply.body) && Date.now() < end) { await Bun.sleep(150); reply = await send(); }
     this.note(step, { status: reply.status, headers: reply.headers, body: reply.body });
-    const last = this.records.at(-1) as Record;
-    last.asked = { method, target: (/^\/(api|auth)/.test(target) ? target : BASE + target).split('?')[0] as string, who: options.who === undefined || options.who === 'owner' ? 'owner' : options.who === 'none' ? 'none' : 'device', status: reply.status };
+    const last = this.records.at(-1);
+    if (!last) throw new Error('the answer was not recorded');
+    const [route = ''] = (/^\/(api|auth)/.test(target) ? target : BASE + target).split('?');
+    last.asked = { method, target: route, who: options.who === undefined || options.who === 'owner' ? 'owner' : options.who === 'none' ? 'none' : 'device', status: reply.status };
     return reply;
   }
   async until(step: string, at: Machine, target: string, fits: (body: any, reply: Answer) => boolean, seconds = 30): Promise<Answer> {
     const end = Date.now() + seconds * 1000;
     let reply = await this.send(at, 'GET', target);
     while (!fits(reply.body, reply) && Date.now() < end) { await Bun.sleep(150); reply = await this.send(at, 'GET', target); }
-    if (step) this.note(step, { status: reply.status, body: reply.body, ...(Date.now() >= end ? { waited: 'to the end' } : {}) });
+    if (step) {
+      const waited = Date.now() >= end;
+      const noted = waited ? { status: reply.status, body: reply.body, waited: 'to the end' } : { status: reply.status, body: reply.body };
+      this.note(step, noted);
+    }
     return reply;
   }
   async wait(what: () => boolean, seconds = 20) { const end = Date.now() + seconds * 1000; while (!what() && Date.now() < end) await Bun.sleep(100); return what(); }
-  // What the servers asked the service since the last look. The same question asked again says nothing new,
-  // and how often a background pass came round depends on the clock.
   passed(step: string, keep: (item: Logged) => boolean = () => true) {
     const list = this.service.log.slice(this.seen);
     this.seen = this.service.log.length;
     const shown = new Map<string, Json>();
-    // The phone is played here, and how often it looks for its answer is a matter of speed.
     for (const item of list.filter((entry) => keep(entry) && !entry.headers['user-agent']?.startsWith('Bun/'))) {
       const name = `${item.who} ${item.method} ${String(this.calm(item.path))} ${item.status}`;
       shown.set(name, this.calm({ headers: item.headers, body: item.body }));
@@ -166,57 +168,50 @@ export class Play {
     const root = path.join(at.server.dir, 'data', folder);
     this.note(`${step}: ${folder}/`, existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((name) => statSync(path.join(root, name)).isFile()).sort() : '<missing>');
   }
-  // Events of a server since the last look, each different one once.
-  // Forgets what was told so far: how much of it came before this moment is chance.
   async drained(at: Machine) { await this.told('', at); this.records.pop(); this.lastTold.delete(at); }
   async told(step: string, at: Machine, type = /^openchamber:account/, brief = false) {
     await Bun.sleep(300);
-    // Both servers tell the state of sync at most once a second, so an early look finds kinds
-    // they had not come to yet. The event that says what the server answers by now is the last.
+    const events: any[] = at.events;
     if (String(type).includes('sync-changed')) {
       const states = (status: any) => JSON.stringify(Object.entries(status?.namespaces ?? {}).map(([name, kind]: any) => [name, kind.state]).sort());
-      await this.until('', at, '/sync/status', (body) => !body.configured || states(body.status) === states((at.events as any[]).findLast((event) => type.test(event?.type ?? ''))?.properties?.status), 5);
+      await this.until('', at, '/sync/status', (body) => !body.configured || states(body.status) === states(events.findLast((event) => type.test(event?.type ?? ''))?.properties?.status), 5);
     }
-    const list = at.events.slice(at.from).filter((event: any) => type.test(event?.type ?? event?.payload?.type ?? ''));
-    at.from = at.events.length;
+    const list = events.slice(at.from).filter((event: any) => type.test(event?.type ?? event?.payload?.type ?? ''));
+    at.from = events.length;
     const shown: string[] = [];
-    // Which kind was on its way when an event left is a matter of milliseconds.
-    for (const event of list as any[]) for (const item of [event?.properties?.status, ...Object.values(event?.properties?.status?.namespaces ?? {})] as any[]) if (item && ['syncing', 'idle'].includes(item.state)) { item.state = 'idle or syncing'; if ('lastSyncedAt' in item) item.lastSyncedAt = Date.now(); }
-    // The old server names a waiting device a moment after it first shows it. One that
-    // came through an invitation waits only until the same look lets it in.
+    for (const event of list) {
+      const statuses: any[] = [event?.properties?.status, ...Object.values(event?.properties?.status?.namespaces ?? {})];
+      for (const item of statuses) if (item && ['syncing', 'idle'].includes(item.state)) { item.state = 'idle or syncing'; if ('lastSyncedAt' in item) item.lastSyncedAt = Date.now(); }
+    }
     const named = list.filter((event: any) => !(event?.properties?.accounts ?? []).some((account: any) => account.pendingEnrolments?.some((item: any) => item.deviceName === null) || account.invitation && account.pendingEnrolments?.length));
-    // The last state may be told again, and whether that is before or after this look is chance.
     const last = this.lastTold.get(at);
-    // A heartbeat and a look at the accounts both notice a removal. How far the next account
-    // has come when the event leaves depends on which of them is first, on the old server too.
-    if (brief) for (const event of named as any[]) if (event?.properties?.signedOutRemotely?.length && event.properties.status?.machine) event.properties.status.machine = '<the next account>';
+    if (brief) for (const event of named) if (event?.properties?.signedOutRemotely?.length && event.properties.status?.machine) event.properties.status.machine = '<the next account>';
     for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
-    if (shown.length) this.lastTold.set(at, shown.at(-1) as string);
-    // How many looks at the way to a new state were told is a matter of speed.
+    const newest = shown.at(-1);
+    if (newest !== undefined) this.lastTold.set(at, newest);
     if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"') && later.includes('"signedOutRemotely":[]')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
-    // The state of sync leaves at most once a second, so which steps on the way it shows is chance. The last one counts.
     if (String(type).includes('sync-changed')) shown.splice(0, shown.length - 1);
-    this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));
+    this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text)));
   }
   async signIn(at: Machine, account = 'acc_first', note = false) {
     const started = await this.send(at, 'POST', '/sign-in', { body: {} });
     this.service.answer(started.body.userCode, account);
     const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account) && (!note || body.machine?.instanceId && body.machine.relay !== 'none'), 20);
     if (note) this.note('signed in', { status: reply.status, body: reply.body });
-    return (this.read(at, 'openchamber-account.json')?.accounts ?? []).find((item: any) => item.accountId === account)?.deviceId as string;
+    const found = (this.read(at, 'openchamber-account.json')?.accounts ?? []).find((item: any) => item.accountId === account);
+    return signedInAccount.parse(found).deviceId;
   }
   keys = async (at: Machine, account = 'acc_first') => (await this.send(at, 'GET', '/keys')).body?.accounts?.find((item: any) => item.accountId === account);
   async keysAre(at: Machine, state: string, account = 'acc_first', seconds = 30) { return this.until('', at, '/keys', (body) => body.accounts?.find((item: any) => item.accountId === account)?.keys === state, seconds); }
   async setUp(at: Machine, account = 'acc_first') {
     await this.keysAre(at, 'needs-setup', account);
-    const kit = (await this.send(at, 'POST', `/accounts/${account}/keys/setup`)).body.kit as string;
+    const kit = kitAnswer.parse((await this.send(at, 'POST', `/accounts/${account}/keys/setup`)).body).kit;
     await this.send(at, 'POST', `/accounts/${account}/keys/draft/confirm`, { body: { check: kit.replaceAll('-', '').slice(-4) } });
     await this.keysAre(at, 'ready', account);
     return kit;
   }
-  // The machine `at` joins through a code typed on `by`.
-  session(at: Machine, claims: { [name: string]: unknown }): string {
-    const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  session(at: Machine, claims: { accountId: string; accessEpoch: number; browserDeviceId: string }): string {
+    const part = <T>(value: T) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const at0 = Math.floor(Date.now() / 1000);
     const text = `${part({ alg: 'HS256' })}.${part({ type: 'ui-session', ...claims, iat: at0, exp: at0 + 3600 })}`;
     const key = readFileSync(path.join(at.server.dir, 'data/jwt-secret'), 'utf8').trim();
@@ -237,51 +232,56 @@ export class Play {
     await Promise.race([at.server.child.exited, Bun.sleep(8000)]);
     at.server.child.kill('SIGKILL');
     await at.server.child.exited;
-    // The server inside its box ends a moment after the box, and another one refuses a folder in use.
     await Bun.sleep(1000);
     await open(at, kind, this.options, at.server.name, true, extra);
   }
 }
 
-async function open(at: Machine, kind: Kind, { old, blood, binds }: Options, name: string, keep = false, extra: { [name: string]: string } = {}) {
-  at.server = await startServer(name, kind, { old, blood, identity: name === 'a' ? hubIdentity : peerIdentity, keep, binds, answers: { '*': at.code.answer },
-    extra: { OPENCHAMBER_ACCOUNT_API_URL: API, OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.test', NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/parity-ca.pem', ...Object.fromEntries((process.env.ACCOUNT_ENV ?? '').split(' ').filter(Boolean).map((item) => item.split('=') as [string, string])), ...extra } });
-  at.kind = kind;
+async function open(at: Draft | Machine, kind: Kind, { old, blood, binds }: Options, name: string, keep = false, extra: { [name: string]: string } = {}): Promise<Machine> {
+  const server = await startServer(name, kind, { old, blood, identity: name === 'a' ? hubIdentity : peerIdentity, keep, binds, answers: { '*': at.code.answer },
+    extra: { OPENCHAMBER_ACCOUNT_API_URL: API, OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.test', NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/parity-ca.pem', ...Object.fromEntries((process.env.ACCOUNT_ENV ?? '').split(' ').filter(Boolean).map((item) => { const [key = '', value = ''] = item.split('='); return [key, value]; })), ...extra } });
   const listening = new AbortController();
-  at.listening = listening;
-  const reply = await fetch(`${at.server.url}/api/openchamber/events`, { signal: listening.signal, headers: { accept: 'text/event-stream', origin: at.server.url, cookie: at.server.cookie } });
+  const machine = 'server' in at ? Object.assign(at, { server, kind, listening }) : { server, kind, code: at.code, events: at.events, from: at.from, listening };
+  const reply = await fetch(`${machine.server.url}/api/openchamber/events`, { signal: listening.signal, headers: { accept: 'text/event-stream', origin: machine.server.url, cookie: machine.server.cookie } });
   void (async () => {
     const decoder = new TextDecoder();
     let rest = '';
     try {
-      for await (const chunk of reply.body as unknown as AsyncIterable<Uint8Array>) {
-        const parts = (rest + decoder.decode(chunk, { stream: true })).split('\n\n');
+      const body = reply.body;
+      if (!body) throw new Error('the events stream has no body');
+      const reader = body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const parts = (rest + decoder.decode(value, { stream: true })).split('\n\n');
         rest = parts.pop() ?? '';
         for (const part of parts) {
           const data = part.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n');
-          if (data) try { at.events.push(JSON.parse(data) as Json); } catch { at.events.push(data); }
+          if (data) try { machine.events.push(JSON.parse(data)); } catch { machine.events.push(data); }
         }
       }
-    } catch { /* closed */ }
-    if (!listening.signal.aborted) console.error(`the events of ${at.server.name} ended by themselves`);
+    } catch {}
+    if (!listening.signal.aborted) console.error(`the events of ${machine.server.name} ended by themselves`);
   })();
+  return machine;
 }
 
 if (import.meta.main) {
   const [chain = '', pair = '', old = '', blood = '', out = '', only = '.'] = process.argv.slice(2);
-  const scenes = chains[chain];
+  const scenes = chains.get(chain);
   if (!scenes || !/^(old|blood)-(old|blood)$/.test(pair) || !out) throw new Error('Usage: play.ts <chain> <kind-kind> <old checkout> <blood binary> <out.json> [regexp]');
   const service = startService();
   const outside = await startOutside();
-  // One computer reaches another one through a relay there. The other chains leave it dead.
   const relay = chain === 'brought' ? await startRelay() : null;
   if (relay) process.env.ACCOUNT_ENV = `${process.env.ACCOUNT_ENV ?? ''} OPENCHAMBER_RELAY_URL=${relay.url}`;
   let play: Play | null = null;
   try {
-    const [first, second] = pair.split('-') as [Kind, Kind];
-    const made = ([first, second] as Kind[]).map((kind) => ({ kind, code: openCode(), events: [], from: 0 }) as unknown as Machine);
-    await Promise.all(made.map((at, i) => open(at, at.kind, { old, blood, binds: outside.binds }, i === 0 ? 'a' : 'b')));
-    play = new Play(made[0] as Machine, made[1] as Machine, service, await openCore(old), outside, { old, blood, binds: outside.binds });
+    const [first, second] = pairKinds.parse(pair.split('-'));
+    const draft = (kind: Kind): Draft => ({ kind, code: openCode(), events: [], from: 0 });
+    const made = await Promise.all([open(draft(first), first, { old, blood, binds: outside.binds }, 'a'), open(draft(second), second, { old, blood, binds: outside.binds }, 'b')]);
+    const [machineA, machineB] = made;
+    if (!machineA || !machineB) throw new Error('the two computers did not start');
+    play = new Play(machineA, machineB, service, await openCore(old), outside, { old, blood, binds: outside.binds });
     for (const [name, scene] of Object.entries(scenes)) {
       if (!new RegExp(only).test(name)) continue;
       const began = performance.now();

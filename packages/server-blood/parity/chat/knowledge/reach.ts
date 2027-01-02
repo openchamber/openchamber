@@ -1,4 +1,3 @@
-// Projects beside the launch folder: their environment variables, and adding them without the mark of the act.
 import type { Json } from '../../model.ts';
 import type { Ask, Role, Scene, Step } from '../play.ts';
 
@@ -8,9 +7,21 @@ const O = pid('/p/other');
 const NEW = pid('/p/fresh');
 const env = (id: string, tail = '') => `/api/environment/projects/${id}${tail}`;
 const SETTINGS = '/api/config/settings';
-const get = (path: string, as?: Role): Ask => ({ path, ...(as ? { as } : {}) });
-const put = (path: string, body: Json, as?: Role): Ask => ({ method: 'PUT', path, body, ...(as ? { as } : {}) });
-const reload = (id: string, as?: Role): Ask => ({ method: 'POST', path: env(id, '/reload'), ...(as ? { as } : {}) });
+const get = (path: string, as?: Role): Ask => {
+  const ask: Ask = { path };
+  if (as) ask.as = as;
+  return ask;
+};
+const put = (path: string, body: Json, as?: Role): Ask => {
+  const ask: Ask = { method: 'PUT', path, body };
+  if (as) ask.as = as;
+  return ask;
+};
+const reload = (id: string, as?: Role): Ask => {
+  const ask: Ask = { method: 'POST', path: env(id, '/reload') };
+  if (as) ask.as = as;
+  return ask;
+};
 const row = (place: string, more: Record<string, Json> = {}): Json => ({ id: pid(place), path: place, addedAt: 1700000000000, ...more });
 const roles: Role[] = ['none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'];
 const two = { projects: [row('/p/project'), row('/p/other')], activeProjectId: P };
@@ -38,7 +49,7 @@ export const scenes: Scene[] = [
   scene('environment-callers', roles.flatMap((as): Step[] => [get(env(O), as), put(env(O), { variables: { ROLE: as } }, as), reload(O, as)])),
   scene('add-unmarked', [
     put(SETTINGS, add(row('/p/project'), row('/p/other'), row('/p/fresh', { label: 'Fresh' }))), get(SETTINGS), get(env(NEW)), reload(NEW),
-    put(SETTINGS, { ...add(row('/p/later')) as Record<string, Json>, activeProjectId: pid('/p/later'), lastDirectory: '/p/later' }), get(SETTINGS), { restart: 'stop' }, get(SETTINGS),
+    put(SETTINGS, { projects: [row('/p/later')], activeProjectId: pid('/p/later'), lastDirectory: '/p/later' }), get(SETTINGS), { restart: 'stop' }, get(SETTINGS),
   ]),
   scene('add-unmarked-odd', [
     put(SETTINGS, add(row('/p/project'), row('/p/missing'))), get(SETTINGS),

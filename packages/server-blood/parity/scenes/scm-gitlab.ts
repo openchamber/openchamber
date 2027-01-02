@@ -1,16 +1,15 @@
-// GitLab: every read and write, and what happens when it answers badly.
 import { home, ok, type Json, type Scene, type World } from '../scm/build.ts';
 import { sweep, type Read, type Write } from '../scm/sweep.ts';
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40), other = 'c'.repeat(40);
 const site = `https://${home.gitlab.host}`, api = `${site}/api/v4`, graph = `${site}/api/graphql`;
-const person = (id: number, username: string, more: Record<string, Json> = {}): Record<string, Json> => ({ id, username, name: `The ${username}`, avatar_url: `https://example.com/${username}.png`, web_url: `${site}/${username}`, ...more });
+const person = (id: number, username: string, more: Record<string, Json> = {}) => ({ id, username, name: `The ${username}`, avatar_url: `https://example.com/${username}.png`, web_url: `${site}/${username}`, ...more });
 const me = person(77, 'worker'), ann = person(5, 'ann'), bob = person(6, 'bob');
 
-const project = (id: number, path: string, more: Record<string, Json> = {}): Record<string, Json> => ({ id, path_with_namespace: path, web_url: `${site}/${path}`, http_url_to_repo: `${site}/${path}.git`, ssh_url_to_repo: `git@gitlab.com:${path}.git`, default_branch: 'main', visibility: 'private', permissions: { project_access: { access_level: 40 }, group_access: { access_level: 40 } }, ...more });
+const project = (id: number, path: string, more: Record<string, Json> = {}) => ({ id, path_with_namespace: path, web_url: `${site}/${path}`, http_url_to_repo: `${site}/${path}.git`, ssh_url_to_repo: `git@gitlab.com:${path}.git`, default_branch: 'main', visibility: 'private', permissions: { project_access: { access_level: 40 }, group_access: { access_level: 40 } }, ...more });
 const main = project(10, 'acme/widget'), fork = project(20, 'worker/widget', { forked_from_project: { id: 10, path_with_namespace: 'acme/widget' }, permissions: { project_access: { access_level: 30 } } });
 
-const mr = (iid: number, more: Record<string, Json> = {}): Record<string, Json> => ({
+const mr = (iid: number, more: Record<string, Json> = {}) => ({
   id: 100 + iid, iid, title: `Change ${iid}`, description: 'What it does', state: 'opened', draft: false, work_in_progress: false,
   source_branch: 'feature', target_branch: 'main', source_project_id: 10, target_project_id: 10, author: me,
   labels: [{ name: 'bug', color: '#ff0000' }, { name: 'docs', color: '#00ff00' }], sha: head,
@@ -20,14 +19,14 @@ const mr = (iid: number, more: Record<string, Json> = {}): Record<string, Json> 
   reviewers: [ann], user: { can_merge: true }, head_pipeline: { id: 9, project_id: 10, status: 'failed', sha: head, ref: 'feature', started_at: '2026-01-01T00:00:00Z' }, ...more });
 const bareMr = { id: 108, iid: 8, title: 'Bare', web_url: `${site}/acme/widget/-/merge_requests/8`, state: 'opened', source_branch: 'bare', target_branch: 'main', source_project_id: 10, target_project_id: 10 };
 
-const issue = (iid: number, more: Record<string, Json> = {}): Record<string, Json> => ({ id: 200 + iid, iid, title: `Issue ${iid}`, description: 'Words', state: 'opened', issue_type: 'issue', web_url: `${site}/acme/widget/-/issues/${iid}`, author: ann, assignees: [me], labels: [{ name: 'bug', color: '#ff0000' }], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-05T00:00:00Z', ...more });
+const issue = (iid: number, more: Record<string, Json> = {}) => ({ id: 200 + iid, iid, title: `Issue ${iid}`, description: 'Words', state: 'opened', issue_type: 'issue', web_url: `${site}/acme/widget/-/issues/${iid}`, author: ann, assignees: [me], labels: [{ name: 'bug', color: '#ff0000' }], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-05T00:00:00Z', ...more });
 const bareIssue = { id: 208, iid: 8, title: 'Bare issue', web_url: `${site}/acme/widget/-/issues/8`, state: 'closed', issue_type: 'issue' };
 
-const mrNote = (id: number, user: Json, more: Record<string, Json> = {}): Record<string, Json> => ({ id, body: `Note ${id}`, author: user, system: false, created_at: '2026-01-03T00:00:00Z', updated_at: '2026-01-04T00:00:00Z', noteable_iid: 3, noteable_type: 'MergeRequest', ...more });
-const issueNote = (id: number, user: Json, more: Record<string, Json> = {}): Record<string, Json> => ({ id, body: `Note ${id}`, author: user, system: false, created_at: '2026-01-03T00:00:00Z', updated_at: '2026-01-04T00:00:00Z', noteable_iid: 7, noteable_type: 'Issue', ...more });
+const mrNote = (id: number, user: Json, more: Record<string, Json> = {}) => ({ id, body: `Note ${id}`, author: user, system: false, created_at: '2026-01-03T00:00:00Z', updated_at: '2026-01-04T00:00:00Z', noteable_iid: 3, noteable_type: 'MergeRequest', ...more });
+const issueNote = (id: number, user: Json, more: Record<string, Json> = {}) => ({ id, body: `Note ${id}`, author: user, system: false, created_at: '2026-01-03T00:00:00Z', updated_at: '2026-01-04T00:00:00Z', noteable_iid: 7, noteable_type: 'Issue', ...more });
 const mrNote2 = mrNote(2, me, { body: 'Note 2' }), issueNote2 = issueNote(2, me, { body: 'Note 2' });
 
-const discussions = [
+const discussions: Json[] = [
   { id: 'abc', individual_note: false, notes: [
     { id: 10, type: 'DiffNote', body: 'Look here', author: ann, system: false, resolvable: true, resolved: false, created_at: '2026-01-03T00:00:00Z', position: { position_type: 'text', new_path: 'src/a.ts', old_path: 'src/a.ts', new_line: 4, old_line: null, head_sha: head } },
     { id: 11, body: 'Reply', author: bob, system: false, resolvable: true, resolved: false, created_at: '2026-01-04T00:00:00Z' },
@@ -35,7 +34,7 @@ const discussions = [
   { id: 'def', individual_note: true, notes: [mrNote(12, me, { body: 'Plain comment' })] },
   { id: 'ghi', individual_note: true, notes: [{ id: 13, system: true, body: 'mentioned in issue #21 and merge request !4', author: bob, created_at: '2026-01-06T00:00:00Z' }] },
 ];
-const diffs = [
+const diffs: Json[] = [
   { old_path: 'src/a.ts', new_path: 'src/a.ts', a_mode: '100644', b_mode: '100644', diff: '@@ -1,4 +1,5 @@\n ctx1\n ctx2\n-old3\n-old4\n+new3\n+new4\n+new5\n' },
   { old_path: 'gone.txt', new_path: 'gone.txt', deleted_file: true, a_mode: '100644', b_mode: '0', diff: '@@ -1 +0,0 @@\n-bye\n' },
   { old_path: 'new.md', new_path: 'new.md', new_file: true, a_mode: '0', b_mode: '100644', diff: '@@ -0,0 +1 @@\n+hello\n' },
@@ -55,7 +54,7 @@ const commits = [
   { id: head, title: 'First change', author_name: 'Ann', committed_date: '2026-01-02T00:00:00Z', web_url: `${site}/acme/widget/-/commit/${head}` },
   { id: other, title: 'Second change', author_name: 'Bob', committed_date: '2026-01-03T00:00:00Z', web_url: `${site}/acme/widget/-/commit/${other}` },
 ];
-const jobs = [
+const jobs: Json[] = [
   { id: 1, name: 'test', status: 'failed', allow_failure: false, web_url: `${site}/acme/widget/-/jobs/1`, started_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:01:00Z' },
   { id: 2, name: 'lint', status: 'success', allow_failure: false },
   { id: 3, name: 'manual', status: 'manual', allow_failure: true },
@@ -69,7 +68,7 @@ const members = [
 const approvals = { approved: true, user_has_approved: false, user_can_approve: true, approved_by: [{ user: ann, approved_at: '2026-01-07T00:00:00Z' }, { user: bob, approved_at: null }] };
 const partiallyResolved = (resolved: boolean) => ({ id: 'abc', notes: [{ id: 10, resolvable: true, resolved }] });
 
-const graphAnswers: Record<string, Json> = {
+const graphAnswers = {
   diffStats: { data: { project: { mergeRequest: { diffStats: [{ path: 'src/a.ts', additions: 3, deletions: 2 }, { path: 'gone.txt', additions: 0, deletions: 1 }, { path: 'new.md', additions: 1, deletions: 0 }] } } } },
   discussionLocked: { data: { project: { mergeRequest: { discussionLocked: false, userPermissions: { createNote: true }, discussions: { nodes: [
     { id: 'gid://gitlab/Discussion/abc', notes: { nodes: [{ userPermissions: { resolveNote: true } }] } },
@@ -77,7 +76,6 @@ const graphAnswers: Record<string, Json> = {
   ] } } } } },
   mergeRequestRequestChanges: { data: { mergeRequestRequestChanges: { mergeRequest: { iid: '3' }, errors: [] } } },
 };
-// The answers of GraphQL with some of them changed.
 const graphql = (more: Record<string, Json> = {}): World => ({
   [`POST ${graph}`]: { cases: Object.entries({ ...more, ...Object.fromEntries(Object.entries(graphAnswers).filter(([has]) => !(has in more))) }).map(([has, json]) => ({ has, json })) },
 });
@@ -136,7 +134,7 @@ const reads: Read[] = [
   { name: 'status of a fork', path: '/pr/status', ask: { branch: 'feature', primaryRemote: 'fork', force: 1 }, touch: /^GET .*projects\/20\/merge_requests\?\*$/ },
   { name: 'pull requests', path: '/pulls/list', ask: {} }, { name: 'pull requests, page 2', path: '/pulls/list', ask: { page: 2, state: 'closed' } },
   ...['merged', 'all', 'odd'].map((state) => ({ name: `pull requests, ${state}`, path: '/pulls/list', ask: { state } })),
-  ...['created', 'assigned', 'reviewRequested'].map((people) => ({ name: `pull requests, ${people}`, path: '/pulls/list', ask: { people, query: 'word' }, ...(people === 'reviewRequested' ? { touch: /^GET https:\/\/gitlab\.com\/api\/v4\/user$/ } : {}) })),
+  ...['created', 'assigned', 'reviewRequested'].map((people) => { const step: Read = { name: `pull requests, ${people}`, path: '/pulls/list', ask: { people, query: 'word' } }; if (people === 'reviewRequested') step.touch = /^GET https:\/\/gitlab\.com\/api\/v4\/user$/; return step; }),
   { name: 'pull requests with labels', path: '/pulls/list', ask: { label: ['bug', 'docs'] } },
   { name: 'pull requests with a comma label', path: '/pulls/list', ask: { label: ['bug,docs'] } },
   { name: 'pull requests of a fork', path: '/pulls/list', ask: { primaryRemote: 'fork' } },

@@ -1,4 +1,3 @@
-// Project directories, per-project setup, destination registration and repository identity.
 import { createHash } from 'node:crypto';
 import type { Json } from '../../model.ts';
 import type { Ask, Role, Scene, Step } from '../play.ts';
@@ -13,9 +12,11 @@ const identity = (id = P): string => `/api/projects/${id}/identity`;
 const dirRoute = '/api/openchamber/directory';
 const sessionRoute = '/api/projects/session-directory';
 const get = (path: string, more: Partial<Ask> = {}): Ask => ({ path, ...more });
-const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({
-  method, path, ...(body === undefined ? {} : { body }), ...more,
-});
+const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method, path };
+  if (body !== undefined) ask.body = body;
+  return { ...ask, ...more };
+};
 const put = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => send('PUT', path, body, more);
 const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => send('POST', path, body, more);
 const raw = (method: string, path: string, text: string, type = 'application/json'): Ask => send(method, path, undefined, { raw: text, type });
@@ -24,6 +25,8 @@ const look = (file: string): Step => ({ look: file });
 const restart: Step = { restart: 'stop' };
 const list = <T>(length: number, make: (index: number) => T): T[] => Array.from({ length }, (_v, i) => make(i));
 const odd: Json[] = [null, 7, true, '', '   ', [], {}, 'ключ 🎉', 'x'.repeat(300)];
+const dirErrorBodies: Json[] = [[], null, '"x"', 7, {}, { path: '' }, { path: '   ' }, { path: 42 }, { path: null }, { path: [] }, { path: {} }];
+const dirCreateValues: Json[] = ['true', 1, null, {}, []];
 const roles: Role[] = ['none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'];
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({
   id: `project-${id}`, steps, watch: ['^projects/'], trees: ['project/.openchamber'], ...more,
@@ -56,6 +59,9 @@ const S4 = 'ses_scene0004';
 const S5 = 'ses_scene0005';
 const S6 = 'ses_scene0006';
 const blobSha = (text: string) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
+const sessionBadBodies: Json[] = [[], null, '"x"', 7, {}, { sessionId: '' }, { sessionId: '   ' }, { sessionId: 7, directory: '/p/project' },
+  { sessionId: S1, directory: '' }, { sessionId: S1, directory: '   ' }, { sessionId: S1, directory: 7 },
+  { sessionId: S1, directory: null }, { sessionId: S1, directory: ['/p/project'] }];
 
 const action = (id: string, name: string, command: string, more: Record<string, Json> = {}): Json => ({ id, name, command, ...more });
 const sharedSample = {
@@ -73,7 +79,7 @@ const sharedSample = {
   magicPrompts: { 'a.visible': 'A' },
   futureKey: [1],
 };
-const actionFields = [
+const actionFields: [string, Json[]][] = [
   ['setupWorktree', ['x', null, 7, {}]],
   ['setupWorktreeWait', ['true', 1, null, [], {}]],
   ['teardownWorktree', ['x', null, 7, {}]],
@@ -84,14 +90,18 @@ const actionFields = [
   ['setupWorktreeMode', ['merge', null, true, 7]],
   ['notesTodosInRepository', ['true', 1, null, [], {}]],
   ['projectPath', [null, 7, true, [], {}]],
-] as const;
+];
 
 const bodyFrames = (method: string, path: string): Ask[] => [
   raw(method, path, '[]'), raw(method, path, 'null'), raw(method, path, '"x"'), raw(method, path, '7'),
   raw(method, path, '{"a"'), raw(method, path, '{'), raw(method, path, ''), raw(method, path, '{}', 'text/plain'),
   raw(method, path, '{}', 'application/json; charset=utf-8'), send(method, path),
 ];
-const files = (parts: (Json | undefined)[]): Record<string, Json> => Object.assign({}, ...parts) as Record<string, Json>;
+const files = (parts: (Json | undefined)[]) => {
+  const result: Record<string, Json> = {};
+  for (const part of parts) Object.assign(result, part);
+  return result;
+};
 
 const huge = 'x'.repeat(52_500_000);
 const longId = pid('/p/' + 's'.repeat(160));
@@ -396,9 +406,9 @@ export const scenes: Scene[] = [
     look('data/settings.json'),
   ]),
   scene('directory-errors', [
-    ...[[], null, '"x"', 7, {}, { path: '' }, { path: '   ' }, { path: 42 }, { path: null }, { path: [] }, { path: {} }].map((body) => post(dirRoute, body as Json)),
+    ...dirErrorBodies.map((body) => post(dirRoute, body)),
     post(dirRoute, { path: '/p/no-such-folder' }), post(dirRoute, { path: '/p/no-such-folder', create: false }),
-    ...['true', 1, null, {}, []].map((create) => post(dirRoute, { path: '/p/no-such-folder', create: create as Json })),
+    ...dirCreateValues.map((create) => post(dirRoute, { path: '/p/no-such-folder', create })),
     post(dirRoute, { path: '/p/project/opencode.json' }),
     post(dirRoute, { path: '/p/project/opencode.json/child' }),
     post(dirRoute, { path: '/proc/1/fd/x' }),
@@ -477,9 +487,7 @@ export const scenes: Scene[] = [
   }),
   scene('session-callers-frames', [
     ...roles.map((as): Step => adopt(S1, '/p/project', { as })),
-    ...[[], null, '"x"', 7, {}, { sessionId: '' }, { sessionId: '   ' }, { sessionId: 7, directory: '/p/project' },
-      { sessionId: S1, directory: '' }, { sessionId: S1, directory: '   ' }, { sessionId: S1, directory: 7 },
-      { sessionId: S1, directory: null }, { sessionId: S1, directory: ['/p/project'] }].map((body) => post(sessionRoute, body as Json)),
+    ...sessionBadBodies.map((body) => post(sessionRoute, body)),
     raw('POST', sessionRoute, '[]'), raw('POST', sessionRoute, 'null'), raw('POST', sessionRoute, '{"a"'), raw('POST', sessionRoute, '{"sessionId":"x"'),
     send('POST', sessionRoute), raw('POST', sessionRoute, '{}', 'text/plain'), raw('POST', sessionRoute, '', 'application/json'),
     adopt(S1, ' /p/project ', { path: `${sessionRoute}/?x=1` }),

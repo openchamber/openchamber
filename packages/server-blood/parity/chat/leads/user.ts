@@ -1,5 +1,3 @@
-// What the user and the lead itself do to a lead: brief, digest, decisions,
-// answers, face, overview, strategy, board and handover.
 import { A, AT, B, BRIEF, L, callback, chat, end, lead, scene, start, tool, user, worker } from './kit.ts';
 
 const files = { [`data/leads/${L}.md`]: BRIEF };

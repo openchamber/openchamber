@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { link, lstat, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { disposeWorktree, type bootstrapOperations } from './git-bootstrap.js';
 import type { worktreeProject } from './git-project.js';
@@ -21,69 +21,163 @@ type Dependencies = Pick<API, 'runGitCommand' | 'isBranchKeptOnWorktreeRemoval'>
   runChecked(directory: string, args: string[], fallback: string): Promise<GitCommandResult>;
   publish(directory: string): Promise<void>;
 };
-const present = (path: string) => stat(path).catch(() => null);
-const inspect = (path: string) => lstat(path, { bigint: true }).catch(error => {
+async function identity(path: string) {
+  const info = await fsp.stat(path);
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
+}
+const present = (path: string) => fsp.stat(path).catch(() => null);
+const inspect = (path: string) => fsp.lstat(path, { bigint: true }).catch(error => {
   if (error?.code !== 'ENOENT') throw error;
   return null;
 });
 const same = (left: { dev: bigint; ino: bigint }, right: { dev: bigint; ino: bigint } | null) =>
   left.dev === right?.dev && left.ino === right.ino;
 async function gitLink(directory: string, common: () => Promise<string>, canonical: Dependencies['bootstrap']['canonical']) {
-  const marker = join(directory, '.git');
-  const original = await inspect(marker);
-  if (!original?.isSymbolicLink() || !(await stat(marker)).isDirectory()) return null;
-  const target = await readlink(marker, 'buffer');
-  const metadata = await realpath(marker);
-  const root = await common();
-  if (await canonical(dirname(metadata)) !== await canonical(join(root, 'worktrees'))) {
+  const gitEntry = join(directory, '.git');
+  const linkStat = await fsp.lstat(gitEntry).catch((error: NodeJS.ErrnoException) => {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!linkStat?.isSymbolicLink() || !(await fsp.stat(gitEntry)).isDirectory()) return null;
+
+  const linkTarget = await fsp.readlink(gitEntry, { encoding: 'buffer' });
+  const metadataDirectory = await fsp.realpath(gitEntry);
+  const commonDirectory = await common();
+  const metadataRoot = await canonical(join(commonDirectory, 'worktrees'));
+  if (await canonical(dirname(metadataDirectory)) !== metadataRoot) {
     throw new Error("Worktree .git symlink target is outside this repository's worktree metadata");
   }
-  const reference = async (name: string) => (await readFile(join(metadata, name), 'utf8')).trim();
-  const shared = await reference('commondir');
-  if (!shared || await canonical(resolve(metadata, shared)) !== root) {
+  const commonDir = (await fsp.readFile(join(metadataDirectory, 'commondir'), 'utf8')).trim();
+  if (!commonDir || await canonical(resolve(metadataDirectory, commonDir)) !== commonDirectory) {
     throw new Error('Worktree .git symlink metadata has a different common directory');
   }
-  const backlink = resolve(metadata, await reference('gitdir'));
-  if (basename(backlink) !== '.git' || await canonical(dirname(backlink)) !== await canonical(directory)) {
+  const backlink = (await fsp.readFile(join(metadataDirectory, 'gitdir'), 'utf8')).trim();
+  const backlinkPath = resolve(metadataDirectory, backlink);
+  if (!backlink || basename(backlinkPath) !== '.git' || await canonical(dirname(backlinkPath)) !== await canonical(directory)) {
     throw new Error('Worktree .git symlink metadata backlink does not name this worktree');
   }
-  const folders = await Promise.all([directory, metadata].map(async path => ({ path, info: await stat(path, { bigint: true }) })));
-  async function unchanged() {
-    for (const { path, info } of folders) if (!same(info, await stat(path, { bigint: true }).catch(() => null))) return false;
-    return true;
-  }
-  const unique = () => `${marker}.openchamber-${randomUUID()}`;
-  const contents = `gitdir: ${process.platform === 'win32' ? metadata.replaceAll('\\', '/') : metadata}\n`;
-  const temporary = unique();
-  await writeFile(temporary, contents, { flag: 'wx', mode: 0o600 });
-  const file = await lstat(temporary, { bigint: true });
-  async function replace(valid: (entry: string) => Promise<boolean>, install: () => Promise<void>) {
-    const claimed = unique();
-    await rename(marker, claimed);
-    try {
-      if (!await unchanged() || !await valid(claimed)) throw new Error('Worktree .git entry changed before removal');
-      await install();
-    } catch (error) {
-      if (await unchanged()) {
-        try {
-          const entry = await inspect(claimed);
-          if (entry?.isSymbolicLink()) await symlink(await readlink(claimed, 'buffer'), marker, 'dir');
-          else if (entry?.isFile()) await link(claimed, marker);
-          if (entry && same(entry, await inspect(claimed))) await unlink(claimed);
-        } catch (restore) { console.warn(`Check worktree .git recovery entry: ${claimed}`, restore); }
+  const worktreeStat = await fsp.stat(directory);
+  const metadataStat = await fsp.stat(metadataDirectory);
+  const sameStat = (left: { dev: number; ino: number } | null, right: { dev: number; ino: number } | null) =>
+    left?.dev === right?.dev && left?.ino === right?.ino;
+  const sameDirectoriesExist = async () => {
+    const [currentWorktree, currentMetadata] = await Promise.all([
+      fsp.stat(directory).catch(() => null), fsp.stat(metadataDirectory).catch(() => null),
+    ]);
+    return currentWorktree?.isDirectory() && sameStat(currentWorktree, worktreeStat)
+      && currentMetadata?.isDirectory() && sameStat(currentMetadata, metadataStat);
+  };
+  const restoreClaimedEntry = async (claimedEntry: string) => {
+    const claimedStat = await fsp.lstat(claimedEntry);
+    if (claimedStat.isSymbolicLink()) {
+      const claimedTarget = await fsp.readlink(claimedEntry, { encoding: 'buffer' });
+      await fsp.symlink(claimedTarget, gitEntry);
+      const currentLink = await fsp.lstat(claimedEntry).catch(() => null);
+      return Boolean(currentLink?.isSymbolicLink() && sameStat(currentLink, claimedStat)
+        && (await fsp.readlink(claimedEntry, { encoding: 'buffer' })).equals(claimedTarget));
+    }
+    if (claimedStat.isFile()) {
+      await fsp.link(claimedEntry, gitEntry);
+      return true;
+    }
+    return false;
+  };
+  const contents = `gitdir: ${process.platform === 'win32' ? metadataDirectory.replaceAll('\\', '/') : metadataDirectory}\n`;
+  const temporaryEntry = `${gitEntry}.openchamber-${randomUUID()}`;
+  const claimedLinkEntry = `${gitEntry}.openchamber-${randomUUID()}`;
+  let temporaryIdentity: string | null = null;
+  let claimedLink = false;
+  let releaseLinkClaim: boolean | undefined = false;
+  try {
+    await fsp.writeFile(temporaryEntry, contents, { flag: 'wx', mode: 0o600 });
+    temporaryIdentity = await identity(temporaryEntry);
+    const currentLink = await fsp.lstat(gitEntry);
+    if (!currentLink.isSymbolicLink() || !sameStat(currentLink, linkStat)
+      || !(await fsp.readlink(gitEntry, { encoding: 'buffer' })).equals(linkTarget)) {
+      throw new Error('Worktree .git entry changed before removal');
+    }
+    await fsp.rename(gitEntry, claimedLinkEntry);
+    claimedLink = true;
+    const capturedLink = await fsp.lstat(claimedLinkEntry);
+    if (!capturedLink.isSymbolicLink() || !sameStat(capturedLink, linkStat)
+      || !(await fsp.readlink(claimedLinkEntry, { encoding: 'buffer' })).equals(linkTarget)
+      || !await sameDirectoriesExist()) {
+      throw new Error('Worktree .git entry changed before removal');
+    }
+    await fsp.link(temporaryEntry, gitEntry);
+    releaseLinkClaim = true;
+  } catch (error) {
+    if (claimedLink && await sameDirectoriesExist()) {
+      try {
+        releaseLinkClaim = await restoreClaimedEntry(claimedLinkEntry);
+      } catch (restoreError) {
+        if ((restoreError as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+          console.warn('Failed to restore claimed worktree .git entry before removal:', restoreError);
+        }
       }
+    }
+    throw error;
+  } finally {
+    if (claimedLink) {
+      if (releaseLinkClaim) {
+        await fsp.unlink(claimedLinkEntry).catch((error: NodeJS.ErrnoException) => {
+          if (error?.code !== 'ENOENT') {
+            console.warn(`Failed to clean up worktree .git recovery entry: ${claimedLinkEntry}`, error);
+          }
+        });
+      } else {
+        console.warn(`Check worktree .git recovery entry: ${claimedLinkEntry}`);
+      }
+    }
+    await fsp.rm(temporaryEntry, { force: true }).catch((error) => {
+      console.warn('Failed to clean up temporary worktree gitdir file:', error);
+    });
+  }
+
+  return async () => {
+    const isTemporaryFile = async (entry: string) => {
+      const stat = await fsp.lstat(entry).catch(() => null);
+      return Boolean(stat?.isFile() && await identity(entry) === temporaryIdentity
+        && await fsp.readFile(entry, 'utf8') === contents);
+    };
+    if (!await sameDirectoriesExist() || !await isTemporaryFile(gitEntry)) return;
+
+    const claimedEntry = `${gitEntry}.openchamber-${randomUUID()}`;
+    try {
+      await fsp.rename(gitEntry, claimedEntry);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
       throw error;
     }
-    await unlink(claimed).catch(error => console.warn(`Failed to clean up worktree .git recovery entry: ${claimed}`, error));
-  }
-  const isOriginal = async (entry: string) => same(original, await inspect(entry)) && (await readlink(entry, 'buffer')).equals(target);
-  try {
-    if (!await isOriginal(marker)) throw new Error('Worktree .git entry changed before removal');
-    await replace(isOriginal, () => link(temporary, marker));
-  } finally { await rm(temporary, { force: true }); }
-  const isFile = async (entry: string) => same(file, await inspect(entry)) && await readFile(entry, 'utf8') === contents;
-  return async () => {
-    if (await unchanged() && await isFile(marker)) await replace(isFile, () => symlink(target, marker, 'dir'));
+
+    let releaseClaim: boolean | undefined = false;
+    try {
+      if (!await sameDirectoriesExist()) return;
+      if (!await isTemporaryFile(claimedEntry)) {
+        releaseClaim = await restoreClaimedEntry(claimedEntry);
+        return;
+      }
+      try {
+        await fsp.symlink(linkTarget, gitEntry, 'dir');
+        releaseClaim = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+          releaseClaim = await isTemporaryFile(claimedEntry);
+          return;
+        }
+        if (await sameDirectoriesExist()) {
+          await fsp.link(claimedEntry, gitEntry);
+          releaseClaim = true;
+        }
+        throw error;
+      }
+    } finally {
+      if (releaseClaim) {
+        await fsp.unlink(claimedEntry);
+      } else {
+        console.warn(`Check worktree .git recovery entry: ${claimedEntry}`);
+      }
+    }
   };
 }
 export function worktreeRemoval({ bootstrap, project, registry, directoryPath, runGitCommand, runChecked, publish,
@@ -99,9 +193,9 @@ export function worktreeRemoval({ bootstrap, project, registry, directoryPath, r
   });
   async function cleanLink(path: string, directory: string) {
     if (!(await inspect(path))?.isSymbolicLink()) return;
-    const target = resolve(dirname(path), await readlink(path));
+    const target = resolve(dirname(path), await fsp.readlink(path));
     const pathOf = async (name: string) => join(await canonical(dirname(name)), basename(name));
-    if (await pathOf(target) === await pathOf(directory)) await unlink(path);
+    if (await pathOf(target) === await pathOf(directory)) await fsp.unlink(path);
   }
   return async (directory, input = {}, { bootstrapStore } = {}) => {
     const target = input?.directory && directoryPath(input.directory);
@@ -126,7 +220,7 @@ export function worktreeRemoval({ bootstrap, project, registry, directoryPath, r
       await clear(dir);
       if (managed && await present(dir) && await canonical(dir) === path) {
         try {
-          await rm(dir, { recursive: true, force: true, maxRetries: WORKTREE_BUSY_RETRY_DELAYS_MS.length, retryDelay: WORKTREE_BUSY_RETRY_DELAYS_MS[0] });
+          await fsp.rm(dir, { recursive: true, force: true, maxRetries: WORKTREE_BUSY_RETRY_DELAYS_MS.length, retryDelay: WORKTREE_BUSY_RETRY_DELAYS_MS[0] });
         } catch (error) {
           if (error instanceof Error && (isWorktreeBusyError(error.message) || 'code' in error && isWorktreeBusyError(error.code))) {
             throw new Error(WORKTREE_BUSY_MESSAGE);

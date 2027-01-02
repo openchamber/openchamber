@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { access, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { hasErrorCode } from './input-guards.js';
@@ -13,7 +13,7 @@ type Journal = z.output<typeof journalSchema>;
 const pendingName = /^\.swap-([A-Za-z0-9._-]+)\.json$/;
 const detachedName = /^\.(?:old|parked)-([a-z][a-z0-9-]*-[0-9a-f]{12})$/;
 const guestName = /^(.+)-[0-9a-f]{12}$/;
-const names = (dir: string) => readdir(dir).catch((): string[] => []);
+const names = (dir: string) => fs.readdir(dir).catch((): string[] => []);
 const tokens = (files: string[]) => files.flatMap(file => pendingName.exec(file)?.[1] ?? []);
 const artifacts = (dir: string, token: string) => ({
   file: join(dir, `.swap-${token}.json`), old: join(dir, `.old-${token}`), parked: join(dir, `.parked-${token}`),
@@ -21,7 +21,7 @@ const artifacts = (dir: string, token: string) => ({
 type Artifacts = ReturnType<typeof artifacts>;
 async function identity(path: string) {
   try {
-    const info = await lstat(path, { bigint: true });
+    const info = await fs.lstat(path, { bigint: true });
     return `${info.dev}:${info.ino}`;
   } catch (error) {
     if (hasErrorCode(error) && error.code === 'ENOENT') return null;
@@ -29,40 +29,40 @@ async function identity(path: string) {
   }
 }
 async function load(file: string) {
-  try { return journalSchema.parse(JSON.parse(await readFile(file, 'utf8'))); }
+  try { return journalSchema.parse(JSON.parse(await fs.readFile(file, 'utf8'))); }
   catch { return null; }
 }
 async function save(file: string, journal: Journal) {
   const tmp = `${file}.tmp`;
   try {
-    await writeFile(tmp, JSON.stringify(journal), 'utf8');
-    await rename(tmp, file);
+    await fs.writeFile(tmp, JSON.stringify(journal), 'utf8');
+    await fs.rename(tmp, file);
   } catch (error) {
-    await rm(tmp, { force: true }).catch(() => undefined);
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
     throw error;
   }
 }
 async function park(from: string, to: string, paths: Artifacts, journal: Journal): Promise<void> {
-  try { await rename(from, to); }
+  try { await fs.rename(from, to); }
   catch (error) {
     if (process.platform !== 'win32' || !hasErrorCode(error) ||
       (error.code !== 'EPERM' && error.code !== 'EACCES' && error.code !== 'EBUSY')) throw error;
-    const contents = await readdir(from, { withFileTypes: true });
+    const contents = await fs.readdir(from, { withFileTypes: true });
     const dirs = contents.filter(item => item.isDirectory()).map(item => join(from, item.name));
     if (!dirs.length) throw error;
     const start = journal.parked.length;
     journal.parked.push(...dirs.map(path => relative(journal.root, path)));
     await save(paths.file, journal);
-    await mkdir(paths.parked, { recursive: true });
+    await fs.mkdir(paths.parked, { recursive: true });
     for (const [i, dir] of dirs.entries()) await park(dir, join(paths.parked, String(start + i)), paths, journal);
-    await rename(from, to);
+    await fs.rename(from, to);
   }
 }
 async function finish(paths: Artifacts, journal: Journal) {
   const { root } = journal;
   let current = await identity(root);
   if (current === null && await identity(paths.old) !== null) {
-    await rename(paths.old, root);
+    await fs.rename(paths.old, root);
     current = await identity(root);
   }
   if (current === journal.identity) {
@@ -72,14 +72,14 @@ async function finish(paths: Artifacts, journal: Journal) {
       const held = join(paths.parked, String(i));
       if (!original.startsWith(root + sep) || await identity(held) === null) continue;
       if (occupied.some(parent => original.startsWith(parent + sep))) continue;
-      if (await identity(original) === null) await rename(held, original);
+      if (await identity(original) === null) await fs.rename(held, original);
       else occupied.push(original);
     }
     if (occupied.length) throw new Error('A parked folder was recreated');
   } else if (current !== null && await identity(paths.old) !== null) {
-    await access(join(root, 'package.json'));
+    await fs.access(join(root, 'package.json'));
   }
-  await rm(paths.file, { force: true });
+  await fs.rm(paths.file, { force: true });
 }
 export const swapGuestCheckout: typeof API.swapGuestCheckout = async ({ packageRoot: root, id }, copies, staged) => {
   const paths = artifacts(copies, `${id}-${randomBytes(6).toString('hex')}`);
@@ -89,12 +89,12 @@ export const swapGuestCheckout: typeof API.swapGuestCheckout = async ({ packageR
   await save(paths.file, journal);
   try {
     await park(root, paths.old, paths, journal);
-    await rename(staged, root);
+    await fs.rename(staged, root);
   } catch {
     await finish(paths, journal).catch(() => console.warn(`[guests] Could not restore the previous checkout for ${id}; the next catalog read retries`));
     return false;
   }
-  await rm(paths.file, { force: true }).catch(() => console.warn(`[guests] Could not remove the swap record for ${id}`));
+  await fs.rm(paths.file, { force: true }).catch(() => console.warn(`[guests] Could not remove the swap record for ${id}`));
   return true;
 };
 export const hasPendingSwap: typeof API.hasPendingSwap = async (file, id, root) => {
@@ -136,7 +136,7 @@ function within(parent: string, child: string) {
   return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
 }
 export const isGuestSwapArtifactPath: typeof API.isGuestSwapArtifactPath = async (file, root) => {
-  const dir = await realpath(guestCopiesDir(file)).catch(() => null);
+  const dir = await fs.realpath(guestCopiesDir(file)).catch(() => null);
   return dir !== null && within(dir, root) && detachedName.test(relative(dir, root).split(sep)[0] ?? '');
 };
 export const detachedCheckouts: typeof API.detachedCheckouts = async file => {
@@ -148,12 +148,12 @@ export const detachedCheckouts: typeof API.detachedCheckouts = async file => {
     return token !== undefined && !active.has(token);
   });
   if (!candidates.length) return [];
-  const base = await realpath(dir).catch(() => null);
+  const base = await fs.realpath(dir).catch(() => null);
   if (!base) return [];
   const store = await readExtensionStore(file).catch(() => null);
   if (!store) return [];
   const entries = await Promise.all(store.paths.map(async original => ({
-    original, actual: await realpath(original).catch(() => original),
+    original, actual: await fs.realpath(original).catch(() => original),
   })));
   return candidates.flatMap(child => {
     const root = join(dir, child);
@@ -163,7 +163,7 @@ export const detachedCheckouts: typeof API.detachedCheckouts = async file => {
 };
 export const discardDetached: typeof API.discardDetached = async paths => {
   for (const path of paths) {
-    await rm(path, { force: true, recursive: true }).catch(() => console.warn(`[guests] Could not remove ${basename(path)}`));
+    await fs.rm(path, { force: true, recursive: true }).catch(() => console.warn(`[guests] Could not remove ${basename(path)}`));
   }
 };
 export const recoverGuestCheckouts: typeof API.recoverGuestCheckouts = async (file, repair = false) => {
@@ -176,7 +176,7 @@ export const recoverGuestCheckouts: typeof API.recoverGuestCheckouts = async (fi
     const journal = await load(paths.file);
     if (!journal) continue;
     try {
-      if (!registered.has(journal.root)) await rm(paths.file, { force: true });
+      if (!registered.has(journal.root)) await fs.rm(paths.file, { force: true });
       else {
         await finish(paths, journal);
         restored.push(basename(journal.root));
