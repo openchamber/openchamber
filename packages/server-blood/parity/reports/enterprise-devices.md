@@ -1,6 +1,6 @@
 # Enterprise mode and connected devices: old server at ee5b826bb2 against Blood
 
-Run: `parity/daily.sh devices`. It plays 115 scenes against the recorded answers of the old server (`cases/devices.json.gz`). Both servers start from their own command. Differences somebody decided about are in `cases/devices.accepted.tsv`, one reason a line. Anything else fails the check.
+Run: `parity/daily.sh devices`. It plays 119 scenes against the recorded answers of the old server (`cases/devices.json.gz`). Both servers start from their own command. Differences somebody decided about are in `cases/devices.accepted.tsv`, one reason a line. Anything else fails the check.
 
 Results: *same*, *differs* (named here), *not compared*.
 
@@ -14,6 +14,9 @@ The policy came from a file, from variables, from both, from a file changed whil
 | Network closed by policy while the server runs | same | New and open connections from other computers end |
 | Tunnel | same | No real tunnel provider was called |
 | Relay under policy | differs | Blood leaves the relay when policy closes it and says why. The old server stayed connected until its next start. After policy allows it again Blood is back in about 10 seconds |
+| Why the relay cannot be reached | same | 27 causes: no such address, refused, no network, an HTTP answer, a broken or silent one, a closing code, seven certificate faults. Blood leaves out the advice to start Node.js with another option |
+| `OPENCHAMBER_RELAY_HOST=off` | same | The server waits until somebody enables the relay or makes a link, and says so |
+| A phone kept out by policy makes a link | same | The refusal names the policy |
 | Pairing, device kinds | same | A blocked device that asks for a link gets 401 instead of 403 |
 | Machines and their keys | same | |
 | Providers and keys | same | |

@@ -84,8 +84,10 @@ OpenCode run by Node sets `process.title`, and on Linux that erases it.
 stand-in renames itself. The caller compares
 `Child.launch` with `launch_mark`, asks the process itself, and ends it with
 `retire` if it does not fit. `retire` also ends the commands the process
-started. A pidfd tells whether the process still lives. Linux 5.3 or newer,
-elsewhere `claim` finds nothing or, without pidfd, refuses.
+started. A pidfd tells whether the process still lives, before Linux 5.3 its
+folder in /proc. On macOS `darwin.c` reads the same facts from the kernel and a
+kqueue stands for the pidfd. The start time is not recorded there. On Windows
+the job ends OpenCode with its server, so `claim` finds nothing.
 
 `start` blocks until the port is known. A caller that must be able to give up,
 such as the restart in `server/opencode_restart.blood`, uses `begin` and asks

@@ -10,6 +10,7 @@ import './device.ts';
 import './relay.ts';
 import './access.ts';
 import './slow.ts';
+import './fault.ts';
 
 const [checkout = '', binary = '', ...rest] = process.argv.slice(2);
 const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };

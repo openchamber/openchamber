@@ -3,6 +3,8 @@ namespace server
 priv const RELAY_DEFAULT: str = "wss://relay.openchamber.dev/ws"
 priv const RELAY_BLOCKED: str = "In enterprise mode the relay runs on your own endpoint: set relayUrl in the policy file or OPENCHAMBER_RELAY_URL to a self-hosted relay."
 
+priv const RELAY_PASSIVE: str = "passive relay hosting is disabled on this instance — enable the relay or create a pairing link to host here"
+
 // The same answers as the machine reads: a paired computer is recognized but
 // this belongs to the owner.
 priv fn relay_route(route: u32) -> bool { route == 1740 || (route >= 1795 && route <= 1797) }
@@ -79,8 +81,9 @@ priv fn relay_status(config: Access, reader: std.sync.Mutex<ocsettings.Reader>, 
     let answer = std.json.object()
     answer.push("enabled", .Bool(relay.enabled))
     let current = if blocked || !relay.enabled || live.is_empty() { "disabled" } else { live.clone() }
+    let passive = current == "disabled" && relay.enabled && !blocked && config.relay_passive
     // The server that leads has the connection of this profile.
-    if current == "disabled" && relay.enabled && !blocked && !leads(config) { current = "standby" }
+    if passive || current == "disabled" && relay.enabled && !blocked && !leads(config) { current = "standby" }
     answer.push("state", .Str(current.clone()))
     answer.push("serverId", .Str(id))
     answer.push("connectedClients", std.json.Value.from_u64(if current == "connected" { subscribers } else { 0 }))
@@ -88,7 +91,8 @@ priv fn relay_status(config: Access, reader: std.sync.Mutex<ocsettings.Reader>, 
     answer.push("relayUrlLocked", .Bool(policy.url.is_some()))
     answer.push("blockedByEnterprise", .Bool(blocked))
     answer.push("identityConflict", .Bool(current != "disabled" && conflict))
-    if relay.enabled && current == "disabled" {
+    if passive { answer.push("lastError", .Str(RELAY_PASSIVE)) }
+    else if relay.enabled && current == "disabled" && (blocked || !relay_owner_host(config)) {
         answer.push("lastError", .Str(if blocked { RELAY_BLOCKED } else { "This server does not connect to a relay" }))
     } else if current == "reconnecting" && !last_error.is_empty() {
         answer.push("lastError", .Str(last_error.clone()))

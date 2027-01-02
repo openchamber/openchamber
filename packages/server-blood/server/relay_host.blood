@@ -139,7 +139,7 @@ priv fn relay_offer(config: Access, at: RelayPlace, id: str) -> Option<str> need
 
 // An invitation switches Relay on. It does not wait for the connection: the
 // host keeps trying, and the address and keys in the invitation stay the same.
-priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16) -> Option<str>
+priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16, asked: bool) -> Option<str>
     needs { std.sys.Clock, occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let state = ocsettings.Reader.new(config.profile.path)
     let at = relay_place(config,mut state)?
@@ -147,7 +147,7 @@ priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16) -> Option<str>
     if !at.enabled && !relay_save(config,state,true,at.url) { return .None }
     // The same identity on two connections would throw each other out, so the leader connects for both.
     if !leads(config) { leader_poke(config) }
-    else if !relay_running(config,at,id) && !relay_start(config,at.url,id,at.revision,port) { return .None }
+    else if (asked || !config.relay_passive) && !relay_running(config,at,id) && !relay_start(config,at.url,id,at.revision,port) { return .None }
     relay_offer(config,at,id)
 }
 
@@ -183,7 +183,7 @@ priv fn relay_settle(config: Access, turn: RelayTurn, port: u16)
     let needed = relay_demand(config) ?? return
     if !leads(config) { leader_poke(config) }
     if needed && relay_open(config) {
-        let _ = relay_ensure(config,turn,port)
+        let _ = relay_ensure(config,turn,port,false)
         return
     }
     relay_stop()
@@ -274,10 +274,11 @@ priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Ra
     if relay_owner_host(config) && (route == 1810 || (route == 42 && owner_request(req,config))) {
         let turn = relay_turn(config) ?? return problem(503,"Private profile unavailable")
         defer turn.close_quiet()
-        let wanted: std.json.Value = if route == 42 {
-            (std.json.Value.parse_bytes(req.body_bytes()) ?? .Null).get("includeRelay") ?? .Null
-        } else { .Null }
-        let relay: Option<str> = if wanted == .Bool(true) { relay_ensure(config,turn,port) }
+        let input = if route == 42 { std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.Value.Null } else { std.json.Value.Null }
+        // A refused invitation must not switch Relay on.
+        let refused = route == 42 && (match device_store(config) { .Some(store) => pairing_kinds(store,input).is_empty(), .None => true })
+        let wanted: std.json.Value = if refused { .Bool(false) } else { input.get("includeRelay") ?? .Null }
+        let relay: Option<str> = if wanted == .Bool(true) { relay_ensure(config,turn,port,true) }
             else if wanted == .Bool(false) { .None } else { relay_candidate(config,turn) }
         let reply = rate.with { mut limit => pairing_request(req,config,mut limit,mut ended,relay,tunnel_owner,peer.clone(),lan.clone()) }
         // The invitation is stored or refused by now, and nobody else had the turn.
@@ -323,7 +324,9 @@ priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<
     }
     let unavailable = problem(503,"Relay transport unavailable")
     if enable && revision.is_empty() { return unavailable }
+    let hosting = false
     if enable || reset {
+        if reset { hosting = relay_running(config,RelayPlace { url: url.clone(), revision: revision.clone(), enabled: choice.enabled, key: .Null },id) }
         let dir = push_profile_lock(config)
         if dir < 0 { return problem(503,"Private profile unavailable") }
         defer PushDisk.unlock(dir)
@@ -342,7 +345,7 @@ priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<
         if !stored { return problem(500,"Could not save the relay settings") }
     }
     let input = relay_input(url,id,revision,config.version,port)
-    if (enable || (reset && choice.enabled && !blocked)) && leads(config) && !relay_start(config,url,id,revision,port) { return unavailable }
+    if (enable || (reset && choice.enabled && !blocked && (hosting || !config.relay_passive))) && leads(config) && !relay_start(config,url,id,revision,port) { return unavailable }
     if !enable && !choice.enabled { relay_stop() }
     if (enable || disable || reset) && !leads(config) { leader_poke(config) }
     let live = relay_call(-1,"host-status",input)

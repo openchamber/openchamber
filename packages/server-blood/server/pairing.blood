@@ -180,6 +180,9 @@ priv fn device_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
     }
     if config.token.is_empty() { return .Reply(problem(404, "Not found")) }
     if valid || hub(req, config).is_some() { return .Proceed }
+    // The policy names itself to a device it keeps out. Which kinds the invitation is for stands in the body,
+    // so the handler refuses it, as it refuses every device.
+    if req.route_id == 42 && fields.get("cookie").is_none() && (fields.get("authorization") ?? "").starts_with("Bearer oc_client_") && pairing_limited(config) { return .Proceed }
     .Reply(http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "", body: .Text(r#"{"error":"UI authentication required","locked":true}"#) })
 }
 
@@ -236,6 +239,20 @@ priv fn policy_refusal() -> http.Response {
     json(403, r#"{"error":"Your organization's policy doesn't let this device or computer connect to this one.","code":"enterprise_mode"}"#)
 }
 
+// The kinds of device this invitation may let in under the policy.
+priv fn pairing_kinds(store: ocpairing.Store, input: std.json.Value) -> Vec<str> {
+    let wanted: Vec<str> = []
+    let named = input.get("allowedClientKinds") ?? .Null
+    for i in 0..(if named.is_array() { named.len() } else { 0 }) { wanted.push((named.at(i) ?? .Null).as_str() ?? "") }
+    store.permitted(wanted)
+}
+
+// Whether the policy keeps some kind of device out.
+priv fn pairing_limited(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let store = device_store(config) ?? return false
+    store.refuses("mobile") || store.refuses("hub")
+}
+
 // Who asks: the owner, or one client that may see and end only itself.
 priv enum Keeper { Owner, Client(str), Nobody }
 
@@ -255,7 +272,9 @@ priv fn device_request_handle(req: http.Request, config: Access, mut ended: Vec<
     let route = req.route_id
     let initial_who = keeper(req, config)
     let who = if initial_who is .Nobody && tunnel_owner { Keeper.Owner } else { initial_who }
-    if who is .Nobody { return problem(401, "Client authentication required") }
+    if route == 42 && !(who is .Owner) && (!config.server_id.is_empty() || store.refuses("hub")) &&
+        pairing_kinds(store, std.json.Value.parse_bytes(req.body_bytes()) ?? .Null).is_empty() { return policy_refusal() }
+    if who is .Nobody { return if route == 42 { json(401, r#"{"error":"UI authentication required","locked":true}"#) } else { problem(401, "Client authentication required") } }
     let own = if who is .Client(client) { client.clone() } else { "" }
     let owner = who is .Owner
     let id = req.param(0) ?? ""
@@ -337,10 +356,7 @@ priv fn device_request_handle(req: http.Request, config: Access, mut ended: Vec<
         for client in grant.replacedClientIds { ended.push(client.clone()) }
         return json(201, "{\"client\":${std.json.encode(grant.client)},\"token\":${std.json.encode(grant.clientToken)},\"replacedClientIds\":${std.json.encode(grant.replacedClientIds)}${server_id_field(config)}}")
     }
-    let wanted: Vec<str> = []
-    let named = input.get("allowedClientKinds") ?? .Null
-    for i in 0..(if named.is_array() { named.len() } else { 0 }) { wanted.push((named.at(i) ?? .Null).as_str() ?? "") }
-    let kinds = store.permitted(wanted)
+    let kinds = pairing_kinds(store, input)
     if kinds.is_empty() {
         if config.server_id.is_empty() && !store.refuses("hub") { return problem(400, "This server has no identity for paired computers") }
         return policy_refusal()

@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +33,7 @@ type stand struct {
 	cookie         string
 	mu             sync.Mutex
 	asked, release chan struct{}
+	replies        []string
 }
 
 func (s *stand) gate() (chan struct{}, chan struct{}) {
@@ -49,15 +52,23 @@ func (s *stand) arm() {
 func (s *stand) provider(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	w.Header().Set("Content-Type", "text/event-stream")
-	say := func(text, reason string) {
-		delta, finish := map[string]any{"role": "assistant", "content": text}, any(nil)
-		if reason != "" {
-			delta, finish = map[string]any{}, reason
-		}
+	send := func(delta map[string]any, finish any) {
 		row, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "local",
 			"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})
 		fmt.Fprintf(w, "data: %s\n\n", row)
 		w.(http.Flusher).Flush()
+	}
+	say := func(text, reason string) {
+		if reason != "" {
+			send(map[string]any{}, reason)
+			return
+		}
+		send(map[string]any{"role": "assistant", "content": text}, nil)
+	}
+	if bytes.Contains(body, []byte("Lab tool")) && bytes.Contains(body, []byte(`"tools"`)) {
+		s.tool(body, send, say)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+		return
 	}
 	if !bytes.Contains(body, []byte("Lab question")) || bytes.Contains(body, []byte("title")) && !bytes.Contains(body, []byte(`"tools"`)) {
 		say("Lab", "")
@@ -82,51 +93,66 @@ func (s *stand) provider(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
-func words(pid int, name string) []string {
-	raw, _ := os.ReadFile(fmt.Sprintf("/proc/%d/%s", pid, name))
-	return strings.Split(strings.Trim(string(raw), "\x00"), "\x00")
+// The model of a "Lab tool" chat: asks the server for the projects through the openchamber tool, then says "tool done".
+func (s *stand) tool(body []byte, send func(map[string]any, any), say func(string, string)) {
+	var ask struct {
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+		Tools []struct{ Function struct{ Name string } }
+	}
+	_ = json.Unmarshal(body, &ask)
+	if last := ask.Messages[len(ask.Messages)-1]; last.Role == "tool" {
+		s.mu.Lock()
+		s.replies = append(s.replies, string(last.Content))
+		s.mu.Unlock()
+		say("tool done", "")
+		say("", "stop")
+		return
+	}
+	// With Code Mode the tool is reached through a script.
+	name, input := "execute", any(map[string]string{"code": `try { return await tools.openchamber({ action: "projects.list", parameters: {} }) } catch (e) { return "refused: " + e.message }`})
+	for _, tool := range ask.Tools {
+		if tool.Function.Name == "openchamber" {
+			name, input = "openchamber", map[string]any{"action": "projects.list", "parameters": map[string]any{}}
+		}
+	}
+	arguments, _ := json.Marshal(input)
+	send(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", time.Now().UnixNano()), "type": "function",
+		"function": map[string]string{"name": name, "arguments": string(arguments)}}}}, nil)
+	say("", "tool_calls")
 }
 
-func parent(pid int) int {
-	raw, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	at := bytes.LastIndexByte(raw, ')')
-	if at < 0 {
-		return 0
+type process struct {
+	pid       int
+	exe       string
+	args, env []string
+}
+
+func (p process) variable(name string) string {
+	for _, line := range p.env {
+		if key, value, ok := strings.Cut(line, "="); ok && key == name {
+			return value
+		}
 	}
-	fields := strings.Fields(string(raw[at+1:]))
-	if fields[0] == "Z" {
-		return 0
-	}
-	n, _ := strconv.Atoi(fields[1])
-	return n
+	return ""
 }
 
 // Living processes of this stand.
-func (s *stand) processes(want func(int, map[string]string) bool) []int {
-	all, _ := os.ReadDir("/proc")
+func (s *stand) processes(want func(process) bool) []int {
 	found := []int{}
-	for _, row := range all {
-		pid, err := strconv.Atoi(row.Name())
-		if err != nil || parent(pid) == 0 {
-			continue
-		}
-		env := map[string]string{}
-		for _, line := range words(pid, "environ") {
-			if name, value, ok := strings.Cut(line, "="); ok {
-				env[name] = value
-			}
-		}
-		if env["HOME"] == s.home && want(pid, env) {
-			found = append(found, pid)
+	for _, p := range table() {
+		if (p.variable("HOME") == s.home || strings.HasPrefix(p.exe, s.root+"/")) && want(p) {
+			found = append(found, p.pid)
 		}
 	}
 	return found
 }
 
 func (s *stand) programs(name string) []int {
-	return s.processes(func(pid int, _ map[string]string) bool {
-		exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-		return strings.HasPrefix(exe, s.root) && strings.HasSuffix(strings.TrimSuffix(exe, " (deleted)"), "/libexec/"+name)
+	return s.processes(func(p process) bool {
+		return strings.HasPrefix(p.exe, s.root+"/") && strings.HasSuffix(p.exe, "/libexec/"+name)
 	})
 }
 
@@ -134,7 +160,7 @@ func (s *stand) servers() []int { return s.programs("server") }
 
 // Only the server gives this variable, and only to OpenCode, whose commands inherit it.
 func (s *stand) opencodes() []int {
-	all, known, top := s.processes(func(pid int, env map[string]string) bool { return env["OPENCODE_SERVER_PASSWORD"] != "" }), map[int]bool{}, []int{}
+	all, known, top := s.processes(func(p process) bool { return p.variable("OPENCODE_SERVER_PASSWORD") != "" }), map[int]bool{}, []int{}
 	for _, pid := range all {
 		known[pid] = true
 	}
@@ -208,27 +234,54 @@ func (s *stand) one(what string) int {
 	return now[0]
 }
 
-// A chat whose turn waits for the model.
-func (s *stand) ask() string {
+func (s *stand) prompt(text string) string {
 	s.t.Helper()
-	s.arm()
 	code, body := s.request("POST", "/api/session", map[string]any{"location": map[string]string{"directory": s.root + "/project"}, "model": map[string]string{"providerID": "fixture", "id": "local"}})
 	var made struct{ Data struct{ ID string } }
 	if json.Unmarshal(body, &made) != nil || made.Data.ID == "" {
 		s.t.Fatalf("new chat: %d %s", code, body)
 	}
-	code, body = s.request("POST", "/api/session/"+made.Data.ID+"/prompt", map[string]any{"text": "Lab question"})
+	code, body = s.request("POST", "/api/session/"+made.Data.ID+"/prompt", map[string]any{"text": text})
 	if code/100 != 2 {
 		s.t.Fatalf("prompt: %d %s", code, body)
 	}
+	return made.Data.ID
+}
+
+// An agent in an ordinary chat calls the openchamber tool, and this server answers it.
+func (s *stand) calls(what string) {
+	s.t.Helper()
+	s.mu.Lock()
+	s.replies = nil
+	s.mu.Unlock()
+	chat := s.prompt("Lab tool")
+	s.until(what+": the end of the chat with a tool", 60*time.Second, func() bool {
+		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
+		return bytes.Contains(body, []byte("tool done"))
+	})
+	s.mu.Lock()
+	reply := strings.Join(s.replies, "\n")
+	s.mu.Unlock()
+	plain := strings.ReplaceAll(reply, "\\", "")
+	if !strings.Contains(plain, `"ok":true`) || !strings.Contains(plain, `"action":"projects.list"`) {
+		s.t.Fatalf("%s: the openchamber tool answered %s", what, reply)
+	}
+	s.t.Logf("%s: the openchamber tool answered %.160s", what, reply)
+}
+
+// A chat whose turn waits for the model.
+func (s *stand) ask() string {
+	s.t.Helper()
+	s.arm()
+	chat := s.prompt("Lab question")
 	asked, _ := s.gate()
 	select {
 	case <-asked:
 	case <-time.After(30 * time.Second):
-		_, body = s.request("GET", "/api/session/"+made.Data.ID+"/message", nil)
+		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
 		s.t.Fatalf("the model was not asked: %s", body)
 	}
-	return made.Data.ID
+	return chat
 }
 
 func (s *stand) finish(what, chat string, wait time.Duration) {
@@ -266,7 +319,12 @@ func put(t *testing.T, name, text string, mode os.FileMode) {
 	}
 }
 
-func TestInstalledOpenCode(t *testing.T) { lives(t, os.Getenv("OPENCODE")) }
+func TestInstalledOpenCode(t *testing.T) {
+	if os.Getenv("OPENCODE") == "" {
+		t.Skip("no installed OpenCode here")
+	}
+	lives(t, os.Getenv("OPENCODE"))
+}
 
 // The package brings this one and runs it with Node. It loses its command line.
 func TestBundledOpenCode(t *testing.T) { lives(t, "") }
@@ -276,31 +334,44 @@ func lives(t *testing.T, binary string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Processes report real paths.
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		t.Fatal(err)
+	}
 	s := &stand{t: t, root: root, home: root + "/home"}
+	service := personal()
 	s.arm()
 	model := httptest.NewServer(http.HandlerFunc(s.provider))
 	t.Cleanup(func() {
 		model.CloseClientConnections()
 		for range 3 {
-			for _, pid := range s.processes(func(int, map[string]string) bool { return true }) {
+			for _, pid := range s.processes(func(process) bool { return true }) {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 			time.Sleep(200 * time.Millisecond)
+		}
+		if now := personal(); now != service {
+			t.Errorf("the service of the person changed: %q, it was %q", now, service)
 		}
 		if !t.Failed() {
 			_ = os.RemoveAll(root)
 		}
 	})
+	platform := "@openchamber/web-" + runtime.GOOS + "-" + strings.Replace(runtime.GOARCH, "amd64", "x64", 1)
 	installed := root + "/npm/lib/node_modules/@openchamber/web"
 	if err = os.MkdirAll(filepath.Dir(installed), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if out, e := exec.Command("cp", "-a", "--reflink=auto", os.Getenv("PACKAGE"), installed).CombinedOutput(); e != nil {
+	if out, e := exec.Command("cp", "-a", os.Getenv("PACKAGE"), installed).CombinedOutput(); e != nil {
 		t.Fatalf("%s", out)
 	}
-	native := installed + "/node_modules/@openchamber/web-linux-x64"
+	native := installed + "/node_modules/" + platform
 	for _, name := range []string{"server", "npm-owner"} {
-		if out, e := exec.Command("cp", "--remove-destination", os.Getenv("LIBEXEC")+"/"+name, native+"/libexec/"+name).CombinedOutput(); e != nil {
+		if os.Getenv("LIBEXEC") == "" {
+			break
+		}
+		_ = os.Remove(native + "/libexec/" + name)
+		if out, e := exec.Command("cp", os.Getenv("LIBEXEC")+"/"+name, native+"/libexec/"+name).CombinedOutput(); e != nil {
 			t.Fatalf("%s", out)
 		}
 	}
@@ -309,9 +380,17 @@ func lives(t *testing.T, binary string) {
 		t.Fatal(err)
 	}
 	// npm brings the next version: the same files under another number.
+	number := regexp.MustCompile(`("version": *"|"` + platform + `": *")2\.[0-9.]*"`)
+	for _, file := range []string{installed + "/package.json", native + "/package.json"} {
+		old, e := os.ReadFile(file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		put(t, file+".next", number.ReplaceAllString(string(old), `${1}2.99.0"`), 0o644)
+	}
 	put(t, root+"/tools/npm", `#!/bin/sh
 case "$*" in
-*install*) for f in '`+installed+`/package.json' '`+native+`/package.json'; do sed -i 's/\("version": *"\|"@openchamber\/web-linux-x64": *"\)2\.[0-9.]*"/\12.99.0"/' "$f"; done ;;
+*install*) for f in '`+installed+`/package.json' '`+native+`/package.json'; do cp "$f.next" "$f"; done ;;
 --version) echo 11.0.0 ;;
 prefix*) echo '`+root+`/npm' ;;
 root*) echo '`+root+`/npm/lib/node_modules' ;;
@@ -344,6 +423,10 @@ esac
 	if binary != "" {
 		s.env = append(s.env, "OPENCODE_BINARY="+binary)
 	}
+	if runtime.GOOS == "darwin" && binary == "" {
+		// A login shell finds programs of the person outside HOME. The package has a Node of its own here.
+		s.env = append(s.env, "OPENCODE_BINARY="+native+"/libexec/opencode-server/serve.mjs")
+	}
 	port := strconv.Itoa(s.port)
 	server := s.servers
 
@@ -351,9 +434,16 @@ esac
 	serve()
 	s.ready("first start")
 	before := s.one("first start")
-	if name := words(before, "cmdline"); binary == "" && len(name) != 1 {
-		t.Fatalf("the bundled OpenCode kept its command line, so this proves nothing: %q", name)
+	for _, p := range table() {
+		if p.pid != before || binary != "" {
+			continue
+		}
+		t.Logf("the bundled OpenCode is %s %q", p.exe, p.args)
+		if len(p.args) != 1 && runtime.GOOS == "linux" {
+			t.Fatal("it kept its command line, so this proves nothing")
+		}
 	}
+	s.calls("first start")
 
 	chat := s.ask()
 	worker := 0
@@ -372,6 +462,7 @@ esac
 		t.Fatalf("after the crash OpenCode is %d, it was %d", now, before)
 	}
 	s.finish("after the crash", chat, 30*time.Second)
+	s.calls("after the crash")
 
 	// What starts the next server dies too, as when the memory runs out.
 	chat = s.ask()
@@ -392,6 +483,7 @@ esac
 		t.Fatalf("started again OpenCode is %d, it was %d", now, before)
 	}
 	s.finish("started again", chat, 30*time.Second)
+	s.calls("started again")
 
 	for _, name := range []string{"restart", "update"} {
 		chat = s.ask()
@@ -407,6 +499,6 @@ esac
 		s.one(name + ", later")
 	}
 
-	s.run("stop")
+	s.run("stop", "--port", port)
 	s.until("nothing after stop", 10*time.Second, func() bool { return len(server()) == 0 && len(s.opencodes()) == 0 })
 }

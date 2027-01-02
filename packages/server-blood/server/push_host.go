@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -171,6 +170,21 @@ func (c *relayControl) set(state string) {
 	control.Unlock()
 }
 
+// The first reason stays until the relay answers again or a dial finds another.
+func (c *relayControl) fail(reason string) {
+	control.Lock()
+	c.lastError = reason
+	control.Unlock()
+}
+
+func (c *relayControl) closed(code int, reason string) {
+	control.Lock()
+	if c.lastError == "" && code != 0 && code != 1000 {
+		c.lastError = relayClosed(code, reason)
+	}
+	control.Unlock()
+}
+
 func (c *relayControl) run(ctx context.Context, key *ecdsa.PrivateKey, version string) {
 	defer close(c.done)
 	defer c.cancel()
@@ -276,23 +290,30 @@ func (c *relayControl) dial(ctx context.Context, u *url.URL, report bool) io.Rea
 		if !report {
 			return nil
 		}
-		var untrusted *tls.CertificateVerificationError
-		control.Lock()
-		if errors.As(err, &untrusted) {
-			c.lastError = "Relay TLS certificate verification failed"
-		} else {
-			c.lastError = "Relay control connection failed"
+		if ctx.Err() == nil {
+			c.fail(relayFault(u, err))
 		}
-		control.Unlock()
 		return nil
 	}
 	socket, ok := res.Body.(io.ReadWriteCloser)
 	accept := sha1.Sum([]byte(challenge + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-	if !ok || res.StatusCode != 101 || !strings.EqualFold(res.Header.Get("Upgrade"), "websocket") ||
-		!strings.EqualFold(res.Header.Get("Connection"), "upgrade") || len(res.Header.Values("Sec-WebSocket-Accept")) != 1 ||
-		res.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(accept[:]) ||
-		res.Header.Get("Sec-WebSocket-Extensions") != "" || res.Header.Get("Sec-WebSocket-Protocol") != "" ||
-		!controlAllowed(c.policy) || ctx.Err() != nil {
+	fault := ""
+	switch {
+	case !ok || res.StatusCode != 101 || res.Header.Get("Upgrade") == "" || !strings.EqualFold(res.Header.Get("Connection"), "upgrade"):
+		fault = "Unexpected server response: " + strconv.Itoa(res.StatusCode)
+	case !strings.EqualFold(res.Header.Get("Upgrade"), "websocket"):
+		fault = "Invalid Upgrade header"
+	case len(res.Header.Values("Sec-WebSocket-Accept")) != 1 || res.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(accept[:]):
+		fault = "Invalid Sec-WebSocket-Accept header"
+	case res.Header.Get("Sec-WebSocket-Protocol") != "":
+		fault = "Server sent a subprotocol but none was requested"
+	case res.Header.Get("Sec-WebSocket-Extensions") != "":
+		fault = "Server indicated an extension that was not requested"
+	}
+	if fault != "" && report {
+		c.fail(fault)
+	}
+	if fault != "" || !controlAllowed(c.policy) || ctx.Err() != nil {
 		res.Body.Close()
 		return nil
 	}
@@ -336,20 +357,23 @@ func (c *relayControl) session(ctx context.Context, key *ecdsa.PrivateKey, versi
 			return false
 		case <-tick.C:
 			if await || !writeControlFrame(socket, 9, nil) {
+				c.closed(1006, "")
 				return false
 			}
 			await = true
 		case f, ok := <-frames:
 			if !ok {
+				c.closed(1006, "")
 				return time.Since(start) >= 30*time.Second
 			}
 			switch f.op {
 			case 1, 8:
-				code := 0
+				code, reason := 0, ""
 				if f.op == 1 {
 					var message struct {
-						Type string
-						Code *int
+						Type   string
+						Code   *int
+						Reason json.RawMessage
 					}
 					if json.Unmarshal(f.body, &message) != nil {
 						continue
@@ -361,9 +385,11 @@ func (c *relayControl) session(ctx context.Context, key *ecdsa.PrivateKey, versi
 						continue
 					}
 					code = *message.Code
-				} else if len(f.body) >= 2 {
-					code = int(binary.BigEndian.Uint16(f.body))
+					json.Unmarshal(message.Reason, &reason)
+				} else {
+					code, reason = closeWords(f.body)
 				}
+				c.closed(code, reason)
 				if code == 4001 {
 					control.Lock()
 					c.previous, c.replaced = c.replaced, time.Now()
@@ -372,6 +398,7 @@ func (c *relayControl) session(ctx context.Context, key *ecdsa.PrivateKey, versi
 				return time.Since(start) >= 30*time.Second
 			case 9:
 				if !writeControlFrame(socket, 10, f.body) {
+					c.closed(1006, "")
 					return false
 				}
 			case 10:
