@@ -9,3 +9,9 @@ test "multi-byte cron fields are rejected without slicing" {
     assert cron_parse("0 0 * * jané *").is_none()
     assert cron_parse("0 0 * * JAN *") is .Some(_)
 }
+
+test "schedule stamp handles zone shift and out-of-range timestamps" {
+    assert !stamp("Asia/Tokyo", 9223372036854).is_empty()
+    assert !stamp("UTC", std.u64.MAX).is_empty()
+    assert stamp("UTC", 0).starts_with("1970-01-01 00:00")
+}

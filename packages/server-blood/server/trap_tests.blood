@@ -113,7 +113,8 @@ test "page deadline saturates a huge requested number of hours" {
 test "space ISO timestamp saturates far past and before the date range" {
     assert space_iso(9007199254740991).contains("2262")
     assert !space_iso(-9223372036854775808).is_empty()
-    assert space_iso(0).starts_with("1970")
+    assert space_iso(-1) == "1969-12-31T23:59:59.999Z"
+    assert space_iso(0) == "1970-01-01T00:00:00.000Z"
 }
 
 test "voice download progress saturates extreme byte counts" {
