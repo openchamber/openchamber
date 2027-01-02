@@ -43,7 +43,7 @@ prepare() {
     case "$file" in
       blood-*) tar -xzf "$file" -C "$kit/bin" ;;
       go1*) tar -xzf "$file" -C "$kit" ;;
-      bun-darwin-aarch64.zip) unzip -qj "$file" '*/bun' -d "$kit/bin" ;;
+      bun-darwin-aarch64.zip) unzip -qjo "$file" '*/bun' -d "$kit/bin" ;;
       node-*) mkdir "$key"; tar -xzf "$file" --strip-components=1 -C "$key" ;;
       sherpa-*) mv "$file" "$out/archives/" ;;
       bottle-*) mkdir -p brew; tar -xzf "$file" -C brew ;;
