@@ -36,11 +36,8 @@ function headersFor(req, state) {
   delete headers['x-openchamber-embedded-network'];
   if (!localAddress(req.socket.remoteAddress)) headers['x-openchamber-embedded-network'] = '1';
   delete headers['proxy-connection'];
-  // The bridge is the edge. A caller cannot choose the address its attempts count under.
-  for (const name of ['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']) delete headers[name];
-  const peer = req.socket.remoteAddress?.replace(/^::ffff:(?=\d+\.)/, '');
-  if (peer) headers['x-forwarded-for'] = peer;
-  else delete headers['x-forwarded-for'];
+  delete headers['x-openchamber-embedded-peer'];
+  if (req.socket.remoteAddress) headers['x-openchamber-embedded-peer'] = req.socket.remoteAddress;
   const auth = headers.authorization;
   if (auth?.startsWith('Bearer ') && isDesktopLocalClientRequest(auth.slice(7), req)) {
     headers.authorization = `Bearer ${state.token}`;

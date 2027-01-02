@@ -698,22 +698,9 @@ priv fn sc_loopback_host_header(host: str) -> bool {
     bare == "localhost" || bare == "::1" || (bare.starts_with("127.") && http.parse_ip(bare.clone()) is .Some(_))
 }
 
-priv fn sc_rate_limit_key(fields: http.ClientHeaders, peer: str, relayed: bool, trusted_env: str, fallback: str, embedded: bool = false) -> str {
+priv fn sc_rate_limit_key(fields: http.ClientHeaders, peer: str, relayed: bool, trusted_env: str, fallback: str) -> str {
     let near = sc_normalize_address(peer)
-    if near.is_empty() {
-        // The npm bridge is the only writer of this header: it names the socket it accepted.
-        if embedded {
-            let header = sc_header_all(fields, "x-forwarded-for")
-            if !header.is_empty() {
-                let parts = header.split(",")
-                if parts.len() > 0 {
-                    let hop = sc_normalize_address(parts[parts.len() - 1])
-                    if sc_is_ip(hop) { return hop }
-                }
-            }
-        }
-        return fallback.clone()
-    }
+    if near.is_empty() { return fallback.clone() }
     if sc_loopback_address(near.clone()) && relayed { return "relay" }
     let forwarded_header = sc_header_all(fields, "x-forwarded-for")
     let forwarded: Vec<str> = []

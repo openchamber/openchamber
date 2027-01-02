@@ -932,7 +932,7 @@ priv fn forward_strip_header(lower: str) -> bool {
     lower == "authorization" || lower == "cookie" || lower == "host" || lower == "connection" ||
         lower == "content-length" || lower == "transfer-encoding" || lower == "keep-alive" ||
         lower == "te" || lower == "trailer" || lower == "upgrade" || lower == "expect" ||
-        lower == "accept-encoding" || lower.starts_with("sec-fetch-")
+        lower == "accept-encoding" || lower.starts_with("sec-fetch-") || lower.starts_with("x-openchamber-embedded-")
 }
 
 priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, home: str = "") -> http.Outcome

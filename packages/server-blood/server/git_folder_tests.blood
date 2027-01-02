@@ -24,6 +24,8 @@ test "the Git credential helper is answered on this machine alone" {
         config.foreground_host = bound.clone()
         if helper_peer(config, peer) != answered { std.test.fail_msg("$bound $peer") }
     }
+    let inside = Access { port: 4321, token: "", root: "/a", upstream: 0, embedded_dir: "/tmp/oc-api" }
+    assert helper_peer(inside, "127.0.0.1") && !helper_peer(inside, "192.168.1.6")
     config.foreground_host = "192.168.1.5"
     assert helper_host(config) == "192.168.1.5"
     config.foreground_host = "0.0.0.0"
