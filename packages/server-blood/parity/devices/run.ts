@@ -1,13 +1,9 @@
-// Plays the scenes of enterprise mode and of connected devices on both servers and compares what they did.
-//   bun devices/run.ts <old checkout> <server binary> [--only <regexp>] [--jobs 4] [--out found.json]
-//     --pair old-old        what differs is noise
-//     --accepted <list.tsv>  differences somebody decided about: patterns of the scene, the step and the values, then why
-//     --record <cases.json.gz> keeps what the old server did,  --replay <cases.json.gz> plays only the new one against that
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { spawn, spawnSync } from 'bun';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { isRecord, readJson, type Json } from './json.ts';
 import { scenes } from './scene.ts';
 import './enterprise.ts';
 import './device.ts';
@@ -19,17 +15,34 @@ const [checkout = '', binary = '', ...rest] = process.argv.slice(2);
 const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };
 const only = new RegExp(option('--only') ?? '.');
 const [record, replay, pair] = [option('--record'), option('--replay'), option('--pair') ?? 'old-blood'];
-type Played = { scene: string; failure: string; notes: [string, unknown][] };
-const saved = (replay ? JSON.parse(gunzipSync(readFileSync(replay)).toString()) : {}) as Record<string, Played>;
+type Played = { scene: string; failure: string; notes: [string, Json][] };
+const playedOf = (value: Json): Played => {
+  if (!isRecord(value)) throw new Error('a played scene must be an object');
+  const { scene, failure, notes } = value;
+  if (typeof scene !== 'string' || typeof failure !== 'string') throw new Error('a played scene needs scene and failure strings');
+  if (!Array.isArray(notes)) throw new Error('a played scene needs a list of notes');
+  const parsed: [string, Json][] = [];
+  for (const note of notes) {
+    if (!Array.isArray(note) || note.length !== 2) throw new Error('a note must be a string and a value');
+    const [label, content] = note;
+    if (typeof label !== 'string' || content === undefined) throw new Error('a note must be a string and a value');
+    parsed.push([label, content]);
+  }
+  return { scene, failure, notes: parsed };
+};
+const savedOf = (text: string) => {
+  const value = readJson(text);
+  if (!isRecord(value)) throw new Error('a recording must be an object of scenes');
+  return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, playedOf(one)]));
+};
+const saved: Record<string, Played> = replay ? savedOf(gunzipSync(readFileSync(replay)).toString()) : {};
 const old = realpathSync(checkout);
 const here = path.dirname(import.meta.dir);
 const work = mkdtempSync(path.join(tmpdir(), 'parity-devices-'));
 
-// world.ts asks sudo for an address. In the namespace of a scene we are root already.
 mkdirSync(path.join(work, 'sbin'));
 writeFileSync(path.join(work, 'sbin/sudo'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
 
-// The package as npm and the archive install it: the command, the launcher and the server beside each other.
 const blood = path.join(work, 'package');
 if (pair.includes('blood')) {
   for (const name of ['bin', 'dist', 'opencode']) mkdirSync(path.join(blood, name), { recursive: true });
@@ -53,22 +66,22 @@ const play = async (kind: string, name: string, number: number): Promise<Played>
   const timer = setTimeout(() => child.kill('SIGKILL'), Number(process.env.PATIENCE ?? 400) * 1000);
   const said = new Response(child.stderr).text();
   await child.exited;
-  // Something the scene started may outlive it and keep the pipe open.
   const words = await Promise.race([said, Bun.sleep(1000).then(() => '')]);
   clearTimeout(timer);
   if (process.env.SLOW) console.error(words);
-  return existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) as Played : { scene: name, failure: `no result\n${words.slice(-2000)}`, notes: [] };
+  return existsSync(out) ? playedOf(readJson(readFileSync(out, 'utf8'))) : { scene: name, failure: `no result\n${words.slice(-2000)}`, notes: [] };
 };
 type Found = { scene: string; label: string; old: string; now: string };
 const found: Found[] = [];
 let compared = 0;
-const short = (value: unknown) => (value === undefined ? '(nothing)' : typeof value === 'string' ? value : JSON.stringify(value));
-// Only the fields that differ, so a line says what is wrong.
-const apart = (left: unknown, right: unknown, at = ''): [string, string][] => {
+const short = (value: Json | undefined) => (value === undefined ? '(nothing)' : typeof value === 'string' ? value : JSON.stringify(value));
+const apart = (left: Json | undefined, right: Json | undefined, at = ''): [string, string][] => {
   if (JSON.stringify(left) === JSON.stringify(right)) return [];
-  if (left && right && typeof left === 'object' && typeof right === 'object' && Array.isArray(left) === Array.isArray(right) && (!Array.isArray(left) || left.length === (right as unknown[]).length)) {
-    const [a, b] = [left as Record<string, unknown>, right as Record<string, unknown>];
-    return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((key) => apart(a[key], b[key], `${at}.${key}`));
+  if (Array.isArray(left) && Array.isArray(right) && left.length === right.length) {
+    return left.flatMap((item, index) => apart(item, right[index], `${at}.${index}`));
+  }
+  if (isRecord(left) && isRecord(right)) {
+    return [...new Set([...Object.keys(left), ...Object.keys(right)])].flatMap((key) => apart(left[key], right[key], `${at}.${key}`));
   }
   return [[`${at} ${short(left)}`, `${at} ${short(right)}`]];
 };
@@ -93,8 +106,8 @@ await Promise.all(Array.from({ length: Number(option('--jobs') ?? 4) }, async ()
     }
   }
 }));
-// A pattern that finds nothing any more is a line to remove.
-const rules = option('--accepted') ? readFileSync(option('--accepted') as string, 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).map((line) => {
+const accepted = option('--accepted');
+const rules = accepted ? readFileSync(accepted, 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).map((line) => {
   const [scene = '', label = '', values = ''] = line.split('\t');
   return { line, scene: new RegExp(scene), label: new RegExp(label), values: new RegExp(values, 's'), used: 0 };
 }) : [];
@@ -103,11 +116,10 @@ const decided = (row: Found) => { const [first = '', ...more] = row.label.split(
 found.splice(0, found.length, ...found.filter((row) => !decided(row)));
 if (!option('--only')) for (const rule of rules) if (rule.used === 0) found.push({ scene: 'the list of decisions', label: rule.line, old: 'found nothing', now: 'remove the line' });
 rmSync(work, { recursive: true, force: true });
-const kept = record && option('--only') && existsSync(record) ? JSON.parse(gunzipSync(readFileSync(record)).toString()) as Record<string, Played> : {};
+const kept = record && option('--only') && existsSync(record) ? savedOf(gunzipSync(readFileSync(record)).toString()) : {};
 if (record) writeFileSync(record, gzipSync(`${JSON.stringify(Object.fromEntries(Object.entries({ ...kept, ...recorded }).sort(([a], [b]) => (a < b ? -1 : 1))))}\n`, { level: 9 }));
 const out = option('--out');
 if (out) writeFileSync(out, JSON.stringify({ compared, found, scenes: Object.keys(recorded).sort() }, null, 1));
-// The same difference under many policies is one line with the names of them.
 const groups = new Map<string, Set<string>>();
 for (const row of found) {
   const [first = '', ...more] = row.label.split(': ');
