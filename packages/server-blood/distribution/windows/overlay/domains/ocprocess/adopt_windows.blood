@@ -14,6 +14,10 @@ pub fn identity(pid: u64) -> str { "" }
 
 pub fn end_known(pid: u64, known: str) -> bool { false }
 
+/// Never: the job and the lease end OpenCode with its server, so whoever has this port is not ours. The caller then
+/// asks it as an external OpenCode, and starts one of its own when nobody answers.
+pub fn left_listens(_profile: str, _port: u16) -> bool { false }
+
 // open_profile takes a nonblocking lock before spawn. Never attach by PID.
 pub fn claim(profile: str, home: bool) -> Option<Child> fails { Error, Unowned } {
     .None
