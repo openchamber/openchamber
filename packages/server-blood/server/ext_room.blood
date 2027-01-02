@@ -4,6 +4,7 @@ namespace server
 // open for as long as it is looked at, so none of them holds a task: one loop, ext_workers, looks after them all.
 
 priv const EXT_ROOM_NS: u64 = 5000000
+priv const EXT_LEFT_NS: u64 = 250000000
 priv const EXT_PARKED: str = "openchamber/parked"
 
 // What to do with the answer.
@@ -25,6 +26,8 @@ priv struct ExtRoom {
     arrived: Vec<ExtTurn> = []
     readying: Vec<ExtReadying> = []
     replies: Vec<(http.ConnId, http.Response)> = []
+    // How many answers ExtParking holds back.
+    parked: u64 = 0
 }
 
 // Takes a request in. An error means that it was refused, and nothing more comes.
@@ -117,6 +120,37 @@ priv fn ext_replied(pages: std.sync.Shared<std.sync.Mutex<Pages>>, rules: WebRul
     pages.with_mutex { mut p => p.extensions.room.replies.push((conn, reply)) }
 }
 
+// How soon ext_workers has to look again although nothing rang. A request that is out rings with its
+// answer, see ext_fetches. Until then only a start is watched, and now and then whether its caller left.
+priv fn ext_room_pause(pages: std.sync.Shared<std.sync.Mutex<Pages>>, turns: Vec<ExtTurn>) -> u64 {
+    if pages.with_mutex({ mut p => !p.extensions.room.readying.is_empty() }) { return EXT_ROOM_NS }
+    for turn in turns { if turn.fetch == 0 { return EXT_ROOM_NS } }
+    if turns.is_empty() { BELL_NS } else { EXT_LEFT_NS }
+}
+
+// Rings ext_workers whenever a request to a service has its answer.
+priv fn ext_fetches(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>) needs { FetchNative, PreviewIO } {
+    let seen: u64 = 0
+    let news = FetchNative.outside_pipe()
+    while !pages.with_mutex({ mut p => p.extensions.services.closed }) {
+        if news >= 0 {
+            let rows = std.bytes.Bytes.new()
+            node_poll_row(mut rows,news,true,false)
+            let size = rows.len()
+            let _ = PreviewIO.poll(mut rows.slice_mut(0,size),60000)
+            FetchNative.outside_heard()
+        } else { seen = FetchNative.outside_wait(seen) }
+        bells_ring(bells, .Panels)
+    }
+}
+
+// What ext_workers has to do, `now` on the clock that never jumps.
+priv fn ext_panels_calls(p: Pages, now: u64) -> bool {
+    if !p.extensions.duties.tasks.is_empty() || !p.extensions.panels.work.is_empty() || !p.extensions.room.arrived.is_empty() { return true }
+    for panel in p.extensions.panels.panels.values_view() { if panel.agent_until != 0 && panel.agent_until <= now { return true } }
+    false
+}
+
 // One look at everything that waits. True while something does. At the end of the server nobody takes tasks.
 priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, rules: WebRules, mut turns: Vec<ExtTurn>, ending: bool) -> bool needs { FetchNative, std.sys.Clock, ocsqueeze.Native } {
     let (arrived, readying) = pages.with_mutex { mut p => (std.mem.replace(mut p.extensions.room.arrived, []), std.mem.replace(mut p.extensions.room.readying, [])) }
@@ -180,6 +214,7 @@ priv layer ExtParking(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.
             } else { at += 1 }
         }
         if fresh { bells_ring(bells, .Panels) }
+        defer { let held = parked.with_mutex { mut set => set.len() }; pages.with_mutex { mut p => p.extensions.room.parked = held } }
         if parked.with_mutex({ mut set => !set.is_empty() }) {
             let ready: Vec<(http.ConnId, http.Response)> = pages.with_mutex { mut p => std.mem.replace(mut p.extensions.room.replies, []) }
             let early: Vec<(http.ConnId, http.Response)> = []

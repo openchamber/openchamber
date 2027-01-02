@@ -549,6 +549,7 @@ priv fn task_lane(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<st
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     defer { let _ = std.sync.Mutex.into_inner(move repo) }
     loop {
+        turn_over()
         let _ = ready.recv() ?? break
         if queue.with_mutex({ mut q => q.stopped }) { break }
         task_lane_turn(config, env, pages, queue, repo, clean)

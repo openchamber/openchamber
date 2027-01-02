@@ -397,7 +397,7 @@ priv struct NodeRetry {
 
 // One reader per live binding, shared by scoped and global subscribers.
 // Only this task probes the peer. Neither the reactor nor Pages waits for it.
-priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>, bells: std.sync.Shared<Bells>)
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
         http.Client, std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     let reads = Vec.new_linear<NodeRead>()
@@ -406,6 +406,7 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     let snapshot: Option<MachineBook> = .None
     let linked: Vec<str> = []
     let refresh: u64 = 0
+    let look = MachineLook {}
     let before = Set.new<str>()
     let swept: u64 = 0
     loop {
@@ -424,7 +425,7 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             false
         }
         if now >= refresh {
-            snapshot = machine_book(config)
+            if !look.still(config) { snapshot = machine_book(config); look.settle(snapshot) }
             linked.clear()
             let known = Set.new<str>()
             if snapshot is .Some(book) { for row in book.rows { let _ = known.insert(field_text(row,"id")) } }
@@ -508,7 +509,13 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             node_remotes_keep(mut p,kept,linked)
             node_doubt_ask(mut p,std.sys.Clock.now())
         }
-        match move stop.recv_timeout(if reads.is_empty_linear() { 250000000 } else { 20000000 }) {
+        // With no machine linked only a new one matters, and the file is looked at every second.
+        if linked.is_empty() && reads.is_empty_linear() {
+            bells_rest(bells, .Nodes, pages.with_mutex({ mut p => !p.node_events.reload }), 1000000, 1000000000)
+            if bells_over(bells) { break }
+            continue
+        }
+        match move turn_wait(stop,if reads.is_empty_linear() { 250000000 } else { 20000000 }) {
             .Err(.Timeout) => (),
             _ => break,
         }

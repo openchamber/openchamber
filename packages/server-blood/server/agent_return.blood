@@ -323,7 +323,7 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let full: u64 = 0
     loop {
         // The pause after a turn counts from its end, so a chat another computer waits for is not left to the next second.
-        match move stop.recv_timeout(if remote.pending { 100000000 } else { 1000000000 }) {
+        match move turn_wait(stop,if remote.pending { 100000000 } else { 1000000000 }) {
             .Err(.Timeout) => (),
             _ => return,
         }

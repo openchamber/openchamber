@@ -1181,6 +1181,11 @@ priv fn event_roots_found(mut places: ChatPlaces, now: u64) -> Option<Vec<str>> 
     .None
 }
 
+// What places_loop found may not wait: the feed is not open yet, or the folders changed.
+priv fn places_news(p: Pages) -> bool {
+    if p.places.found is .Some((_, roots)) { !p.connected || p.places.looked == 0 || roots != p.places.roots } else { false }
+}
+
 // A list saved meanwhile waits for its turn, so this older one cannot replace it.
 priv fn follows_opened(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     follow_turn(pages)

@@ -234,6 +234,11 @@ priv fn voice_engine_close(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: st
     if VoiceProcs.take(id) is .Some(old) { voice_kill(move old) }
 }
 
+priv fn voice_engines_late(p: Pages, now: u64) -> bool {
+    for slot in p.voice_files.engines.values_view() { if slot.idle != 0 && !slot.busy && slot.idle <= now { return true } }
+    false
+}
+
 priv fn voice_engines_rest(pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) needs { VoiceProcs, std.sys.Process } {
     for id in [SUPERTONIC, QWEN, HOLOS, SPEECH_WORKER] {
         let late = pages.with_mutex { mut p =>

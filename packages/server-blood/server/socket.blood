@@ -152,6 +152,18 @@ priv fn tick(reg: octerminal.Registry, peers: std.sync.Mutex<Vec<Peer>>)
     }
 }
 
+// The sockets of terminal windows, for a reactor that sleeps. False while one still has bytes to send or to take.
+priv fn terminals_rest(reg: octerminal.Registry, peers: std.sync.Mutex<Vec<Peer>>, mut out: Vec<i32>) -> bool needs { pty.PtySys, std.os.Libc } {
+    for fd in octerminal.watched(reg) ?? return false { out.push(fd) }
+    peers.with { mut list =>
+        for peer in list {
+            if peer.closing || !peer.tx.is_empty() || peer.consumed < peer.rx.len() { return false }
+            out.push(peer_socket(peer))
+        }
+        true
+    }
+}
+
 priv fn close_peers(move peers: std.sync.Mutex<Vec<Peer>>, reg: octerminal.Registry) needs { std.sys.Net } {
     peers.into_inner().drain_with { move peer => close_peer(move peer, reg) }
 }

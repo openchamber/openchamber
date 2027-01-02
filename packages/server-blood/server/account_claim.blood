@@ -242,6 +242,7 @@ priv fn provision_take_back(config: Access, pages: std.sync.Shared<std.sync.Mute
 priv fn provision_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, tickets: std.sync.Channel<str>)
     needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     loop {
+        turn_over()
         let ticket = tickets.recv() ?? break
         if pages.with_mutex({ mut p => p.admission.closed }) { continue }
         if ticket == CLAIM_TICKET {
@@ -293,7 +294,7 @@ priv fn provision_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
             std.tasks.Task.join_ok<()>(move d)
         }
         loop {
-            match move stop.recv_timeout(500000000) {
+            match move turn_wait(stop,500000000) {
                 .Err(.Timeout) => (),
                 _ => break,
             }

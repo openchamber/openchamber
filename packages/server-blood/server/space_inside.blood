@@ -297,6 +297,6 @@ priv fn space_inside_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<
                 return
             }
         }
-        bells_rest(bells,.Space,pages.with_mutex({ mut p => p.space_chats.is_empty() }),10000000)
+        bells_rest(bells,.Space,pages.with_mutex({ mut p => p.space_chats.is_empty() }),10000000,if space_here(config) { bell_left(next,std.sys.Clock.now()) } else { BELL_NS })
     }
 }

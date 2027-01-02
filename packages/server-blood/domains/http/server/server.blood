@@ -667,6 +667,16 @@ priv fn server_maybe_reload(handle: ServerHandle, mut seen_gen: u64, mut router:
     }
 }
 
+// Bytes that came before this call count too: registering or arming again reports a
+// descriptor that is ready already, so a wait never starts over unread bytes.
+priv fn watch_rest_socket(mut r: Reactor, fd: i32) needs { std.sys.Poll } {
+    let token = std.sys.Token { raw: SIGNAL_TOKEN }
+    let interest = std.sys.Interest.of(.Readable).with(.Edge)
+    let known = (try std.sys.Poll.modify(mut r.poll, fd, token, interest)).is_ok()
+    // Closed since: then the tick itself finds out.
+    if !known { std.sys.Poll.register(mut r.poll, fd, token, interest) ?? () }
+}
+
 priv fn bound_server_turn(
     mut r: Reactor,
     listener_box: u64,
@@ -707,6 +717,8 @@ priv fn bound_server_turn(
     }
     r.wait_until(before_ms, reactor_held_turn(mut r, before_ms, wait_cap))?
     let moved = r.ready.len() > 0
+    let connection = false
+    for ev in r.ready { if ev.token.raw != SIGNAL_TOKEN && ev.token.raw != std.sys.WAKE_TOKEN.raw { connection = true } }
     if !r.is_draining() {
         ServerSignalOps.drain(handle)?
     }
@@ -720,7 +732,10 @@ priv fn bound_server_turn(
             server_maybe_reload(handle, mut seen_gen, mut router)
         }
     }
-    if moved && Ticker.moved(cur.ms) { next_tick_ms = cur.ms }
+    if moved {
+        let due = Ticker.moved(cur.ms, connection)
+        if due != 0 && due < next_tick_ms { next_tick_ms = due }
+    }
     let none: NoTransport = NoTransport {}
     dispatch_service_core(mut r, mut none, router, cur)?
     let next_more: bool = pump_exchange_pulls_sockets(mut r, session, cur.ms)
@@ -741,13 +756,9 @@ priv fn bound_server_turn(
                 ),
                 .Continue => {
                     next_tick_ms = next_tick_after(eff_tick, cur.ms, next_tick_ms)
-                    let rest = Ticker.rest(cur.ms)
-                    if rest.extra_ms != 0 && !next_more && WorkerLane.in_flight() == 0 {
-                        // Known already, or closed since: then the tick itself finds out.
-                        if rest.socket >= 0 {
-                            std.sys.Poll.register(mut r.poll, rest.socket, std.sys.Token { raw: SIGNAL_TOKEN },
-                                std.sys.Interest.of(.Readable).with(.Edge)) ?? ()
-                        }
+                    let rest = Ticker.rest(cur.ms, WorkerLane.in_flight())
+                    if rest.extra_ms != 0 && !next_more {
+                        for socket in rest.sockets { watch_rest_socket(mut r, socket) }
                         next_tick_ms = sat_add_ms(next_tick_ms, rest.extra_ms)
                     }
                 },

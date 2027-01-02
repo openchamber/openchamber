@@ -273,7 +273,7 @@ priv fn dream_line(text: str) -> std.json.Value {
 }
 
 priv fn dream_pause(stop: std.sync.Channel<u8>, ms: u64) -> bool needs { std.sys.Clock } {
-    stop.recv_timeout(ms * 1000000) is .Err(.Timeout)
+    turn_wait(stop,ms * 1000000) is .Err(.Timeout)
 }
 
 // Waits for the hidden session and reads what it says it did.

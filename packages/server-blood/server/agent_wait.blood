@@ -140,6 +140,7 @@ priv fn ask_start(given: Access, id: u64, call: occaller.Call, pages: std.sync.S
 priv fn ask_draw(given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, drawings: std.sync.Channel<u64>)
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     loop {
+        turn_over()
         let id = drawings.recv() ?? return
         let asked: Option<(occaller.Call, http.RequestMeta)> = pages.with_mutex { mut p => if p.agent_asks.get_view(id) is .Some(ask) { .Some((ask.call.clone(), ask.meta)) } else { .None } }
         let .Some((call, meta)) = asked else { continue }
@@ -158,8 +159,14 @@ priv fn ask_draw(given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, d
     }
 }
 
+// A call nobody has taken yet.
+priv fn asks_called(p: Pages) -> bool {
+    for ask in p.agent_asks.values_view() { if ask.stage == .Asked { return true } }
+    false
+}
+
 priv fn ask_loop(given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, answers: std.sync.Mutex<AnswerOwner>, drawings: std.sync.Channel<u64>,
-    jobs: std.sync.Channel<SecretJob>, runs: std.sync.Mutex<SecretRuns>)
+    jobs: std.sync.Channel<SecretJob>, runs: std.sync.Mutex<SecretRuns>, bells: std.sync.Shared<Bells>)
     needs { ocrepo.Native, LaunchImage, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let held: Vec<AskHeld> = []
     loop {
@@ -204,6 +211,6 @@ priv fn ask_loop(given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, a
             }
             if ask_start(given, id, call, pages, answers, jobs, runs) is .Some(one) { held.push(one.clone()) }
         }
-        std.sys.Clock.sleep(std.time.Duration { ns: if held.is_empty() { 20000000 } else { 100000000 } })
+        bells_rest(bells, .Asks, !pages.with_mutex({ mut p => asks_called(p) }), 20000000, if held.is_empty() { BELL_NS } else { 100000000 })
     }
 }
