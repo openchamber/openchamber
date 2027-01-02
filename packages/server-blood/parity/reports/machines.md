@@ -116,5 +116,6 @@ Sockets and uploads of another machine, `WS /api/terminal/ws` and `POST /api/fs/
 - The picture of a machine, a heartbeat or a repeated status question may come a moment earlier or later.
 - Answers from a space close the connection and are not compressed.
 - Which of the two ends of a cut stream is noticed first decides the wording of the error.
-- Until a machine was asked for the first time after a start, a terminal or an upload there gets 503.
-- A stream that is open while the same machine is paired again may stay open.
+- Until a machine was asked for the first time after a start, the socket of a terminal there gets 503, as on the old server. Any other request has the machine looked for and waits.
+- A terminal that is open while the same machine is paired again stays open on both servers. Other streams end.
+- While another program holds `settings.json.lock` for longer than ten seconds, every save that waits is refused. The old server refused the first and let those queued behind it wait on.

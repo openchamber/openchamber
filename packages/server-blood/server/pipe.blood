@@ -71,6 +71,8 @@ priv struct Pages {
     priv dispatch_closed: bool = false,
     priv cron_timers: Vec<AutomationTimer> = [],
     priv machine_live: MachineLive = MachineLive {},
+    // Saves that wait for the settings file, by connection.
+    priv settings_waits: Map<u64,u64> = Map.new(),
     priv satellites: ocsatellite.Book = ocsatellite.Book.new(),
     priv node_satellites: NodeSatellites = NodeSatellites {},
     priv workflow_holds: Vec<ocnodes.Hold> = [],

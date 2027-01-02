@@ -311,6 +311,9 @@ priv struct MachineLive {
     checking: u64 = 0,
     checked: Map<str,Result<ocnodes.Candidate,str>> = Map.new(),
     started: Map<str,u64> = Map.new(),
+    // When a request last had a machine looked for, and the ones it waits for now.
+    asked: Map<str,u64> = Map.new(),
+    sought: Set<str> = Set.new(),
     catalog_at: u64 = 0,
     catalog: Vec<str> = [],
     status_at: u64 = 0,
@@ -332,6 +335,9 @@ priv fn machine_binding(book: MachineBook, id: str) -> Option<str> {
     let parts: Vec<str> = [id.clone(),field_text(row,"serverId"),field_text(row,"clientId"),token,(row.get("routes") ?? .Null).encode()]
     .Some(std.enc.hex_32(std.crypto.sha256(std.json.encode(parts))))
 }
+
+// A request looks for a machine that was away again after this long.
+priv const MACHINE_ASKED_AGAIN: u64 = 2000000000
 
 // `demand` is a person looking: it may open the relay. Without it a machine
 // known only through the relay is left alone, so no tunnel stays up for nothing.
@@ -356,14 +362,19 @@ priv fn machine_sample(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     if !relay && only { return .None }
     let retry: u64 = pages.with_mutex { mut p =>
         let delay: u64 = 15000000000
-        if demand && p.machine_live.started.get_view(key) is .Some(at) && now < at + 9900000000 { return 0 }
+        if demand && force && p.machine_live.started.get_view(key) is .Some(at) && now < at + 9900000000 { return 0 }
+        if demand && !force {
+            let away = if p.machine_live.samples.get_view(key) is .Some(sample) { sample.seen.reach is .Unreachable } else { false }
+            if away && p.machine_live.asked.get_view(key) is .Some(at) && now < at + MACHINE_ASKED_AGAIN { return 0 }
+        }
         if p.machine_live.samples.get_view(key) is .Some(sample) {
             if force && !demand && sample.seen.reach is .Unreachable && p.machine_live.started.get_view(key) is .Some(at) && now < at + 2000000000 { return 0 }
-            if !force && now < sample.due { return 0 }
+            if !force && !(demand && sample.seen.reach is .Unreachable) && now < sample.due { return 0 }
             delay = sample.retry
         }
         if !p.machine_live.busy.insert(key.clone()) { return 0 }
         p.machine_live.started.insert(key.clone(),now)
+        if demand && !force { p.machine_live.asked.insert(key.clone(),now) }
         delay
     }
     if retry == 0 {
@@ -530,6 +541,7 @@ priv fn machine_manage(req: http.Request, meta: http.RequestMeta, config: Access
         book.credentials = push_change(book.credentials,id,.Null)
         true
     }) { return problem(500,"The machine record could not be changed") }
+    machine_cut(config,id)
     pages.with_mutex { mut p =>
         let _ = p.machine_live.failures.remove(id)
         p.node_events.reload = true
@@ -609,6 +621,7 @@ priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
                 if !active.contains(key) { expired.push(key.clone()) }
             }
             for key in expired { let _ = p.machine_live.started.remove(key) }
+            p.machine_live.asked.retain { key, _ => active.contains(key) }
         }
         // A machine that told of a change is read at once.
         let round = std.sys.Clock.now() + 5000000000
@@ -771,6 +784,7 @@ priv fn machine_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     // What the machine just said stands as its first sample.
     let book = machine_book(config) ?? return .Err(fault)
     machine_trust(config,made.route,made.server,made.token)
+    // Terminals of before go on over the old pairing, as on the old server.
     let seen = machine_seen(kept)
     seen.server_id = made.server.clone()
     seen.client_id = made.client.clone()
@@ -780,6 +794,7 @@ priv fn machine_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     let now = std.sys.Clock.now()
     pages.with_mutex { mut p =>
         let _ = p.machine_live.failures.remove(kept)
+        if updated { node_reply_end(mut p,kept) }
         if !made.status.is_null() { let _ = p.machine_live.fresh.insert(kept.clone()) }
         p.node_events.wanted.insert(kept.clone(),now + 300000000000)
         p.node_events.reload = true

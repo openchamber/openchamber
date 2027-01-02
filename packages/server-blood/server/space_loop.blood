@@ -388,7 +388,7 @@ priv fn space_start(config: Access, hub: SpaceHub) needs { SpaceSide, std.sys.Pr
 priv fn space_closed(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool { pages.with_mutex { mut p => p.dispatch_closed } }
 
 priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { occrypt.Crypto, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    needs { DesktopChannel, PushDisk, occrypt.Crypto, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
     defer SpaceIO.shutdown()
     let watch = std.sync.Mutex.new(SpaceWatch {})
     defer { let _ = watch.into_inner() }
@@ -421,6 +421,11 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 lanes.push_linear(fork { loop {
                     turn_over()
                     let ask = asks.recv() ?? break
+                    if !ask.machine.is_empty() {
+                        if machine_book(config) is .Some(book) { let _ = machine_sample(config,pages,book,ask.id,ask.machine,false,false,true) }
+                        pages.with_mutex { mut p => let _ = p.machine_live.sought.remove(ask.machine) }
+                        continue
+                    }
                     if SpaceIO.pending(ask.serial) == 1 { SpaceIO.resolve(ask.serial, space_grant_wire(hub, ask.id)) }
                 } })
             }

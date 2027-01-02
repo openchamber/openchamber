@@ -96,6 +96,53 @@ priv fn icon_exclusive(dir: std.os.DirFd, name: str) -> std.os.Fd needs { std.os
     dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600)?
 }
 
+// Requests that save settings, as far as they come from a person.
+priv fn settings_saver(route: u32, method: http.Method) -> bool {
+    method != .Get && method != .Head && (route == 851 || route == 1677 || route == 2624 || custom_icon_route(route) || provider_choice_route(route) || composer_route(route))
+}
+
+// How long a save waits for another program that saves settings, as on the old server.
+priv const SETTINGS_WAIT: u64 = 10000000000
+
+priv fn settings_held(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !(std.sys.Fs.exists("${config.profile.path}/settings.json.lock") ?? false) { return false }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    !ocdirlock.owner_settle(dir, "settings.json.lock")
+}
+
+// A person's save waits on the reactor, so it keeps no worker and no lock that readers share.
+priv fn settings_awaited(meta: http.RequestMeta, req: http.Request, config: Access, session: std.sync.Mutex<BrowserSession>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, SpaceIO, ocrepo.Native } {
+    if !settings_saver(meta.route_id,req.method()) || !settings_held(config) { return false }
+    let fields = request_headers(req) ?? return false
+    let scope = config.clone()
+    desktop_refresh(mut scope,pages)
+    let state = scope_state(pages,fields.clone(),meta.conn_id)
+    let (verdict,_) = space_entry(meta,req,fields,config,scope,false,session,state)
+    if !(verdict is .Proceed) { return false }
+    let now = std.sys.Clock.now()
+    pages.with_mutex { mut p =>
+        if p.admission.closed { return false }
+        p.settings_waits.retain { _, at => now < at + 2 * SETTINGS_WAIT }
+        let at = p.settings_waits.get(meta.conn_id.raw()) ?? now
+        p.settings_waits.insert(meta.conn_id.raw(),at)
+        now < at + SETTINGS_WAIT
+    }
+}
+
+// The same for every other save, before it takes the locks that readers share. False when the file stayed held.
+priv fn settings_wait(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let since = pages.with_mutex { mut p => p.settings_waits.remove(meta.conn_id.raw()) } ?? std.sys.Clock.now()
+    while settings_held(config) {
+        if std.sys.Clock.now() >= since + SETTINGS_WAIT { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    true
+}
+
 // A save of another setting holds this lock for a moment.
 priv fn icon_settings_lock(dir: std.os.DirFd) -> std.os.Fd needs { std.os.Libc, std.sys.Clock } fails { std.os.Errno } {
     let until = std.sys.Clock.now() + 2000000000

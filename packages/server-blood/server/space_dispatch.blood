@@ -41,7 +41,8 @@ priv struct SpaceHead {
     pub target: str = "",
 }
 
-priv struct SpaceJob { serial: u64, id: str }
+// `machine` is the pairing of another machine to look for, instead of a space.
+priv struct SpaceJob { serial: u64, id: str, machine: str = "" }
 
 priv fn space_denied(status: u16, code: str, message: str) -> http.Response {
     json_plain(status,"{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}")

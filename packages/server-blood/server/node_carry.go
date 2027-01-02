@@ -53,6 +53,17 @@ func (c *spaceCall) machine(req *http.Request, src *bufio.Reader) {
 	}
 }
 
+// The machine was removed or paired again: nothing goes on over the old pairing.
+func machineCut(id string) {
+	spaceRegistry.Lock()
+	defer spaceRegistry.Unlock()
+	for _, c := range spaceRegistry.calls {
+		if c.Port != 0 && c.ID == id {
+			c.cancel()
+		}
+	}
+}
+
 func (c *spaceCall) machineAway(res *http.Response) {
 	known := struct{ Code, Error string }{"node_unreachable", "The machine cannot be reached right now"}
 	if res != nil {

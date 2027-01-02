@@ -894,6 +894,8 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
         if !pages.with_mutex({ mut p => p.admission.closed }) && browser_awaited(req,config,pages,meta.conn_id,session) { return .Wait }
         if meta.route_id == NODE_PREVIEW { return node_preview_intercept(meta,req,config,session,pages) }
+        if node_dispatched(req) && request_headers(req) is .Some(fields) && fields.get("upgrade").is_none() &&
+            node_awaited(meta,req,fields,config,session,pages) { return .Wait }
         if request_headers(req) is .Some(fields) && node_carried(req,fields) {
             let scope = config.clone()
             desktop_refresh(mut scope,pages)
@@ -905,6 +907,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             return realtime_carry(meta,req,fields,config,scope,web,session,captures,pages)
         }
         if node_dispatched(req) { return .Pass }
+        if settings_awaited(meta,req,config,session,pages) { return .Wait }
         let spaces = pages.with_mutex { mut p => p.spaces_on }
         if !spaces && !upload_route(meta.route_id) { return .Pass }
         let scope = config.clone()

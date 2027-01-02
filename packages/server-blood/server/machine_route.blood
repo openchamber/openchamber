@@ -221,6 +221,11 @@ priv fn machine_tunnel(config: Access, routes: std.json.Value, op: str) needs { 
     }
 }
 
+// Ends the terminals and uploads that still go to a machine over its old pairing.
+priv fn machine_cut(config: Access, id: str) needs { PushDisk, std.sys.Fs } {
+    let _ = machine_native(config,"machine-cut","","",push_change(.Null,"id",.Str(id.clone())))
+}
+
 priv struct MachineSaid {
     status: u64,
     data: std.json.Value,

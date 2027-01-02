@@ -41,6 +41,11 @@ func TestPageRelayOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer profile.Close()
+	home, err := profile.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := home.Sys().(*syscall.Stat_t)
 	id := page64(pageRandom(16))
 	var mu sync.Mutex
 	var closed, foreign = false, true
@@ -84,7 +89,7 @@ func TestPageRelayOrigin(t *testing.T) {
 	if err := os.WriteFile(os.Getenv("SSL_CERT_FILE"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: relay.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	frame := relayFrame{Op: "publication", ServerID: relayIdentity(signer), Path: relay.URL, Content: "absent",
+	frame := relayFrame{Op: "publication", Root: dir, Dev: uint64(place.Dev), Ino: place.Ino, ServerID: relayIdentity(signer), Path: relay.URL, Content: "absent",
 		Body: pageJSON(pageObject{"action": "create", "access": "pin", "document": pageObject{"v": 1, "html": "<p>Private</p>"}})}
 	reply, err := relayCall(int(profile.Fd()), frame)
 	mu.Lock()

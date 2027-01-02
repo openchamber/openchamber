@@ -206,6 +206,37 @@ priv fn node_dispatch(req: http.Request, meta: http.RequestMeta, config: Access,
     .Some(node_dispatch_send(req,meta,path,id,peer,config,pages))
 }
 
+// A request for a machine nobody has reached yet waits until it was looked for, as
+// the old server did. False once the machine is known or was just tried.
+priv fn node_awaited(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access,
+    session: std.sync.Mutex<BrowserSession>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, SpaceIO, ocrepo.Native } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return false
+    let .Away(id) = node_aim(req,path,pages) else { return false }
+    if pages.with_mutex({ mut p =>
+        if p.admission.closed { return true }
+        for sample in p.machine_live.samples.values_view() { if sample.seen.id == id && !(sample.seen.reach is .Unreachable) { return true } }
+        false
+    }) { return false }
+    if node_dispatch_refusal(req,path,config) is .Some(_) { return false }
+    let book = machine_book(config) ?? return false
+    let key = machine_binding(book,id) ?? return false
+    let scope = config.clone()
+    desktop_refresh(mut scope,pages)
+    let state = scope_state(pages,fields.clone(),meta.conn_id)
+    let (verdict,_) = space_entry(meta,req,fields,config,scope,false,session,state)
+    if !(verdict is .Proceed) { return false }
+    let now = std.sys.Clock.now()
+    pages.with_mutex { mut p =>
+        if p.machine_live.samples.get_view(key) is .Some(sample) && !(sample.seen.reach is .Unreachable) { return false }
+        if p.machine_live.busy.contains(key) || p.machine_live.sought.contains(key) { return true }
+        if p.machine_live.asked.get_view(key) is .Some(at) && now < at + MACHINE_ASKED_AGAIN { return false }
+        let _ = p.machine_live.sought.insert(key.clone())
+        p.space_jobs.push(SpaceJob { serial: 0, id: id.clone(), machine: key.clone() })
+        true
+    }
+}
+
 // The same on the reactor, for a machine that answers already.
 priv fn node_dispatch_now(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Outcome>
     needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -605,6 +636,13 @@ priv fn node_reply_text(mut p: Pages, reply: NodeReply, conn: http.ConnId, meta:
     pages_clear(mut p,conn.raw())
     out.push(.OpenedHead { conn, meta, status, headers, head_only, minor, has_body:!head_only })
     if !head_only { out.push(.Chunk { conn, meta, flight:http.FlightId.new(flight), chunk:std.bytes.of_str(text), done:true, minor }) }
+}
+
+// Ends what a machine still sends over its old pairing.
+priv fn node_reply_end(mut p: Pages, id: str) {
+    let ended: Vec<http.ConnId> = []
+    for reply in p.node_replies.values_view() { if reply.id == id { ended.push(reply.conn) } }
+    for conn in ended { p.revoked.insert(conn.raw(),conn) }
 }
 
 // Ends what a machine still sends after it was removed here.

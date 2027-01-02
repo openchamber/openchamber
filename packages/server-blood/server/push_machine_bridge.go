@@ -96,6 +96,13 @@ func machineBridgeCall(in relayFrame) ([]byte, error) {
 		return machineRun(in)
 	case "machine-key":
 		return machineKey(in)
+	case "machine-cut":
+		var gone struct{ ID string }
+		if json.Unmarshal(in.Body, &gone) != nil || gone.ID == "" {
+			return nil, badPush
+		}
+		machineCut(gone.ID)
+		return []byte(`{}`), nil
 	case "machine-addresses":
 		return json.Marshal(map[string]any{"url": machineLanURL(), "addresses": machineAddresses()})
 	}
