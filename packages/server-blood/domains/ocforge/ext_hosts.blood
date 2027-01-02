@@ -28,6 +28,15 @@ pub fn guests_served(guests: Vec<std.json.Value>) -> (str, str) {
     }
     (hosts, trackers)
 }
+// Git hosts of extensions, each with its name for people.
+pub fn guests_hosts(guests: Vec<std.json.Value>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for guest in guests {
+        if !xf_eligible(guest) { continue }
+        if (try xf_descriptor_build(guest)) is .Ok(row) { out.push((t(row, "id"), t(row, "label"))) }
+    }
+    out
+}
 // Sign-ins for the Git host of an extension go when the extension is removed, not when it is switched off.
 pub fn ext_forge_gone(guest: str, removed: bool) needs { Host } {
     if removed { auth_drop("ext-$guest") catch { Fail { message, .. } => Host.log("Failed to withdraw an extension Git host: $message") } }

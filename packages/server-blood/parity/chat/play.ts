@@ -12,6 +12,7 @@ import { ordinaryFolders } from '../fixtures.ts';
 import type { Json } from '../model.ts';
 import { startOpenCode, type Control } from './opencode.ts';
 import { Timeline, clockLibrary } from './timeline.ts';
+import { clockEnv, clockMount, clockShift } from '../clock.ts';
 import type { openWorld } from '../world.ts';
 
 // What the stand-in for public services answers: "GET https://host/path" to an answer, see world.mjs.
@@ -191,6 +192,8 @@ export class Names {
       .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
       .replace(/(?<=workflow-webhook-events\/)[\w-]{16}(?=\.json)/g, (all) => this.name('letter', all))
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
+      // A chat without a project lives in the folder of the day it began. Only this day, or the one before when midnight came meanwhile.
+      .replace(/(?<=\/chats\/)\d{4}-\d\d-\d\d(?=\/)/g, (all) => !this.timeline && [0, 120_000].some((ago) => new Date(Date.now() - ago).toISOString().startsWith(all)) ? '<today>' : all)
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
       .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
   }
@@ -266,12 +269,13 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   }
   const clockFile = path.join(root, 'tmp/clock');
   let ahead = 0;
-  const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
+  const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(clockShift() + ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
   if (scene.clock === true) {
-    writeFileSync(clockFile, new Uint8Array(8));
+    writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(clockShift())]).buffer));
     cpSync(clockLibrary(), path.join(root, 'tmp/clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/tmp/clock.so', PARITY_CLOCK: '/p/tmp/clock' });
   }
+  if (!timeline && scene.clock !== true) Object.assign(env, clockEnv());
   const mounts: string[] = [];
   const launch = (binary: string): string[] => {
     if (!binary) {
@@ -330,7 +334,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const start = async () => {
     ordinaryFolders(root);
     child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...offline, ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
-      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
+      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), ...clockMount(), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
     for (let i = 0; i < 400; i += 1) {
       if (child.exitCode !== null) break;

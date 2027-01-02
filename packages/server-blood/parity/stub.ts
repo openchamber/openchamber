@@ -73,7 +73,8 @@ export function startStub(more: Record<string, unknown> = {}) {
       const body = request.method === 'GET' ? '' : new TextDecoder().decode(bytes);
       const headers = Object.fromEntries(request.headers.entries());
       const digest = sha256Of(bytes);
-      log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body, headers, sha256: digest, length: bytes.length });
+      // GET / comes from other servers on this machine that look for dev servers, never from the one under test.
+      if (raw !== '/' || request.method !== 'GET') log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body, headers, sha256: digest, length: bytes.length });
       // A stand that needs an OpenCode with a memory answers by itself. Nothing means: as usual.
       const own = typeof more['*'] === 'function' ? (more['*'] as (method: string, path: string, body: string) => Response | undefined)(request.method, rawPath, body) : undefined;
       if (own) return own;

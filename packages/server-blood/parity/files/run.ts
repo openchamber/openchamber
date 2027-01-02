@@ -1,6 +1,7 @@
 // Plays the scenes of files, terminal and preview on two servers of one stand and compares every step.
 //   bun files/run.ts <state.json> <old,new> <result.json> [--only <regexp>] [--show] [--record <cases.jsonl>]
 // Answers, files on disk with their modes, frames of sockets and events are compared.
+import { clockEnv, clockMount } from '../clock.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -72,7 +73,7 @@ class Side {
   }
   sh(script: string) {
     const ran = spawnSync('bwrap', ['--die-with-parent', '--cap-drop', 'ALL', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
-      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--bind', this.server.dir, '/p', '--chdir', '/p/project', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/p/tmp', '--setenv', 'LANG', 'C.UTF-8',
+      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', ...clockMount(), '--bind', this.server.dir, '/p', '--chdir', '/p/project', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/p/tmp', '--setenv', 'LANG', 'C.UTF-8', ...Object.entries(clockEnv()).flatMap(([key, value]) => ['--setenv', key, value]),
       ...['AUTHOR', 'COMMITTER'].flatMap((who) => ['--setenv', `GIT_${who}_NAME`, 'Parity', '--setenv', `GIT_${who}_EMAIL`, 'parity@example.invalid', '--setenv', `GIT_${who}_DATE`, '2026-01-02T03:04:05Z']), '/bin/sh', '-euc', script], { encoding: 'utf8', maxBuffer: 1 << 28 });
     if (ran.status !== 0) throw new Error(`The script of a scene failed: ${ran.stderr}`);
     return ran.stdout;

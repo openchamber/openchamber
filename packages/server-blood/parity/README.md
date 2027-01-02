@@ -100,9 +100,9 @@ Events are compared in order. Two kinds are compared as sets, because their orde
 `scenes/scm-*.ts` play GitHub, GitLab, Gitea, Forgejo, Gerrit, Linear and the services of extensions the same way as usage does. Each address of a service is broken in turn: no answer, a refusal, a limit, an odd body.
 
 ```sh
-PARITY_SERVER="$BLOOD" parity/daily.sh scm                 # scenes/scm-daily.ts, then the watches of scenes/scm-watch-daily.ts
+PARITY_SERVER="$BLOOD" parity/daily.sh scm                 # scenes/scm-daily.ts, the watches of scenes/scm-watch-daily.ts and the start of scenes/scm-start.ts
 SCENE='^github: a merge' PARITY_SERVER="$BLOOD" parity/daily.sh scm
-PARITY_RECORD="$OLD" parity/daily.sh scm                   # records them again
+PARITY_RECORD="$OLD" parity/daily.sh scm                   # records them again, with SCENE only those that match
 bun scenes.ts scenes/scm-github.ts blood out/github.json out/scm.json   # every broken answer, on a running stand
 ```
 

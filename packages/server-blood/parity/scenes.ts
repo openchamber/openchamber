@@ -335,11 +335,17 @@ async function daily(files: string[], mode: string, cases: string, state: string
   // PARITY_PART=1/3 is the second of three shares.
   const [part = 0, parts = 1] = (process.env.PARITY_PART ?? '').includes('/') ? (process.env.PARITY_PART as string).split('/').map(Number) : [];
   const only = process.env.SCENE ? new RegExp(process.env.SCENE) : null;
+  // A scene is known by its name: new ones may stand before it.
+  const bare = (key: string) => key.replace(/\/\d+ /, ' ');
   const took = Date.now();
   let requests = 0;
   if (mode === 'record') {
+    // With SCENE only these are recorded, the rest stays as it was.
+    const before = new Map(only && existsSync(cases) ? readFileSync(cases, 'utf8').split('\n').filter(Boolean).map((line) => [bare(JSON.parse(line).key as string), line]) : []);
     const lines: string[] = [];
     for (const { key, scene } of list) {
+      const same = before.get(bare(key));
+      if (only && !only.test(key)) { if (same) lines.push(JSON.stringify({ ...JSON.parse(same), key })); continue; }
       const began = Date.now();
       const [a, b] = await Promise.all(servers.slice(0, 2).map(async (server) => moving(await play(server, scene) as unknown as Json, began)));
       const shaky = compare('', a, b).map(([at]) => at);

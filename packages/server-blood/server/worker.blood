@@ -382,7 +382,15 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
                 return .Reply(git_write(req, meta, config, home, pages, repo))
             }
         }
-        if repo_route(meta.route_id) { return .Reply(repo_request(req, meta, config, home, pages, repo)) }
+        if repo_route(meta.route_id) {
+            let hosts: Vec<(str, str)> = []
+            if meta.route_id == 220 && !repo.with({ mut state => state.filled }) {
+                provide { std.sys.Env.Fixed(scm_env.clone()) } { provide { ExtHost(config, pages, scm_env.clone()) } {
+                    hosts = ocforge.guests_hosts(ext_list(config, pages) ?? [])
+                } }
+            }
+            return .Reply(repo_request(req, meta, config, home, pages, repo, hosts))
+        }
         if provider_config_route(meta.route_id) {
             return .Reply(provider_config_request(req, meta, config, pages, writes, models, models_turn, reader, search_order))
         }
