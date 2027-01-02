@@ -742,11 +742,11 @@ export function createGitLabResourceService({ origin, client, download, resolveP
     },
 
     async readUpload(directory: string, selector: Selector, remote: Remote, { secret, filename, range, signal, linked }: GitLabDownloadOptions & {
-      secret: string; filename: string; linked?: boolean | undefined;
+      linked?: boolean | undefined;
     }) {
       if (!download) throw new Error('GitLab file downloads are unavailable');
       const target = await constrainedProject(directory, selector, remote, { linked });
-      return download(`projects/${target.project.id}/uploads/${secret}/${encodeURIComponent(filename)}`, { range, signal });
+      return download(target.project, { secret, filename, range, signal });
     },
 
     async listReviewerCandidates(directory: string, selector?: Selector, remote?: Remote, role?: 'assignee' | 'reviewer') {
