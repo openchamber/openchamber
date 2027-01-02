@@ -20,6 +20,10 @@ enum { seals = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL };
 
 // Reject malformed bytes before exec: an invalid UTF-8 environment entry
 // can look absent to the server. Match JS trim for password files.
+static size_t password_text(const char **text);
+
+static bool blank(const char *text) { return !text || !password_text(&text); }
+
 static size_t password_text(const char **text) {
     if (!setlocale(LC_CTYPE, "C.UTF-8") && !setlocale(LC_CTYPE, "en_US.UTF-8")) fail("Cannot validate UI password");
     const char *at = *text, *first = NULL, *end = NULL;
