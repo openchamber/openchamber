@@ -35,3 +35,8 @@ leads-work-restart	mark 3 lost: PATCH /api/session/ses_stub00000002 {"metadata":
 leads-work-send-result	last openchamber:lead-overview-changed: earlier than the last change
 # work-wake-note: a plain sentence instead of the raw text of the validator
 leads-work-wake-note	5 POST /api/openchamber/agent-tool as none answer.error.message: [⏎  {⏎    "code": "invalid_union",⏎    "errors": [⏎      [⏎        {⏎          "code": "invalid_value",⏎          "values": [⏎            false⏎          ],⏎          "path": [],⏎          "message": "Invalid input: expected false"⏎        }⏎      ],⏎      [⏎        {⏎          "code": "invalid_unio… -> Use true, false or {note} for wakeOnDone.
+# squad-restart-unsent: Blood writes the assignment down before it sends it, the old server after. Seen only in the moment of the crash
+leads-squad-restart-unsent	end table lead_pool_rows.0.body.running: 0 -> 1
+leads-squad-restart-unsent	end table pools.0.body.tasks.0.attempt.admitted: false -> true
+leads-squad-restart-unsent	end table pools.0.body.tasks.0.attempt.progressAt: nothing -> <now>
+leads-squad-restart-unsent	end table pools.0.summary.running: 0 -> 1

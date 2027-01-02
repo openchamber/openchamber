@@ -202,8 +202,16 @@ pub fn unescape(x: str) -> Option<str> {
     }
     (try std.text.from_utf8_slice(out)).ok()
 }
-pub fn cut(x: str, from: u64, to: u64) -> str { x[from..to].clone() }
-pub fn tail(x: str, from: u64) -> str { x[from..].clone() }
+pub fn cut(x: str, from: u64, to: u64) -> str {
+    let a = x.floor_char_boundary(std.num.min(from, x.len()))
+    let b = x.floor_char_boundary(std.num.min(to, x.len()))
+    if a >= b { return "" }
+    x[a..b].clone()
+}
+pub fn tail(x: str, from: u64) -> str {
+    let a = x.floor_char_boundary(std.num.min(from, x.len()))
+    x[a..x.len()].clone()
+}
 // Position of the first match.
 pub fn spot(x: str, needle: str) -> Option<u64> { (try x.find(needle)).ok() }
 // JavaScript's own words for a body that is not JSON, usually a page or nothing at all.

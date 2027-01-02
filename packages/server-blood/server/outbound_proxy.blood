@@ -130,7 +130,7 @@ priv fn proxy_cidr(host: str, entry: str) -> bool {
         (.V6 { hi: ah, lo: al }, .V6 { hi: nh, lo: nl }) => {
             if prefix > 128 { return false }
             if prefix <= 64 {
-                let mask: u64 = if prefix == 0 { 0 } else { ((1u64 << prefix) - 1) << (64 - prefix) }
+                let mask: u64 = if prefix == 0 { 0 } else if prefix == 64 { 0xffffffffffffffffu64 } else { ((1u64 << prefix) - 1) << (64 - prefix) }
                 (ah & mask) == (nh & mask)
             } else {
                 let bits = prefix - 64

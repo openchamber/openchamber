@@ -280,7 +280,7 @@ priv fn references(api: Api, project: std.json.Value, number: u64) -> Vec<std.js
     let first = gitea_page(api, path, [], 1, 50) ?? return []
     let events = [x.clone() for x in first.items]
     if first.more && first.total is .Some(total) {
-        let pages = (total + 49) / 50
+        let pages = (std.u64.saturating_add(total, 49)) / 50
         for index in [if pages > 1 { pages - 1 } else { 0 }, pages] {
             if index > 1 { let more = gitea_page(api, path, [], index, 50) ?? continue; for x in more.items { events.push(x.clone()) } }
         }
