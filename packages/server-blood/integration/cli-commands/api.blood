@@ -178,6 +178,9 @@ priv fn custom_headers_has_auth(headers: [ (str, str) ]) -> bool {
 
 priv fn desktop_local_auth_header(port: u64, headers: [ (str, str) ]) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if custom_headers_has_auth(headers) { return .None }
+    // A profile opened with a token answers only to it.
+    let local = std.sys.Env.var("OPENCHAMBER_LOCAL_TOKEN") ?? ""
+    if !local.is_empty() { return .Some("Bearer $local") }
     let desktop_port = desktop_local_port() ?? return .None
     if desktop_port != port.to_f64() { return .None }
     let token = desktop_local_client_token()

@@ -1,9 +1,10 @@
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { once } from 'node:events';
 import { lstat, mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
-import { isIP } from 'node:net';
+import net, { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { join, relative, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -331,31 +332,97 @@ export async function startWebUiServer(options = {}) {
   }
 }
 
-async function startCommand(options) {
-  const { httpServer, stop } = await startWebUiServer(options);
-  const { address, port } = httpServer.address();
-  if (process.send) {
-    await new Promise((resolve, reject) => {
-      process.send({ type: 'openchamber:ready', port, unauthenticatedLan: false }, error => error ? reject(error) : resolve());
-    }).catch(async error => {
-      await stop();
-      throw error;
-    });
+// One plain request. `fetch` would take it to the proxy of the person's shell. The helper below gets its source.
+function answers(net, port, host) {
+  return new Promise(resolve => {
+    const socket = net.connect({ port, host });
+    let text = '';
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.on('connect', () => socket.write(`GET /health HTTP/1.1\r\nHost: localhost:${port}\r\nConnection: close\r\n\r\n`));
+    socket.on('data', chunk => { text += chunk; });
+    socket.on('error', () => {});
+    socket.on('close', () => resolve(text.startsWith('HTTP/1.1 200')));
+  });
+}
+
+// Tells the parent over Node's channel once the server answers, or ends with the process it waits for.
+const announce = `
+const answers = ${answers};
+const [, pid, port, host, message] = process.argv;
+(async () => {
+  for (;;) {
+    try { process.kill(Number(pid), 0); } catch { return; }
+    if (await answers(require('node:net'), Number(port), host)) return require('node:fs').writeSync(3, message + '\\n');
+    await new Promise(resolve => setTimeout(resolve, 100));
   }
-  // Signals exit with 0 themselves. Any other end of the server is a failure a supervisor must see.
-  process.exitCode = 1;
-  const host = isIP(address) === 6 ? `[${address}]` : address;
-  const site = `http://${['0.0.0.0', '[::]'].includes(host) ? 'localhost' : host}:${port}`;
-  console.log(`OpenChamber server listening on ${host}:${port}\nHealth check: ${site}/health\nWeb interface: ${site}`);
+})();`;
+
+function alive(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+async function freePort(host) {
+  const probe = createServer().listen(0, host);
+  await once(probe, 'listening');
+  const { port } = probe.address();
+  await new Promise(resolve => probe.close(resolve));
+  return port;
+}
+
+// `openchamber update` of 2.12.1 and older starts this file from the package it has just installed and keeps the
+// PID for later commands. So the server takes the place of this process, with nothing in front of it.
+async function startCommand(options) {
+  const { root } = platformComponent();
+  const command = join(root, 'bin', windows ? 'openchamber.exe' : 'openchamber');
+  const host = options.host?.trim() || process.env.OPENCHAMBER_HOST?.trim() || loopback;
+  const port = options.port || await freePort(host);
+  const env = { ...process.env, OPENCHAMBER_UI_PASSWORD: options.uiPassword || undefined, OPENCHAMBER_SERVER_ENTRY: '1' };
+  // The old command added these for its server alone. They become arguments and stay out of the person's terminals.
+  for (const name of ['OPENCHAMBER_INJECTED_ENV', 'OPENCHAMBER_PORT', 'OPENCHAMBER_HOST', 'OPENCHAMBER_API_ONLY', 'OPENCHAMBER_RUNTIME']) delete env[name];
+  if (env.OPENCHAMBER_UI_PASSWORD === undefined) delete env.OPENCHAMBER_UI_PASSWORD;
+  const args = ['serve', '--foreground', '--port', String(port), '--host', host, ...options.apiOnly ? ['--api-only'] : []];
+  const address = { '0.0.0.0': loopback, '::': '::1' }[host] ?? host;
+  const open = Boolean(host !== 'localhost' && !localAddress(host) && !options.uiPassword && !env.OPENCHAMBER_UI_PASSWORD_FILE);
+  const message = { type: 'openchamber:ready', port, unauthenticatedLan: open };
+  if (process.send && !windows) {
+    // The old command starts its background servers first and the startup service last. The two versions cannot
+    // share the data, so this server takes its turn once the service of the old version is gone.
+    const older = spawnSync(command, ['--older-servers'], { env, encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
+    if (older.length) {
+      console.log(`Waiting for the older OpenChamber server to stop (PID: ${older.join(', ')})`);
+      process.send(message);
+      while (older.some(alive)) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  // Bun has no execve.
+  if (!windows && typeof process.execve === 'function' && !process.versions.bun) {
+    if (process.connected) {
+      spawnSync('/bin/sh', ['-c', '"$0" "$@" &', process.execPath, '-e', announce, String(process.pid), String(port), address, JSON.stringify(message)],
+        { stdio: ['ignore', 'ignore', 'ignore', process.channel.fd] });
+    }
+    process.execve(command, [command, ...args], env);
+  }
+  const child = spawn(command, args, { stdio: 'inherit', env });
+  for (const signal of signals) process.on(signal, () => child.kill(signal));
+  child.on('error', error => { throw error; });
+  child.on('exit', (code, signal) => process.exit(signal ? 0 : code ?? 1));
+  while (process.connected) {
+    if (await answers(net, port, address)) {
+      process.send(message);
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
 }
 
 // `node build/server/index.js` starts the server. An import must start nothing and load no native binding.
 const currentFilename = fileURLToPath(import.meta.url);
 if (process.argv[1] === currentFilename) {
-  import(new URL('./lib/server-frame/cli-entry-runtime.js', import.meta.url).href).then(({ runCliEntryIfMain }) => {
-    runCliEntryIfMain({ process, currentFilename, parseServeCliOptions, defaultPort: 3000,
-      cloudflareProvider: 'cloudflare', managedLocalMode: 'managed-local', setExitOnShutdown() {}, startServer: startCommand });
-  }).catch(error => {
+  Promise.resolve(parseArgs()).then(startCommand).catch(error => {
     console.error('Failed to start server:', error);
     process.exit(1);
   });
