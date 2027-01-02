@@ -90,13 +90,27 @@ Notes on exclusions: `opencode/external-plugin-bridge.ts` and `limit-failover` c
 
 ## At rest
 
-Processor use of one core with no window open, measured with `parity/extensions/idle.ts` on a loaded machine on 1 January 2027.
-The OpenCode of that stand never answers which chats run, so the Blood server keeps trying every 15 seconds.
+One core, 180 s per state, the old server in a run of its own the same night, measured with `parity/rest.ts` on the second machine on 2 January 2027. "Before" is the Blood server of 1 January, "after" the same server whose main loop sleeps until something happens or falls due.
 
-| State | Old | Blood |
+| State | Old | Blood before | Blood after |
+|---|---|---|---|
+| No clients | 0.16%, 3.3 wakes/s | 2.93%, 245.4 | 0.48%, 20.2 |
+| One event stream | 0.05%, 3.1 | 2.83%, 250.3 | 0.46%, 21.0 |
+| An open terminal nobody types in | 0.07%, 4.9 | 6.13%, 311.1 | 0.47%, 20.3 |
+| Three panels with a still picture and an event stream | 0.08%, 7.0 | 4.19%, 333.6 | 1.09%, 33.1 |
+
+Delays in the same run (middle / worst): a chat event 1.6 / 21.9 ms before and 2.1 / 20.9 after, a terminal answer 13.2 / 28.5 and 10.7 / 22.0, a terminal that speaks by itself 10.0 / 16.2 and 7.2 / 13.4. A schedule starts within a second of its minute in all servers.
+
+How it sleeps: `server/idle_wait.blood`. The reactor sleeps for up to a second in poll. Sockets, terminals, a bell from another thread (`turn_over`, `turn_wait`) or the nearest deadline end the sleep earlier.
+
+What still looks by the clock:
+
+| Loop | Pace | Why |
 |---|---|---|
-| No extensions | 0.2% | 4.5% (7.5% before the loop could rest between these attempts) |
-| Three extensions with running services | 0.2% | 5.1% (8.0%) |
-| Three open panels with a still picture | 0.2% | 12.4% (13.1%) |
+| The reactor and about twenty workers | 1 s | Files other processes write, and a net under a lost bell |
+| Folder extensions (only with such installs) | 500 ms, 0.36% for three | The old server watches them at the same pace |
+| Running extension services | 100 ms, 0.25% for three | Notices a service that died |
+| A caller that left during a long answer | 250 ms | Only while such an answer runs |
+| The desktop pipe on Windows | 50 ms | That system cannot wait for it together with the rest |
 
-Between two attempts it is about 3%: the main loop still looks around 20 times a second, 100 times with an open panel.
+A shell that exits while its background jobs still hold the terminal is noticed up to a second later.
