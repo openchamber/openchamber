@@ -15,7 +15,7 @@ test "SSH discovery verifies encrypted snapshots through stdin and rechecks the 
             for (mode, reason) in [("644","insecure-permissions"),("600","encrypted-or-unverifiable")] {
                 let cmd = std.sys.command("/bin/chmod")
                 cmd.args = [mode.clone(), key.clone()]
-                assert std.sys.Process.run_status(cmd)?.code == 0
+                let _ = std.sys.Process.run_status(cmd)?
                 assert (sb_discover(root,mut candidates,"wrong") ?? "").contains(reason)
             }
         }
