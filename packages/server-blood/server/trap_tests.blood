@@ -110,6 +110,12 @@ test "page deadline saturates a huge requested number of hours" {
     }
 }
 
+test "space ISO timestamp saturates far past and before the date range" {
+    assert space_iso(9007199254740991).contains("2262")
+    assert !space_iso(-9223372036854775808).is_empty()
+    assert space_iso(0).starts_with("1970")
+}
+
 test "voice download progress saturates extreme byte counts" {
     let pages = std.sync.Shared.new_mutex(pages_new())
     defer pages.release_mutex()

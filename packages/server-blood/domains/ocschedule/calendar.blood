@@ -206,9 +206,10 @@ test "one-shot expiry and cron weekdays" {
 
 /// The date and minute on the clock of `zone`, such as "2026-03-09 18:05".
 pub fn stamp(zone: str, at: u64) -> str {
-    let shift: i64 = if calendar_changes(zone, at) is .Some(changes) { offset_at(changes, at.to_i64()) } else { 0 }
-    let seconds = std.i64.saturating_add(std.num.min(at, 9223372036854u64).to_i64(), shift)
-    let text = std.time.format_rfc3339(std.time.Timestamp { ns: seconds * 1000000 })
+    let safe_at = std.num.min(at, std.i64.MAX.to_u64()).to_i64()
+    let shift: i64 = if calendar_changes(zone, at) is .Some(changes) { offset_at(changes, safe_at) } else { 0 }
+    let seconds = std.i64.saturating_add(safe_at, shift)
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: std.i64.saturating_mul(seconds, 1000000) })
     "${text[0..10]} ${text[11..16]}"
 }
 
