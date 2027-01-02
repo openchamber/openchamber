@@ -12,11 +12,9 @@ const store = ['helpers', 'runtime', 'files', 'file-state', 'normalization-runti
 
 export const settings: Group = {
   name: 'settings',
-  // Old source that knows the keys and their values.
   sources: ['packages/web/server/lib/settings', 'packages/web/server/lib/opencode', 'packages/web/server/lib/quota', 'packages/web/server/lib/spaces',
     'packages/web/server/lib/appearance', 'packages/web/server/lib/account-sync', 'packages/web/server/lib/session-work', 'packages/web/server/lib/permission-auto-accept'],
   registry: 'packages/web/server/lib/settings/settings-registry.json',
-  // Files that hold the state of the group. They are put back before every sequence.
   state: ['settings.json', 'preferences.json', 'cloudflare-managed-remote-tunnels.json'],
   view(file, content) {
     if (file !== 'preferences.json' || !content || typeof content !== 'object' || Array.isArray(content)) return content;
