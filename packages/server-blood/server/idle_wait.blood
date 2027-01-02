@@ -337,59 +337,76 @@ priv fn bell_view_drop(move view: BellView) {
 // takes anyway. Skills are read under their own lock: when it is taken, that loop is
 // already at work.
 priv fn bells_due(view: BellView, ahead: u64) -> u64 needs { std.sys.Clock } {
+    view.queue.with_mutex({ mut q => queue_due(q,view.config,ahead) }) | view.pages.with_mutex({ mut p => pages_due(p,view.config,ahead) }) |
+        view.links.with_mutex({ mut owner => links_due(owner,ahead) }) | (if view.spaces.with_mutex({ mut s => spaces_call(s) }) { bell_bit(.Spaces) } else { 0 }) |
+        bells_due_beside(view)
+}
+
+priv fn bells_due_beside(view: BellView) -> u64 {
     let due: u64 = 0
-    let config = view.config
+    if view.config.native_voice && (view.voice.try_with_mutex({ mut h => voice_calls(h) }) ?? true) { due = due | bell_bit(.Voice) }
+    let _ = view.skills.try_with_mutex { mut s => if skills_asked(s) { due = due | bell_bit(.Skills) } }
+    due
+}
+
+priv fn spaces_call(s: SpaceShared) -> bool { s.on || s.changed || !s.jobs.is_empty() || !s.events.is_empty() }
+
+priv fn links_due(owner: ChildrenOwner, ahead: u64) -> u64 needs { std.sys.Clock } {
+    if owner.index.idle(std.sys.Clock.now() / 1000000 + ahead) { 0 } else { bell_bit(.Children) }
+}
+
+priv fn queue_due(q: QueueOwner, config: Access, ahead: u64) -> u64 needs { std.sys.Clock } {
+    let due: u64 = 0
     let clock = std.sys.Clock.now() + ahead * 1000000
     let now = machine_time() + ahead
-    view.queue.with_mutex { mut q =>
-        if queue_calls(q,queue_now() + ahead) || lanes_call(q,clock / 1000000) { due = due | bell_bit(.Queue) }
-        if !q.push_jobs.is_empty() { due = due | bell_bit(.Push) }
-        if via_calls(q,now) { due = due | bell_bit(.Via) }
-        if via_away(q) { due = due | bell_bit(.ViaHub) }
-        if notice_calls(q,now) { due = due | bell_bit(.Notice) }
-        if !q.channel_notes.is_empty() { due = due | bell_bit(.Duties) }
-        if assist_calls(q,clock / 1000000) { due = due | bell_bit(.Assist) }
-        if context_calls(config,q) { due = due | bell_bit(.Context) }
-        if turn_calls(q.turns,now) { due = due | bell_bit(.Turns) }
-    }
-    view.pages.with_mutex { mut p =>
-        if !p.preview.pending.is_empty() { due = due | bell_bit(.Preview) }
-        if !p.tracker_events.is_empty() { due = due | bell_bit(.Told) }
-        if p.places.look { due = due | bell_bit(.Roots) }
-        if !p.environment.stale.is_empty() { due = due | bell_bit(.Environment) }
-        if p.opencode.wanted || resume_calls(p,now) { due = due | bell_bit(.Opencode) }
-        if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { due = due | bell_bit(.Apps) }
-        if !p.shell_orders.is_empty() { due = due | bell_bit(.Shells) }
-        if via_writes(p,now) { due = due | bell_bit(.Via) }
-        if !p.via.ends.is_empty() { due = due | bell_bit(.ViaHub) }
-        if ext_duties_calls(p) { due = due | bell_bit(.Duties) }
-        if ext_events_calls(p) { due = due | bell_bit(.Heard) }
-        if ext_panels_calls(p,clock) { due = due | bell_bit(.Panels) }
-        if !p.goal_signals.is_empty() || goal_line_moved(p) { due = due | bell_bit(.Goals) }
-        if !p.space_chats.is_empty() { due = due | bell_bit(.Space) }
-        if !p.space_jobs.is_empty() { due = due | bell_bit(.Spaces) }
-        if cards_calls(p) { due = due | bell_bit(.Cards) }
-        if !p.tree_jobs.is_empty() { due = due | bell_bit(.Trees) }
-        if !p.chat_renames.is_empty() { due = due | bell_bit(.Renames) }
-        if ext_supervised(p,clock) { due = due | bell_bit(.Extensions) }
-        if places_calls(config,p) { due = due | bell_bit(.Places) }
-        if warming_calls(p,now) { due = due | bell_bit(.Warming) }
-        if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { due = due | bell_bit(.Modes) }
-        if page_calls(p.page_work,now) { due = due | bell_bit(.Pages) }
-        if search_calls(p) { due = due | bell_bit(.Search) }
-        if chat_cleanup_calls(p) { due = due | bell_bit(.Chat) }
-        if voices_called(p) || voice_engines_late(p,clock) { due = due | bell_bit(.Voices) }
-        if session_recovery_calls(p) { due = due | bell_bit(.Recovery) }
-        if asks_called(p) { due = due | bell_bit(.Asks) }
-        if p.satellites.calls(now) { due = due | bell_bit(.Satellites) }
-        if !p.usage_events.is_empty() { due = due | bell_bit(.Usage) }
-        if !p.node_events.hurry.is_empty() { due = due | bell_bit(.Machines) }
-        if p.node_events.reload { due = due | bell_bit(.Nodes) }
-    }
-    if view.spaces.with_mutex({ mut s => s.on || s.changed || !s.jobs.is_empty() || !s.events.is_empty() }) { due = due | bell_bit(.Spaces) }
-    if view.links.with_mutex({ mut owner => !owner.index.idle(clock / 1000000) }) { due = due | bell_bit(.Children) }
-    if config.native_voice && (view.voice.try_with_mutex({ mut h => voice_calls(h) }) ?? true) { due = due | bell_bit(.Voice) }
-    let _ = view.skills.try_with_mutex { mut s => if skills_asked(s) { due = due | bell_bit(.Skills) } }
+    if queue_calls(q,queue_now() + ahead) || lanes_call(q,clock / 1000000) { due = due | bell_bit(.Queue) }
+    if !q.push_jobs.is_empty() { due = due | bell_bit(.Push) }
+    if via_calls(q,now) { due = due | bell_bit(.Via) }
+    if via_away(q) { due = due | bell_bit(.ViaHub) }
+    if notice_calls(q,now) { due = due | bell_bit(.Notice) }
+    if !q.channel_notes.is_empty() { due = due | bell_bit(.Duties) }
+    if assist_calls(q,clock / 1000000) { due = due | bell_bit(.Assist) }
+    if context_calls(config,q) { due = due | bell_bit(.Context) }
+    if turn_calls(q.turns,now) { due = due | bell_bit(.Turns) }
+    due
+}
+
+priv fn pages_due(p: Pages, config: Access, ahead: u64) -> u64 needs { std.sys.Clock } {
+    let due: u64 = 0
+    let clock = std.sys.Clock.now() + ahead * 1000000
+    let now = machine_time() + ahead
+    if !p.preview.pending.is_empty() { due = due | bell_bit(.Preview) }
+    if !p.tracker_events.is_empty() { due = due | bell_bit(.Told) }
+    if p.places.look { due = due | bell_bit(.Roots) }
+    if !p.environment.stale.is_empty() { due = due | bell_bit(.Environment) }
+    if p.opencode.wanted || resume_calls(p,now) { due = due | bell_bit(.Opencode) }
+    if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { due = due | bell_bit(.Apps) }
+    if !p.shell_orders.is_empty() { due = due | bell_bit(.Shells) }
+    if via_writes(p,now) { due = due | bell_bit(.Via) }
+    if !p.via.ends.is_empty() { due = due | bell_bit(.ViaHub) }
+    if ext_duties_calls(p) { due = due | bell_bit(.Duties) }
+    if ext_events_calls(p) { due = due | bell_bit(.Heard) }
+    if ext_panels_calls(p,clock) { due = due | bell_bit(.Panels) }
+    if !p.goal_signals.is_empty() || goal_line_moved(p) { due = due | bell_bit(.Goals) }
+    if !p.space_chats.is_empty() { due = due | bell_bit(.Space) }
+    if !p.space_jobs.is_empty() { due = due | bell_bit(.Spaces) }
+    if cards_calls(p) { due = due | bell_bit(.Cards) }
+    if !p.tree_jobs.is_empty() { due = due | bell_bit(.Trees) }
+    if !p.chat_renames.is_empty() { due = due | bell_bit(.Renames) }
+    if ext_supervised(p,clock) { due = due | bell_bit(.Extensions) }
+    if places_calls(config,p) { due = due | bell_bit(.Places) }
+    if warming_calls(p,now) { due = due | bell_bit(.Warming) }
+    if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { due = due | bell_bit(.Modes) }
+    if page_calls(p.page_work,now) { due = due | bell_bit(.Pages) }
+    if search_calls(p) { due = due | bell_bit(.Search) }
+    if chat_cleanup_calls(p) { due = due | bell_bit(.Chat) }
+    if voices_called(p) || voice_engines_late(p,clock) { due = due | bell_bit(.Voices) }
+    if session_recovery_calls(p) { due = due | bell_bit(.Recovery) }
+    if asks_called(p) { due = due | bell_bit(.Asks) }
+    if p.satellites.calls(now) { due = due | bell_bit(.Satellites) }
+    if !p.usage_events.is_empty() { due = due | bell_bit(.Usage) }
+    if !p.node_events.hurry.is_empty() { due = due | bell_bit(.Machines) }
+    if p.node_events.reload { due = due | bell_bit(.Nodes) }
     due
 }
 
@@ -443,14 +460,16 @@ priv fn queue_told(q: QueueOwner) -> bool {
     false
 }
 
-// Wakes the reactor when something waits for its tick. The caller may hold a lock
-// of the view itself, so a lock that is taken counts as news instead of a wait.
+// Wakes the reactor when something waits for its tick. The caller may hold any lock
+// here, so this waits for none: a lock that is taken counts as news.
 priv fn bells_told(bells: std.sync.Shared<Bells>) needs { std.sys.Clock } {
     let calm = bells.with { b => b.view.try_with { mut views =>
         for view in views {
-            if (view.queue.try_with_mutex({ mut q => queue_told(q) }) ?? true) || (view.pages.try_with_mutex({ mut p => pages_told(p) }) ?? true) ||
-                (view.links.try_with_mutex({ mut owner => !owner.learned.is_empty() }) ?? true) { return false }
-            if (bells_due(view,0) & ~bells_own_pace()) != 0 { return false }
+            let others = ~bells_own_pace()
+            if (view.queue.try_with_mutex({ mut q => queue_told(q) || (queue_due(q,view.config,0) & others) != 0 }) ?? true) ||
+                (view.pages.try_with_mutex({ mut p => pages_told(p) || (pages_due(p,view.config,0) & others) != 0 }) ?? true) ||
+                (view.links.try_with_mutex({ mut owner => !owner.learned.is_empty() || links_due(owner,0) != 0 }) ?? true) ||
+                bells_due_beside(view) != 0 { return false }
         }
         true
     } ?? false }
