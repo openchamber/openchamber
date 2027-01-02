@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
+import { onCardRoomChange } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import {
+    publishActivityCardRoom,
     publishComposerInsets,
     publishFloatingPanelClearance,
+    readRoomAddedForCard,
     registerComposerInsetReader,
     registerFloatingPanelClearanceReader,
+    withdrawActivityCardRoom,
     withdrawComposerInsets,
     withdrawFloatingPanelClearance,
 } from './composerInsetReaders';
 
-const DOM_GLOBAL_NAMES = ['window', 'document', 'HTMLElement'] as const;
+const DOM_GLOBAL_NAMES = ['window', 'document', 'HTMLElement', 'CustomEvent'] as const;
 
 describe('composer inset readers', () => {
     let win: Window;
@@ -33,7 +37,7 @@ describe('composer inset readers', () => {
     beforeEach(() => {
         win = new Window();
         const previous = DOM_GLOBAL_NAMES.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
-        const values = { window: win, document: win.document, HTMLElement: win.HTMLElement };
+        const values = { window: win, document: win.document, HTMLElement: win.HTMLElement, CustomEvent: win.CustomEvent };
         for (const name of DOM_GLOBAL_NAMES) Object.defineProperty(globalThis, name, { value: values[name], configurable: true, writable: true });
         restoreGlobals = () => {
             for (const [name, descriptor] of previous) {
@@ -176,5 +180,98 @@ describe('composer inset readers', () => {
         second?.();
         publishComposerInsets(column, { inset: 112, tailInset: 192 });
         expect(spacer.style.getPropertyValue('--chat-composer-tail-inset')).toBe('225px');
+    });
+
+    test('a card that closes and opens again in the same task keeps its room throughout', async () => {
+        const closing = () => {};
+        const reopened = () => {};
+        register(spacer);
+        publishActivityCardRoom(column, closing, 420);
+
+        withdrawActivityCardRoom(column, closing);
+        expect(spacer.style.getPropertyValue('--chat-activity-card-room')).toBe('420px');
+
+        publishActivityCardRoom(column, reopened, 460);
+        await Promise.resolve();
+        expect(spacer.style.getPropertyValue('--chat-activity-card-room')).toBe('460px');
+    });
+
+    test('a card replaced by a newer one takes no room away when it withdraws', async () => {
+        const older = () => {};
+        const newer = () => {};
+        register(spacer);
+        publishActivityCardRoom(column, older, 420);
+        publishActivityCardRoom(column, newer, 300);
+
+        withdrawActivityCardRoom(column, older);
+        await Promise.resolve();
+
+        expect(spacer.style.getPropertyValue('--chat-activity-card-room')).toBe('300px');
+    });
+
+    test('a closed card gives its room back on every reader of its column only', async () => {
+        const other = document.createElement('div');
+        const otherSpacer = document.createElement('div');
+        other.append(otherSpacer);
+        document.body.append(other);
+        const publisher = () => {};
+        register(spacer);
+        register(band);
+        register(otherSpacer);
+        publishActivityCardRoom(column, publisher, 420);
+        publishActivityCardRoom(other, () => {}, 380);
+
+        withdrawActivityCardRoom(column, publisher);
+        await Promise.resolve();
+
+        expect(spacer.style.getPropertyValue('--chat-activity-card-room')).toBe('');
+        expect(band.style.getPropertyValue('--chat-activity-card-room')).toBe('');
+        expect(otherSpacer.style.getPropertyValue('--chat-activity-card-room')).toBe('380px');
+    });
+
+    test('the chat around a reader learns how the room changes before it does', async () => {
+        const seen: Array<[number, number, string]> = [];
+        const publisher = () => {};
+        register(spacer);
+        const stop = onCardRoomChange(column, ({ from, to }) => seen.push([from, to, spacer.style.getPropertyValue('--chat-activity-card-room')]));
+        publishActivityCardRoom(column, publisher, 420);
+        publishActivityCardRoom(column, publisher, 420);
+        publishActivityCardRoom(column, publisher, 300);
+        withdrawActivityCardRoom(column, publisher);
+        await Promise.resolve();
+        stop();
+        publishActivityCardRoom(column, publisher, 200);
+
+        expect(seen).toEqual([[0, 420, ''], [420, 300, '420px'], [300, 0, '300px']]);
+    });
+
+    test('a released reader no longer takes the room of the card', () => {
+        const release = registerComposerInsetReader(spacer);
+        release?.();
+
+        publishActivityCardRoom(column, () => {}, 420);
+
+        expect(spacer.style.getPropertyValue('--chat-activity-card-room')).toBe('');
+    });
+
+    test('the room added for the card is what it needs beyond the tail inset', () => {
+        publishComposerInsets(column, { inset: 118, tailInset: 198 });
+
+        publishActivityCardRoom(column, () => {}, 420);
+        expect(readRoomAddedForCard(column)).toBe(222);
+
+        publishActivityCardRoom(column, () => {}, 150);
+        expect(readRoomAddedForCard(column)).toBe(0);
+    });
+
+    test('no room is added without a column, a card or the insets', () => {
+        expect(readRoomAddedForCard(null)).toBe(0);
+
+        publishComposerInsets(column, { inset: 118, tailInset: 198 });
+        expect(readRoomAddedForCard(column)).toBe(0);
+
+        withdrawComposerInsets(column);
+        publishActivityCardRoom(column, () => {}, 420);
+        expect(readRoomAddedForCard(column)).toBe(0);
     });
 });

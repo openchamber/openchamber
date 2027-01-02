@@ -148,6 +148,10 @@ export const useTranscriptList = ({
                     releasedAheadRef.current = true;
                     built.takeAnchor();
                 },
+                keepPlace: () => {
+                    built.anchorNode(null);
+                    built.reportAtEnd();
+                },
                 anchorNode: (node) => built.anchorNode(node),
                 buildInView: () => buildInView({
                     getState: () => built.getState(),

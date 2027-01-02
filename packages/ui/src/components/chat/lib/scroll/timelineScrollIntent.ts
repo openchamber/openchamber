@@ -47,6 +47,42 @@ export function onRowExpand(container: HTMLElement, listener: () => void): () =>
     return () => container.removeEventListener(ROW_EXPAND_EVENT, listener);
 }
 
+const CARD_ROOM_EVENT = 'openchamber:card-room';
+
+interface CardRoomChange {
+    readonly from: number;
+    readonly to: number;
+}
+
+export function dispatchCardRoomChange(spacer: HTMLElement, change: CardRoomChange): void {
+    if (change.from !== change.to) spacer.dispatchEvent(new CustomEvent<CardRoomChange>(CARD_ROOM_EVENT, { bubbles: true, detail: change }));
+}
+
+export function onCardRoomChange(container: HTMLElement, listener: (change: CardRoomChange) => void): () => void {
+    const handle = (event: Event) => {
+        if (event instanceof CustomEvent) listener(event.detail);
+    };
+    container.addEventListener(CARD_ROOM_EVENT, handle);
+    return () => container.removeEventListener(CARD_ROOM_EVENT, handle);
+}
+
+const TEXT_FIELD_SELECTOR = 'input:not([type="checkbox"], [type="radio"]), textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+const scrollsFurtherDown = (element: Element): boolean => (
+    element.scrollHeight - element.clientHeight - element.scrollTop > 1
+    && ['auto', 'scroll'].includes(getComputedStyle(element).overflowY)
+);
+
+export const isScrollToEndKey = (root: HTMLElement, event: KeyboardEvent): boolean => {
+    if (event.altKey || event.shiftKey || event.isComposing) return false;
+    if (event.key === 'End' ? event.metaKey : event.key !== 'ArrowDown' || !event.metaKey || event.ctrlKey) return false;
+    if (!(event.target instanceof Element) || event.target.closest(TEXT_FIELD_SELECTOR)) return false;
+    for (let element: Element | null = event.target; element && element !== root; element = element.parentElement) {
+        if (scrollsFurtherDown(element)) return false;
+    }
+    return true;
+};
+
 const NAVIGATION_RELEASE_EVENT = 'openchamber:navigation-release';
 
 export function dispatchNavigationRelease(scroller: HTMLElement): void {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { findWaitingPage, isFollowReleaseKey, isMiddleButtonPan, nestedScrollableConsumesWheelUp } from './timelineScrollIntent';
+import { findWaitingPage, isFollowReleaseKey, isMiddleButtonPan, isScrollToEndKey, nestedScrollableConsumesWheelUp } from './timelineScrollIntent';
 
 const key = (
     k: string,
@@ -79,6 +79,54 @@ describe('nested scroller handling', () => {
             expect(isMiddleButtonPan(asRoot(root), { button: 0, target: row })).toBe(false);
         } finally {
             restore();
+        }
+    });
+});
+
+describe('isScrollToEndKey', () => {
+    test('End and Cmd+Down count where the browser would scroll the transcript itself', async () => {
+        const { Window } = await import('happy-dom');
+        const browser = new Window();
+        const values = { document: browser.document, Element: browser.Element, KeyboardEvent: browser.KeyboardEvent, getComputedStyle: browser.getComputedStyle.bind(browser) };
+        const previous = Object.keys(values).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+        for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+        try {
+            const root = document.createElement('div');
+            root.innerHTML = '<p></p><button></button><input type="checkbox"><input><textarea></textarea><div contenteditable="true"><b></b></div><section style="overflow-y:auto"><i></i></section><aside style="overflow-y:hidden"></aside>';
+            document.body.append(root);
+            const at = (selector: string) => {
+                const element = root.querySelector(selector);
+                if (!element) throw new Error(`no ${selector}`);
+                return element;
+            };
+            for (const [selector, scrollTop] of [['section', 0], ['aside', 0]] as const) {
+                for (const [name, value] of Object.entries({ scrollHeight: 300, clientHeight: 100, scrollTop })) {
+                    Object.defineProperty(at(selector), name, { value, configurable: true, writable: true });
+                }
+            }
+            const counts = (target: Element, init: KeyboardEventInit) => {
+                let counted = false;
+                root.addEventListener('keydown', (event) => { counted = isScrollToEndKey(root, event); }, { once: true });
+                target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+                return counted;
+            };
+            const end = { key: 'End' };
+            for (const selector of ['p', 'button', 'input[type=checkbox]', 'aside']) expect(counts(at(selector), end)).toBe(true);
+            for (const selector of ['input:not([type])', 'textarea', 'b', 'i']) expect(counts(at(selector), end)).toBe(false);
+            at('section').scrollTop = 200;
+            expect(counts(at('i'), end)).toBe(true);
+
+            expect(counts(at('p'), { key: 'ArrowDown', metaKey: true })).toBe(true);
+            expect(counts(at('p'), { key: 'End', ctrlKey: true })).toBe(true);
+            for (const init of [{ key: 'ArrowDown' }, { key: 'PageDown' }, { key: ' ' }, { key: 'End', shiftKey: true }, { key: 'End', altKey: true }, { key: 'End', metaKey: true }]) {
+                expect(counts(at('p'), init)).toBe(false);
+            }
+        } finally {
+            for (const [name, descriptor] of previous) {
+                if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+                else Reflect.deleteProperty(globalThis, name);
+            }
+            browser.close();
         }
     });
 });

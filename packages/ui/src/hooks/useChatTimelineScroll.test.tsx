@@ -702,15 +702,16 @@ test('a reply that ends right after a press leaves the chat at the end it was sh
     expect(aligned).toContain('reply');
 });
 
-test('a reply that ends right after a press leaves the reader on the message the chat was shown at', async () => {
+for (const [where, scrollTop, paddingBottom] of [['above the end', 600, ''], ['in the space the activity card left below the end', 1500, '60px']] as const) test(`a reply that ends right after a press leaves a reader ${where} on the message the chat was shown at`, async () => {
     const aligned: string[] = [];
     alignAnchor = ({ messageId }) => { aligned.push(messageId); return 'aligned'; };
     working = false; unread = true; lastRowBottom = 2000;
     const message = document.createElement('div');
     message.dataset.messageId = 'reading';
     message.getBoundingClientRect = () => new dom.DOMRect(0, 10, 100, 400);
-    node.append(message);
-    node.scrollTop = 600;
+    message.style.paddingBottom = paddingBottom;
+    node.prepend(message);
+    node.scrollTop = scrollTop;
     markShownPlace(node);
     await render('visible'); await frame();
     act(() => scroll.onTimelineDataChange());
@@ -744,18 +745,18 @@ test('while the turn runs, a reader who scrolls back to the end is followed at o
 // The hook pins from effects that need these observers; the stub hands the
 // content-growth callback back to the test.
 const stubObservers = () => {
-    let grew: (() => void) | null = null;
+    const watching = new Set<() => void>();
     class StubObserver {
         constructor(private callback: () => void) {}
-        observe(target: Element) { if (target === node.firstElementChild) grew = this.callback; }
+        observe(target: Element) { if (target === node.firstElementChild) watching.add(this.callback); }
         disconnect() {}
     }
     Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, writable: true, value: StubObserver });
     Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: StubObserver });
     return () => {
-        if (!grew) throw new Error('The timeline did not observe its content');
+        if (watching.size === 0) throw new Error('The timeline did not observe its content');
         contentLength += 300;
-        grew();
+        for (const grew of watching) grew();
     };
 };
 

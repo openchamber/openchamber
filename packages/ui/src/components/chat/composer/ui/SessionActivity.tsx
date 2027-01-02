@@ -6,7 +6,8 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useActivityPillLayout } from '@/hooks/useActivityPillLayout';
 import { useReportActivityCard } from '@/hooks/useActivityRow';
 import { ComposerPromptReadOnlyContext } from '@/lib/dictation/composerRecording';
-import { useActivityCardDismiss, useActivitySectionInView } from '@/hooks/useActivityCard';
+import { useActivityCardDismiss, useActivityCardRoom, useActivitySectionInView } from '@/hooks/useActivityCard';
+import { FormDockModeContext } from '../../formsInChat';
 import { useShownSession } from '../../column/useShownSession';
 import { useMobileAutocompleteMaxHeight } from '../../useMobileAutocompleteMaxHeight';
 import { useStableHandler } from '../input/useStableHandler';
@@ -88,6 +89,8 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     const urgent = items.find(item => item.attention);
     const [open, setOpen] = React.useState(Boolean(urgent));
     useMobileAutocompleteMaxHeight(card, open && !switching, undefined, undefined, 'activity');
+    const readingHistory = React.useContext(FormDockModeContext) === 'reading';
+    useActivityCardRoom(anchor, open && !switching && !quickOnly, readingHistory && items.some(item => item.kind === 'question'));
     const [expanded, setExpanded] = React.useState<Kind[]>(urgent ? [urgent.kind] : []);
     const [target, setTarget] = React.useState<Kind | null>(urgent?.kind ?? null);
     const [current, setCurrent] = React.useState<Kind | null>(urgent?.kind ?? null);

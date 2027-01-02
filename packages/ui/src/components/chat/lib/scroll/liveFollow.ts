@@ -1,3 +1,4 @@
+import { readRoomAddedForCard } from '@/components/chat/composer/state/composerInsetReaders';
 import { resolveFollowStop } from './followScroll';
 import { findStreamingReply, readFollowStop } from './followStops';
 
@@ -33,11 +34,12 @@ export const createLiveFollow = (options: LiveFollowOptions): LiveFollow => {
         const stop = readFollowStop(node, reply);
         if (!eligibility.has(reply)) eligibility.set(reply, scroll <= stop.limit + 1);
         if (eligibility.get(reply) !== true) return target;
-        const held = resolveFollowStop(target, stop, node.clientHeight - options.footerSize());
+        const cardRoom = readRoomAddedForCard(node.closest<HTMLElement>('[data-composer-bound]'));
+        const held = resolveFollowStop(target, stop, node.clientHeight - options.footerSize() + cardRoom);
         if (!held.hold) return target;
         eligibility.set(reply, false);
         options.onStop();
-        return held.target;
+        return Math.max(held.target, Math.min(scroll, held.target + cardRoom));
     };
 
     const passStop = () => {

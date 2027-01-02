@@ -1,5 +1,6 @@
 import type { TimelineListHandle } from './timelineListHandle';
 import type { MessageListHandle } from '../../timeline/types';
+import { standsInCardGap } from './cardRoomHold';
 import { isAtRestEnd, pinEndAtRest } from './followScroll';
 import { captureMessageViewportAnchor, unreadStartTarget, type MessageViewportAnchor, type ViewportAnchorAlignment } from './messageViewportAnchor';
 import { readSessionScrollPosition } from './sessionScrollMemory';
@@ -14,7 +15,7 @@ type ShownPlace = 'end' | MessageViewportAnchor;
 const shownPlaces = new WeakMap<HTMLElement, ShownPlace>();
 
 export const markShownPlace = (node: HTMLElement): void => {
-    const shown = isAtRestEnd(node) ? 'end' : captureMessageViewportAnchor(node);
+    const shown = isAtRestEnd(node) && !standsInCardGap(node) ? 'end' : captureMessageViewportAnchor(node);
     if (shown) shownPlaces.set(node, shown);
     else shownPlaces.delete(node);
 };

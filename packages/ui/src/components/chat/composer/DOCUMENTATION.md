@@ -88,8 +88,11 @@ the visible top edge, header or pinned rows as the keyboard and editor resize.
 `useMobileAutocompleteMaxHeight` writes that limit to the element itself, so
 it applies before paint and still holds while the card closes. With less room
 than the card's own insets and borders the card is hidden.
-Showing the pill, expanding sections and closing
-the card leave the transcript's scroll position and bottom spacing unchanged.
+While the card is open, the transcript's tail spacer reaches up to its top edge,
+so the last row can be read above it. A reader at the end follows as the card
+opens, folds and closes. A reader further up stays in place, also where the room
+is taken from under them (`lib/scroll/DOCUMENTATION.md`, "Room the activity card
+takes back"), and the pill and the status row never move.
 Quick actions remain in their sections when they no longer fit. Full-screen
 editors, history search, message selection and BTW keep their
 inline rows and separate docks. Files, upload progress, video choices,
@@ -799,6 +802,24 @@ the whole transcript). The floating status row and
 grows by it and the transcript's tail spacer by its reserve twin
 `--chat-floating-panel-reserve` (equal to it except while a panel holds its
 room, see the question dock above; so the frame never covers the last rows).
+The activity card publishes `--chat-activity-card-room` instead
+(`useActivityCardRoom`): the height of the card, the pill and the form, which is
+the least the spacer may have while the card is open. It adds up heights and
+measures no position, because a keyboard moves the form by transform or `top`,
+and Android browsers pin it outside the slot. It is measured after each render
+and then in every animation frame until it has been still for two, which keeps
+the last row clear of a folding card in each painted frame. The resize observer
+only starts that: a room written from inside it resizes elements the browser
+has passed already, and raises a `ResizeObserver` loop error per frame, which
+the diagnostics record as an uncaught exception. A question closes while the reader
+scrolls up. While that lasts and a question waits, the room stays after the card
+closes, for the reason the question dock holds its own (`Why the question dock
+collapses while the reader scrolls up`). The room is withdrawn in a microtask,
+because the card closes and opens again in two renders as the reader comes back
+to the end, and a layout in between would clamp the scroll. Each spacer raises
+`openchamber:card-room` with the change before it takes it. A question that
+arrives within 40 px of the end stays open: only the reader's own scroll up
+closes it, not the distance the card's room adds.
 Only the newest mounted frame publishes the offset and reserve: an older
 frame still fading out may resize, but keeps its measurement without
 overwriting the replacement, and unmounting the newest republishes the newest
