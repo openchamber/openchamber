@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
-	"time"
 	"unicode/utf8"
 
 	"ocplace/plat"
@@ -382,7 +381,7 @@ func (l *libraryStore) apply(ctx context.Context, before, after syncListing) err
 				delete(fields, k)
 			}
 		}
-		stamp := time.Now().UnixMilli()
+		stamp := parityNow().UnixMilli()
 		for k, v := range changed["preferences"] {
 			name, surface, has := strings.Cut(k, "@")
 			if fields[name] == nil {
