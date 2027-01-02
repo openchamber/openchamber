@@ -83,7 +83,8 @@ priv fn turn_seen(mut t: TurnWork, id: str) -> bool {
     false
 }
 
-priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now: u64) {
+// The windows hear only of a folder the event itself named, `placed`.
+priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now: u64, placed: bool = true) {
     let kind = field_text(payload, "type")
     if !kind.starts_with("session.") { return }
     let data = payload.get("data") ?? .Null
@@ -113,7 +114,7 @@ priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now
         },
         "left" => turn_unhint(mut t, id),
         "ended" => {
-            if !directory.is_empty() && directory != "global" && !t.settling.contains(directory) { t.settling.insert(directory.clone(), now + TURN_SETTLE_MS) }
+            if placed && !directory.is_empty() && directory != "global" && !t.settling.contains(directory) { t.settling.insert(directory.clone(), now + TURN_SETTLE_MS) }
             let start = t.starts.remove(id) ?? return
             turn_add(mut t, TurnJob { id: id.clone(), directory: directory.clone(), ended: at, took: if at > start { at - start } else { 0 } })
         },

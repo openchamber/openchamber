@@ -35,8 +35,8 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   skip?: string;
   // The same for the bodies of requests: what the server still does for an earlier scene.
   hush?: string;
-  // Listens to /api/notifications/stream meanwhile.
-  listen?: boolean;
+  // Listens to /api/notifications/stream meanwhile, or to another stream, for the events that match `only`.
+  listen?: boolean | { stream: string; only: string };
   // A read that fails halfway: how many of the requests sent beside the failed one still go out is a race.
   loose?: boolean;
   // Keeps what was asked before a step that gives the service other answers. Without it only what came after counts.
@@ -227,7 +227,8 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const heard: Json[] = [];
   const end = new AbortController();
   if (scene.listen) {
-    const stream = await fetch(`${server.url}/api/notifications/stream`, { headers: { cookie: server.cookie, origin: server.url, accept: 'text/event-stream' }, signal: end.signal });
+    const other = typeof scene.listen === 'object' ? scene.listen : null;
+    const stream = await fetch(`${server.url}${other?.stream ?? '/api/notifications/stream'}`, { headers: { cookie: server.cookie, origin: server.url, accept: 'text/event-stream' }, signal: end.signal });
     void (async () => {
       let text = '';
       const decoder = new TextDecoder();
@@ -235,7 +236,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
         text += decoder.decode(chunk, { stream: true });
         const parts = text.split('\n\n');
         text = parts.pop() ?? '';
-        for (const part of parts) if (!/settings-changed|session-statuses-ready/.test(part)) heard.push(calm(parse(part.replace(/^data: /, '')).value, server));
+        for (const part of parts) if (other ? new RegExp(other.only).test(part) : !/settings-changed|session-statuses-ready/.test(part)) heard.push(calm(parse(part.replace(/^data: /, '')).value, server));
       }
     })().catch(() => {});
     await Bun.sleep(150);
