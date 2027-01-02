@@ -22,6 +22,8 @@ if [[ -z ${PARITY_NET_ISOLATED:-} && -z ${PARITY_NET:-} ]]; then
   [[ -n ${PARITY_DENY_LOG:-} ]] || export PARITY_DENY_LOG=$(mktemp "${TMPDIR:-/tmp}/parity-deny.XXXXXX")
   # A scene gives the server an address that does not exist.
   [[ $group != speech ]] || export PARITY_ABSENT_NAME=nowhere.example
+  # These scenes compare what a server says when the address of a provider, a catalog, a plugin or a skill is out of reach.
+  [[ $group != opencode ]] || export PARITY_ABSENT_NAME=$'api.anthropic.com\napi.github.com\nexample.invalid\ngit.invalid\ngithub.com\nmine.invalid\nmodels.dev\nregistry.npmjs.org'
   exec "$PWD/netns.sh" bash "$0" "$@"
 fi
 accept=
