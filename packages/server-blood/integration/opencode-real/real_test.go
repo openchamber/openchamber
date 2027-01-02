@@ -341,7 +341,7 @@ func (s *stand) shared() {
 	}
 
 	s.call(what, "openchamber", "squad.create", map[string]any{"title": "Lab squad", "approvedModels": []string{"fixture/local"},
-		"squad": map[string]any{"goal": "Look", "tasks": []any{map[string]any{"key": "a", "title": "A", "brief": "Look", "outcome": "Seen", "authority": "All of it"}}}})
+		"squad": map[string]any{"goal": "Look", "tasks": []any{map[string]any{"key": "a", "title": "A", "outcome": "Seen", "authority": "All of it"}}}})
 	s.call(what, "openchamber_render", "render.page", map[string]any{"title": "Lab page", "html": "<p>Lab</p>", "answerLater": true})
 }
 
@@ -357,6 +357,11 @@ func (s *stand) ask() string {
 		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
 		s.t.Fatalf("the model was not asked: %s", body)
 	}
+	// The model said it, and OpenCode may still be reading.
+	s.until("the first part in the chat", 30*time.Second, func() bool {
+		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
+		return bytes.Contains(body, []byte("first part"))
+	})
 	return chat
 }
 
