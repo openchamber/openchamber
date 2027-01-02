@@ -45,7 +45,6 @@ async function checkRunning(handle) {
   if (windows) assert(children.length >= 3, 'Expected the Windows launcher, Blood and Core');
   const known = [handle.getPort(), handle.getOpenCodePort()];
   for (const port of known) assert(ports.includes(port), `Nothing listens on ${port}`);
-  // The server opens listeners of its own for extensions and machines. They answer nobody without a key.
   for (const port of ports.filter(port => !known.includes(port))) {
     const refused = await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: 'close' }, signal: AbortSignal.timeout(5000) });
     assert.equal(refused.status, 401, `Listener ${port} answers without a key`);
@@ -202,7 +201,6 @@ try {
   await writeFile(join(nodes, 'credentials.json'), JSON.stringify({ [id]: {
     token: `oc_client_${randomBytes(32).toString('base64url')}`,
   } }), { mode: 0o600 });
-  // The list answers at once and a machine's state follows.
   const machineState = async (done) => {
     for (let i = 0; i < 100; i += 1) {
       const node = (await (await read('/api/openchamber/nodes')).json()).nodes[0];
@@ -265,7 +263,6 @@ try {
   assert.equal(await (await read(`/api/fs/read${query}`)).text(), 'external consumer');
   assert.equal((await (await read(`/api/fs/stat${query}`)).json()).size, 17);
   assert.equal(await (await read(`/api/fs/raw${query}`)).text(), 'external consumer');
-  // The host tells the server about a granted file in this header. From outside it must mean nothing.
   const other = join(home, 'other.txt');
   await writeFile(other, 'another file');
   assert.equal(await (await read(`/api/fs/read${query}`, {

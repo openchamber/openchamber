@@ -3388,3 +3388,7 @@ so an unclosed fence runs to the end of the prompt.
 `getOrderedListContinuationEdit` in `text.ts` owns that rule and runs inside the
 same markdown-source branch as auto-pairing, so autocomplete and Alt/Option+Enter
 keep their own handling.
+
+### Drop handling notes
+
+A folder's `File` cannot be read, so callers need it apart from the files; read it during the drop event because the file-system entries are gone after the event.

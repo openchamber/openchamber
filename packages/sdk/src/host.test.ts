@@ -128,7 +128,8 @@ describe('connectHost', () => {
     const closes = (placement: 'popover' | undefined) => {
       const frame = createFrame();
       const host = connectHost({ target: frame, acceptSource: () => true });
-      const block = { name: 'PrCard', args: { url: 'https://github.com/o/r/pull/4' }, answered: null, ...(placement ? { placement } : {}) };
+      const baseBlock = { name: 'PrCard', args: { url: 'https://github.com/o/r/pull/4' }, answered: null };
+      const block = placement ? { ...baseBlock, placement } : baseBlock;
       frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'block', block } } }));
       frame.dispatch(escape());
       const posted = frame.posted.filter((message) => message.type === 'popover-close').map((message) => message.type === 'popover-close' ? message.payload : null);

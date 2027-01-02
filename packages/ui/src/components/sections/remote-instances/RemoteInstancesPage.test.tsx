@@ -31,7 +31,11 @@ const sshState = {
   },
 };
 mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: (select: (state: unknown) => unknown) => select(sshState) }));
-const uiState: { settingsRemoteInstancesSelectedId: string | null; setSettingsRemoteInstancesSelectedId: (id: string | null) => void } = {
+type RemoteInstancesUiState = {
+  settingsRemoteInstancesSelectedId: string | null;
+  setSettingsRemoteInstancesSelectedId: (id: string | null) => void;
+};
+const uiState: RemoteInstancesUiState = {
   settingsRemoteInstancesSelectedId: null,
   setSettingsRemoteInstancesSelectedId: (id) => { uiState.settingsRemoteInstancesSelectedId = id; },
 };
@@ -118,7 +122,8 @@ const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement
 
 for (const apiUrl of [undefined, 'http://192.0.2.10:3000/']) {
   test(`relay host rename preserves transport fields ${apiUrl ? 'after' : 'before'} learning a LAN address`, async () => {
-    host = { ...host, ...(apiUrl ? { apiUrl } : {}) };
+    host = { ...host };
+    if (apiUrl) host.apiUrl = apiUrl;
     await render();
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Paired server"]')!.click());
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Edit connection')!.click());

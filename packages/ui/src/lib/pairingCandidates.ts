@@ -64,7 +64,9 @@ export const normalizePairingCandidate = (value: unknown): PairingEndpointCandid
   if (record.type === 'lan' || record.type === 'tunnel') {
     const url = normalizeHttpUrl(record.url);
     if (!url) return null;
-    return priority === undefined ? { type: record.type, url } : { type: record.type, url, priority };
+    const candidate: PairingDirectCandidate = { type: record.type, url };
+    if (priority !== undefined) candidate.priority = priority;
+    return candidate;
   }
 
   if (record.type === 'relay') {
@@ -75,14 +77,10 @@ export const normalizePairingCandidate = (value: unknown): PairingEndpointCandid
     const hostEncPubJwk = normalizeEcPublicJwk(record.hostEncPubJwk);
     if (!hostEncPubJwk) return null;
     const grant = typeof record.grant === 'string' && record.grant.trim() ? record.grant.trim() : undefined;
-    return {
-      type: 'relay',
-      relayUrl,
-      serverId,
-      hostEncPubJwk,
-      ...(grant ? { grant } : {}),
-      ...(priority === undefined ? {} : { priority }),
-    };
+    const candidate: PairingRelayCandidate = { type: 'relay', relayUrl, serverId, hostEncPubJwk };
+    if (grant) candidate.grant = grant;
+    if (priority !== undefined) candidate.priority = priority;
+    return candidate;
   }
 
   return null;

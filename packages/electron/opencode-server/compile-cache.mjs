@@ -3,7 +3,6 @@ import nodeModule from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
-// Compiling the 15 MB of OpenCode is a sixth of the work of its start. Writing the cache waits until the start is over.
 const SETTLE_DELAY_MS = 5_000;
 
 const cacheRoot = (env, platform, homeDir) => {
@@ -19,7 +18,6 @@ const keepOnly = async (directory, name) => {
     .map((entry) => fs.rm(path.join(directory, entry.name), { recursive: true, force: true }).catch(() => {})));
 };
 
-// Returns what to call once the server runs: it saves the cache and drops the one of other versions.
 export const enableCoreCompileCache = (version, { env = process.env, platform = process.platform, homeDir = os.homedir(), moduleApi = nodeModule, delayMs = SETTLE_DELAY_MS } = {}) => {
   const root = cacheRoot(env, platform, homeDir);
   const inherited = env.NODE_COMPILE_CACHE;

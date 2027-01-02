@@ -1,4 +1,3 @@
-// What people do with another computer. Every scene leaves the hub without machines.
 import type { Play } from './play.ts';
 import { password } from './play.ts';
 import { execFileSync } from 'node:child_process';
@@ -13,7 +12,6 @@ const NODES = '/api/openchamber/nodes';
 export type Scene = (play: Play) => Promise<void>;
 const nodeOf = (reply: { body: any }): string => reply.body?.node?.id ?? 'aaaaaaaaaaaa';
 const remove = async (play: Play, id: string) => { await play.ask('remove', play.hub, 'DELETE', `${NODES}/${id}`); play.file('removed', play.hub, 'nodes/nodes.json'); play.file('removed', play.hub, 'nodes/credentials.json'); play.file('removed on the machine', play.peer, 'remote-clients.json'); };
-// Streams and reads that start after an answer.
 const settle = () => Bun.sleep(3000);
 const online = (id: string) => (body: any) => body?.nodes?.find((node: any) => node.id === id)?.reach === 'online' && body.nodes.find((node: any) => node.id === id).projects !== null;
 const invite = async (play: Play, { direct = true, relay = false }) => {
@@ -24,7 +22,6 @@ const invite = async (play: Play, { direct = true, relay = false }) => {
   return { made: body, payload, link: `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify(payload)).toString('base64url')}` };
 };
 
-// A repository on both computers. Its origin is a file server of this stand.
 const git = (server: Server, folder: string, ...args: string[]) => execFileSync('git', ['-C', path.join(server.dir, folder), ...args], { env: { PATH: '/usr/bin:/bin', HOME: path.join(server.dir, 'home'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b',
   GIT_AUTHOR_DATE: '2024-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2024-01-01T00:00:00Z' }, encoding: 'utf8' });
 const repository = (server: Server, folder: string, files: { [name: string]: string } = {}) => {
@@ -43,8 +40,8 @@ const open = (play: Play, server: Server, folder: string) => {
 };
 const onDisk = (server: Server, name: string) => { const file = path.join(server.dir, name); return existsSync(file) ? readFileSync(file, 'utf8') : '<missing>'; };
 
-export const scenes: { [name: string]: Scene } = {
-  // First, because the old server goes on naming a removed machine in its list of chats.
+interface SceneMap { [name: string]: Scene }
+export const scenes: SceneMap = {
   'status of this computer': async (play) => {
     await play.until('owner', play.hub, '/api/openchamber/node/status', (body) => Boolean(body?.icon));
     await play.ask('no machines', play.hub, 'GET', NODES);
@@ -144,7 +141,6 @@ export const scenes: { [name: string]: Scene } = {
     await Bun.sleep(2500);
     const named = (list: Json[]) => [...new Set(list.map((event: any) => `${event?.type}`).filter((type) => type.startsWith('openchamber:') && !/heartbeat|ready$/.test(type)))].sort();
     play.note('news of the other computer', { shell: shell.status, stream: named(stream.events), socket: named(socket.events) });
-    // This computer's own list of projects changes the rows of every machine, a label alone does not.
     const all = await play.listen(play.hub, '/api/global/event');
     await Bun.sleep(1500);
     const lab = { id: 'path_L3AvcHJvamVjdA', path: '/p/project', label: 'Lab' };
@@ -164,14 +160,15 @@ export const scenes: { [name: string]: Scene } = {
     play.note('key', made.status);
     const who = made.body.token ?? 'no key';
     const call = 'sessionId=ses_remote00000001&callId=call_1';
-    for (const [step, method, target, body] of [
+    const asked: [string, string, string, Json?][] = [
       ['extensions', 'GET', 'guests'], ['permissions', 'GET', 'guests/chat-permissions'], ['permission', 'PUT', 'guests/demo/chat-permission', { allowed: null }],
       ['extension file', 'POST', 'guests/demo/file', { path: 'main.js' }], ['extension call', 'POST', 'guests/demo/call', { call: 'service-status' }],
       ['extension session', 'POST', 'guests/demo/start-session', {}], ['extension text', 'POST', 'guests/demo/generate', { prompt: 'x' }],
       ['card', 'GET', `secret/fields?${call}`], ['card answer', 'POST', 'secret/answer', { sessionId: 'ses_remote00000001', callId: 'call_1' }],
       ['forget', 'POST', 'secret/forget-saved', { sessionId: 'ses_remote00000001', callId: 'call_1', env: 'A' }],
       ['project match', 'GET', 'projects/match'], ['retry', 'POST', 'retry', {}],
-    ] as [string, string, string, unknown?][]) await play.ask(step, play.hub, method, `${NODES}/${id}/${target}`, { who, ...(body ? { body } : {}) } as any);
+    ];
+    for (const [step, method, target, body] of asked) await play.ask(step, play.hub, method, `${NODES}/${id}/${target}`, body ? { who, body } : { who });
     play.passed('third', (item) => /guest|secret/.test(item.path));
     await remove(play, id);
   },
@@ -221,7 +218,6 @@ export const scenes: { [name: string]: Scene } = {
     const missing = { status: 404, json: { _tag: 'SessionNotFoundError', message: 'Session not found' } };
     play.hub.stub.scene(Object.fromEntries([first, second, gone, 'ses_remote00000009', 'ses_nowhere0000001'].map((id) => [`GET /api/session/${id}`, missing])));
     scene(rows);
-    // A removed machine is still listed for a moment.
     await settle();
     await play.ask('list without machines', play.hub, 'GET', '/api/session');
     const id = nodeOf(await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } }));
@@ -303,7 +299,6 @@ export const scenes: { [name: string]: Scene } = {
     await post('delete', '/api/fs/delete', { path: `${at}/more` });
     await get('git check', `/api/git/check?directory=${q(at)}`, {});
     await get('git status', `/api/git/status?directory=${q(at)}`, {});
-    // The rows come in the order their folders are ready.
     const batch = await play.send(play.hub, 'POST', '/api/git/status/batch', { body: { directories: [at, `${at}/missing`] }, headers: here });
     play.note('git status of folders', { status: batch.status, headers: batch.headers, rows: batch.text.trim().split('\n').sort() });
     await post('git projects', '/api/git/projects', { directories: [at] });
@@ -340,7 +335,6 @@ export const scenes: { [name: string]: Scene } = {
     await play.ask('not JSON', play.hub, 'POST', '/api/fs/write', { raw: '{', headers: here });
     await post('no folder in the body', '/api/fs/write', { path: '/nodes/bbbbbbbbbbbb/x', content: '' });
     const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Other', clientKind: 'hub', hubServerId: play.peer.serverId } });
-    // The home folder of the stand fills by itself, so only its own names count.
     const through = await play.send(play.hub, 'GET', `/api/fs/list?directory=${q(at)}`, { who: made.body.token });
     play.note('through this computer', { status: through.status, headers: through.headers, names: through.body?.entries?.map((entry: any) => entry.name).filter((name: string) => !name.startsWith('.')) ?? through.body });
     play.passed('work', (item) => !item.path.includes('/event') && !item.path.includes('/node/status') && !item.path.includes('/node/projects') && !item.path.includes('/node/outbox'));
@@ -385,7 +379,6 @@ export const scenes: { [name: string]: Scene } = {
     git: (folder, ...args) => git(play.hub, folder, ...args),
   })),
   ...awayScenes({ repository, open, git }),
-  // Others send files to a computer under its key. It is made when somebody asks, and a new identity has a new one.
   'the key for files of a new computer': async (play) => {
     const fresh = await startNew(play.peer);
     play.same(fresh.url, '<new computer>');
@@ -402,20 +395,19 @@ export const scenes: { [name: string]: Scene } = {
     const first = await ask('asked first');
     play.note('the same again', first === await ask('asked again'));
     const hub = await key({ label: 'Hub', clientKind: 'hub', hubServerId: play.hub.serverId });
-    for (const body of [{}, { sealed: 'AAAA' }] as Json[]) await play.ask(`sealed files ${JSON.stringify(body)}`, fresh, 'POST', '/api/openchamber/node/projects/files/sealed-copy', { who: hub, body });
+    const sealedBodies: Json[] = [{}, { sealed: 'AAAA' }];
+    for (const body of sealedBodies) await play.ask(`sealed files ${JSON.stringify(body)}`, fresh, 'POST', '/api/openchamber/node/projects/files/sealed-copy', { who: hub, body });
     const gone = async (id: string) => { await play.ask('remove', play.hub, 'DELETE', `${NODES}/${id}`); play.file('removed on it', fresh, 'remote-clients.json'); };
     const added = await play.ask('added', play.hub, 'POST', NODES, { body: { method: 'password', url: fresh.url, password } });
     await gone(nodeOf(added));
     await play.send(fresh, 'POST', '/api/openchamber/relay/reset-identity', { body: {} });
     const next = await ask('asked after a new identity');
     play.note('another key', next !== 'null' && next !== first);
-    // A computer added now is known by the new identity, and a chat can move to it.
     const again = await play.ask('added again', play.hub, 'POST', NODES, { body: { method: 'password', url: fresh.url, password } });
     await play.ask('files it may get', play.hub, 'GET', `${NODES}/${nodeOf(again)}/projects/match?directory=${encodeURIComponent('/p/project')}`);
     await gone(nodeOf(again));
     fresh.child.kill('SIGTERM');
   },
-  // Last, because these requests also give the computer a new identity.
   'every address for every caller': async (play) => {
     const added = await play.ask('add', play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
     const id = nodeOf(added);

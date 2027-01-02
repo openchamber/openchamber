@@ -96,7 +96,6 @@ if (nix) {
   }
 }
 const commands = profile === undefined ? [] : ['openchamber-native', 'npm-owner', 'oc-cli-commands'].map(name => join(stage, name));
-// The command needs libsodium, which the server no longer links and a clean system lacks.
 function dependencies(search = lib) {
   const list = file => execFileSync(loader, ['--library-path', search, '--list', file], { encoding: 'utf8' }).trim().split('\n');
   const result = new Map();

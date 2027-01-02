@@ -31,7 +31,6 @@ async function stop([child, exit]) {
   }
 }
 async function serve(root, enabled = true) {
-  // Only the Git common directory is shared across live servers.
   const profile = mkdtempSync(`${tmp}/oc-profile-`);
   profiles.push(profile);
   const token = randomUUID();

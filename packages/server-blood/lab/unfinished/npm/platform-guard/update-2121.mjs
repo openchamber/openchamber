@@ -1,5 +1,3 @@
-// update-2121.mjs DIR NPM_ROOT NEW WORK PORT CASES(good,bit,cut,gone) WAYS(http,cli) : the published 2.12.1 updates itself with its own code.
-// DIR: openchamber-web-2.12.1.tgz, the NEW pair and cache/ with 2.12.1's optional packages. Run it without a network.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

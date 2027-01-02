@@ -1,5 +1,3 @@
-// Run with isolated.sh like check.mjs. Restart the owner to force a fresh
-// collection without waiting out the 60 second successful-read cache.
 import '../../profile-guard.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -54,7 +52,6 @@ const core = createServer((req, res) => {
   }
   if (pathname === '/api/session/active') return send({ data: {} });
   if (req.url === '/api/session') return send({ data: [] });
-  // One checkout acquires a new project ID, as after git init.
   if (pathname === '/api/project') return send(['global', 'repo'].map(id => ({ id, canonical: root })));
   if (pathname === '/api/session') {
     const here = q.get('project') === (moved ? 'repo' : 'global');
@@ -84,7 +81,6 @@ const core = createServer((req, res) => {
     event('session.moved', now, { projectID: 'repo' });
     event('session.usage.recorded', now, { source: 'compaction', tokens: tokens(50), cost: 0.5 });
     if (failLog) return res.end();
-    // A snapshot ends at this marker, not when Core closes the socket.
     return event('log.synced', now, {});
   }
   assert.equal(pathname, '/api/experimental/session/stats');

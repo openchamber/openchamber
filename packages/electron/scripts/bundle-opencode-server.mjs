@@ -201,8 +201,6 @@ const mcpPoolCwdPlugin = (rewritten) => ({
 const CONVERSATION_REVERT_MARKER = 'openchamber:conversation-revert:v1';
 const STAGED_FILE_REVERT = 'openchamber:staged-file-revert';
 const STAGED_FILE_REVERT_DEFECT = `Symbol.for(${JSON.stringify(STAGED_FILE_REVERT)})`;
-// 2.6.7 reconciles inbox and promoted messages by session and type only.
-// Check the PR payload too, then authorize only a first InboxEnqueued event.
 const pullAdmissionPlugin = (rewritten) => ({
   name: 'opencode-pull-admission',
   setup(build) {
@@ -551,7 +549,6 @@ ${code.slice(start)}`,
     });
     build.onLoad({ filter: /[/\\]fff-node[/\\]dist[/\\]index\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
-      // Resolving a build-tree native module retires the managed tool channel.
       const contents = code.replace(/^function findBinary\(\) \{[\s\S]*?^}/m, 'function findBinary() { return process.env.FFF_BINARY_PATH || null; }');
       if (contents === code) throw new Error('Failed to rewrite the FFF binary loader');
       rewritten.add('fff');

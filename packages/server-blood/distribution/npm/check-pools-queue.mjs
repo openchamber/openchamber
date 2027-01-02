@@ -35,7 +35,6 @@ function read() {
   assert.equal(value.queued, 3);
   if (process.argv[3] !== '--reference') assert.equal(value.free, 0);
   const { free, ...current } = value;
-  // 2.12.1 always returns the array. The current upstream omits an empty one.
   return { ...current, tasks: value.tasks.map(({ resources, ...task }) => {
     if (process.argv[3] !== '--reference') assert.ok(Array.isArray(resources));
     return resources?.length ? { ...task, resources } : task;

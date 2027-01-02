@@ -332,7 +332,6 @@ try {
     else res.writeHead(404).end();
   };
   const forge = createServer(serveFork);
-  // The isolated HTTPS harness supplies a private CA and host mappings.
   const tls = process.argv[4];
   const secure = tls && createTlsServer({ cert: read(`${tls}/fixture.pem`), key: read(`${tls}/fixture.key`) }, serveFork);
   forge.listen(0, '127.0.0.1');

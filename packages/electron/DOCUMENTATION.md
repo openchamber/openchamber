@@ -497,3 +497,9 @@ Rejected alternatives:
 - Turning off site isolation or `IsolateSandboxedIframes`, or injecting a preload into every subframe, weakens the isolation of untrusted agent pages from the trusted UI.
 - Decoding in the UI renderer couples the shared UI to a desktop clipboard gap.
 - A Copy action in the picture viewer, which has Download and Share only, is a product decision for the maintainer.
+
+### Window, discovery and update notes
+
+A clicked notification target waits until the main window asks for it; a page that asks later than that has moved on. A browser panel frame may disappear between listing frames and reading one, and the plus sign is a key of its own (`+`, `Control++`). Linux app-discovery names are each part of another product's name.
+
+A malformed stored host URL fails the probe while its label remains cosmetic, and a malformed configured base cannot match anything. Persisting a hidden window is best-effort because hiding must not fail when persistence does. The startup pause kept the heavy Node server away from the page that was loading while the Blood server starts on its own. Windows PowerShell expands `$` in double-quoted paths and treats curly quotes as the end of a single-quoted path.

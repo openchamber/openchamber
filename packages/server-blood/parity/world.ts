@@ -34,7 +34,7 @@ export async function openWorld(count: number) {
     const address = `11.77.${process.pid % 250}.${(Math.floor(process.pid / 250) % 30) * 8 + i + 1}`;
     run([...ip, 'addr', 'add', `${address}/32`, 'dev', 'lo']);
     addresses.push(address);
-    writeFileSync(file(`hosts-${i}`), `127.0.0.1 localhost\n${hosts.map((host) => `${address} ${host}`).join('\n')}\n`);
+    writeFileSync(file(`hosts-${i}`), `127.0.0.1 localhost elsewhere.example.com\n${hosts.map((host) => `${address} ${host}`).join('\n')}\n`);
   }
   const child = spawn(['node', path.join(import.meta.dir, 'world.mjs'), file('leaf.key'), file('leaf.pem'), file('port'), ...addresses], { stdout: 'inherit', stderr: 'inherit' });
   for (let i = 0; !existsSync(file('port')) || readFileSync(file('port'), 'utf8') === ''; i += 1) {

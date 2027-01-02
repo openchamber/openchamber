@@ -16,7 +16,6 @@ type SettingsColorFieldLabels = {
 
 type SettingsColorPreset = { value: string; paint: string; title: string; label: string };
 
-/** The "+" that opens the system color picker, and the hex field beside it once the color is a custom one. */
 export const CustomColorPicker: React.FC<{
   value: string;
   isCustom: boolean;
@@ -25,7 +24,6 @@ export const CustomColorPicker: React.FC<{
   buttonClassName: string;
   inputClassName?: string;
   hexAlways?: boolean;
-  /** Takes a complete hex color as it is typed, for a form whose Save can be tapped without leaving the field. */
   commitWhileTyping?: boolean;
 }> = ({ value, isCustom, onChange, labels, buttonClassName, inputClassName, hexAlways = false, commitWhileTyping = false }) => {
   const [draft, setDraft] = React.useState(isCustom ? value : '');
@@ -40,7 +38,6 @@ export const CustomColorPicker: React.FC<{
 
   return (
     <>
-      {/* iOS opens a color input only when the tap lands on it, never from click() or showPicker(). */}
       <span
         className={cn(
           buttonClassName,

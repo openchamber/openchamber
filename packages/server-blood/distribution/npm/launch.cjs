@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// The package ships this file as bin/openchamber.exe. The install script replaces it with the
-// native command, so it runs only where npm blocked that script.
 const { existsSync } = require('node:fs');
 const { join } = require('node:path');
 

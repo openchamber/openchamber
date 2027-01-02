@@ -6,7 +6,6 @@ import { getLanguageFromExtension } from '@/lib/toolHelpers';
 import { createTextDiffDataFromPatch } from '@/components/views/diffView/diffData';
 import type { DiffData } from '@/components/views/diffView/types';
 
-/** A longer file keeps the colors of its patch until its hidden lines are expanded. */
 const WHOLE_FILE_COLOR_LINES = 5_000;
 const WHOLE_FILE_COLOR_CHARS = 500_000;
 const KEPT_READS = 20;
@@ -58,11 +57,6 @@ const readWholeFile = (key: string, filePath: string, header: string, readPatch:
     return read;
 };
 
-/**
- * A patch with 3 lines of context can start inside a docstring or a comment, and
- * the highlighter then takes the closing marker for an opening one. Returns the
- * same diff backed by the whole file once it is read, or `shown` until then.
- */
 export function useWholeFileColors({ scope, filePath, shown, readPatch }: {
     scope: string;
     filePath: string;

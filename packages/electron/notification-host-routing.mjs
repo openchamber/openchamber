@@ -250,7 +250,6 @@ export const windowRouteEvent = (route) => {
 
 const PENDING_CLICK_TTL_MS = 60_000;
 
-/** A clicked target waits here until the main window asks for it; a page that asks later than that has moved on. */
 export const createPendingClick = ({ getMainWindow, now }) => {
   let pending = null;
   return {

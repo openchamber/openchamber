@@ -1,4 +1,3 @@
-// Run in a private network namespace with only loopback and an absolute server path.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

@@ -59,7 +59,6 @@ assert.equal(typeof discoverSkills, 'function');
 const base = new URL('./build/server/', import.meta.resolve('@openchamber/web/package.json'));
 const files = globSync(['lib/**/*.js', 'vendor/account-core/**/*.js'], { cwd: fileURLToPath(base) })
   .filter(path => !/(^|[\\/])chunk-[^/]+\.js$/.test(path));
-// These four take vitest from the program that imports them, and an installation alone has none.
 const vitest = (() => { try { return !!import.meta.resolve('vitest'); } catch { return false; } })();
 const withVitest = /\/(?:code-in-bait|contract-suite|docker-live-support|escape-suite)\.js$/;
 for (const file of files) {

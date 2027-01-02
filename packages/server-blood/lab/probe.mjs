@@ -1,6 +1,3 @@
-// Ask one running stand every HTTP route of a table and record what it answers.
-//   node probe.mjs <stand.json> <out.jsonl> [group number or path substring] [table.tsv]
-// It sends made-up ids, so a 404 can also mean "no such id". Compare with the old backend before calling a route missing.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -12,16 +9,16 @@ const headers = {
   origin: stand.url, 'sec-fetch-site': 'same-origin', cookie: stand.cookie,
   'x-opencode-directory': encodeURIComponent(stand.project),
 };
-// These stop the server, end the session or reach the network.
 const skip = /logout|auth\/reset|shutdown|update-install|opencode\/upgrade|config\/reload|auth\/session$/;
 const call = async (method, path, body) => {
   const signal = AbortSignal.timeout(8000);
-  // The clients send no body with these two.
   const bare = method === 'GET' || method === 'DELETE';
   try {
+    const requestHeaders = { ...headers };
+    if (!bare) requestHeaders['content-type'] = 'application/json';
     const answer = await fetch(stand.url + path, {
       method, signal, redirect: 'manual', body: bare ? undefined : body,
-      headers: { ...headers, ...(bare ? {} : { 'content-type': 'application/json' }) },
+      headers: requestHeaders,
     });
     const type = (answer.headers.get('content-type') ?? '').split(';')[0];
     if (type === 'text/event-stream') { await answer.body.cancel(); return { status: answer.status, type, body: 'stream' }; }
@@ -50,7 +47,6 @@ for (const line of lines) {
   if (only && !path.includes(only) && !(line[column('group')] ?? '').startsWith(`${only} `)) continue;
   rows.push([method, path]);
 }
-// Reads first, so that a write cannot change what a read sees.
 rows.sort((a, b) => Number(a[0] !== 'GET') - Number(b[0] !== 'GET'));
 const result = [];
 for (const [method, path] of rows) {

@@ -4,8 +4,7 @@ import { ConnectionLostError } from './connection-lost-error'
 
 export function isFormRequestNotFoundError(error: unknown): boolean {
   if (error && typeof error === "object") {
-    const status = (error as { status?: unknown }).status
-    if (status === 404) return true
+    if ("status" in error && error.status === 404) return true
   }
 
   let message = ""
