@@ -22,7 +22,7 @@ priv fn tree_title_set(config: Access, folder: str, title: str, by: str, session
     let names = "${tree_common(folder) ?? folder.clone()}/config"
     let before = std.sys.Fs.read_text(names) ?? ""
     let answer = tree_ask(274, config, folder, body, home, meta, pages, owner)
-    if (std.sys.Fs.read_text(names) ?? "") != before { tree_push(config, pages, folder, 1) }
+    if answer.status == 200 && (std.sys.Fs.read_text(names) ?? "") != before { tree_push(config, pages, folder, 1) }
     move answer
 }
 
