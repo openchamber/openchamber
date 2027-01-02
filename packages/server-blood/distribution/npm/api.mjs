@@ -264,8 +264,8 @@ export async function startWebUiServer(options = {}) {
     const closed = new Promise(resolve => server.close(resolve));
     for (const socket of sockets) socket.destroy();
     await closed;
-    await state.launch?.catch(() => {});
-    await state.child?.stop();
+    const pending = await state.launch?.catch(() => null);
+    await (state.child ?? pending)?.stop().catch(() => {});
     state.files.clear();
     revokeDesktopLocalClient();
     const dir = await state.directory?.catch(() => {});
@@ -295,20 +295,66 @@ export async function startWebUiServer(options = {}) {
     server.listen(port, address);
     await once(server, 'listening', { signal: abort.signal });
     state.port = server.address().port;
-    state.launch = launchBloodChild({
+    const launchChild = () => launchBloodChild({
       binary: join(root, windows ? 'bin/openchamber-server.exe' : 'bin/openchamber-server'), directory: process.cwd(), embeddedDir: state.dir,
       windowChannel: state.updater || state.forward ? stream => bindHostChannel(state, stream) : undefined,
       ipc: {}, startTimeoutMs: 30000,
+      onLine: line => { if (line.includes('blood trap:')) console.error(`[openchamber] ${line}`); },
     }, { port: state.port, signal: abort.signal }, () => env);
+    const crashes = [];
+    const watchChild = child => {
+      child.closed.then(async event => {
+        if (state.stopping || abort.signal.aborted || state.child !== child) return;
+        if (event?.stopping || event?.code === 0 || event?.code === 2 || event?.code === 75 || event?.code === 78) {
+          state.child = null;
+          void state.stop();
+          return;
+        }
+        const now = Date.now();
+        while (crashes.length && now - crashes[0] > 60_000) crashes.shift();
+        crashes.push(now);
+        const how = event?.signal ? `signal ${event.signal}` : `exit code ${event?.code}`;
+        if (crashes.length > 10) {
+          console.error(`[openchamber] server crashed ${crashes.length} times in 60 seconds (${how}); stopping`);
+          state.child = null;
+          void state.stop();
+          return;
+        }
+        console.error(`[openchamber] server crashed (${how}); restarting (${crashes.length} of 10 in 60 seconds)`);
+        if (state.stopping || abort.signal.aborted) return;
+        if (!windows) await rm(state.socketPath, { force: true }).catch(() => {});
+        if (state.stopping || abort.signal.aborted) return;
+        const launch = launchChild();
+        state.launch = launch;
+        let next;
+        try {
+          next = await launch;
+        } catch (error) {
+          console.error('[openchamber] server could not restart:', error?.message || error);
+          state.child = null;
+          void state.stop();
+          return;
+        }
+        if (state.stopping || abort.signal.aborted) {
+          state.child = next;
+          await next.stop().catch(() => {});
+          return;
+        }
+        state.child = next;
+        watchChild(next);
+      }).catch(() => {});
+    };
+    state.launch = launchChild();
     state.child = await state.launch;
     abort.signal.throwIfAborted();
-    state.child.closed.then(() => state.stop());
+    watchChild(state.child);
     server.once('close', () => state.stop());
     state.ready = true;
     return {
       expressApp: app, httpServer: server, getPort: () => server.address()?.port ?? null,
-      getOpenCodePort: state.child.getOpenCodePort, isReady: state.child.isReady,
-      getManagedOpenCodePreflight: async () => state.child.isReady(),
+      getOpenCodePort: () => state.child?.getOpenCodePort() ?? null,
+      isReady: () => state.ready && (state.child?.isReady() ?? false),
+      getManagedOpenCodePreflight: async () => state.ready && (state.child?.isReady() ?? false),
       restartOpenCode: () => reload(state), stop: state.stop,
       trustDesktopClientToken(token) {
         if (!state.ready) throw new Error('OpenChamber is not running');

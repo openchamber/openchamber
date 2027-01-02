@@ -19,7 +19,7 @@ priv fn lab_needs_renewal(row: std.json.Value, now: u64) -> bool {
     if t(row, "status") != "valid" || t(row, "source") != "oauth" { return false }
     if t(row, "refreshToken").is_empty() || !has(row, "expiresAt") { return false }
     let .Some(expires) = int(g(row, "expiresAt")) else { return false }
-    expires - now.to_i64() < LAB_MARGIN_MS
+    std.i64.saturating_sub(expires, now.to_i64()) < LAB_MARGIN_MS
 }
 
 // The old store renews under its own file lock, keeping the credential's id and revision.

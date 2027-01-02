@@ -84,7 +84,10 @@ priv fn net_discovery(raw: str, own: bool = false, slash: bool = false) -> NetAd
 }
 
 priv fn net_host_plain(host: str) -> bool {
-    if host.is_empty() || ".-_".contains(host[0..1]) || ".-_".contains(host[host.len() - 1..]) { return false }
+    if host.is_empty() { return false }
+    let first = host.byte(0)
+    let last = host.byte(host.len() - 1)
+    if first == '.' || first == '-' || first == '_' || last == '.' || last == '-' || last == '_' { return false }
     for c in host.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') { return false } }
     true
 }
@@ -123,7 +126,7 @@ priv fn net_manifest(text: str) -> NetStop { net_stop("INVALID_SUBMODULE_MANIFES
 priv fn net_module_path(path: str) fails { NetStop } {
     let bad = net_manifest("Submodule path is unsafe")
     if path.is_empty() || path.starts_with("/") || path.contains("\\") || net_controls(path, true) { fail bad }
-    if path.len() > 2 && path[1..2] == ":" && path[2..3] == "/" { fail bad }
+    if path.len() > 2 && path.byte(1) == ':' && path.byte(2) == '/' { fail bad }
     let parts = path.split("/")
     if parts.len() > 16 { fail net_stop("SUBMODULE_DISCOVERY_LIMIT_EXCEEDED", "Submodule path exceeds its depth limit") }
     for part in parts { if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") { fail bad } }

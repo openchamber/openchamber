@@ -53,7 +53,11 @@ priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 priv fn voices_called(p: Pages) -> bool { !p.voice_files.waiting.is_empty() }
 
 priv fn voice_seen(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, done: u64, total: u64) {
-    let percent: Option<u64> = if total == 0 { .None } else { .Some(std.num.min(100, (done * 200 + total) / (total * 2))) }
+    let percent: Option<u64> = if total == 0 { .None } else {
+        let num = std.u64.saturating_add(std.u64.saturating_mul(done, 200), total)
+        let den = std.u64.saturating_mul(total, 2)
+        .Some(std.num.min(100, num / den))
+    }
     pages.with_mutex { mut p =>
         if p.voice_files.jobs.contains(id) { p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true, percent }) }
     }

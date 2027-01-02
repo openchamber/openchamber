@@ -31,7 +31,10 @@ priv fn node_guest_path(path: str) -> bool {
 
 // isSafeAssetPath of the SDK.
 priv fn node_guest_asset(path: str) -> bool {
-    if path.is_empty() || !release_word(path[0..1], "") || !release_word(path, "._/-") { return false }
+    if path.is_empty() { return false }
+    let first = path.byte(0)
+    let lead = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= '0' && first <= '9')
+    if !lead || !release_word(path, "._/-") { return false }
     for part in path.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
     true
 }
@@ -43,7 +46,10 @@ priv fn node_guest_icon(icon: str) -> bool {
 }
 
 priv fn node_guest_key(key: str) -> bool {
-    !key.is_empty() && key.len() <= 128 && release_word(key[0..1], "") && release_word(key, "._-")
+    if key.is_empty() || key.len() > 128 { return false }
+    let first = key.byte(0)
+    let lead = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= '0' && first <= '9')
+    lead && release_word(key, "._-")
 }
 
 // Absent is fine, a wrong value is not.

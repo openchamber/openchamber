@@ -120,7 +120,7 @@ priv fn plan(root: str, body: std.json.Value, run: (Command) -> Option<Output>) 
 priv fn visible_state(entry: Journal) -> str {
     let raw = std.json.encode(entry.state)
     if !entry.aborting && entry.result.is_empty() { return raw }
-    let moved = entry.state.commits.len() - entry.state.skippedCommits.len()
+    let moved = std.u64.saturating_sub(entry.state.commits.len(), entry.state.skippedCommits.len())
     let finish = if entry.aborting {
         r#"{"outcome":"aborted","moved":0}"#
     } else if entry.published {
@@ -273,7 +273,7 @@ priv fn proceed(ctx: Context, co: ocrepo.Checkout, initial: Journal, op: Operati
         fail Failure { message: "Target branch moved; keeping the temporary checkout" }
     }
     remove_checkout(ctx,co,run)?
-    let moved = if entry.aborting { 0 } else { entry.state.commits.len() - entry.state.skippedCommits.len() }
+    let moved = if entry.aborting { 0 } else { std.u64.saturating_sub(entry.state.commits.len(), entry.state.skippedCommits.len()) }
     if op is .Run { return ok("{\"kind\":\"success\",\"moved\":$moved}") }
     let kind = if entry.aborting { "aborted" } else { "success" }
     let moved_to = if ctx.sessions_directory is .Some(path) { q(path) } else { "null" }

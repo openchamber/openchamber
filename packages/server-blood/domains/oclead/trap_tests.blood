@@ -1,0 +1,15 @@
+namespace oclead
+
+test "lead image job time addition saturates" {
+    let t = new_team()
+    t.learn(parsed(r#"{"id":"ses_lead","metadata":{"openchamber":{"lead":{"at":1}}}}"#), 0)
+    t.learn(parsed(r#"{"id":"ses_child","parentID":"ses_lead"}"#), 0)
+    let news = parsed(r#"{"type":"experimental.job.updated","data":{"info":{"id":"job_1","sessionID":"ses_child","kind":"image","status":"running","time":{"started":18446744073709551615}}}}"#)
+    t.hear(news, 0)
+    assert t.has_jobs()
+}
+
+test "lead timestamps far past 2262 format without overflow" {
+    assert iso(18446744073709551).contains("2262")
+    assert iso(0).starts_with("1970")
+}

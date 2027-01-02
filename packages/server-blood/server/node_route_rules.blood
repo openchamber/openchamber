@@ -204,7 +204,7 @@ priv fn node_read_path(method: str, path: str) -> Option<str> {
 // The machine and the path in a `/nodes/<id>/...` folder.
 priv fn node_folder_parts(raw: str) -> Option<(str,str)> {
     let value = raw.replace("\\","/")
-    if !value.starts_with("/nodes/") || value.len() < 19 { return .None }
+    if !value.starts_with("/nodes/") || value.len() < 19 || !value.is_char_boundary(19) { return .None }
     let id = value[7..19].clone()
     for c in id.chars() { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None } }
     let rest = value[19..value.len()].clone()

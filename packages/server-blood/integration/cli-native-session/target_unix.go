@@ -72,7 +72,7 @@ func (o owner) accepted(ctx context.Context, clientPort int) bool {
 	}
 	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		if socket := acceptedSocket(path, net.ParseIP(o.address()), o.Port, clientPort); socket != "" {
-			return holdsSocket(o.PID, socket) || o.npmServerHolds(socket)
+			return holdsSocket(o.PID, socket) || o.supervisedServerHolds(socket)
 		}
 	}
 	return false
@@ -129,9 +129,9 @@ func holdsSocket(pid int, socket string) bool {
 	return false
 }
 
-// A global npm install registers its supervisor. Only its direct server
-// child from the same package may accept the connection on its behalf.
-func (o owner) npmServerHolds(socket string) bool {
+// A direct archive server or a global npm install registers its supervisor.
+// Only its direct server child from the same package may accept the connection.
+func (o owner) supervisedServerHolds(socket string) bool {
 	self, err := os.Executable()
 	if err != nil {
 		return false
@@ -145,7 +145,7 @@ func (o owner) npmServerHolds(socket string) bool {
 		expected, err := os.Stat(filepath.Join(libexec, name))
 		return err == nil && os.SameFile(exe, expected)
 	}
-	if !matches(o.PID, "npm-owner") {
+	if !matches(o.PID, "npm-owner") && !matches(o.PID, "server") {
 		return false
 	}
 	children := fmt.Sprintf("/proc/%d/task/%d/children", o.PID, o.PID)
