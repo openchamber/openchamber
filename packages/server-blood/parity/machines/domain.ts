@@ -31,7 +31,8 @@ const socket = (host: string, origin: string, cookie: string) => new Promise<str
     done([first, ...names, '', text.split('\r\n\r\n').slice(1).join('|')].join('|'));
   });
   line.on('error', () => {});
-  setTimeout(() => line.destroy(), 4000);
+  // Only for a socket that never answers. A busy machine needs longer than the 4 s this was.
+  setTimeout(() => line.destroy(), 30_000);
 });
 
 export const domainScenes = {

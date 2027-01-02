@@ -79,7 +79,7 @@ try {
       if (!mine(name)) continue;
       const start = performance.now();
       const play = new Play(hub, peer, door, relay);
-      try { await scene(play); } catch (error) { play.records.push({ step: 'scene broke', value: String(error).slice(0, 300) }); if (i === 0 && !replay) failed += 1; }
+      try { await scene(play); } catch (error) { console.log(`${name} broke: ${String(error).slice(0, 300)}`); play.records.push({ step: 'scene broke', value: String(error).slice(0, 300) }); if (i === 0 && !replay) failed += 1; }
       await play.end();
       seconds.push([name, Math.round((performance.now() - start) / 1000)]);
       found.set(name, play.records);
