@@ -231,6 +231,8 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
             if value == "<now ms>" {
                 let .Some(n) = got.as_f64() else { return false }
                 let now = (std.sys.Clock.wall().ns / 1000000).to_f64()
+                // The kernel dates a folder with the real time, while the check runs on a fixed clock.
+                if field == "birthtimeMs" { return n > 1700000000000.0 }
                 return n > now - 86400000.0 && n < now + 86400000.0
             }
             if value == "<later ms>" {
@@ -921,6 +923,9 @@ test "an age printed by Git only grows" {
         assert git_same_value(.Str("2 years, 6 months ago"), .Str("2 years, 6 months ago"), "relativeTime")
         assert !git_same_value(.Str("12 months ago"), .Str("3 weeks ago"), "relativeTime")
         assert !git_same_value(.Str("12 months ago"), .Str(""), "relativeTime")
+        // A folder made long after the fixed clock of the check, then a time in seconds.
+        assert git_same_value(.Str("<now ms>"), std.json.Value.parse("1898892124809.2036")?, "birthtimeMs")
+        assert !git_same_value(.Str("<now ms>"), std.json.Value.parse("1798892124")?, "birthtimeMs")
         assert !git_same_value(.Str("12 months ago"), .Str("2026-01-02"), "relativeTime")
     }
 }

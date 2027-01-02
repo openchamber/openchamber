@@ -3,7 +3,8 @@
 // * The program is an absolute path. Only win_child_find searches, in the folders it is given.
 // * The child receives its 3 standard handles and nothing else.
 // * It is born inside a kill-on-close job, so neither it nor a descendant can
-//   outlive the server, and none can start before the job holds it.
+//   outlive the server, and none can start before the job holds it. Only
+//   win_child_leave lets the descendants go.
 // * The environment is exactly the caller's plus the Windows system folders.
 #ifndef OC_WIN_CHILD_H
 #define OC_WIN_CHILD_H
@@ -221,6 +222,19 @@ static inline int win_child_end(win_child *c) {
     CloseHandle(c->job);
     *c = (win_child){0};
     return empty;
+}
+
+// After the program itself has ended: forgets the tree and lets what it left in
+// the background go on. Returns 0 if the job had to end it instead.
+static inline int win_child_leave(win_child *c) {
+    if (!c->job) return 1;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = {0};
+    int ok = SetInformationJobObject(c->job, JobObjectExtendedLimitInformation, &limit, sizeof limit) != 0;
+    if (!ok) fprintf(stderr, "Could not let go of background programs, system error %lu\n", GetLastError());
+    CloseHandle(c->process);
+    CloseHandle(c->job);
+    *c = (win_child){0};
+    return ok;
 }
 
 // 1 with the exit code of the program itself, 0 while it runs.
