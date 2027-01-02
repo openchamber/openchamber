@@ -11,8 +11,17 @@ pub fn isolated_tools_version(c: Call) -> u64 needs { core.napi.Napi } fails { c
     isolated_error(c, c.arg(2), "invalid_tools_version", "${c.text(c.arg(1))?} needs an exact version such as 1.2.3, got '${c.text(value)?}'")?
 }
 
+priv fn isolated_archives(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, value)? { return false }
+    if core.napi.js_len(c.env, value)?.to_u64() != 2 { return false }
+    let first = core.napi.js_at(c.env, value, 0)?
+    let name = c.get(first, "name")?
+    let hash = c.get(first, "sha256")?
+    core.napi.js_type(c.env, name)? is .Text && core.napi.js_type(c.env, hash)? is .Text
+}
+
 pub fn isolated_tools_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
-    let packed = core.napi.js_is_array(c.env, c.arg(0))?
+    let packed = isolated_archives(c, c.arg(0))?
     let revision = c.arg(2)
     if !isolated_matches(c, revision, r"^[A-Za-z0-9._-]{0,64}$")? {
         return isolated_error(c, c.arg(3), "invalid_tools_revision", "A tools revision may hold only letters, digits, dots, dashes and underscores, 64 at most")?

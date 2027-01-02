@@ -2,6 +2,7 @@ import { createRouter, emptyStatus, fields, first, clean, notRepo, reject, text,
 import { createWorktreeInstanceDisposer, treeServices } from '../../git-worktree-routes.js';
 import { networkRoutes } from '../../git-network-routes.js';
 import { isPlainObject, isString } from '../shared/guards.js';
+import { parsePublicGitIdentityProfile, toPublicGitIdentityProfile } from './identity-storage.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { runAsUserAction } from '../environment/refresh-scope.js';
 import { isDiskPathRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
@@ -46,8 +47,8 @@ export const registerGitRoutes: Register = (app, options = {}) => {
       }
       const profiles = git.getProfiles();
       res.set('Cache-Control', 'no-store');
-      res.json(profiles.map(git.toPublicGitIdentityProfile));
-    } catch { res.status(500).json({ error: 'Failed to list git identity profiles' }); }
+      res.json(profiles.map(toPublicGitIdentityProfile));
+    } catch { console.error('Failed to list git identity profiles'); res.status(500).json({ error: 'Failed to list git identity profiles' }); }
   });
   for (const verb of ['post', 'put', 'delete'] as const) {
     app[verb]<unknown, { id: string }>(verb === 'post' ? '/api/git/identities' : '/api/git/identities/:id', async (req, res) => {
@@ -57,11 +58,12 @@ export const registerGitRoutes: Register = (app, options = {}) => {
           git.deleteProfile(req.params.id);
           return res.json({ success: true });
         }
-        const profile = verb === 'post' ? git.createProfile(git.parsePublicGitIdentityProfile(req.body)) :
-          git.updateProfile(req.params.id, git.parsePublicGitIdentityProfile(req.body, req.params.id));
-        return res.json(git.toPublicGitIdentityProfile(profile));
+        const profile = verb === 'post' ? git.createProfile(parsePublicGitIdentityProfile(req.body)) :
+          git.updateProfile(req.params.id, parsePublicGitIdentityProfile(req.body, req.params.id));
+        return res.json(toPublicGitIdentityProfile(profile));
       } catch {
         const action = { post: 'create', put: 'update', delete: 'delete' }[verb];
+        console.error(`Failed to ${action} git identity profile`);
         return res.status(400).json({ error: `Failed to ${action} git identity profile` });
       }
     });
@@ -125,12 +127,12 @@ export const registerGitRoutes: Register = (app, options = {}) => {
     if (id === 'global') {
       await git.clearLocalIdentity(dir);
       const global = await git.getGlobalIdentity();
-      const profile = global?.userName && global.userEmail ? git.toPublicGitIdentityProfile({ id, name: global.userName,
+      const profile = global?.userName && global.userEmail ? toPublicGitIdentityProfile({ id, name: global.userName,
         userName: global.userName, userEmail: global.userEmail }) : null;
       return { success: true, profile };
     }
     const stored = git.getProfile(id) || reject('Profile not found', 404);
-    const profile = git.toPublicGitIdentityProfile(stored);
+    const profile = toPublicGitIdentityProfile(stored);
     await git.setLocalIdentity(dir, profile);
     return { success: true, profile };
   });

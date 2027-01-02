@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { binding } from '../../native.js';
@@ -37,12 +37,12 @@ async function paths(directory: string, git: Git) {
   const result = await git(directory, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel'], { timeoutMs: 2000 });
   const fail = () => new ProjectFilesError('project_git_missing', 'Could not locate Git metadata for this project');
   if (!result.success) throw fail();
-  const [dir, common, top] = await Promise.all(result.stdout.trimEnd().split(/\r?\n/).map(entry => realpath(entry)));
+  const [dir, common, top] = await Promise.all(result.stdout.trimEnd().split(/\r?\n/).map(entry => fsp.realpath(entry)));
   if (!dir || !common || !top) throw fail();
   return { dir, top, excluded: [dir, common] };
 }
 export const readIgnoredProjectFile: typeof API.readIgnoredProjectFile = async (directory, path, git) => {
-  const root = await realpath(directory);
+  const root = await fsp.realpath(directory);
   return readProjectFile(root, path, MAX_PROJECT_FILE_BYTES, (await paths(root, git)).excluded);
 };
 async function inventory(dir: string) {
@@ -67,7 +67,7 @@ export const writeProjectFiles: typeof API.writeProjectFiles = async ({ director
   if (entries.reduce((sum, item) => sum + item.bytes.length, 0) > MAX_PROJECT_FILES_TOTAL_BYTES) {
     throw new ProjectFilesError('files_too_large', 'The files are larger than 8 MB together', 413);
   }
-  const root = await realpath(directory).catch(() => null);
+  const root = await fsp.realpath(directory).catch(() => null);
   if (!root) throw new ProjectFilesError('directory_not_found', 'There is no such project folder on this machine', 404);
   const { dir, top, excluded } = await paths(root, git);
   const prefix = relative(top, root).split(sep).join('/');

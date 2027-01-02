@@ -151,7 +151,6 @@ export function networkTransport(options: Options, processIO: Processes) {
       if (interrupted(failureOf(cause))) throw cause;
       throw authError();
     });
-    if (credential && credential.mode !== 'managed') throw authError();
     if (credential?.transport === 'ssh') {
       const secrets = applyManagedSshKey(env, credential.key);
       controls.updateTransportMetadata({ fingerprint: credential.key.fingerprint }, plan.transportRole);
