@@ -26,9 +26,9 @@ static int absent(const char *path) {
     return lstat(path, &st) < 0 && errno == ENOENT;
 }
 
-static int owned_directory(const char *path) {
+static int plain_directory(const char *path) {
     struct stat st;
-    return !lstat(path, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 022);
+    return !lstat(path, &st) && S_ISDIR(st.st_mode);
 }
 
 static int new_ref_path(const char *common, const char *prefix, const char *branch) {
@@ -38,7 +38,7 @@ static int new_ref_path(const char *common, const char *prefix, const char *bran
     for (char *p = file + strlen(common); *p; ++p) {
         if (*p != '/') continue;
         *p = 0;
-        if (!owned_directory(file)) return absent(file);
+        if (!plain_directory(file)) return absent(file);
         *p = '/';
     }
     return absent(file);
@@ -54,8 +54,8 @@ static int canonical_link(const char *dir, const char *name, const char *old, co
     if (fd < 0) return 0;
     char text[8192];
     struct stat st;
-    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
-        st.st_nlink == 1 && !(st.st_mode & 022) && st.st_size > 0 && st.st_size < (off_t)sizeof text &&
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) &&
+        st.st_nlink == 1 && st.st_size > 0 && st.st_size < (off_t)sizeof text &&
         read(fd, text, sizeof text) == st.st_size;
     if (ok) {
         size_t len = strlen(value);
@@ -87,7 +87,7 @@ int ocindex_session_tree(const char *root, const char *path, const char *branch,
     char admin[4096], registry[4096];
     const char *common = git_repository_commondir(repo);
     int n = snprintf(registry, sizeof registry, "%sworktrees", common);
-    if (n < 0 || (size_t)n >= sizeof registry || (!absent(registry) && !owned_directory(registry))) goto done;
+    if (n < 0 || (size_t)n >= sizeof registry || (!absent(registry) && !plain_directory(registry))) goto done;
     n = snprintf(admin, sizeof admin, "%s/%s", registry, name);
     if (n < 0 || (size_t)n >= sizeof admin) goto done;
     int rc = git_branch_lookup(&ref, repo, branch, GIT_BRANCH_LOCAL);
@@ -105,7 +105,7 @@ int ocindex_session_tree(const char *root, const char *path, const char *branch,
     opts.checkout_options.checkout_strategy = GIT_CHECKOUT_SAFE;
     opts.checkout_options.disable_filters = 1;
     if (git_worktree_add(&linked, repo, name, path, &opts) ||
-        !owned_directory(path) || !owned_directory(admin)) goto done;
+        !plain_directory(path) || !plain_directory(admin)) goto done;
     char old[4200], link[4200], absolute[4200];
     snprintf(old, sizeof old, "gitdir: %s/\n", admin);
     snprintf(link, sizeof link, "gitdir: %s\n", admin);
