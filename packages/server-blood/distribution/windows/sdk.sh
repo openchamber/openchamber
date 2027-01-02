@@ -36,7 +36,7 @@ for dir in "$src"/{um,ucrt,vc}/"$1"; do
     cp "$file" "link/lib/${name,,}"
   done
 done
-for lib in kernel32 ntdll msvcrt ucrt vcruntime oldnames legacy_stdio_definitions icu; do
+for lib in kernel32 ntdll msvcrt ucrt vcruntime delayimp oldnames legacy_stdio_definitions icu; do
   llvm-readobj-18 --file-headers "link/lib/$lib.lib" > headers
   if [[ $lib == oldnames ]]; then
     # MSVC ships oldnames as import objects without a machine in their COFF header.

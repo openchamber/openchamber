@@ -21,6 +21,7 @@ if [[ $# == 4 ]]; then
   cmp "$4/ocgittransport.dll" "$kit/bin/ocgittransport.dll"
 fi
 cd "$tmp"
+[[ -f $kit/lib/delayimp.lib ]] || { echo 'The kit has no delayimp.lib, which openchamber.node needs. Build it again with kit.sh.' >&2; exit 1; }
 unzip -p "$checks" server/ocgittransport.dll > ocgittransport.dll
 cmp ocgittransport.dll "$kit/bin/ocgittransport.dll"
 llvm-readobj-18 --file-headers --coff-exports ocgittransport.dll > exports

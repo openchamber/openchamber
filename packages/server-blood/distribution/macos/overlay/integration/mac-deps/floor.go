@@ -51,6 +51,11 @@ func imports(im image) []string {
 	return names
 }
 
+// hostSymbol says whether the program that loads a Node addon defines the name.
+func hostSymbol(name string) bool {
+	return strings.HasPrefix(name, "_napi_") || strings.HasPrefix(name, "_node_api_")
+}
+
 func systemFloor(root string) {
 	known := strings.Fields(systemSymbols)
 	var refused []string
@@ -76,6 +81,9 @@ func systemFloor(root string) {
 		switch dir, name := filepath.Split(rel); {
 		case dir == "bin/", dir == "libexec/" && name != "oc-workflow-engine", strings.HasPrefix(rel, "lib/liboc_"):
 			for _, name := range imports(im) {
+				if strings.HasSuffix(rel, ".node") && hostSymbol(name) {
+					continue
+				}
 				if _, ok := slices.BinarySearch(known, name); !ok {
 					refused = append(refused, rel+" takes "+name+" from macOS. Add it to system-symbols.txt if macOS 13.0 has it")
 				}
