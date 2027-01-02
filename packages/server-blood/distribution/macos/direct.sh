@@ -139,6 +139,11 @@ clang -arch "$arch" -O2 -Wall -Wextra -Werror "$cli_mode" "-DOC_VERSION=\"$versi
 sign "$root/bin/openchamber"
 cp "$root/bin/openchamber" "$root/bin/openchamber-native"
 sign "$root/libexec/oc-cli-commands"
+if [[ -z ${OC_NIX_MAC_CC:-} ]]; then
+  # JS modules of the npm package call the Blood code through this file.
+  BLOOD_CC="$mac/cc/clang" node "$server/distribution/npm/build-native.mjs" "$root/bin/openchamber.node" --target "darwin-$1"
+  sign "$root/bin/openchamber.node"
+fi
 mkdir "$root/lib"
 for lib in lib/*.dylib; do
   install -m 755 "$lib" "$root/$lib"

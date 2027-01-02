@@ -4,6 +4,7 @@ package opencodereal
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -111,11 +112,27 @@ func (s *stand) tool(body []byte, send func(map[string]any, any), say func(strin
 		say("", "stop")
 		return
 	}
-	// With Code Mode the tool is reached through a script.
-	name, input := "execute", any(map[string]string{"code": `try { return await tools.openchamber({ action: "projects.list", parameters: {} }) } catch (e) { return "refused: " + e.message }`})
+	// What comes after the call, such as the report of a run, only gets a word.
+	for _, message := range ask.Messages {
+		if message.Role == "tool" {
+			say("noted", "")
+			say("", "stop")
+			return
+		}
+	}
+	var call struct {
+		Name  string
+		Input json.RawMessage
+	}
+	if found := regexp.MustCompile(`Lab tool ([0-9a-f]+)`).FindSubmatch(body); found != nil {
+		raw, _ := hex.DecodeString(string(found[1]))
+		_ = json.Unmarshal(raw, &call)
+	}
+	// With Code Mode some tools are reached through a script.
+	name, input := "execute", any(map[string]string{"code": "try { return await tools." + call.Name + "(" + string(call.Input) + `) } catch (e) { return "refused: " + e.message }`})
 	for _, tool := range ask.Tools {
-		if tool.Function.Name == "openchamber" {
-			name, input = "openchamber", map[string]any{"action": "projects.list", "parameters": map[string]any{}}
+		if tool.Function.Name == call.Name {
+			name, input = call.Name, call.Input
 		}
 	}
 	arguments, _ := json.Marshal(input)
@@ -248,25 +265,84 @@ func (s *stand) prompt(text string) string {
 	return made.Data.ID
 }
 
-// An agent in an ordinary chat calls the openchamber tool, and this server answers it.
-func (s *stand) calls(what string) {
+// An agent in an ordinary chat calls a tool, and this server answers it. The chat and the data of the answer.
+func (s *stand) call(what, name, action string, parameters map[string]any) (string, map[string]any) {
 	s.t.Helper()
 	s.mu.Lock()
 	s.replies = nil
 	s.mu.Unlock()
-	chat := s.prompt("Lab tool")
-	s.until(what+": the end of the chat with a tool", 60*time.Second, func() bool {
+	raw, _ := json.Marshal(map[string]any{"name": name, "input": map[string]any{"action": action, "parameters": parameters}})
+	chat := s.prompt("Lab tool " + hex.EncodeToString(raw))
+	s.until(what+": the end of the chat with "+action, 60*time.Second, func() bool {
 		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
 		return bytes.Contains(body, []byte("tool done"))
 	})
 	s.mu.Lock()
 	reply := strings.Join(s.replies, "\n")
 	s.mu.Unlock()
-	plain := strings.ReplaceAll(reply, "\\", "")
-	if !strings.Contains(plain, `"ok":true`) || !strings.Contains(plain, `"action":"projects.list"`) {
-		s.t.Fatalf("%s: the openchamber tool answered %s", what, reply)
+	text := reply
+	for n := 0; n < 3 && strings.HasPrefix(text, `"`); n++ {
+		_ = json.Unmarshal([]byte(text), &text)
 	}
-	s.t.Logf("%s: the openchamber tool answered %.160s", what, reply)
+	var answer struct {
+		Ok     bool
+		Action string
+		Data   map[string]any
+	}
+	if json.Unmarshal([]byte(text), &answer) != nil || !answer.Ok || answer.Action != action {
+		s.t.Fatalf("%s: %s answered %s", what, action, reply)
+	}
+	s.t.Logf("%s: %s answered %.160s", what, action, text)
+	return chat, answer.Data
+}
+
+func (s *stand) calls(what string) {
+	s.t.Helper()
+	s.call(what, "openchamber", "projects.list", nil)
+}
+
+func (s *stand) get(path string) map[string]any {
+	s.t.Helper()
+	code, body := s.request("GET", path, nil)
+	var out map[string]any
+	if code != 200 || json.Unmarshal(body, &out) != nil {
+		s.t.Fatalf("GET %s: %d %s", path, code, body)
+	}
+	return out
+}
+
+// What an agent starts is there for the person too.
+func (s *stand) shared() {
+	s.t.Helper()
+	what := "what an agent starts"
+	chat, run := s.call(what, "openchamber_workflow", "workflow.run", map[string]any{"script": "export const meta = { name: 'lab', description: 'One sentence', phases: ['Work'] }\nreturn step('add', () => 1 + 1)"})
+	id, _ := run["runId"].(string)
+	rows, _ := json.Marshal(s.get("/api/openchamber/workflows?sessionId=" + chat))
+	if id == "" || !bytes.Contains(rows, []byte(id)) || !bytes.Contains(rows, []byte("awaiting-approval")) {
+		s.t.Fatalf("the person cannot see the proposed run %q: %s", id, rows)
+	}
+	at := "/api/openchamber/workflows/" + id
+	s.get(at)
+	if code, body := s.request("POST", at+"/approve", map[string]any{}); code/100 != 2 {
+		s.t.Fatalf("approve: %d %s", code, body)
+	}
+	s.until("the end of the approved run", 60*time.Second, func() bool {
+		now, _ := json.Marshal(s.get("/api/openchamber/workflows?sessionId=" + chat))
+		return bytes.Contains(now, []byte(`"completed"`))
+	})
+	s.until("the report of the run in the chat", 30*time.Second, func() bool {
+		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
+		return bytes.Contains(body, []byte("noted"))
+	})
+	s.call(what, "openchamber_schedule", "schedule.create", map[string]any{"name": "Lab task", "prompt": "Look", "daily": "18:00", "model": "fixture/local"})
+	tasks, _ := json.Marshal(s.get("/api/projects/lab/scheduled-tasks"))
+	if !bytes.Contains(tasks, []byte("Lab task")) {
+		s.t.Fatalf("the person cannot see the task: %s", tasks)
+	}
+
+	s.call(what, "openchamber", "squad.create", map[string]any{"title": "Lab squad", "approvedModels": []string{"fixture/local"},
+		"squad": map[string]any{"goal": "Look", "tasks": []any{map[string]any{"key": "a", "title": "A", "outcome": "Seen", "authority": "All of it"}}}})
+	s.call(what, "openchamber_render", "render.page", map[string]any{"title": "Lab page", "html": "<p>Lab</p>", "answerLater": true})
 }
 
 // A chat whose turn waits for the model.
@@ -281,6 +357,11 @@ func (s *stand) ask() string {
 		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
 		s.t.Fatalf("the model was not asked: %s", body)
 	}
+	// The model said it, and OpenCode may still be reading.
+	s.until("the first part in the chat", 30*time.Second, func() bool {
+		_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
+		return bytes.Contains(body, []byte("first part"))
+	})
 	return chat
 }
 
@@ -366,7 +447,7 @@ func lives(t *testing.T, binary string) {
 		t.Fatalf("%s", out)
 	}
 	native := installed + "/node_modules/" + platform
-	for _, name := range []string{"server", "npm-owner"} {
+	for _, name := range []string{"server", "npm-owner", "oc-workflow-vm"} {
 		if os.Getenv("LIBEXEC") == "" {
 			break
 		}
@@ -410,6 +491,7 @@ esac
 		"name": "Fixture", "package": "aisdk:@ai-sdk/openai-compatible", "settings": map[string]string{"baseURL": model.URL + "/v1", "apiKey": "fixture"},
 		"models": map[string]any{"local": map[string]string{"modelID": "local", "name": "Local"}}}}})
 	put(t, s.home+"/.config/opencode/opencode.json", string(config), 0o600)
+	put(t, s.home+"/.config/openchamber/settings.json", `{"agentWorkflowToolEnabled":true,"projects":[{"id":"lab","path":"`+root+`/project"}]}`, 0o600)
 	put(t, root+"/project/README.md", "Lab\n", 0o600)
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -455,6 +537,7 @@ esac
 		}
 	}
 	s.calls("first start")
+	s.shared()
 
 	chat := s.ask()
 	worker := 0

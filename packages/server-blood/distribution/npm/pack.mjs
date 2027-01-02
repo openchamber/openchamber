@@ -118,8 +118,9 @@ try {
     cliHashes[name] = createHash('sha256').update(readFileSync(cli)).digest('hex');
     const binding = join(root, 'bin/openchamber.node');
     if (localBinding) {
-      copyFileSync(localBinding, binding, constants.COPYFILE_EXCL);
+      copyFileSync(localBinding, binding);
     }
+    if (!local) assert(existsSync(binding), `${key} has no bin/openchamber.node`);
     if (existsSync(binding)) {
       machine(binding, os, cpu);
       if (!bundled && key === `${process.platform}-${process.arch}`) {

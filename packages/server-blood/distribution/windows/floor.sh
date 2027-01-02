@@ -21,7 +21,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 symbolizer=
 failed=0
-for file in bin/openchamber-server.exe bin/openchamber.exe \
+for file in bin/openchamber-server.exe bin/openchamber.exe bin/openchamber.node \
     libexec/server.exe libexec/oc-cli-commands.exe libexec/oc-workflow-vm.exe; do
   [[ -f $pkg/$file ]] || continue
   base=${file##*/}

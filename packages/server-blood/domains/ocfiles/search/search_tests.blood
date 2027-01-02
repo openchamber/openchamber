@@ -1,6 +1,6 @@
 namespace ocfilesearch
 
-priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc }
+priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.tasks.Tasks, std.os.Libc }
     fails { std.sys.IoError, std.os.Errno, Error }
 {
     let temp = std.r#test.TempDir.with_prefix("ocfilesearch")?
@@ -28,12 +28,13 @@ priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc }
     check_scope(root)?
     check_interrupt(root)?
     check_limits(root)?
+    check_many(root)?
     check_order(root)?
     check_names(root)?
     check_repositories(root)?
 }
 
-priv fn check_scope(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+priv fn check_scope(root: str) needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { Error } {
     let cancel = Cancel.new()
     let names = Options { query: "line" }
     let content = Options { query: "needle" }
@@ -74,7 +75,7 @@ priv fn check_walk(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error
     assert(outside is .Err(.File(.OutsideRoot)))
 }
 
-priv fn check_content(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+priv fn check_content(root: str) needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { Error } {
     let cancel = Cancel.new()
     let result = find_in_files(root, "alias", Options { query: "needle" }, cancel)?
     assert(result.matches.len() == 2 && result.stopped.is_none())
@@ -92,7 +93,7 @@ priv fn check_content(root: str) needs { std.os.Libc, std.sys.Clock } fails { Er
     assert(blank is .Err(.InvalidQuery))
 }
 
-priv fn check_interrupt(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+priv fn check_interrupt(root: str) needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { Error } {
     let cancel = Cancel.new()
     let opts = Options { query: "needle" }
     let scan = start_scan(root, ".", opts, false, cancel)?
@@ -108,7 +109,28 @@ priv fn check_interrupt(root: str) needs { std.os.Libc, std.sys.Clock } fails { 
     assert(partial.stopped == .Some("deadline"))
 }
 
-priv fn check_limits(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+// Folders are read and searched at once, and one pass covers many lines. The
+// answer still follows the walk, with the right numbers of lines far apart.
+priv fn check_many(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, Error } {
+    let cancel = Cancel.new()
+    for i in 0..300 {
+        std.sys.Fs.make_dir_all("$root/many/d${1000 + i}")?
+        std.sys.write_text("$root/many/d${1000 + i}/f", "plain\r\nmarker ${i}\r\n")?
+    }
+    std.sys.write_text("$root/many/long", "${std.text.repeat("filler line\n", 9000)}marker last")?
+    let first = find_in_files(root, "many", Options { query: "MARKER".clone(), limit: .Some(7), regex: true }, cancel)?
+    assert(first.matches.is_empty())
+    for query in ["marker", "mark\\w+", "^marker"] {
+        let options = Options { query: query.clone(), regex: query != "marker", limit: .Some(7) }
+        let found = find_in_files(root, "many", options, cancel)?
+        assert(found.stopped == .Some("limit"))
+        assert(found.matches.map({ m => "${m.relativePath}:${m.line}" }) ==
+            ["d1000/f:2", "d1001/f:2", "d1002/f:2", "d1003/f:2", "d1004/f:2", "d1005/f:2", "long:9001"])
+        assert(found.matches[0].text == "marker 0")
+    }
+}
+
+priv fn check_limits(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, Error } {
     let cancel = Cancel.new()
     std.sys.Fs.make_dir_all("$root/limits")?
     std.sys.write_text("$root/limits/a", std.text.repeat("x\n", 505))?
@@ -142,7 +164,7 @@ priv fn check_order(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } 
     assert(last.files.len() == 3 && last.files[0].name == "tie59" && last.files[2].name == "tie57")
 }
 
-priv fn check_names(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+priv fn check_names(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, Error } {
     for name in ["line", "deep/line", "a b.ts", "line "] { assert(file_name_query(name)) }
     for name in ["", " ", "*.ts", "..", "/etc/passwd", "../line", "src//line", "./line", "C:/line", "src/", "a\\b", std.text.repeat("x", 256)] {
         assert(!file_name_query(name))
@@ -183,7 +205,7 @@ priv fn check_names(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } 
 }
 
 // Listing and both searches of a project folder use the repository's rules too.
-priv fn check_parent_rules(root: str, cancel: Cancel) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+priv fn check_parent_rules(root: str, cancel: Cancel) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, Error } {
     let src = "$root/src"
     let shown: Vec<str> = []
     for entry in list(src, ".", true, cancel)?.entries { shown.push(entry.name.clone()) }
@@ -269,7 +291,7 @@ priv fn check_repositories(base: str) needs { std.sys.Fs, std.os.Libc, std.sys.C
 }
 
 test "search honors nested repository rules, cancellation, aliases and UTF-16 ranges" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         let done: Option<()> = try fixture()
         assert(done.is_some())
     }

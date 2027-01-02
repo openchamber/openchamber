@@ -191,8 +191,13 @@ if [[ $group == machines ]]; then
   part domain machines-domain --domain
   part agents machines-agents --agents
   part leads machines-leads --leads
-  if [[ -x ${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode} ]]; then part moves machines-moves --moves; else echo 'No OpenCode here, moves of chats not played'; fi
+  # The version the moves were recorded with. A machine whose own OpenCode is another one keeps a copy for the stands.
+  for one in "${PARITY_OPENCODE:-}" "${XDG_CACHE_HOME:-$HOME/.cache}/openchamber-parity/opencode" "$HOME/.opencode/bin/opencode"; do
+    if [[ -x $one ]]; then export PARITY_OPENCODE=$one; break; fi
+  done
+  if [[ -x ${PARITY_OPENCODE:-} ]]; then part moves machines-moves --moves; fi
   rc=0
+  if [[ ! -x ${PARITY_OPENCODE:-} ]]; then echo 'No OpenCode here, moves of chats not played'; rc=2; fi
   for i in "${!parts[@]}"; do
     code=0; wait "${pids[$i]}" || code=$?
     echo "== ${parts[$i]}"; cat "$said/${parts[$i]}"

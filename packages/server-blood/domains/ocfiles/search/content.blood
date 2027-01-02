@@ -239,14 +239,53 @@ priv fn Decoder.read(mut decoder: Decoder, fd: std.os.Fd, mut block: Vec<u8>)
     }
 }
 
-priv fn scan_file(mut result: Matches, root: str, base: str, rel: str, matcher: regex.Matcher, limit: u64, cancel: Cancel)
-    needs { std.os.Libc, std.sys.Clock } fails { Error, ocfiles.Error, std.os.Errno }
+// Whether one search may run over many lines at once. A pattern tied to the
+// ends of a line, or one that can run past a line break, is tried line by line.
+priv fn spans_lines(options: Options) -> bool {
+    if !options.regex { return true }
+    let query = options.query.replace("(?:", "(")
+    for part in ["^", "$", "(?", r"\A", r"\z", r"\D", r"\W", r"\S", r"\P", r"\x", r"\u", r"\0"] {
+        if query.contains(part) { return false }
+    }
+    true
+}
+
+priv struct Seeker { matcher: regex.Matcher, leaps: bool, limit: u64 }
+
+// Whole lines of a file. Lines without a match cost one pass over the block.
+priv fn take_lines(mut result: Matches, seeker: Seeker, bytes: [u8], base: str, rel: str, mut number: u64, cancel: Cancel)
+    needs { std.sys.Clock } fails { Error }
 {
-    let fd = ocfiles.open_regular(root, std.path.join(base, rel))?
-    defer std.os.close_quiet(move fd)
+    let clean = (try std.bytes.validate_utf8(bytes)).is_ok()
+    let leaps = clean && seeker.leaps
+    let at: u64 = 0
+    while at < bytes.len() {
+        if leaps {
+            let .Some(span) = seeker.matcher.find_bytes_at(bytes, at) else { break }
+            check_cancel(cancel)?
+            if std.bytes.rfind_byte(bytes[at..span.lo], 10) is .Some(before) {
+                number += std.bytes.count_byte(bytes[at..at + before + 1], 10)
+                at += before + 1
+            }
+            if at == bytes.len() { return }
+        }
+        let end = std.bytes.find_byte(bytes, at, bytes.len(), 10)
+        let hi = if end < bytes.len() && end > at && bytes[end - 1] == 13 { end - 1 } else { end }
+        if leaps || !clean || seeker.matcher.find_bytes_at(bytes[at..hi], 0).is_some() {
+            take_line(mut result, seeker.matcher, bytes[at..hi], base, rel, number)
+            if result.matches.len() >= seeker.limit { return }
+        }
+        number += 1
+        at = end + 1
+    }
+    if at < bytes.len() { number += std.bytes.count_byte(bytes[at..bytes.len()], 10) }
+}
+
+priv fn scan_file(mut result: Matches, fd: std.os.Fd, base: str, rel: str, seeker: Seeker, mut block: Vec<u8>, cancel: Cancel)
+    needs { std.os.Libc, std.sys.Clock } fails { Error, std.os.Errno }
+{
     let before = result.matches.len()
     let line: Vec<u8> = []
-    let block: Vec<u8> = []
     let decoder = Decoder {}
     let number: u64 = 1
     loop {
@@ -254,71 +293,139 @@ priv fn scan_file(mut result: Matches, root: str, base: str, rel: str, matcher: 
         decoder.read(fd, mut block)?
         let count = block.len()
         if count == 0 {
-            if !line.is_empty() { take_line(mut result, matcher, line, base, rel, number) }
-            break
+            if !line.is_empty() { take_lines(mut result, seeker, line, base, rel, mut number, cancel)? }
+            return
         }
-        if block.contains(0) {
+        if std.bytes.find_byte(block, 0, count, 0) != count {
             result.matches.truncate(before)
             return
         }
-        let start: u64 = 0
-        while start < count {
-            let end = std.bytes.find_byte(block, start, count, 10)
-            if end == count {
-                line.push_bytes(block[start..end])
-                break
-            }
-            check_cancel(cancel)?
-            if line.is_empty() {
-                let hi = if end > start && block[end - 1] == 13 { end - 1 } else { end }
-                take_line(mut result, matcher, block[start..hi], base, rel, number)
-            } else {
-                line.push_bytes(block[start..end])
-                if line[line.len() - 1] == 13 { line.truncate(line.len() - 1) }
-                take_line(mut result, matcher, line, base, rel, number)
-                line.clear()
-            }
-            if result.matches.len() >= limit { return }
-            number += 1
-            start = end + 1
+        let .Some(last) = std.bytes.rfind_byte(block, 10) else {
+            line.push_bytes(block)
+            continue
+        }
+        if line.is_empty() {
+            take_lines(mut result, seeker, block[0..last + 1], base, rel, mut number, cancel)?
+        } else {
+            line.push_bytes(block[0..last + 1])
+            take_lines(mut result, seeker, line, base, rel, mut number, cancel)?
+            line.clear()
+        }
+        if result.matches.len() >= seeker.limit { return }
+        line.push_bytes(block[last + 1..count])
+    }
+}
+
+// Folders and files a worker takes at a time. Results keep the order of the
+// walk, so a search that stops at its limit gives the same lines every time.
+priv const FOLDERS: u64 = 256
+priv const NAMES: u64 = 32
+priv const TILES: u64 = 128
+
+priv struct Tile { folder: u64, layer: u64, from: u64 }
+
+priv struct Part {
+    matches: Matches = Matches {},
+    folders: Vec<Pending> = [],
+    failed: bool = false,
+    stop: Option<Error> = .None,
+}
+
+priv fn scan_names(mut part: Part, rules: Rules, base: str, top: std.os.DirFd, at: Pending, entries: [std.sys.DirEntry], layer: u64,
+    options: Options, seeker: Seeker, cancel: Cancel) needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let dir = ocfiles.open_below(top, at.prefix) catch { _ => { part.failed = true; return } }
+    defer std.os.DirFd.close_quiet(move dir)
+    let block: Vec<u8> = []
+    for entry in entries {
+        check_cancel(cancel)?
+        let folder = entry.kind is .Dir
+        if !folder && !(entry.kind is .File) || entry.name == ".git" || entry.name == "node_modules" { continue }
+        let path = std.path.join(at.dir, entry.name)
+        if excluded(rules, layer, path, folder, !options.include_hidden && entry.name.starts_with(".")) { continue }
+        let rel = std.path.join(at.prefix, entry.name)
+        if folder {
+            part.folders.push(Pending { dir: path, prefix: rel, parent: layer })
+            continue
+        }
+        if part.matches.matches.len() >= seeker.limit { continue }
+        let fd = ocfiles.open_named(dir, at.dir, entry.name) catch { _ => { part.failed = true; continue } }
+        defer std.os.close_quiet(move fd)
+        scan_file(mut part.matches, fd, base, rel, seeker, mut block, cancel) catch {
+            std.os.Errno { .. } => { part.failed = true },
+            _ => ?,
         }
     }
 }
 
-priv fn collect(mut result: Matches, root: str, path: str, options: Options, matcher: regex.Matcher, cancel: Cancel)
-    needs { std.os.Libc, std.sys.Clock } fails { Error }
+priv fn collect(mut result: Matches, root: str, path: str, options: Options, seeker: Seeker, cancel: Cancel)
+    needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { Error }
 {
-    let limit = std.num.clamp(options.limit ?? 200, 1, 500)
     let scan = start_scan(root, path, options, true, cancel)?
+    let top = ocfiles.open_folder(root, scan.queue[0].dir) catch { reason => { fail .File(reason) } }
+    defer std.os.DirFd.close_quiet(move top)
+    let workers = std.num.clamp(std.tasks.Tasks.width(), 1, 12)
     let failed = false
-    while result.matches.len() < limit {
-        let .Some(rel) = next_file(mut scan, root, options, cancel)? else { break }
-        scan_file(mut result, root, scan.base, rel, matcher, limit, cancel) catch {
-            std.os.Errno { .. } => { failed = true },
-            ocfiles.Error.Missing => { failed = true },
-            ocfiles.Error.Permission => { failed = true },
-            ocfiles.Error.NotFile => { failed = true },
-            ocfiles.Error.OutsideRoot => fail .File(.OutsideRoot),
-            ocfiles.Error.NotDirectory => { failed = true },
-            ocfiles.Error.InvalidPath => { failed = true },
-            ocfiles.Error.LinkLoop => { failed = true },
-            ocfiles.Error.NameTooLong => { failed = true },
-            ocfiles.Error.TooLarge => { failed = true },
-            ocfiles.Error.Io => { failed = true },
-            _ => ?,
+    while scan.next_dir < scan.queue.len() && result.matches.len() < seeker.limit {
+        check_cancel(cancel)?
+        let first = scan.next_dir
+        let count = std.num.min(scan.queue.len() - first, FOLDERS)
+        scan.next_dir += count
+        let opened = std.tasks.for_n_bounded(count, workers) { i =>
+            open_ruled(scan.rules, top, root, scan.queue[first + i], options.respect_gitignore)
+        }
+        let tiles: Vec<Tile> = []
+        let names: Vec<Vec<std.sys.DirEntry>> = []
+        for i in 0..count {
+            let folder = std.mem.replace(mut opened[i], Ruled {})
+            if folder.fault is .Some(reason) {
+                // Never blame the requested folder for an unreadable one inside it.
+                if scan.queue[first + i].prefix.is_empty() || reason is .OutsideRoot { fail .File(reason) }
+                scan.skipped = true
+            }
+            names.push(std.mem.take(mut folder.names))
+            let layer = if options.respect_gitignore { admit(mut scan.rules, move folder) } else { 0 }
+            let from: u64 = 0
+            while from < names[i].len() {
+                tiles.push(Tile { folder: i, layer, from })
+                from += NAMES
+            }
+        }
+        let next: u64 = 0
+        while next < tiles.len() && result.matches.len() < seeker.limit {
+            let start = next
+            next = std.num.min(tiles.len(), start + TILES)
+            let parts = std.tasks.for_n_bounded(next - start, workers) { i =>
+                let tile = tiles[start + i]
+                let held: [std.sys.DirEntry] = names[tile.folder]
+                let part = Part {}
+                scan_names(mut part, scan.rules, scan.base, top, scan.queue[first + tile.folder],
+                    held[tile.from..std.num.min(held.len(), tile.from + NAMES)], tile.layer, options, seeker, cancel) catch {
+                    error => { part.stop = .Some(error) },
+                }
+                part
+            }
+            for part in parts {
+                for row in part.matches.matches {
+                    if result.matches.len() < seeker.limit { result.matches.push(row.clone()) }
+                }
+                for folder in part.folders { scan.queue.push(folder.clone()) }
+                failed = failed || part.failed
+                if part.stop is .Some(error) { fail error.clone() }
+            }
         }
     }
     check_cancel(cancel)?
-    if result.matches.len() == limit { result.stopped = .Some("limit") }
+    if result.matches.len() == seeker.limit { result.stopped = .Some("limit") }
     if (failed || scan.skipped) && result.matches.is_empty() { fail .Failed }
 }
 
 pub fn find_in_files(root: str, path: str, options: Options, cancel: Cancel) -> Matches
-    needs { std.os.Libc, std.sys.Clock } fails { Error }
+    needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks } fails { Error }
 {
-    let matcher = compile(options)?
+    let seeker = Seeker { matcher: compile(options)?, leaps: spans_lines(options), limit: std.num.clamp(options.limit ?? 200, 1, 500) }
     let result = Matches {}
-    collect(mut result, root, path, options, matcher, cancel) catch {
+    collect(mut result, root, path, options, seeker, cancel) catch {
         Error.Deadline => { result.stopped = .Some("deadline") },
         _ => ?,
     }

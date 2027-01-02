@@ -43,7 +43,7 @@ test "managed tool listener retires after refusal, Core exit and replacement" {
         defer tmp.close_quiet()
         let previous:u64 = 0
         for attempt in 0..3 {
-            let plugin = ocprocess.RetryPlugin { preload:"const entries = {}, initialSecret = false, usageEnabled = false, terminalEnabled = false, initialWorkflow = false, actions = ${std.json.encode(occaller.control_actions())}\n$SECRET_PRELOAD\n$TEAM_PRELOAD" }
+            let plugin = ocprocess.RetryPlugin { preload:"const entries = {}, renderEnabled = false, profilePath = '.'\n$TEAM_PRELOAD" }
             assert duplex_prepare(mut plugin)
             let child = ocprocess.start(executable,"${ocdirlock.admitted(tmp.path())}/home",15000,plugin)?
             let pid = child.pid().to_u64()
@@ -62,7 +62,7 @@ test "managed tool listener retires after refusal, Core exit and replacement" {
     }
 }
 
-test "tools of a running Core work again after its server is killed, and no action runs twice" {
+test "a running Core finds the next server after its own is killed, and no question is sent twice" {
     provide { occrypt.Crypto, std.sys.Host, std.os.Libc, DuplexIO } {
         if !(std.os.target() is .Linux) { return }
         let tmp = std.r#test.TempDir.with_prefix("tool-crash")?
@@ -73,48 +73,46 @@ test "tools of a running Core work again after its server is killed, and no acti
         let name = std.enc.hex_str(std.sys.Random.bytes(32)?)
         let size = DuplexIO.open(std.bytes.of_str(name),mut address.slice_mut(0,104))
         let channel = std.text.from_utf8_slice(address.view_of()[0..size])?
-        let setup = "const channel = ${std.json.encode(channel)}\nconst entries = {}, initialSecret = false, usageEnabled = false, terminalEnabled = false, renderEnabled = false, initialWorkflow = false, profilePath = '.', actions = ['projects.list','session.send']\n"
+        let setup = "const channel = ${std.json.encode(channel)}\nconst entries = {}, renderEnabled = false, profilePath = '.'\n"
         let verify = r###"
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 setTimeout(() => process.exit(1), 60000).unref()
-const tools = {}
+const hooks = {}
 await globalThis[Symbol.for('openchamber.managed.setup')]({
-  session: {hook() {}}, permission: {hook() {}},
-  tool: {transform: fn => fn({add: t => { tools[t.name] = t }}), reload() {}}
+  session: {hook(name, fn) { hooks[name] = fn }}, permission: {hook() {}}, tool: {}
 })
-const call = async (id, action = 'projects.list') => JSON.parse((await tools.openchamber.execute({action,parameters:{}},
-  {sessionID:'s',messageID:'m',id,signal:new AbortController().signal})).content)
-const quick = async (id, wanted, limit = 1000) => {
+// Nothing when no server answered.
+const call = async id => { const draft = {sessionID:id}; await hooks.compaction(draft); return draft.result?.summary }
+const quick = async (id, limit = 1000) => {
   const from = Date.now()
-  await assert.rejects(call(id), wanted)
+  assert.equal(await call(id), undefined)
   assert.ok(Date.now() - from < limit, id + ' waited ' + (Date.now() - from))
 }
 const again = async id => {
   for (let n = 0; n < 100; n++) {
-    try { return await call(id) } catch (error) { assert.match(error.message, /was not sent/) }
+    const told = await call(id)
+    if (told) return told
     await delay(50)
   }
   assert.fail(id + ' never reached a server')
 }
 assert.equal(statSync('openchamber-tools.json').mode & 0o777, 0o600)
-assert.equal((await call('first')).ok, true)
+assert.equal(await call('first'), 'ok')
 for (const round of [1,2,3]) {
-  await assert.rejects(call('change-' + round,'session.send'), /result is unknown/)
-  await quick('refused-' + round, /was not sent/)
+  assert.equal(await call('change-' + round), undefined)
+  await quick('refused-' + round)
   writeFileSync('down-' + round, '')
-  assert.equal((await again('after-' + round)).ok, true)
+  assert.equal(await again('after-' + round), 'ok')
 }
-// Two calls on the way while the server dies: one is unknown, the other never left.
-const lost = call('change-4','session.send'), queued = call('queued')
-await assert.rejects(lost, /result is unknown/)
-await assert.rejects(queued, /was not sent/)
+// Two questions on the way while the server dies: one is unknown, the other never left.
+assert.deepEqual(await Promise.all([call('change-4'), call('queued')]), [undefined, undefined])
 writeFileSync('down-4', '')
 // Somebody else took the name and does not know the key.
 while (!existsSync('impostor')) await delay(20)
-await quick('stolen', /was not sent/, 3500)
+await quick('stolen', 3500)
 writeFileSync('refused-thief', '')
 // A plugin of the person loads from anywhere. It turns nothing off.
 const mine = mkdtempSync(tmpdir() + '/mine-')
@@ -122,11 +120,11 @@ writeFileSync(mine + '/mine.mjs', 'export {}')
 await import(mine + '/mine.mjs')
 rmSync(mine, { recursive: true })
 await import('data:text/javascript,export default 1')
-assert.equal((await again('beside-another-plugin')).ok, true)
+assert.equal(await again('beside-another-plugin'), 'ok')
 writeFileSync('verified', 'ok')
 process.exit(0)
 "###
-        std.sys.write_text("$home/verify.mjs","$setup$SECRET_PRELOAD\n$TEAM_PRELOAD\n$verify")?
+        std.sys.write_text("$home/verify.mjs","$setup$TEAM_PRELOAD\n$verify")?
         let seen: Vec<str> = []
         let cmd = std.sys.command(std.sys.Env.var("OC_TEST_NODE") ?? "node")
         cmd.cwd = home.clone()
@@ -160,7 +158,7 @@ process.exit(0)
         assert duplex_resume(home,pid)
         epoch = tool_test_attach(pid)
         assert tool_test_serve(home,pid,epoch,"beside-another-plugin",mut seen)
-        assert duplex_reply(epoch,r#"{"ok":true}"#)
+        assert duplex_reply(epoch,r#"{"summary":"ok"}"#)
         let _ = node.wait_within(20000000000)?
         assert std.sys.Fs.read_text("$home/verified")? == "ok"
         assert tool_channel(home,pid).is_some()
@@ -224,9 +222,10 @@ priv fn tool_test_serve(home:str,pid:u64,epoch:u64,last:str,mut seen:Vec<str>) -
             if !duplex_reply(epoch,"{\"enabled\":false}") { return false }
             continue
         }
-        let .Some(frame) = duplex_frame(text) else { return false }
-        seen.push(frame.call_id.clone())
-        if frame.call_id == last { return true }
-        if !duplex_reply(epoch,r#"{"ok":true}"#) { return false }
+        if !text.starts_with("{\"leadCompaction\":") { return false }
+        let id = field_text(std.json.Value.parse(text) ?? .Null,"sessionID")
+        seen.push(id.clone())
+        if id == last { return true }
+        if !duplex_reply(epoch,r#"{"summary":"ok"}"#) { return false }
     }
 }

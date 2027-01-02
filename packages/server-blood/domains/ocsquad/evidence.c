@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #ifdef _WIN32
 #include <winfs.h>
@@ -8,10 +9,23 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #endif
 
+// kill() also finds a thread by its number. After a crash in a container the old
+// number often belongs to a thread of the new server, which is not the owner.
+static int process_lives(pid_t pid) {
+#ifdef __linux__
+    return syscall(SYS_tgkill, pid, pid, 0) == 0 || errno != ESRCH;
+#else
+    return kill(pid, 0) == 0 || errno != ESRCH;
+#endif
+}
+
 int ocsquad_alive(uint64_t pid) {
-    return pid > INT32_MAX || kill((pid_t)pid, 0) == 0 || errno != ESRCH;
+    return pid > INT32_MAX || process_lives((pid_t)pid);
 }
 
 int ocsquad_capture(const char *path, unsigned char *out, size_t cap) {

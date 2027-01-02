@@ -43,7 +43,7 @@ case $(uname -m) in
   x86_64) newer='%[yz]mm|\t(v[a-z0-9]+|andn|bzhi|mulx|rorx|sarx|shlx|shrx|movbe|vfm[a-z0-9]+) ' ;;
   aarch64) newer='\t(cas|casa|casal|casl|swp|swpa|swpal|swpl|ldadd|ldadda|ldaddal|ldaddl|ldset|ldclr|ldapr|sdot|udot|fmlal)[bh]? ' ;;
 esac
-for file in libexec/{server,npm-owner,oc-cli-commands,oc-workflow-vm} bin/openchamber; do
+for file in libexec/{server,npm-owner,oc-cli-commands,oc-workflow-vm} bin/openchamber{,.node}; do
   [[ -f $file ]] || continue
   read -r all new < <(objdump -d --no-show-raw-insn "$file" | awk -v new="$newer" '/^ +[0-9a-f]+:/{all++; if ($0 ~ new) hits++} END{print all+0, hits+0}')
   echo "$file: $new of $all instructions are for newer processors"
