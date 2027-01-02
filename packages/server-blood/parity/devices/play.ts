@@ -18,6 +18,7 @@ import './enterprise.ts';
 import './device.ts';
 import './relay.ts';
 import './access.ts';
+import './slow.ts';
 
 process.umask(0o077);
 const [kind = '', place = '', wanted = '', out = ''] = process.argv.slice(2);

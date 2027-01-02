@@ -116,3 +116,10 @@ test "a web server that still runs is found, and a number given out again is not
         assert durable_started(["999999"]).is_empty()
     }
 }
+
+test "a live server whose start time is unknown keeps its place" {
+    assert place_signer_lives(.Unknown, "win32:1")
+    assert place_signer_lives(.Alive("win32:1"), "win32:1")
+    assert !place_signer_lives(.Alive("win32:2"), "win32:1")
+    assert !place_signer_lives(.Gone, "win32:1")
+}

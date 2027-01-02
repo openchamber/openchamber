@@ -392,6 +392,8 @@ RestartSec=5
 SuccessExitStatus=143
 # When the kernel kills a runaway process in this unit, the server and its sessions keep running.
 OOMPolicy=continue
+# A crash restarts the server in the same cgroup; OpenCode must survive so the new server can adopt it.
+KillMode=process
 
 [Install]
 WantedBy=default.target
@@ -434,6 +436,8 @@ pub fn render_launchd_plist(wrapper_path: str, home: str, log_dir: str, env: Vec
 $env_xml  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
+  <true/>
+  <key>AbandonProcessGroup</key>
   <true/>
   <key>WorkingDirectory</key>
   <string>${xml_escape(home)}</string>

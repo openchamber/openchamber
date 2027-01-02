@@ -22,6 +22,7 @@ Both commands ran on the same machine under Wine 9 with separate profiles, compa
 | a startup task of the old command after the update | works | the saved command line `node build/bin/cli.js serve --foreground …` starts the new server with the saved password. `stop` ends it and leaves no process |
 | a server its launcher started again after a crash | works | `status`, `restart` and `stop` follow the new PID. The stand gave the launcher a restart loop, the shipped one has none yet |
 | the old command beside a server the new one started | same | `run/openchamber-PORT.json` and `.pid` as the old command wrote them, with the password, or only the path when it came from a file. Under Wine the old command lists such a server, stops it and restarts it: 401 without the password, 200 with it, also on 0.0.0.0. It lists and stops a foreground one. The `.pid` names the launcher, which ends its server with it |
+| three servers with three passwords, started one after another as the old `update` does | same | each comes back with its own password, address and `--api-only`, and a start leaves the records of the ones that wait. The third one refused to start when PowerShell did not name the start time of its neighbour within 2 s, fixed in `server/places.blood`. The server with that fix has not run under Wine yet |
 
 ## Not checked
 

@@ -277,6 +277,8 @@ RestartSec=5
 SuccessExitStatus=143
 # When the kernel kills a runaway process in this unit, the server and its sessions keep running.
 OOMPolicy=continue
+# A crash restarts the server in the same cgroup; OpenCode must survive so the new server can adopt it.
+KillMode=process
 
 [Install]
 WantedBy=default.target
@@ -286,6 +288,7 @@ WantedBy=default.target
     assert spaced.contains("ExecStart=\"/opt/oc \\\"bin\\\"/openchamber\" \"serve\" \"--foreground\" \"--port\" \"3000\"\n")
     assert spaced.contains("WorkingDirectory=/home/a\\x20b\n")
     assert spaced.contains("EnvironmentFile=-/home/a b/.config/openchamber/startup.env\n")
+    assert spaced.contains("KillMode=process\n")
 }
 
 test "generated macOS wrapper and launch agent plist text" {
@@ -318,6 +321,8 @@ test "generated macOS wrapper and launch agent plist text" {
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
+  <true/>
+  <key>AbandonProcessGroup</key>
   <true/>
   <key>WorkingDirectory</key>
   <string>/home/a&amp;b</string>
