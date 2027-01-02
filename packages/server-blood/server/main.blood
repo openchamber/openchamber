@@ -140,6 +140,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     if !environment_bind(config) { std.sys.Stdio.eprintln("Agent shell callback unavailable") }
     std.sys.Stdio.eprintln(if embedded { "Embedded HTTP ready" } else { "Listening on http://${url_host(bind_bare(host))}:${handle.port()}" })
     start_mark(config, "listens")
+    let ready_port: i32 = if embedded { 0 } else { handle.port().to_i32() }
+    ServerSignal.ready(ready_port)
     pages.with_mutex { mut p => p.diagnostic_port = config.port }
     let foreground_cli = std.sys.Env.var("OPENCHAMBER_CLI_FOREGROUND") == .Some("1")
     if TUNNEL_ROUTES && !embedded && !foreground_cli && !config.desktop_embedded && !tunnel_boot(config,pages) {
@@ -612,6 +614,7 @@ priv fn schedule_claim(mut config: Access, mut writers: Vec<ProfileWriter>) -> b
 pub fn main() -> u8 needs { std.sys.Signals } {
     provide { Heap } { let _ = Heap.fixed() }
     provide { SocketFront, Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses, ServerSignal } {
+        if ServerSignal.supervise() != 0 { return 1 }
         if std.os.args() == [SPEECH_WORKER] { return speech_worker_run() }
         // Opened before any threads start, so every signal reaches this watcher,
         // not only the main thread's mask. Windows has no SIGUSR2.
