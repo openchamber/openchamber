@@ -298,6 +298,26 @@ describe('questions in the chat', () => {
     });
   }
 
+  test('two answers lost at once are both kept in the message box', async () => {
+    const note = (id: string): FormRequest => ({ id, sessionID: 'session-1', title: id, fields: [{ key: 'note', type: 'string', title: 'Note' }] });
+    const errors = spyOn(toast, 'error');
+    try {
+      replyFailure = notFound();
+      let end = () => {};
+      replyGate = new Promise<void>((resolve) => { end = resolve; });
+      await render(<><div data-first><FormCard form={note('form-first')} directory="/project" /></div><div data-second><FormCard form={note('form-second')} directory="/project" /></div></>);
+      for (const [selector, text] of [['[data-first]', 'First answer'], ['[data-second]', 'Second answer']]) {
+        const card = dom.container.querySelector<HTMLElement>(selector)!;
+        await type(card, text);
+        await click(button(card, en['chat.formCard.submit']));
+      }
+      await act(async () => end());
+      expect(useInputStore.getState().consumePendingInputText()).toEqual({ text: 'First answer\n\nSecond answer', mode: 'append' });
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   test('with the setting off the dock is the full question, as before', async () => {
     await render(<FormDock sessionId="session-1" directory="/project" hidden={false} />);
     expect(buttons(dom.container).some((item) => item.textContent?.trim() === en['chat.questionCard.dismiss'])).toBe(true);

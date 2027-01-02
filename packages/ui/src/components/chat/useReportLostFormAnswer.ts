@@ -18,7 +18,12 @@ const typedText = (fields: readonly FormField[], values: FormValues): string => 
 );
 
 const putInMessageBox = (text: string, sessionId: string | null, pinned: boolean) => {
-    const put = () => useInputStore.getState().setPendingInputText(text, 'append', pinned ? sessionId : null);
+    const put = () => {
+        const target = pinned ? sessionId : null;
+        const { pendingInputText, pendingInputMode, pendingInputTarget, setPendingInputText } = useInputStore.getState();
+        const waiting = pendingInputMode === 'append' && pendingInputTarget === target ? pendingInputText : null;
+        setPendingInputText(waiting ? `${waiting}\n\n${text}` : text, 'append', target);
+    };
     if (pinned || useSessionUIStore.getState().currentSessionId === sessionId) {
         put();
         return;
