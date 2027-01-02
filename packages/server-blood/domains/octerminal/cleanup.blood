@@ -11,6 +11,8 @@ priv struct Process {
     name: str,
     shell: bool = false,
     signalled: bool = false,
+    // How many passes in a row found a shell running a new command.
+    turns: u64 = 0,
 }
 
 priv fn tracks_processes() -> bool { std.os.linux() || std.os.macos() }
@@ -116,6 +118,22 @@ priv fn discover(mut owned: Map<u64, Process>) needs { std.sys.Fs, ProcessTable 
     }
 }
 
+// A loop typed into a shell starts its next command as soon as one is stopped, so
+// stopping them one by one lasts until the limit. Such a shell is hung up after
+// LOOP_TURNS commands. The second command of `build; serve` still gets its time to end.
+priv const LOOP_TURNS: u64 = 4
+
+priv fn starts_more(owned: Map<u64, Process>, shell: u64) -> bool {
+    let more = false
+    for pid in owned.keys_view() {
+        let .Some(p) = owned.get_view(pid) else { continue }
+        if p.sid != shell || p.pid == shell { continue }
+        if p.signalled { return false }
+        if p.parent == shell { more = true }
+    }
+    more
+}
+
 priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
     let owned = Map.new<u64, Process>()
     let deadline = std.sys.Clock.now() + 20000000000
@@ -129,6 +147,7 @@ priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc,
             owned.insert(pid, p)
         }
     }
+    let began = false
     while owned.len() > 0 {
         let live = Map.new<u64, Process>()
         for pid in owned.keys_view() {
@@ -137,6 +156,7 @@ priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc,
             if p.started != previous.started { continue }
             p.shell = previous.shell && previous.name == p.name
             p.signalled = previous.signalled
+            p.turns = previous.turns
             live.insert(pid, p)
         }
         owned = move live
@@ -145,6 +165,16 @@ priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc,
         let force = std.sys.Clock.now() >= deadline
         let jobs = false
         let ids = owned.keys_view().to_vec()
+        for pid in ids {
+            let .Some(p) = owned.lookup(pid) else { continue }
+            if !began || force || !p.shell || p.signalled || !starts_more(owned, pid) { continue }
+            p.turns += 1
+            if p.turns == LOOP_TURNS {
+                signal_owned(p, 1)
+                p.signalled = true
+            }
+            owned.insert(pid, p)
+        }
         for pid in ids {
             let .Some(p) = owned.lookup(pid) else { continue }
             if force { signal_owned(p, 9); continue }
@@ -157,6 +187,7 @@ priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc,
             }
         }
         if force || !jobs { break }
+        began = true
         std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
     }
     terminals.drain_with { move t =>
