@@ -10,6 +10,8 @@ import { PORT } from './service.ts';
 
 const portOf = (server: net.Server) => z.object({ port: z.number() }).loose().parse(server.address()).port;
 
+const SILENT_HOSTS = ['pictures.test', 'api.anthropic.com', 'relay.openchamber.dev'];
+
 export async function startOutside() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'parity-account-'));
   const file = (name: string) => path.join(root, name);
@@ -19,6 +21,7 @@ export async function startOutside() {
   writeFileSync(file('leaf.cnf'), 'subjectAltName=DNS:pictures.test,DNS:account.test\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n');
   run('x509', '-req', '-in', file('leaf.csr'), '-CA', file('ca.pem'), '-CAkey', file('ca.key'), '-CAcreateserial', '-days', '30', '-extfile', file('leaf.cnf'), '-out', file('leaf.pem'));
   writeFileSync(file('roots.pem'), `${readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8')}\n${readFileSync(file('ca.pem'), 'utf8')}`);
+  writeFileSync(file('hosts'), ['127.0.0.1 localhost', '::1 localhost', ...SILENT_HOSTS.map((host) => `127.0.0.1 ${host}`), ''].join('\n'), { mode: 0o644 });
   const pictures = new Map<string, { status: number; type: string; body: Buffer }>();
   const asked: { host: string; path: string; headers: { [name: string]: string } }[] = [];
   const connected: string[] = [];
@@ -50,7 +53,7 @@ export async function startOutside() {
   await new Promise<void>((done) => proxy.listen(0, '127.0.0.1', done));
   return {
     url: `http://127.0.0.1:${portOf(proxy)}`, pictures, asked, connected,
-    binds: ['--tmpfs', '/etc/ssl/certs', '--ro-bind', file('roots.pem'), '/etc/ssl/certs/ca-certificates.crt', '--ro-bind', file('ca.pem'), '/etc/ssl/certs/parity-ca.pem'],
+    binds: ['--tmpfs', '/etc/ssl/certs', '--ro-bind', file('roots.pem'), '/etc/ssl/certs/ca-certificates.crt', '--ro-bind', file('ca.pem'), '/etc/ssl/certs/parity-ca.pem', '--ro-bind', file('hosts'), '/etc/hosts'],
     stop() { for (const socket of sockets) socket.destroy(); proxy.close(); secure.close(); account.close(); rmSync(root, { recursive: true, force: true }); },
   };
 }
