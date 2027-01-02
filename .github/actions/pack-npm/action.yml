@@ -64,7 +64,8 @@ runs:
         RECEIPTS: ${{ inputs.desktop_receipts }}
       run: |
         set -euo pipefail
-        bun install --frozen-lockfile --ignore-scripts
+        # The npm packages of every platform carry their own speech addons.
+        bun install --frozen-lockfile --ignore-scripts --os='*' --cpu='*'
         if [[ "$VERSION" == *-canary.* ]]; then
           npm pkg set version="$VERSION" --workspace @openchamber/sdk
         fi

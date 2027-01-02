@@ -14,7 +14,8 @@ runs:
       env:
         ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       run: |
-        bun install --frozen-lockfile --ignore-scripts
+        # The npm packages of every platform carry their own speech addons.
+        bun install --frozen-lockfile --ignore-scripts --os='*' --cpu='*'
         if [[ -n "$VERSION" ]]; then bash scripts/set-artifact-version.sh "$VERSION" desktop; fi
     - if: inputs.ui_id != '' || inputs.web_digest != ''
       uses: ./.github/actions/restore-shared-web

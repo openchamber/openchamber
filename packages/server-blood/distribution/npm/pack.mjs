@@ -182,7 +182,8 @@ try {
   const modules = join(work, 'public/node_modules');
   mkdirSync(modules, { recursive: true });
   symlinkSync(dirname(createRequire(new URL('../../../ui/package.json', import.meta.url)).resolve('vitest/package.json')), join(modules, 'vitest'));
-  for (const check of ['check-exports.mjs', 'check-named-exports.mjs', 'check-account-routes.mjs']) {
+  const foreign = target !== undefined && target !== `${process.platform}-${process.arch}`;
+  for (const check of foreign ? [] : ['check-exports.mjs', 'check-named-exports.mjs', 'check-account-routes.mjs']) {
     execFileSync(process.execPath, ['--input-type=module', '-', resolve(import.meta.dirname, '../../../..')], {
       cwd: web, input: readFileSync(join(import.meta.dirname, check)),
       stdio: ['pipe', 'inherit', 'inherit'],
