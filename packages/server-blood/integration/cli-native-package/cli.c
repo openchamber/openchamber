@@ -224,14 +224,12 @@ static void validate_launch(int port) {
 }
 
 static void ensure_empty(int port) {
-    const char *suffix[] = {"pid", "json"};
-    for (int i = 0; i < 2; ++i) {
-        char path[64];
-        struct stat s;
-        snprintf(path, sizeof path, "openchamber-%d.%s", port, suffix[i]);
-        if (!fstatat(registry, path, &s, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
-            fail("Port already registered");
-    }
+    // Settings without a .pid belong to a server that is gone and are written over.
+    char path[64];
+    struct stat s;
+    snprintf(path, sizeof path, "openchamber-%d.pid", port);
+    if (!fstatat(registry, path, &s, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+        fail("Port already registered");
 }
 
 // Read before any launch: a restart of several servers must not pass the mode of one to the next.
@@ -432,10 +430,7 @@ static size_t add_ports(Running **items, size_t count, int folder, bool web, int
             (target >= 0 && target != port)) continue;
         bool known = false;
         for (size_t i = 0; i < count; ++i) known |= (*items)[i].record.port == port;
-        // One without a number of a process was being written when it broke.
         snprintf(name, sizeof name, web ? "openchamber-%d.pid" : ".cli-%d.state", port);
-        if (web && !known && faccessat(registry, name, F_OK, AT_SYMLINK_NOFOLLOW))
-            snprintf(name, sizeof name, "openchamber-%d.json", port);
         if (known || strcmp(entry->d_name, name)) continue;
         if (count >= SIZE_MAX / sizeof **items) fail("Too many local instances");
         Running *next = realloc(*items, (count + 1) * sizeof **items);
@@ -533,7 +528,7 @@ static int print_kept(const Running *live, const char *known) {
     const char *values[key_count];
     // As in web, a server that comes back without a password of its own takes the one of the person's shell.
     const char *shell = getenv("OPENCHAMBER_UI_PASSWORD");
-    if (!(shell && *shell) && locked(live, known)) return 3;
+    if (blank(shell) && locked(live, known)) return 3;
     if (live->web ? live->web_env : rec->version != 1) {
         unpack_local(&rec->env, values);
         for (unsigned i = 0; i < key_count; ++i)
@@ -816,7 +811,7 @@ int main(int argc, char **argv) {
         older |= items[i].older;
         // Its service manager starts a foreground server again, as it did for web.
         if (restart && !instances[i].foreground) {
-            const char *known = instances[i].web_password ? instances[i].web_password : fallback;
+            const char *known = instances[i].web_password ? instances[i].web_password : blank(fallback) ? NULL : fallback;
             if (!file && !password && rec->version < protected_launch && locked(&instances[i], known))
                 oc_error(1, "The server asks for a password that could not be read. Nothing was stopped. "
                             "Pass it with --ui-password or OPENCHAMBER_UI_PASSWORD.");

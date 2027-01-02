@@ -34,13 +34,14 @@ try {
     assert.doesNotMatch(file, /\.(?:gguf|onnx|a)$|(?:^|\/)(?:speech-models|speech-inbox|voices\.bin|libocgittransport\.h)$/);
   }
   const { extensions } = await validateRegistry(join(root, 'server/built-in-extensions'), version);
-  const listing = execFileSync(loader,
-    ['--library-path', join(root, 'lib'), '--list', join(root, 'libexec/server')], { cwd, env, encoding: 'utf8' });
+  const programs = ['libexec/server', 'libexec/npm-owner', 'libexec/oc-cli-commands', 'bin/openchamber-native'].filter(name => existsSync(join(root, name)));
+  const listing = programs.map(name => execFileSync(loader,
+    ['--library-path', join(root, 'lib'), '--list', join(root, name)], { cwd, env, encoding: 'utf8' })).join('\n');
   const libs = readdirSync(join(root, 'lib'), { recursive: true, withFileTypes: true })
     .filter(entry => !entry.isDirectory())
     .map(entry => relative(join(root, 'lib'), join(entry.parentPath, entry.name)));
   assert.ok(libs.length);
-  const normalized = listing.replaceAll(`${root}/libexec/../lib/`, `${root}/lib/`);
+  const normalized = listing.replaceAll(/\/(?:libexec|bin)\/\.\.\/lib\//g, '/lib/');
   for (const name of libs) {
     assert.ok(normalized.includes(`${name} => ${join(root, 'lib', name)} (`), name);
   }

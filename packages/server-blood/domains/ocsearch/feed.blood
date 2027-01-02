@@ -291,6 +291,18 @@ priv fn Feed.change(mut f: Feed, store: Store, change: Change, now: u64) -> Opti
     }
 }
 
+pub fn Feed.due(f: Feed) -> u64 {
+    if f.stopped || f.applying { return std.u64.MAX }
+    if f.pending.is_some() || f.change_index < f.changes.len() { return f.delay }
+    if f.waiting { return std.u64.MAX }
+    if f.report || !(f.stage is .Pick) { return f.delay }
+    let at = if f.queue.is_empty() { std.u64.MAX } else { f.pause }
+    for id in f.live.keys_view() { at = std.num.min(at, f.live.lookup(id) ?? 0) }
+    if f.list_retry is .Some(again) { at = std.num.min(at, again) }
+    std.num.max(at, f.delay)
+}
+
+/// What to do now. `Idle` until `Feed.due`.
 pub fn Feed.next(mut f: Feed, store: Store, now_ms: u64) -> Step needs { Native } {
     if f.stopped || f.applying || now_ms < f.delay { return .Idle }
     if std.mem.replace(mut f.pending, .None) is .Some(update) { return f.offer(move update) }

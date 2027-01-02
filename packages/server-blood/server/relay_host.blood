@@ -219,7 +219,7 @@ priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
         relay_reconcile(config,config.port)
         let (leading,called) = (leads(config),leader_called(config))
         for at in 0..60 {
-            if !(stop.recv_timeout(1000000000) is .Err(.Timeout)) { return }
+            if !(turn_wait(stop,1000000000) is .Err(.Timeout)) { return }
             let now = leads(config)
             if now != leading || now && leader_called(config) != called { break }
             if at % 10 == 9 && relay_seen(config) != seen { break }

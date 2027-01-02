@@ -39,6 +39,8 @@ for (const line of [['link', 'add', 'lab0', 'type', 'bridge'], ['addr', 'add', `
 }
 const world = await openWorld(1);
 const stub = startStub();
+// A real OpenCode sends a heartbeat. Silent for twenty seconds, it is taken for dead, and who asks for the chats while a server connects again gets 503.
+setInterval(() => stub.beat(), 5000).unref();
 const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
 const write: Run['file'] = (name, text, mode = 0o600) => { const to = at('p', name); mkdirSync(path.dirname(to), { recursive: true }); writeFileSync(to, text, { mode }); chmodSync(to, mode); };
 const first = { projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' };

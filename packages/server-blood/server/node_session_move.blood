@@ -304,7 +304,7 @@ priv fn move_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
         std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio } {
     let due = std.sys.Clock.now() + MOVE_RECOVERY_NS
     while !queue.with_mutex({ mut q => q.stopped }) {
-        if std.sys.Clock.now() < due { bells_rest(bells, .Moves, true, 0); continue }
+        if std.sys.Clock.now() < due { bells_rest(bells, .Moves, true, 0, bell_left(due, std.sys.Clock.now())); continue }
         let work = MoveWork { config: config.clone(), meta: http.RequestMeta {}, pages: pages.share(), queue: queue.share() }
         move_recover(work)
         move_end(move work)

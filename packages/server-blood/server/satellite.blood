@@ -138,27 +138,25 @@ priv fn satellite_alive(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) 
 }
 
 // A slow repository must not hold up the others.
-priv fn satellite_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+priv fn satellite_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
     needs { ocskills.Names, occrypt.Crypto, std.tasks.Tasks, occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
         std.sys.Clock, http.Client } {
     if !satellite_on(config) { return }
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
-        for lane in 0..SATELLITE_LANES { tasks.push_linear(fork { satellite_loop(config, pages, stop, lane == 0) }) }
+        for lane in 0..SATELLITE_LANES { tasks.push_linear(fork { satellite_loop(config, pages, bells, lane == 0) }) }
         tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
     }
 }
 
-priv fn satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>, first: bool)
+priv fn satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, first: bool)
     needs { ocskills.Names, occrypt.Crypto, occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
         std.sys.Clock, http.Client } {
     let next_check: u64 = 0
     let blocked = true
     loop {
-        match move stop.recv_timeout(250000000) {
-            .Err(.Timeout) => (),
-            _ => return,
-        }
+        bells_rest(bells, .Satellites, true, 0, if first { 2000000000 } else { BELL_NS })
+        if bells_over(bells) { return }
         if first && std.sys.Clock.now() >= next_check {
             next_check = std.sys.Clock.now() + 2000000000
             let now = satellite_blocked(config)

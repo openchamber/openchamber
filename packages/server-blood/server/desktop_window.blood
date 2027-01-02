@@ -2,6 +2,7 @@ namespace server
 
 priv shareable extern service DesktopChannel {
     fn open() -> i32 = "oclaunch_desktop_open"
+    fn watch() -> i32 = "oclaunch_desktop_watch"
     fn send(buf: [u8]) -> i64 = "oclaunch_desktop_send"
     fn recv(mut buf: [u8]) -> i64 = "oclaunch_desktop_recv"
     fn open_calls(window: i32) -> i32 = "oclaunch_calls_open"
@@ -100,10 +101,12 @@ priv fn desktop_rotate(mut frame: WindowFrame, mut p: Pages, notify: bool) -> i3
 }
 
 priv fn desktop_refresh(mut config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
-    if config.desktop_channel { config.token = pages.with_mutex { mut p => p.desktop_token.clone() } }
+    let (token, identity) = pages.with_mutex { mut p => (p.desktop_token.clone(), p.identity.clone()) }
+    if config.desktop_channel { config.token = token }
+    if !identity.is_empty() { config.server_id = identity }
 }
 
-// The config with the key of the window as it is now. The launch key opens nothing once the window sent its own.
+// The config with the key of the window and the identity of this computer as they are now. The launch key opens nothing once the window sent its own.
 priv fn desktop_now(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Access {
     let now = config.clone()
     desktop_refresh(mut now, pages)

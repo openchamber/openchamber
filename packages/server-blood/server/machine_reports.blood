@@ -121,6 +121,7 @@ priv fn machine_cached(_config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 priv fn machine_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, refreshes: std.sync.Channel<u8>)
     needs { std.tasks.Tasks, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     loop {
+        turn_over()
         let kind = refreshes.recv() ?? break
         machine_settle(config,pages)
         if kind == 3 { continue }
@@ -237,7 +238,7 @@ priv fn machine_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     defer { let _ = reader.into_inner() }
     let previous = ""
     loop {
-        match move stop.recv_timeout(2000000000) {
+        match move turn_wait(stop,2000000000) {
             .Err(.Timeout) => (),
             _ => return,
         }

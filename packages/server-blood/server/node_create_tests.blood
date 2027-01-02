@@ -116,7 +116,7 @@ test "session creation always reaches the worker that knows paired machines" {
         defer voice.release_mutex()
         let uploads = std.sync.Channel.new<UploadJob>(1)
         defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
-        let bells = bells_new(.None)
+        let bells = bells_new()
         defer bells_release(move bells)
         let skills = std.sync.Shared.new_mutex(new_skills())
         defer skills.release_mutex()

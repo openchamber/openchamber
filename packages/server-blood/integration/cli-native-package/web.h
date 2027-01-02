@@ -111,7 +111,10 @@ static int web_lookup(int port, Running *out) {
     static char json[262144];
     char name[64], text[host_bytes];
     snprintf(name, sizeof name, "openchamber-%d.pid", port);
-    int pid = web_read(name, text, sizeof text) ? atoi(text) : 0;
+    // `openchamber update` of 2.12.1 stops all its servers and starts them one by one. Until its turn comes, the
+    // password and address of a server are only in the .json without a .pid.
+    if (!web_read(name, text, sizeof text)) return -1;
+    int pid = atoi(text);
     bool first = pid > 0 && web_older(start_ticks(pid), name);
     snprintf(name, sizeof name, "openchamber-%d.json", port);
     web_read(name, json, sizeof json);

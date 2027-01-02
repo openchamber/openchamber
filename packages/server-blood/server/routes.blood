@@ -666,8 +666,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             window.with { mut frame => pages.with_mutex { mut p => desktop_rotate(mut frame,mut p,config.desktop_notify) } }
         } else { 0 }
         if rotation < 0 { return .Stop }
-        let lively = bells_tick(bells,config,pages,queue,links,voice,skills) || bells_working(bells)
-        pace.with { mut p => p.calm = false }
+        let lively = bells_tick(bells) || bells_working(bells)
+        let stirred = false
+        pace.with { mut p => p.calm = false; p.last = _now }
         let stopping = pages.with_mutex { mut p => host_stopping(p.admission) }
         if stopping is .Some(action) { return action }
         if config.managed && !Liveness.running() {
@@ -816,12 +817,11 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 children_connected(mut owner)
             }
         }
-        if !learned.is_empty() || !changes.is_empty() || !queued.is_empty() || !shown.is_empty() || !expired.is_empty() { lively = true }
-        if !lively { lively = pages.with_mutex { mut p => p.uploads_open != 0 } || !octerminal.idle(reg) || !peers.with({ mut list => list.is_empty() }) }
+        if !learned.is_empty() || !changes.is_empty() || !queued.is_empty() || !shown.is_empty() || !expired.is_empty() { lively = true; stirred = true }
+        if !lively { lively = pages.with_mutex { mut p => p.uploads_open != 0 } || !terminals_rest(reg,peers,mut []) }
         if !lively { lively = ext_sockets_lively(panels) }
         if !lively { lively = previews.with { mut t => !t.live.is_empty_linear() || t.waiting.len() != 0 } }
         if !lively && config.native_voice { lively = voice.with_mutex({ mut h => !h.streams.is_empty() }) || !voice_sockets.with({ mut list => list.is_empty() }) }
-        let socket: i32 = -1
         events.with { mut feeds =>
             if resume && !ensure_feed(mut feeds, config.root) { return }
             let (live, foldered) = pages.with_mutex { mut p =>
@@ -840,31 +840,53 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 // Not kept for a reconnect: a notice read late is wrong.
                 for frame in shown { broadcast(mut feed,"{\"type\":\"event\",\"directory\":\"global\",\"payload\":$frame}") }
                 tick_events(mut feed, config, pages, reg, todos, queue, links, resume, std.sys.Clock.now())
-                if !feed_calm(feed,std.sys.Clock.now()) { lively = true }
-                socket = feed.socket
+                if !feed_calm(feed,std.sys.Clock.now(),PACE_CALM_MS * 2000000) { lively = true }
             }
         }
         pace.with { mut p =>
             p.calm = !lively
-            p.socket = socket
-            if lively { p.until = _now + PACE_HOT_MS }
+            if stirred { pace_hot(mut p,_now) }
         }
         watch.with { mut w => loop_watch(config, mut w, parts) }
         .Continue
     }
 
-    fn moved(now_ms: u64) -> bool {
+    fn moved(now_ms: u64, connection: bool) -> u64 {
         pace.with { mut p =>
-            p.until = now_ms + PACE_HOT_MS
-            std.mem.replace(mut p.slow, false)
+            if connection { pace_hot(mut p,now_ms) }
+            if std.mem.replace(mut p.slow,false) { std.num.max(now_ms,p.last + PACE_TICK_MS) } else { 0 }
         }
     }
 
-    fn rest(now_ms: u64) -> http.TickRest {
-        pace.with { mut p =>
-            p.slow = p.calm && now_ms >= p.until
-            http.TickRest { extra_ms: if p.slow { PACE_CALM_MS } else { 0 }, socket: p.socket }
+    fn rest(now_ms: u64, working: u64) -> http.TickRest {
+        // A request that only waits for an extension leaves nothing to look after.
+        if working > pages.with_mutex({ mut p => p.extensions.room.parked }) { return http.TickRest {} }
+        let (slow, deep) = pace.with { mut p =>
+            p.slow = p.calm && now_ms >= p.hot
+            (p.slow, p.slow && now_ms >= p.awake)
         }
+        if !slow { return http.TickRest {} }
+        let sockets: Vec<i32> = []
+        let now = std.sys.Clock.now()
+        events.with { mut feeds =>
+            for feed in mut feeds {
+                feed_sockets(feed,mut sockets)
+                if !feed_calm(feed,now,PACE_DEEP_MS * 1000000) || !feed.held.is_empty() || !feed.desk.clients.is_empty() { deep = false }
+            }
+        }
+        panels.with { mut t => ext_sockets_watched(t,mut sockets) }
+        if !terminals_rest(reg,peers,mut sockets) { return http.TickRest {} }
+        if config.desktop_channel {
+            let window = DesktopChannel.watch()
+            if window >= 0 { sockets.push(window) } else { deep = false }
+        }
+        if deep { deep = bells_calm(bells,PACE_DEEP_MS) && !pages.with_mutex({ mut p => p.activity.cooling_any() || p.uploads_open != 0 }) &&
+            !todos.with_mutex({ mut owner => if owner.runtime is .Some(runtime) { runtime.due(todos_now() + PACE_DEEP_MS) } else { false } }) }
+        if !deep { return http.TickRest { extra_ms: PACE_CALM_MS, sockets } }
+        // Cards someone looks at are asked about four times a second.
+        let wall = machine_time()
+        let cards_in = cards.with { mut c => if !c.opened { PACE_DEEP_MS } else if c.next > wall { c.next - wall } else { 0 } }
+        http.TickRest { extra_ms: std.num.clamp(cards_in,PACE_CALM_MS,PACE_DEEP_MS - PACE_TICK_MS), sockets }
     }
 
     fn intercepting() -> bool { true }
@@ -1078,7 +1100,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
         if flight.raw() != meta.request_id || !call_live(pages, meta) { return .Abort }
         // A waiting body is asked again on every turn. Desktop work and notices come from the feed.
-        if meta.route_id != 1597 && meta.route_id != 1760 && meta.route_id != 181 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
+        if meta.route_id != 1597 && meta.route_id != 1760 && meta.route_id != 181 { pace.with { mut p => pace_hot(mut p,std.sys.Clock.now() / 1000000) } }
         if meta.route_id == 18 || meta.route_id == 1783 { return chat_pull(pages, meta.request_id, mut out) }
         if forge_wide(meta.route_id) { return forge_pull(pages, meta.request_id, mut out) }
         if meta.route_id == 2 || meta.route_id == 407 { return node_event_pull(meta,config,pages,mut out) }

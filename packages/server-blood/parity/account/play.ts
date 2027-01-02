@@ -124,8 +124,12 @@ export class Play {
     reply.headers.forEach((value, name) => { if (!quiet.has(name)) kept[name] = value; });
     return { status: reply.status, headers: kept, body: parsed, text: bytes.toString('latin1') };
   }
-  async ask(step: string, at: Machine, method: string, target: string, options: Ask = {}): Promise<Answer> {
-    const reply = await this.send(at, method, target, options).catch((error): Answer => ({ status: 0, headers: {}, body: String(error), text: '' }));
+  async ask(step: string, at: Machine, method: string, target: string, options: Ask = {}, fits: (body: any) => boolean = () => true): Promise<Answer> {
+    const send = () => this.send(at, method, target, options).catch((error): Answer => ({ status: 0, headers: {}, body: String(error), text: '' }));
+    // The answer that fits is the one compared: a second question may already meet the next state.
+    const end = Date.now() + 20_000;
+    let reply = await send();
+    while (!fits(reply.body) && Date.now() < end) { await Bun.sleep(150); reply = await send(); }
     this.note(step, { status: reply.status, headers: reply.headers, body: reply.body });
     const last = this.records.at(-1) as Record;
     last.asked = { method, target: (/^\/(api|auth)/.test(target) ? target : BASE + target).split('?')[0] as string, who: options.who === undefined || options.who === 'owner' ? 'owner' : options.who === 'none' ? 'none' : 'device', status: reply.status };
