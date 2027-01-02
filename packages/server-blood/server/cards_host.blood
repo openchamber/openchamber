@@ -3,8 +3,6 @@ namespace server
 priv struct Cards {
     service: octracked.Service = octracked.Service {},
     opened: bool = false,
-    // The pull requests to follow were read from their file.
-    followed: bool = false,
     next: u64 = 0,
 }
 
@@ -34,11 +32,6 @@ priv fn cards_save(mut c: Cards, config: Access, now: u64) needs { std.sys.Fs, s
 
 priv fn cards_tick(mut c: Cards, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64)
     needs { http.SseHub, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    if !c.followed {
-        c.followed = true
-        let kept = (try follow_read(config)).ok() ?? []
-        if !kept.is_empty() && cards_open(mut c,config,now) { c.service.hold(follow_items(kept)); c.next = 0 }
-    }
     let (touched,follows,watching) = pages.with_mutex { mut p => (std.mem.replace(mut p.forge.touched,[]),std.mem.replace(mut p.forge.follows,.None),std.mem.replace(mut p.forge.watching,.None)) }
     if follows is .Some(items) && cards_open(mut c,config,now) { c.service.hold(items); c.next = 0 }
     // Nothing is opened for the sake of an empty list.

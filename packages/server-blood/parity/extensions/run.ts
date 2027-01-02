@@ -361,7 +361,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       const text = typeof value === 'string' ? value : value.text;
       const mode = typeof value === 'string' ? (name.startsWith('data/') ? 0o600 : undefined) : value.mode;
       mkdirSync(path.dirname(full), { recursive: true });
-      const resolved = substitute(text, { gitport: String(gitWorld.port), sshport: String(gitWorld.ssh.port), sshkey: gitWorld.ssh.key });
+      const resolved = substitute(text, { gitport: String(gitWorld.port), sshport: String(gitWorld.ssh.port), sshkey: gitWorld.ssh.key, sshuser: gitWorld.ssh.user });
       if (resolved.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(resolved.slice(3), full); }
       else writeFileSync(full, resolved, mode === undefined ? {} : { mode });
       if (typeof value !== 'string') aged(full, value.hours);
@@ -415,4 +415,12 @@ if (record) {
 }
 const wrong = new Set(diffs.map((diff) => diff.scene));
 console.log(`${asked} requests in ${scenes.filter((item) => only.test(item.id)).length} scenes, ${diffs.length} differences in ${wrong.size} scenes, ${Math.round(performance.now() - began)} ms`);
+// The result file is gone once a daily check ends, so its log says what differs.
+const brief = (value: unknown, from: number) => JSON.stringify(String(value).slice(Math.max(0, from - 40), from + 120));
+for (const row of diffs.slice(0, 20)) {
+  const [was, now] = [String(row.old), String(row.now)];
+  let from = 0;
+  while (from < was.length && was[from] === now[from]) from++;
+  console.log(`  ${row.scene} ${row.step} ${row.request.slice(0, 110)} | ${row.what}\n    old ${brief(was, from)}\n    now ${brief(now, from)}`);
+}
 process.exit(asked === 0 ? 2 : diffs.length > 0 ? 1 : 0);

@@ -42,6 +42,8 @@ priv struct Events {
     pub input: std.bytes.Bytes,
     // Events of chats whose folder is still being asked for.
     priv held: Vec<(str, str)> = [],
+    // The list of folders OpenCode has open may still be the one of the stream before.
+    priv trusting: bool = true,
     pub running: bool = false,
     pub seeded: bool = false,
     pub opening: bool = false,
