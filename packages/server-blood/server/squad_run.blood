@@ -142,7 +142,9 @@ priv fn squad_begin(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>
     for action in ["session", "admitted"] {
         if squad_schedule(host, db, action, chat).body != .Bool(true) { return false }
     }
-    squad_send(host, db, chat, task, mut seen)
+    let sent = squad_send(host, db, chat, task, mut seen)
+    seen.sent = sent
+    sent
 }
 
 priv fn squad_output(shell: std.json.Value, jobs: std.json.Value, session: str) -> std.json.Value needs { std.os.Libc } {
@@ -307,6 +309,7 @@ priv fn squad_pass(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>
     let collect = std.json.Value.Null
     // The old server hands out work when something happened, not when it only looks at who works.
     let most: i32 = if host.look { 0 } else { 64 }
+    let handed: i32 = 0
     for _ in 0..most {
         let next = squad_schedule(host, db, "next", squad_fields([("collect",.Bool(true))]))
         if next.status == 200 && !queue_value(next.body,"collectAt").is_null() {
@@ -320,11 +323,14 @@ priv fn squad_pass(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>
         if next.status != 200 { again = true }
         if next.status != 200 || next.body.is_null() { break }
         placed.push(field_text(next.body, "runId"))
+        handed += 1
         let task = squad_task(host, db, next.body)
         let seen = ocsquad.Watched { fence: field_text(next.body, "requestId") }
         if task.is_null() || !squad_begin(host, db, next.body, task, mut seen) { again = true }
         kept.push(move seen)
     }
+    // More may be ready than one pass hands out.
+    if handed > 0 && handed == most { again = true }
     // Notes to the owner and messages to workers. Reads the tickets anew.
     // An entry without a fence remembers since when one Squad has had ready tasks
     // and started none of them.
@@ -342,6 +348,10 @@ priv fn squad_pass(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>
             waiting.push(run.clone())
             queues.push(move queue)
         }
+    }
+    // A look does not ask what is ready, so it keeps what the last full pass found.
+    if host.look {
+        for old in watched { if old.fence.is_empty() { waiting.push(old.key.clone()); queues.push(old.clone()) } }
     }
     let seen: Vec<std.json.Value> = []
     for one in kept { seen.push(squad_fields([("fence", .Str(one.fence.clone())), ("at", std.json.Value.parse("${one.at}") ?? .Null)])) }
