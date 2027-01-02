@@ -116,10 +116,19 @@ priv fn unavailable() -> Outcome needs { Events } {
 
 pub fn Broker.start(mut b: Broker, command: Command, now: u64, aborted: bool)
     -> Result<Ticket, Outcome> needs { Events, Files, Url } {
-    let values = match parameters(mut b,command,now) {
-        .Ok(params) => params,
-        .Err(reason) => { return .Err(reason) },
+    match b.prepare(command,now) {
+        .Ok(values) => b.send(command,values,now,aborted),
+        .Err(reason) => .Err(reason),
     }
+}
+
+/// The parameters of an action, checked. Whichever browser answers gets the same ones.
+pub fn Broker.prepare(mut b: Broker, command: Command, now: u64) -> Result<std.json.Value, Outcome> needs { Files, Url } {
+    parameters(mut b,command,now)
+}
+
+pub fn Broker.send(mut b: Broker, command: Command, values: std.json.Value, now: u64, aborted: bool)
+    -> Result<Ticket, Outcome> needs { Events } {
     let action = command.action.clone()
     let session = command.session.trim()
     let directory = command.directory.trim()

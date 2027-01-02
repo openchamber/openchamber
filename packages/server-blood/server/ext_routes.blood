@@ -291,10 +291,10 @@ priv fn ext_copy(bytes: [u8]) -> Vec<u8> {
 }
 
 priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, id: str) -> http.Response
-    needs { ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { FetchNative, ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed("Failed to uninstall guest")
     if !ocext.panel_id(id) { return problem(404, "not-found") }
-    if ext_find(config, pages, id).is_none() { return broken }
+    let .Some(removed) = ext_find(config, pages, id) else { return broken }
     let memory = ext_memory(pages)
     let .Some(code) = ocext.uninstall(ext_place(config), mut memory, id) else { return broken }
     if !code.is_empty() { return problem(if code == "bundled" { 400 } else { 404 }, code) }
@@ -309,7 +309,7 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     store_done(listed)
     ext_release(pages, "instructions")
     pages.with_mutex { mut p => p.forge.gone.push((id.clone(), true)) }
-    ext_deactivated(pages, id)
+    ext_deactivated(config, pages, id, ocext.text(removed, "name"))
     // Who installs another extension under this name must not get the account of the old one.
     let left = reports.with_mutex { mut state =>
         let turn = store_turn(config.profile.path, CHANNELS_TURN)
@@ -402,7 +402,7 @@ priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 // ---- What a person allows
 
 priv fn ext_capabilities(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { FetchNative, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed("Failed to record guest capabilities")
     let .Some(guest) = ext_find(config, pages, id) else { return broken }
     if guest.is_null() { return problem(404, "not-found") }
@@ -422,7 +422,7 @@ priv fn ext_capabilities(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     if done.status != 200 { return ext_answer(done.status, done.body) }
     if asked.len() == 0 {
         ocext.Host.stop(id)
-        ext_deactivated(pages, id)
+        ext_deactivated(config, pages, id, ocext.text(guest, "name"))
     } else { ext_activated(pages, id) }
     ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }
@@ -436,7 +436,7 @@ priv fn ext_edit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
 }
 
 priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value, notices: bool) -> http.Response
-    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { FetchNative, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed(if notices { "Failed to update guest notification preference" } else { "Failed to update guest enabled state" })
     let .Some(guest) = ext_find(config, pages, id) else { return broken }
     if guest.is_null() { return problem(404, "not-found") }
@@ -466,7 +466,7 @@ priv fn ext_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     if !saved { return broken }
     if on { ext_activated(pages, id) } else {
         ocext.Host.stop(id)
-        ext_deactivated(pages, id)
+        ext_deactivated(config, pages, id, ocext.text(guest, "name"))
     }
     ext_row(pages, ext_find(config, pages, id) ?? return broken)
 }

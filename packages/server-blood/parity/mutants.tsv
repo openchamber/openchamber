@@ -118,3 +118,4 @@ limit_short_lease	workflows	domains/oclimit/runtime.blood	return now >= t.opened
 once_never_waits	workflows	domains/octasks/rules.blood	kind(task) == "once" && next_run(task, 0) == .Some(due)	kind(task) == "once" && next_run(task, due) == .Some(due)
 watch_query_taken	workflows	server/watch_store.blood	if op is .Http { if ocwatch.page_asked	if op is .Read { if ocwatch.page_asked
 extension_kept_forgotten	extensions	server/ext_background.blood	if !p.extensions.duties.kept.is_empty() { next = now + EXT_KEEP_LOOK }	if false { next = now + EXT_KEEP_LOOK }
+extension_browser_kept	extensions	server/ext_host.blood	if field_text(service_settings(config), "browserProvider").trim() == id {	if false {
