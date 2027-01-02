@@ -575,6 +575,37 @@ priv fn machine_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     }
 }
 
+// Looks for machines a request waits for.
+priv fn machine_seek(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, seeks: std.sync.Channel<SpaceJob>)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    loop {
+        turn_over()
+        let ask = seeks.recv() ?? break
+        if space_closed(pages) { break }
+        if machine_book(config) is .Some(book) { let _ = machine_sample(config,pages,book,ask.id,ask.machine,false,false,true) }
+        // The pause counts from the end, or those who wait for this look would only start the next one.
+        let done = std.sys.Clock.now()
+        pages.with_mutex { mut p =>
+            p.machine_live.asked.insert(ask.machine.clone(),done)
+            let _ = p.machine_live.sought.remove(ask.machine)
+        }
+    }
+}
+
+// Lanes of their own: a machine that does not answer takes up to 15 s and would hold the spaces back.
+priv fn machine_seekers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, seeks: std.sync.Channel<SpaceJob>)
+    needs { std.tasks.Tasks, DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    scope {
+        let a = fork { machine_seek(config,pages,seeks) }
+        let b = fork { machine_seek(config,pages,seeks) }
+        let c = fork { machine_seek(config,pages,seeks) }
+        machine_seek(config,pages,seeks)
+        std.tasks.Task.join_ok<()>(move a)
+        std.tasks.Task.join_ok<()>(move b)
+        std.tasks.Task.join_ok<()>(move c)
+    }
+}
+
 priv fn machine_spread(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, ids: Vec<str>, demand: bool)
     needs { std.tasks.Tasks, DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if ids.is_empty() { return }

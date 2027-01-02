@@ -161,6 +161,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
         voice: voice.share(), skills: skills.share(), spaces: spaces_hub.shared.share() })
     defer bells_leave(bells)
     let uploads = std.sync.Channel.new<UploadJob>(UPLOAD_QUEUE)
+    let seeks = std.sync.Channel.new<SpaceJob>(1024)
+    defer seeks.release()
     defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
     let upload_root = ocfiles.Root.pin(config.root)
     let upload_max = upload_limit(std.sys.Env.var("OPENCHAMBER_FS_UPLOAD_MAX_BYTES") ?? "")
@@ -177,6 +179,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             // First, or it would wait in the same line as the loops it watches.
             let threads = fork { threads_watch(queue) }
             let previews = fork { preview_loop(pages,queue,bells) }
+            let seekers = fork { machine_seekers(config,pages,seeks) }
             let lanes = fork { upload_lanes(uploads, config, upload_rules, upload_max, upload_root, pages) }
             let decoder = fork {
                 if config.native_voice { dictation_lanes(config, pages, voice, bells) }
@@ -227,7 +230,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 }
             }
             let spaces = fork {
-                space_loop(config,pages,spaces_hub,queue,bells)
+                space_loop(config,pages,spaces_hub,queue,bells,seeks)
             }
             let pushes = fork { provide { NativeOffers } { push_loop(config,spaces_hub,queue,bells) } }
             let carried = fork { via_loop(config,pages,queue,bells) }
@@ -485,7 +488,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move duplex)
                 std.tasks.Task.join_ok<()>(move shares)
                 std.tasks.Task.join_ok<()>(move relays)
-                // A silent OpenCode must not hold up the stop.
+                seeks.close()
+                // A silent machine or a silent OpenCode must not hold up the stop.
+                std.tasks.Task.cancel(move seekers)
                 std.tasks.Task.cancel(move dreams)
                 std.tasks.Task.cancel(move opened)
                 std.tasks.Task.join_ok<()>(move lead_reviews)
