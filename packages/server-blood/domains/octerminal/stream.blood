@@ -26,10 +26,13 @@ priv fn output(mut t: Terminal, mut clients: Vec<Client>, end: u64) needs { std.
 
 // ConPTY can deliver the last lines after the shell has exited. The PTY driver
 // reports EOF once that output is drained. POSIX cannot wait for EOF, because a
-// background job may hold the slave open.
-priv fn finished(mut child: pty.Pty, count: u64) -> bool needs { pty.PtySys } {
+// background job may hold the slave open. So it reads once more after the exit:
+// the command may have written its last words after the read that found nothing.
+priv fn finished(mut child: pty.Pty, mut out: std.bytes.Bytes, count: u64) -> bool needs { pty.PtySys, std.sys.Clock, std.os.Libc } {
     if std.os.windows() { return child.is_eof() && child.try_wait().is_some() }
-    count == 0 && child.try_wait().is_some()
+    if count != 0 || child.try_wait().is_none() { return false }
+    let failed = false
+    read_more(mut child, mut out, mut failed) == 0
 }
 
 // Windows reports Ctrl-C as a plain exit code, and clients expect that number.
@@ -72,7 +75,7 @@ priv fn drain(mut t: Terminal, mut clients: Vec<Client>) needs { pty.PtySys, std
         n += more
         if more == 0 || failed { break }
     }
-    if !failed && !finished(mut child, n) {
+    if !failed && !finished(mut child, mut t.output, n) {
         let end = std.bytes.utf8_safe_prefix_len(t.output.view_of(), t.output.len())
         output(mut t, mut clients, end)
         let old = std.mem.replace(mut t.child, .Some(child))

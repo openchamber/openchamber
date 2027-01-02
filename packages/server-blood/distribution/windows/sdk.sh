@@ -40,7 +40,7 @@ for lib in kernel32 ntdll msvcrt ucrt vcruntime delayimp oldnames legacy_stdio_d
   llvm-readobj-18 --file-headers "link/lib/$lib.lib" > headers
   if [[ $lib == oldnames ]]; then
     # MSVC ships oldnames as import objects without a machine in their COFF header.
-    grep -Eq '^Format: (COFF-x86-64|COFF-<unknown arch>)$' headers
+    grep -Eq '^Format: (COFF-x86-64|COFF-ARM64|COFF-ARM64EC|COFF-<unknown arch>)$' headers
   else
     grep -Eq "^Format: COFF-(import-file-)?${machine#COFF-}$" headers
   fi

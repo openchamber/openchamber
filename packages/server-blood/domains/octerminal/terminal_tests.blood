@@ -182,6 +182,57 @@ test "every ending reaps the shell, and only a shutdown a job it left behind" {
     }
 }
 
+test "a shutdown hangs up a shell whose loop keeps starting commands" {
+    if !std.os.linux() { return }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer { release(move reg) }
+        let c = connect(reg)
+        assert(plain(reg, "x", 80, 24).status == 200)
+        send(reg, c, "{\"v\":3,\"t\":\"attach\",\"s\":\"x\"}")
+        let cmd = "while :; do echo turn; sleep 1; done\r"
+        send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":${std.json.encode(cmd)}}")
+        let text = ""
+        for _ in 0..50 {
+            let raw = read_frame(reg, c)
+            assert(!raw.is_empty())
+            text.push(std.json.Cursor.new(raw).str_or("d", "") ?? "")
+            if text.contains("turn\r\n") { break }
+        }
+        assert(text.contains("turn\r\n"))
+        let began = std.sys.Clock.now()
+        shutdown(reg)
+        assert(std.sys.Clock.now() - began < 5000000000)
+    }
+}
+
+test "a shutdown lets the next command of a line end by itself" {
+    if !std.os.linux() { return }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let tmp = std.r#test.TempDir.with_prefix("octerminal") catch { std.sys.IoError { .. } => { assert(false); return } }
+        defer tmp.close_quiet()
+        let kept = "${tmp.path()}/kept"
+        let reg = test_registry()
+        defer { release(move reg) }
+        let c = connect(reg)
+        assert(plain(reg, "x", 80, 24).status == 200)
+        send(reg, c, "{\"v\":3,\"t\":\"attach\",\"s\":\"x\"}")
+        let job = "trap \"i=0; while [ \\$$i -lt 400000 ]; do i=\\$$((i+1)); done; echo kept > $kept; exit\" TERM; while :; do sleep 0.1; done"
+        let cmd = "echo turn; sleep 30; sh -c '$job'\r"
+        send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":${std.json.encode(cmd)}}")
+        let text = ""
+        for _ in 0..50 {
+            let raw = read_frame(reg, c)
+            assert(!raw.is_empty())
+            text.push(std.json.Cursor.new(raw).str_or("d", "") ?? "")
+            if text.contains("turn\r\n") { break }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 300000000 })
+        shutdown(reg)
+        assert((std.sys.Fs.read_text(kept) ?? "") == "kept\n")
+    }
+}
+
 test "replay handles split device queries without losing colours or text" {
     let state = Replay { pending: std.bytes.Bytes.new() }
     let input = std.bytes.Bytes.new()
