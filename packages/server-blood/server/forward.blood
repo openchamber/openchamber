@@ -351,7 +351,7 @@ priv fn forward_lookup_session(config: Access, pages: std.sync.Shared<std.sync.M
     std.enc.push_percent(mut encoded, id, .Component)
     let url = "http://127.0.0.1:${here.upstream}/api/session/$encoded"
     let req = http.ClientRequest.get(url).with_header("Accept", "application/json") ?? return .None
-    req = req.with_header("accept-encoding", "gzip, deflate") ?? return .None
+    req = req.with_header("accept-encoding", "identity") ?? return .None
     req = req.with_header("accept-language", "*") ?? return .None
     req = req.with_header("sec-fetch-mode", "cors") ?? return .None
     if !here.upstream_auth.is_empty() {

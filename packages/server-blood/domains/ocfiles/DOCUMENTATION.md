@@ -43,12 +43,15 @@ rejects an additional `git` to `walk` grant. The calls use `std.os.Libc` and
 Pass one `Cancel.new()` per request to `list`, `search`, `names` or `find_in_files`.
 Call `abort()` on that same token on disconnect and discard `Cancelled`.
 The 30-second budget starts when the token is created. Cancellation is
-cooperative between directory reads, entries, file blocks and lines. One
+cooperative between directory reads, entries and file blocks. One
 blocking syscall, index parse or regex operation can overrun the budget.
 `search` fails on timeout. `find_in_files` returns accumulated matches with
 `stopped: "deadline"`. Use `.json()` on both result types. Pass `.` to search
 the whole authorized root; a selected directory link inside it keeps its
 requested prefix in results. Descendant links are skipped.
+`find_in_files` needs `std.tasks.Tasks`: it reads folders and searches files on
+several threads, and keeps the order of the walk, so a limit stops at the same
+lines every time.
 
 The Git rules start at `.git` markers within the authorized root. When the
 root lies inside a larger repository, `list` and both searches also apply that

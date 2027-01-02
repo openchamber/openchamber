@@ -154,6 +154,7 @@ export class Names {
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/(?<=\/chats\/)\d{4}-\d\d-\d\d(?=\/)/g, (all) => !this.timeline && [0, 120_000].some((ago) => new Date(Date.now() - ago).toISOString().startsWith(all)) ? '<today>' : all)
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
+      .replace(/(webhook-timestamp\W+)\d+(?=…)/g, '$1<now>')
       .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
   }
   value(value: Json | undefined): Json {
