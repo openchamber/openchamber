@@ -199,6 +199,10 @@ export type Server = { name: string; kind: string; url: string; port: number; co
   /** Ends the server and starts it on the same port with what it left behind. `down` runs in between. */
   again: (signal: NodeJS.Signals, down?: () => Promise<void>) => Promise<void> };
 const children: Subprocess[] = [];
+const started = new Map<string, Options>();
+// A third computer of the same kind whose profile never had an identity.
+export const startNew = (like: Server) => startServer(`${like.name}-new`, like.kind as 'old' | 'blood',
+  { ...started.get(like.name) as Options, seed: (data) => rmSync(path.join(data, 'relay-identity.json')) });
 const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
 // A run that only starts others never opens a server, so nothing else removes its folder.
@@ -222,6 +226,7 @@ type Options = { old: string; blood: string; identity: Identity; real?: boolean;
 const endOpenCode = (dir: string) => { try { process.kill((JSON.parse(readFileSync(path.join(dir, 'tmp/opencode-env.json'), 'utf8')) as { pid: number }).pid, 'SIGKILL'); } catch { /* none */ } };
 export async function startServer(name: string, kind: 'old' | 'blood', options: Options): Promise<Server> {
   const { old, blood, identity, extra = {}, real = false, seed, password = PASSWORD, tools = {}, answers = {}, keep = false, binds = [], at } = options;
+  started.set(name, options);
   const dir = path.join(root, name);
   for (const part of ['home', 'data', 'project', 'tmp', 'tools', 'calls', 'answers']) mkdirSync(path.join(dir, part), { recursive: true });
   writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
