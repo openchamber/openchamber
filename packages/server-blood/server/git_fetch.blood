@@ -48,6 +48,9 @@ priv shareable extern service FetchNative {
     fn outside_cancel(id: u64) = "ocfetch_outside_cancel"
     fn models_state(id: u64) -> i64 = "ocfetch_models_state"
     fn models_read(id: u64, mut out: [u8]) = "ocfetch_models_read"
+    // A file that passes through: bytes written, 0 when none are here yet, -1 after the last, -2 when it broke off.
+    fn stream_read(id: u64, mut out: [u8]) -> i64 = "ocfetch_stream_read"
+    fn stream_close(id: u64) = "ocfetch_stream_close"
     fn models_stop() = "ocfetch_models_stop"
 }
 

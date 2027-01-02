@@ -10,11 +10,14 @@ pub struct Ask {
     // follow, error or manual, as fetch takes them.
     pub redirect: str = "follow"
     pub max: u64 = 67108864
+    // A good answer is passed on as it comes. Its body here is only the first bytes.
+    pub stream: bool = false
 }
 pub struct Heard {
     pub status: u16 = 0
     pub headers: Vec<(str, str)> = []
     pub body: Vec<u8> = []
+    pub stream: u64 = 0
     // timeout, network, redirect, blocked or large. Empty when the host answered.
     pub error: str = ""
     // What Node says about a network failure, when it is known.

@@ -10,6 +10,8 @@ pub struct Fail {
     pub upstream: u16 = 0
     // needs-auth, rate-limited and the like.
     pub kind: str = ""
+    // A file that the host passes on, see Ask.stream.
+    pub stream: u64 = 0
     // Members some callers send along: current, reason, accountId.
     pub extra: std.json.Value = .Null
     // A whole answer already worded by a provider.
@@ -29,6 +31,8 @@ pub struct Answer {
     // Anything but JSON.
     pub bytes: Vec<u8> = []
     pub kind: str = ""
+    // A file that the host passes on, see Ask.stream.
+    pub stream: u64 = 0
     pub headers: Vec<(str, str)> = []
 }
 pub fn ok(body: std.json.Value) -> Answer { Answer { body: body.clone() } }

@@ -14,7 +14,7 @@ import type { Server } from './stand.ts';
 import type { Scene as Core } from './stub.ts';
 import { stamps, unseal } from './unseal.ts';
 
-export type Answer = { status?: number; json?: Json; text?: string; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean; cases?: (Answer & { has: string })[] };
+export type Answer = { status?: number; json?: Json; text?: string; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean; part?: boolean; cases?: (Answer & { has: string })[] };
 export type Talk = { say?: Json; text?: string; bytes?: string; pause?: number; until?: string; seconds?: number; line?: number; close?: number; drop?: boolean };
 export type Step = {
   // Keeps values of the answer, name to path: a later step says {{name}}. Random ones are compared as <name>,

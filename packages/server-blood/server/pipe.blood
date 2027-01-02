@@ -98,6 +98,8 @@ priv struct Pages {
     priv diagnostic_routes: Map<u64,(str,str)> = Map.new(),
     priv chat_grants: occhatassets.Grants = occhatassets.Grants.new(),
     priv chat_streams: Map<u64, ChatStream> = Map.new(),
+    // Files of source control services on their way, by request.
+    priv forge_streams: Map<u64, u64> = Map.new(),
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},

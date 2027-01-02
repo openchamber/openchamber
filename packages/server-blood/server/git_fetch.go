@@ -1451,17 +1451,128 @@ type forgeRequest struct {
 	Redirect string      `json:"redirect"`
 	Max      int64       `json:"max"`
 	Proxy    string      `json:"proxy"`
+	// A good answer comes as a stream: the body holds its first bytes only.
+	Stream bool `json:"stream"`
 }
 
 type forgeReply struct {
 	Status  int         `json:"status"`
 	Headers [][2]string `json:"headers"`
 	Body    []byte      `json:"body"`
+	Stream  uint64      `json:"stream"`
 	URL     string      `json:"url"`
 	// timeout, network, redirect, blocked or large.
 	Error string `json:"error"`
 	// What Node says about a network failure.
 	Why string `json:"why"`
+}
+
+// A file on its way from a service to a browser. Whoever reads slowly slows the
+// service down: no more than forgeStreamHeld waits here.
+const (
+	// What a service sent with its first bytes. At least 12 of them, enough to tell the kind of a picture.
+	forgeStreamHead = 64 << 10
+	forgeStreamHeld = 1 << 20
+)
+
+type forgeStream struct {
+	mu     sync.Mutex
+	room   *sync.Cond
+	held   []byte
+	ended  bool
+	failed bool
+	closed bool
+	cancel context.CancelFunc
+}
+
+var (
+	forgeStreamsMu sync.Mutex
+	forgeStreams   = map[uint64]*forgeStream{}
+	forgeStreamsN  uint64
+)
+
+// Takes the body over and returns its first bytes.
+func forgeStreamOpen(body io.ReadCloser, cancel context.CancelFunc, done func()) (uint64, []byte, error) {
+	head := make([]byte, forgeStreamHead)
+	n, err := io.ReadAtLeast(body, head, 12)
+	whole := err == io.EOF || err == io.ErrUnexpectedEOF
+	if err != nil && !whole {
+		return 0, nil, err
+	}
+	s := &forgeStream{held: append([]byte(nil), head[:n]...), ended: whole, cancel: cancel}
+	s.room = sync.NewCond(&s.mu)
+	forgeStreamsMu.Lock()
+	forgeStreamsN++
+	id := forgeStreamsN
+	forgeStreams[id] = s
+	forgeStreamsMu.Unlock()
+	go func() {
+		defer done()
+		part := make([]byte, 64<<10)
+		for !whole {
+			n, err := body.Read(part)
+			s.mu.Lock()
+			for len(s.held) > forgeStreamHeld && !s.closed {
+				s.room.Wait()
+			}
+			s.held = append(s.held, part[:n]...)
+			s.ended = err != nil
+			s.failed = err != nil && err != io.EOF
+			stop := s.ended || s.closed
+			s.mu.Unlock()
+			if stop {
+				return
+			}
+		}
+	}()
+	return id, head[:n], nil
+}
+
+// Bytes written to out, 0 when none are here yet, -1 after the last one, -2 when the file broke off.
+//
+//export ocfetch_stream_read
+func ocfetch_stream_read(id C.uint64_t, out unsafe.Pointer, size C.uint64_t) C.int64_t {
+	forgeStreamsMu.Lock()
+	s := forgeStreams[uint64(id)]
+	forgeStreamsMu.Unlock()
+	if s == nil || out == nil || size == 0 {
+		return -2
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.held) > 0 {
+		n := copy(unsafe.Slice((*byte)(out), int(size)), s.held)
+		s.held = s.held[n:]
+		if len(s.held) == 0 {
+			s.held = nil
+		}
+		s.room.Signal()
+		return C.int64_t(n)
+	}
+	if s.failed {
+		return -2
+	}
+	if s.ended {
+		return -1
+	}
+	return 0
+}
+
+//export ocfetch_stream_close
+func ocfetch_stream_close(id C.uint64_t) {
+	forgeStreamsMu.Lock()
+	s := forgeStreams[uint64(id)]
+	delete(forgeStreams, uint64(id))
+	forgeStreamsMu.Unlock()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	s.held = nil
+	s.room.Signal()
+	s.mu.Unlock()
+	s.cancel()
 }
 
 func forgeWhy(err error) string {
@@ -1546,7 +1657,13 @@ func forgeFetch(q forgeRequest) forgeReply {
 		cancel()
 		ctx, cancel = context.WithTimeout(modelsLife, time.Duration(q.MS)*time.Millisecond)
 	}
-	defer cancel()
+	// A stream outlives this call and then cleans up after itself.
+	streams := false
+	defer func() {
+		if !streams {
+			cancel()
+		}
+	}()
 	var body io.Reader
 	if q.Body != nil {
 		body = bytes.NewReader(*q.Body)
@@ -1571,7 +1688,11 @@ func forgeFetch(q forgeRequest) forgeReply {
 	if via != nil {
 		tr.Proxy = http.ProxyURL(via)
 	}
-	defer tr.CloseIdleConnections()
+	defer func() {
+		if !streams {
+			tr.CloseIdleConnections()
+		}
+	}()
 	client := &http.Client{Transport: tr, CheckRedirect: func(next *http.Request, seen []*http.Request) error {
 		if q.Redirect == "manual" {
 			return http.ErrUseLastResponse
@@ -1608,10 +1729,31 @@ func forgeFetch(q forgeRequest) forgeReply {
 		failed.Why = forgeWhy(err)
 		return failed
 	}
-	defer res.Body.Close()
+	defer func() {
+		if !streams {
+			res.Body.Close()
+		}
+	}()
 	out := forgeReply{Status: res.StatusCode, URL: res.Request.URL.String()}
 	for name, values := range res.Header {
 		out.Headers = append(out.Headers, [2]string{strings.ToLower(name), strings.Join(values, ", ")})
+	}
+	if q.Stream && res.StatusCode >= 200 && res.StatusCode < 300 {
+		id, head, err := forgeStreamOpen(res.Body, cancel, func() {
+			res.Body.Close()
+			cancel()
+			tr.CloseIdleConnections()
+		})
+		if err != nil {
+			out.Error = "network"
+			if ctx.Err() != nil {
+				out.Error = "timeout"
+			}
+			return out
+		}
+		streams = true
+		out.Stream, out.Body = id, head
+		return out
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, q.Max+1))
 	if err != nil {

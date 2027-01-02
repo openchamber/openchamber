@@ -5,7 +5,7 @@ import { scene, type Json, type Scene } from '../scm/build.ts';
 const out: Scene[] = [];
 let n = 0;
 const clones = { 'github.com/acme/widget': '/p/kept/widget' };
-const keeps = { 'data/satellites.json': { version: 1, hubs: { hub_one: [{ identity: 'github.com/acme/widget', cloneUrl: 'https://github.com/acme/widget.git' }] }, clones } };
+const keeps = { 'kept/widget/README.md': 'kept', 'data/satellites.json': { version: 1, hubs: { hub_one: [{ identity: 'github.com/acme/widget', cloneUrl: 'https://github.com/acme/widget.git' }] }, clones } };
 const ev = (type: string, id: string, directory: string | null, data: Record<string, Json> = {}): Json => ({
   id: `evt_act${n += 1}`, type, created: Date.now(), ...(directory === null ? {} : { location: { directory } }), data: { sessionID: id, ...data } });
 const add = (name: string, events: (id: string) => Json[], files: Scene['files'] = {}, folder = '/p/project') => {

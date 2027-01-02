@@ -41,6 +41,41 @@ priv fn forge_query(req: http.Request) -> std.json.Value {
     out
 }
 
+// A file goes out as it comes from the service. A file whose browser has gone is closed by the reactor.
+priv fn forge_stream(answer: ocforge.Answer, head_only: bool, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome {
+    let head = http.ResponseHead.new(answer.status)
+    head.headers.set("content-type", answer.kind) ?? ()
+    for (name, value) in answer.headers { head.headers.set(std.text.ascii_lower_str(name), value) ?? () }
+    if head_only {
+        let size = (answer.headers.find { x => x.0 == "content-length" }) ?? ("", "0")
+        let left = answer.clone()
+        left.headers = answer.headers.filter { x => x.0 != "content-length" }
+        let reply = forge_reply(left)
+        reply.body = .SizedEmpty(std.num.parse_u64(size.1) ?? 0)
+        return .Reply(reply)
+    }
+    let held = pages.with_mutex { mut p =>
+        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+        if ticket.id != meta.request_id || p.forge_streams.contains(ticket.id) { return false }
+        p.forge_streams.insert(ticket.id, answer.stream)
+        true
+    }
+    if !held { return .Abort }
+    .Pull { head, flight: http.FlightId.new(meta.request_id) }
+}
+
+priv fn forge_pull(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, mut out: std.bytes.Bytes) -> http.PullStep needs { FetchNative } {
+    let stream = pages.with_mutex { mut p => p.forge_streams.get(id) ?? 0 }
+    if stream == 0 { return .Abort }
+    let chunk = std.bytes.Bytes.zeroed(32768)
+    let count = FetchNative.stream_read(stream, mut chunk.slice_mut(0, 32768))
+    if count == 0 { return .Wait }
+    if count == -1 { return .Done }
+    if count < 0 { return .Abort }
+    out.push_bytes(chunk.view_of()[0..count.to_u64()])
+    .More
+}
+
 priv fn forge_reply(answer: ocforge.Answer) -> http.Response {
     let headers = ""
     for (name, value) in answer.headers { headers.push("$name: $value\r\n") }
@@ -49,7 +84,7 @@ priv fn forge_reply(answer: ocforge.Answer) -> http.Response {
     http.Response { status: answer.status, content_type: "application/json; charset=utf-8", headers, body: .Text(ocforge.dump(answer.body)) }
 }
 
-priv fn forge_http(req: http.Request, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap) -> http.Response
+priv fn forge_http(req: http.Request, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap, meta: http.RequestMeta) -> http.Outcome
     needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
@@ -58,13 +93,16 @@ priv fn forge_http(req: http.Request, config: Access, home: str, pages: std.sync
     let cut: Option<u64> = (try low.find("/uploads/")).ok()
     path = if cut is .Some(i) { "${low[0..i]}${path[i..path.len()]}" } else { low }
     let base = if path.starts_with("/api/github") { "/api/github" } else { "/api/source-control" }
-    if path.len() < base.len() { return problem(404, "Not found") }
+    if path.len() < base.len() { return .Reply(problem(404, "Not found")) }
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
     defer turn.release_mutex()
     let call = ocforge.Req { method: http.method_name(req.method()), path: path[base.len()..].clone(), query: forge_query(req),
         body: std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, range: req.header("range") ?? "" }
-    provide { ForgeHost(config, home, pages, turn, whole) } {
-        if base == "/api/github" { return forge_reply(ocforge.github_answer(call.path, call) ?? ocforge.answer(call)) }
-        forge_reply(ocforge.answer_kept(call))
+    let answer = provide { ForgeHost(config, home, pages, turn, whole) } {
+        if base == "/api/github" { ocforge.github_answer(call.path, call) ?? ocforge.answer(call) } else { ocforge.answer_kept(call) }
     }
+    let out: http.Outcome = if answer.stream == 0 { .Reply(forge_reply(answer)) } else { forge_stream(answer, call.method == "HEAD", meta, pages) }
+    let taken = out is .Pull { .. }
+    for id in turn.with_mutex({ mut t => t.streams.clone() }) { if !taken || id != answer.stream { FetchNative.stream_close(id) } }
+    move out
 }
