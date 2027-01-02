@@ -19,11 +19,14 @@ manifest=$here/../../domains/occrypt/package.blood
 hash=$(sed -n "/target: \"windows-$arch\"/,/}/s/.*sha256: \"\([0-9a-f]*\)\".*/\1/p" "$manifest")
 source=$(sed -n "/target: \"windows-$arch\"/,/}/s/.*url: \"\([^\"]*\)\".*/\1/p" "$manifest")
 [[ ${#hash} == 64 ]]
-# Both targets come from the same source, so the directory says which one it is.
+# Both targets come from the same source, so the directory says which one it is, and with which additions.
+compat=$(sha256sum < "$here/awslc-compat.c" | cut -d' ' -f1)
 if [[ -s $pkgs/native/$hash/.archive-sha256 ]]; then
-  [[ $(<"$pkgs/native/$hash/target") == "$arch" ]] && exit 0
-  echo "$pkgs already has AWS-LC for the other Windows target" >&2
-  exit 1
+  if [[ $(<"$pkgs/native/$hash/target") != "$arch" ]]; then
+    echo "$pkgs already has AWS-LC for the other Windows target" >&2
+    exit 1
+  fi
+  [[ ! -s $pkgs/native/$hash/compat || $(<"$pkgs/native/$hash/compat") != "$compat" ]] || exit 0
 fi
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/awslc
 mkdir -p "$cache" "$pkgs/native"
@@ -75,5 +78,7 @@ cp -R "$headers/../licenses" "$part/licenses"
 cp "$work/build/crypto/libcrypto.a" "$part/lib/anomaly_awslc_crypto.lib"
 cp "$work/build/ssl/libssl.a" "$part/lib/anomaly_awslc_ssl.lib"
 printf '%s\n' "$arch" > "$part/target"
+printf '%s\n' "$compat" > "$part/compat"
 printf '%s\n' "$hash" > "$part/.archive-sha256"
+[[ ! -e $pkgs/native/$hash ]] || mv -T "$pkgs/native/$hash" "$work/replaced"
 mv -T "$part" "$pkgs/native/$hash"

@@ -35,6 +35,9 @@ for name in MSVCRT OLDNAMES; do
   [[ -e $kit/lib/$name.lib ]] || ln -s "$kit/lib/$lower.lib" "$tmp/lib/$name.lib"
 done
 export OC_LINK_FLAGS="-Wl,-libpath:$tmp/lib -Wl,-nodefaultlib:msvcprt.lib"
+# C built with the MinGW headers probes its stack through this name. Microsoft's probe takes the same size in
+# the same register and keeps the others too.
+if [[ $arch == amd64 ]]; then OC_LINK_FLAGS+=" -Wl,-alternatename:___chkstk_ms=__chkstk"; fi
 # A kit without the Windows SDK keeps all of stdio in one object, which then
 # meets the same inline functions of the UCRT in AWS-LC.
 if grep -aq 'stdio\.obj/' "$kit/lib/legacy_stdio_definitions.lib" 2>/dev/null; then OC_LINK_FLAGS+=" -Wl,-force:multiple"; fi
