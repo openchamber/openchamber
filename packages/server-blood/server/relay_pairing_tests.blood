@@ -287,3 +287,26 @@ test "Relay is switched on though another setting is being saved at that moment"
         } }?
     }
 }
+
+priv fn file_key(config: Access) -> std.json.Value needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    std.json.Value.parse(project_held(config,"project-key",config.server_id,"",std.json.object().finish()) ?? "") ?? .Null
+}
+
+// Another computer seals files, chats and answers for this key. It is made when
+// first asked for, and after a new identity the next question gets its key.
+test "the key for files is there on a new computer and follows its identity" {
+    if !(std.os.target() is .Linux) { return }
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("file-key","",false) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            // The name the server started with plays no part.
+            let first = file_key(config)
+            assert first.len() == 5 && field_text(first,"serverId") == relay_known(config)
+            assert field_text(file_key(config),"serverId") == field_text(first,"serverId")
+            assert app.call(relay_ask("/api/openchamber/relay/reset-identity","{}")).status == 200
+            let next = file_key(config)
+            assert next.len() == 5 && field_text(next,"serverId") == relay_known(config)
+            assert field_text(next,"serverId") != field_text(first,"serverId")
+        } }?
+    }
+}

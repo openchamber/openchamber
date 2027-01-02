@@ -14,17 +14,20 @@ cd "$work"
 mkdir -p kit/bin voice
 mkdir kit/blood
 cp -R "$inputs/blood/pkgs" kit/blood/
+# The AWS-LC archive in there is for x64.
+rm -rf kit/blood/pkgs/native
 (
   cd kit
   [[ -z $(find blood ! -type d ! -type f -print -quit) ]]
   find blood/pkgs -type f -print0 | sort -z | xargs -0 sha256sum > ../packages
-  echo '500e32a3cf8055af9638278d92639d1e9c11950e61b609ab974a78c2df01aa90  ../packages' | sha256sum -c -
+  echo 'ffb38e0dcd6eeed8684c488b0044132330f974819299a623daadb8acafe34534  ../packages' | sha256sum -c -
 )
+bash "$here/awslc.sh" "$work/kit/blood/pkgs" linux-arm64
 cp -R "$inputs/voice"/{espeak-ng-*,phon,sherpa} voice/
 while read -r kind hash url; do
   file=${url##*/}
   case "$kind" in
-    blood) limit=132000000 ;;
+    blood) limit=200000000 ;;
     go|node|bun) limit=68000000 ;;
     sherpa) limit=30000000 ;;
     *) limit=4000000 ;;

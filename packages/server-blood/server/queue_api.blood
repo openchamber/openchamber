@@ -4,6 +4,8 @@ namespace server
 // the mutex. Only the owner commits queue transitions and grants a Post.
 priv struct QueueOwner {
     priv squad_due: u64 = 0
+    // When the workers of squads are looked at without an event. Such a look starts no new task.
+    priv squad_look: u64 = std.u64.MAX
     priv team_due: u64 = 0
     // Passes in a row that did not reach everything they had to.
     priv squad_missed: u64 = 0
