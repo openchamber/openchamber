@@ -87,3 +87,16 @@ These directories under `packages/web/server/lib` were read for self-starting ti
 `browser-control`, `changelog`, `client-auth`, `desktop-host`, `dev-tunnel`, `diagnostics`, `forgejo`, `gerrit`, `gitea`, `github`, `gitlab`, `linear`, `magic-prompts`, `markdown-image-grants`, `npm`, `opencode-trust`, `orchestrator`, `overview`, `package-manager-worker.js`, `projects`, `provider-read-cache`, `routing`, `security`, `self-update`, `session-drafts`, `session-folders`, `shared`, `skills-catalog`, `small-model`, `snippets`, `source-control`, `ssh`, `tracked-items`, `trackers`, `tts`, `tunnels`, `upstreams`, `work-board`.
 
 Notes on exclusions: `opencode/external-plugin-bridge.ts` and `limit-failover` carry a Node `fs.watch`/liveness timer in code embedded into the OpenCode plugin, not in the server process; `distribution/npm` contains copies/contracts and was not used as proof. `appearance`, `settings`, `project-context`, `project-identity`, `agent-memory`, `chat-directories`, `directory-reachability`, `git-process`, `walkthrough`, `guest service lifetime`, `session-events`, `package-watch`, `session-lead` and `agent-context` are represented in the table above.
+
+## At rest
+
+Processor use of one core with no window open, measured with `parity/extensions/idle.ts` on a loaded machine on 1 January 2027.
+The OpenCode of that stand never answers which chats run, so the Blood server keeps trying every 15 seconds.
+
+| State | Old | Blood |
+|---|---|---|
+| No extensions | 0.2% | 4.5% (7.5% before the loop could rest between these attempts) |
+| Three extensions with running services | 0.2% | 5.1% (8.0%) |
+| Three open panels with a still picture | 0.2% | 12.4% (13.1%) |
+
+Between two attempts it is about 3%: the main loop still looks around 20 times a second, 100 times with an open panel.
