@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
-// Match the two payloads sent by PullRequestSection. Selecting the upstream
-// changes the target project, never the bound remote or acting account.
 export async function createVariants(provider, context, otherAccount, ask, records, parentFixture) {
   const github = provider === 'github';
   const gitlab = provider === 'gitlab';

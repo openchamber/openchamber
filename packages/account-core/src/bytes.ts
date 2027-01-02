@@ -113,7 +113,6 @@ export const randomBytes = (length: number): Uint8Array => crypto.getRandomValue
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const CROCKFORD_INDEX = new Map([...CROCKFORD].map((char, index) => [char, index]));
 
-/** A typed code as its canonical letters; it may still have a wrong length or letter. */
 export const readCrockford = (input: string): string =>
   input.replace(/[\s-]/g, '').toUpperCase().replace(/[IL]/g, '1').replace(/O/g, '0');
 

@@ -219,7 +219,14 @@ test "windows read the statuses again once the server has them after a reconnect
         let (more,early) = refresh_feed(mut pages,read,body.view_of()[0..9],false,1000000)
         assert more && !early && pages.routing_events.is_empty()
         let (_,done) = refresh_feed(mut pages,read,body.view_of()[9..body.len()],true,1000000)
-        assert done && told_kinds(pages.routing_events) == ["openchamber:session-statuses-ready"]
+        assert done && told_kinds(pages.routing_events) == ["openchamber:session-statuses-ready","openchamber:guests-changed"]
+        pages.routing_events.clear()
+        // A reconnect says nothing new of extensions.
+        pages.buffers.cancel(RECOVERY_ID)
+        assert pages.buffers.begin(RECOVERY_ID,ocproxy.Projection { path: "/api/session/active" })
+        let again = pages.activity.begin()
+        let (_,back) = refresh_feed(mut pages,again,body.view_of(),true,2000000)
+        assert back && told_kinds(pages.routing_events) == ["openchamber:session-statuses-ready"]
     }
 }
 

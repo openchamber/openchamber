@@ -148,7 +148,6 @@ try {
     assert.equal((await api('/oauth/status')).account, 'Fixture user');
     assert.deepEqual([exchanges, renewals, requests], [1, 1, 2]);
   });
-  // The account is connected and grants are persisted when policy changes.
   await run(async api => {
     await api('/oauth/start', 'POST', undefined, 404);
     await service(api, 404);

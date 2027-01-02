@@ -1,6 +1,3 @@
-// report.mjs WORK           counts tests and paths, writes WORK/results/report.json
-// report.mjs WORK --files   test files where our package differs from the baseline
-// report.mjs WORK NAME TEXT failure messages of run NAME in test files whose path contains TEXT
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -45,7 +42,6 @@ function importsOf(file) {
   }
   return imports.get(file);
 }
-// The module a test file is about: the longest path its name starts with, otherwise its first import.
 function subject(file) {
   let name = file.replace(/^server\//, '').replace(/\.test\.\w+$/, '');
   while (name.includes('/')) {
@@ -59,7 +55,6 @@ const main = load('main'), oursMain = load('ours-main');
 const group = { 'as main': {}, own: {} };
 for (const [title, test] of differs) {
   const there = oursMain.get(title), upstream = main.get(title);
-  // Gone or changed in main, passing with its version of the test, or failing on main itself.
   const follows = oursMain.size > 0 && [...oursMain.values()].some(t => t.file === test.file) && (!there || there.passed || upstream?.failed);
   (group[follows ? 'as main' : 'own'][subject(test.file)] ??= []).push(title);
 }

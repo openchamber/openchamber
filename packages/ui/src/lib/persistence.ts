@@ -383,8 +383,6 @@ const isSettingsRuntimeContextCurrent = (context: SettingsRuntimeContext): boole
   context.generation === _settingsRuntimeGeneration && context.runtimeKey === getRuntimeKey()
 );
 
-// The app address resolves when the request leaves, so a write made before a server
-// was chosen would land on the server the phone connects to next.
 const hasNoServerToSaveTo = (context: SettingsRuntimeContext): boolean => (
   isBundledAppPage() && isTransientRuntimeKey(context.runtimeKey)
 );

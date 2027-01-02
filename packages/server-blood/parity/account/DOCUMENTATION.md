@@ -104,3 +104,4 @@ One computer brings another one into the account of its person: it asks there fi
 ## outside.ts
 - `outside.ts`: This is the way out of a stand: an HTTP proxy that leads every https host to one local server whose certificate the servers under test trust, and it writes down where they wanted to go.
 - `startOutside`: The account service behind https is for scenes that prove nothing reaches it past the proxy.
+- `SILENT_HOSTS`: The scenes ask these names on purpose and nobody may answer: a picture past the proxy, the usage of a provider and the default relay; they lead to a closed port of the stand, and any other name still fails the run.

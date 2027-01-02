@@ -1,0 +1,17 @@
+#!/bin/bash
+# BLOOD_CC of the Mac package. Blood builds for macOS 14.4 or newer only, the app
+# supports 13. The one thing that needs 14.4 is replaced by cc.c.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+link=
+args=()
+for arg; do
+  case $arg in
+    *-apple-macosx[0-9]*) arg=${arg%%-apple-macosx*}-apple-macosx${OC_MAC_FLOOR:-13.0} ;;
+    -o) link=${link:-"$here/cc.c"} ;;
+    -c|-E|-S) link=no ;;
+  esac
+  args+=("$arg")
+done
+case $link in ''|no) set -- "${args[@]}" ;; *) set -- "$link" "${args[@]}" ;; esac
+exec "${OC_MAC_CC:-/usr/bin/clang}" "$@"

@@ -20,7 +20,16 @@ export function publicationScope(directory: string, target: WalkthroughTarget) {
   }
 }
 
-export async function publicationRequest(snapshot: { scope: string; current: () => boolean }, payload: Record<string, unknown>) {
+export type PublicationPayload = {
+  action: 'create' | 'read' | 'update' | 'revoke';
+  id?: string;
+  access?: 'pin' | 'public';
+  hours?: number;
+  title?: string | undefined;
+  html?: string;
+};
+
+export async function publicationRequest(snapshot: { scope: string; current: () => boolean }, payload: PublicationPayload) {
   const response = await runtimeFetch('/api/openchamber/share-pages/walkthrough', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     isCurrentVisit: snapshot.current,

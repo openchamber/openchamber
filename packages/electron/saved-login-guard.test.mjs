@@ -205,7 +205,11 @@ if (!scenario) {
   window.webContents.isLoading = () => false;
   const invoke = (command, args = {}) => handlers.get('openchamber:invoke')({ sender: window.webContents }, command, args);
   const page = async (owner, { url = '/api/session', headers, token = owner.__ocRuntimeConfig.clientToken } = {}) => {
-    const all = headers ?? { ...owner.__ocRuntimeConfig.requestHeaders, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+    let all = headers;
+    if (all == null) {
+      all = { ...owner.__ocRuntimeConfig.requestHeaders };
+      if (token) all.Authorization = `Bearer ${token}`;
+    }
     return chromiumFetch(`${address}${url}`, { headers: all }, owner.webContents.id).then(({ status }) => status, () => 'blocked');
   };
   const socket = async (owner) => {

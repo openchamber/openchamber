@@ -50,3 +50,7 @@ OC_BLOOD_PACKAGES=$kit/blood/pkgs OC_VOICE_SDK=$kit/sdk OC_NATIVE_PREFIX=$kit/sy
 ```
 
 See [distribution](../distribution/DOCUMENTATION.md) for macOS, Windows, arm64, Docker and Account builds.
+
+### Lab script notes
+
+`stand.mjs` runs a disposable server for curl with a private home, one Git project and a random password, never inheriting the developer environment because a shell can hold real keys that reach OpenCode; people may have their own OpenCode plugins and a stand must not change what agents get. A lasting profile is refused below `/tmp` and takes an interface only from beside `libexec`, where a stub is enough for HTTP work. `probe.mjs` reads before writes so a write cannot change what a read sees, skips routes that stop the server, end the session or reach the network, sends no body for GET and DELETE, and uses made-up ids so a 404 may mean no such id and should be compared with the old backend. Routes behind an off switch in the stand are not registered and stay in the source list only. Platform-guard's `mismatch` case copies another release over a component as an interrupted manual update would leave it, and every process gets a cleared environment with its own HOME, npm cache, prefix and profile. Dictation expects signed-out answers, status, bad input, the socket and dictation as the contract; model voices themselves may differ.

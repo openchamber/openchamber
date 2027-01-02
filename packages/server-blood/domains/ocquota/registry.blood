@@ -199,7 +199,8 @@ pub fn Registry.new() -> Registry {
     Registry { adapters: builtins(), pending: Map.new(), waiting: Map.new(), shared: Map.new(), delays: Map.new(), chosen: Map.new() }
 }
 
-priv fn valid_guest(id: str) -> bool {
+/// Whether an extension of this ID can have a provider of its own.
+pub fn valid_guest(id: str) -> bool {
     if id.is_empty() || id.len() > 28 { return false }
     for i in 0..id.len() {
         let b = id.byte(i)
@@ -227,6 +228,12 @@ pub fn Registry.reconcile(mut r: Registry, approved: Option<Vec<Extension>>) {
         let .Some(g) = guests.lookup(id) else { continue }
         r.adapters.push(Adapter { id: id.clone(), name: g.name.clone(), aliases: g.providers.clone(), guest: .Some(g) })
     }
+}
+
+/// The adapter of this provider, when an extension reports it.
+pub fn Registry.guest(r: Registry, id: str) -> Option<Adapter> {
+    for a in r.adapters { if a.id == id && a.guest.is_some() { return .Some(a.clone()) } }
+    .None
 }
 
 pub fn Registry.usage_page(r: Registry) -> Vec<Adapter> {

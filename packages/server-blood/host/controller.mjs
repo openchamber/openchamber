@@ -124,9 +124,6 @@ function desktopCallbacks(options, active) {
   };
 }
 
-// Answers the calls a server makes to the program that owns it. Each line is
-// the call's number and its JSON, and the answer repeats the number. `installed`
-// runs after an installed update and may return a ticket for the server.
 export function answerHostCalls(stream, { updater, forward, runtime, restartError = () => null, installed }) {
   const answer = async (method, argument) => {
     if (method === 'forward' && forward) {
@@ -286,7 +283,6 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
       active = true;
       disconnect = config.connectDesktop?.(desktopCallbacks(options, () => active));
       deadline.signal.throwIfAborted();
-      // The server takes requests before its OpenCode is up, and OpenCode can restart later.
       const follow = () => {
         setTimeout(async () => {
           if (!active) return;

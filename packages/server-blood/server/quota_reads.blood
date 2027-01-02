@@ -909,7 +909,9 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
                 let refused = std.sync.Atomic.new(0u32)
                 let limits = if id == "opencode-go" { quota_limits(config) } else { std.json.Value.Null }
                 // This client refuses private addresses, unlike the worker's own.
-                let response = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+                let response = if job.adapter.guest.is_some() {
+                    usage_guest_ask(config, pages, job.adapter, src.entries, at)
+                } else { provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                     quota_fetch(job.adapter, config, src, at, quota) { ask =>
                         // The policy, the session or the login can change between two reads.
                         if quota_guard(config, pages, meta, reader, direct).is_some() || quota_stale(quota, job.ticket) {
@@ -921,7 +923,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
                         if heard.dropped { refused.store(1, .SeqCst) }
                         heard
                     }
-                }
+                } }
                 if id == "opencode-go" { response = ocquota.with_budgets(response, limits) }
                 if refused.load(.SeqCst) != 0 {
                     // Not an answer of the provider. Whoever joined still has a right to one.
@@ -956,7 +958,10 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
         }
         if reply.status == 0 { continue }
         if quota_guard(config, pages, meta, reader, direct) is .Some(answer) { return .Denied(answer) }
-        if !direct && reply.status != 200 { return .Unavailable }
+        if !direct && reply.status != 200 {
+            let a = quota.with { mut r => r.guest(id) } ?? return .Unavailable
+            return .Row(ocquota.guest_refusal(a, reply, machine_time()) ?? return .Unavailable)
+        }
         return .Row(reply)
     }
     if quota_guard(config, pages, meta, reader, direct) is .Some(answer) { return .Denied(answer) }

@@ -72,7 +72,6 @@ let child;
 let closed;
 fs.writeFileSync(launch.settingsPath, JSON.stringify({ desktopUiPassword: config.uiPassword }), { mode: 0o600 });
 const windows = process.platform === 'win32';
-// One listing of everything. A question per process starts PowerShell again and again, and a busy Windows takes long over each.
 const processes = () => (windows
   ? execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) R" }'],
@@ -122,7 +121,6 @@ const connect = (window) => createServiceConnection({
   userDataDir: launch.userDataDir, buildId: launch.buildId, launchKey, log: console,
   handlers: {}, onNotification: (payload) => deliveries.push({ window, payload }),
   spawnService: async () => {
-    // The service before this one closes its channel and then ends, so its exit can arrive a moment later.
     if (child) assert.deepEqual(await closed, [0, null], 'The service before this one did not end cleanly');
     child = spawn(process.execPath, [...process.execArgv, serviceEntry], {
       env: buildServiceLaunchEnv(process.env, launch), stdio: 'inherit', windowsHide: true,
@@ -183,8 +181,6 @@ try {
   });
   assert.equal(browserGrant.status, 200);
   const browserKey = (await browserGrant.json()).token;
-  // A signed-in browser's URL key opens sockets from the packaged app's origin,
-  // as it did on the Node server. A key nobody issued opens nothing.
   for (const route of routes) {
     (await desktopSocket(base, route, browserKey, true)).close();
     await desktopSocket(base, route, 'not-issued', false);
@@ -217,7 +213,6 @@ try {
   assert.equal(next.port, info.port);
   assert.equal(nativePid(), pid);
   let observed = await probeRunningService(launch);
-  // Its OpenCode starts after the server already takes requests.
   for (let i = 0; i < 100 && observed.workingSessions === null; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     observed = await probeRunningService(launch);

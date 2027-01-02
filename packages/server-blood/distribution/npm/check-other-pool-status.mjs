@@ -38,7 +38,6 @@ async function exercise(root) {
   return result;
 }
 
-// Replies count like any other task until a pool carries coordinator requests.
 const replies = poolStatus => poolStatus({ poolId: 'pool_id', limit: 1, state: 'running', roles: [profile], tasks: [
   { ...base, key: 'work', state: 'running', attempt: { profile, admitted: false, claimedAt: 1 } },
   { ...base, key: 'answer', state: 'queued', replyTo: 'done', queuedAt: 3 },
@@ -60,7 +59,6 @@ function coordinated(poolStatus) {
   ] }, [], () => null, 60_001);
 }
 
-// The 2.12.1 fields that the current upstream omits. Everything else must match it exactly.
 function split({ free, ...status }) {
   const resources = status.tasks.map(task => task.resources);
   const tasks = status.tasks.map(({ resources: names, ...task }) => names?.length ? { ...task, resources: names } : task);

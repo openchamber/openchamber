@@ -150,3 +150,7 @@ The plugin bridge can resolve slowly. Seeding `writes` with the open promise kee
 ### Why a phone's relay WebSocket connects through the native bridge
 
 Capacitor's WebSocket cannot carry the proxy headers the runtime needs, so `openRuntimeWebSocket` picks the bridge only for same-origin URLs and falls back to a browser socket otherwise.
+
+### Socket module placement
+
+The Blood npm bridge imports these socket helpers, so they live outside the browser tunnel client.

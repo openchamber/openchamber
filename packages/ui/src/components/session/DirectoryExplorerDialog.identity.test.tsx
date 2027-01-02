@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { createTestRuntimeAPIs } from '@/contexts/testing/appContexts';
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
-import type { RuntimeAPIs } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import * as actualDialog from '@/components/ui/dialog';
@@ -62,7 +62,9 @@ test('a folder that differs from an added one only in case can be added where bo
   document.body.appendChild(host);
   const root = createRoot(host);
   // SAFETY: the folder view reads only the runtime descriptor; the Git surfaces stay idle here.
-  const apis = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, git: {}, sourceControl: {} } as unknown as RuntimeAPIs;
+  const apis = createTestRuntimeAPIs();
+  Object.defineProperty(apis, 'git', { value: {} });
+  Object.defineProperty(apis, 'sourceControl', { value: {} });
   const rowText = (name: string) => [...dom.document.querySelectorAll('span[dir="auto"]')]
     .find((element) => element.textContent === name)?.parentElement?.textContent ?? '';
   try {

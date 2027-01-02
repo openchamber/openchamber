@@ -1,7 +1,3 @@
-// Extensions on Windows, with a profile the previous server left behind.
-// node check-extensions.mjs <openchamber-server.exe> <folder with git.exe> [wine]
-// WINE_POWERSHELL names a folder whose powershell.exe does DPAPI, since Wine has none.
-// On Linux it needs a private Wine prefix and loopback-only network namespace.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
@@ -22,7 +18,8 @@ const win = path => (native ? path : 'C:' + path.slice(drive.length)).replaceAll
 const seen = path => path.startsWith(drive) ? win(path) : `Z:${path}`.replaceAll('/', '\\');
 const home = mkdtempSync(native ? join(realpathSync.native(tmpdir()), 'Ext ') : drive + '/Ext ').replaceAll('\\', '/');
 const program = native ? join(tools, 'git.exe') : '/usr/bin/git';
-const clean = {HOME: home, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH, ...(native ? {SystemRoot: process.env.SystemRoot} : {})};
+const clean = {HOME: home, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH};
+if (native) clean.SystemRoot = process.env.SystemRoot;
 const git = (cwd, ...args) => execFileSync(program, args, {cwd, encoding: 'utf8', env: clean}).trim();
 
 const packageOf = (id, version) => ({
@@ -59,16 +56,17 @@ const zip = files => {
   return Buffer.concat([...parts, ...index, end]);
 };
 
-// Git's own protocol over http, reached through a name the server lets extensions come from.
 const peer = createServer(async (req, res) => {
   const {pathname, search} = new URL(req.url, 'http://localhost');
   const input = [];
   for await (const chunk of req) input.push(chunk);
   const body = Buffer.concat(input);
-  const data = execFileSync(program, ['http-backend'], {input: body, env: {...clean, GIT_PROJECT_ROOT: `${home}/served`, GIT_HTTP_EXPORT_ALL: '1',
+  const env = {...clean, GIT_PROJECT_ROOT: `${home}/served`, GIT_HTTP_EXPORT_ALL: '1',
     REQUEST_METHOD: req.method, PATH_INFO: pathname, QUERY_STRING: search.slice(1), CONTENT_TYPE: req.headers['content-type'] ?? '',
-    CONTENT_LENGTH: String(body.length), ...(req.headers['git-protocol'] ? {GIT_PROTOCOL: req.headers['git-protocol']} : {}),
-    ...(req.headers['content-encoding'] ? {HTTP_CONTENT_ENCODING: req.headers['content-encoding']} : {})}});
+    CONTENT_LENGTH: String(body.length)};
+  if (req.headers['git-protocol']) env.GIT_PROTOCOL = req.headers['git-protocol'];
+  if (req.headers['content-encoding']) env.HTTP_CONTENT_ENCODING = req.headers['content-encoding'];
+  const data = execFileSync(program, ['http-backend'], {input: body, env});
   const split = data.indexOf('\r\n\r\n');
   for (const header of data.subarray(0, split).toString().split('\r\n')) {
     const [key, value] = header.split(': ');
@@ -98,8 +96,9 @@ const start = async () => {
   });
 };
 const ask = async (method, path, body, type = 'application/json') => {
-  const response = await fetch(url + path, {method, headers: {authorization: `Bearer ${secret}`, 'content-type': type},
-    ...(body ? {body: Buffer.isBuffer(body) ? body : JSON.stringify(body)} : {}), signal: AbortSignal.timeout(60000)});
+  const init = {method, headers: {authorization: `Bearer ${secret}`, 'content-type': type}, signal: AbortSignal.timeout(60000)};
+  if (body) init.body = Buffer.isBuffer(body) ? body : JSON.stringify(body);
+  const response = await fetch(url + path, init);
   const text = await response.text();
   try { return [response.status, JSON.parse(text)]; } catch { return [response.status, text]; }
 };
@@ -114,7 +113,6 @@ const hash = text => createHash('sha256').update(text).digest('hex');
 const vault = `${profile}/plugin-secrets-vault`;
 const sealed = () => existsSync(vault) ? readdirSync(vault).filter(name => name.endsWith('.sealed')).length : 0;
 const installation = '11111111-2222-4333-8444-555555555555';
-// The key the previous server kept for the extension of its profile.
 const oldKey = text => {
   const script = `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Security; $raw = [Console]::In.ReadToEnd().Trim(); $out = [System.Security.Cryptography.ProtectedData]::Protect([Convert]::FromBase64String($raw), $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))`;
   const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script];
@@ -125,7 +123,6 @@ const oldKey = text => {
   writeFileSync(`${vault}/${hash(account)}.sealed`, ran.stdout.trim());
   writeFileSync(`${profile}/guest-plugin-options.json`, JSON.stringify({guests: {before: {tone: 'old'}}, secrets: {before: {installationId: installation, fields: {apiKey: 'old-version'}}}}, null, 2));
 };
-// What the plugin itself, inside OpenCode, got as its key.
 const pluginGot = async (id, key) => {
   const file = `${profile}/seen-${id}`, end = Date.now() + 60000;
   for (;;) {
@@ -143,7 +140,6 @@ const works = async (id, root, version) => {
 };
 try {
   for (const dir of ['Temp', 'Local', 'Roaming', 'work', 'served', '.config/openchamber/extensions']) mkdirSync(`${home}/${dir}`, {recursive: true});
-  // What the previous server wrote: native paths.
   put(`${profile}/extensions/before`, packageOf('before', '1.0.0'));
   writeFileSync(`${profile}/extensions.json`, JSON.stringify({paths: [copies('before')], installedIds: {[copies('before')]: 'before'}, sources: {[copies('before')]: 'zip'},
     guestFolders: {before: [win(`${home}/work`)]}, storageIds: {before: installation}}, null, 2));

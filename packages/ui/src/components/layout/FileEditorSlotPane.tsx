@@ -10,7 +10,6 @@ export const FileEditorSlotPane: React.FC<{ shown: boolean; interactive: boolean
   const ref = React.useRef<HTMLDivElement | null>(null);
   const { className, inert } = guestPaneVisibility(shown);
 
-  // external: Chromium lets a cross-origin frame that became inert keep the keyboard, and take it back with its own focus().
   React.useLayoutEffect(() => {
     if (shown) return;
     const isInside = (element: Element | null) => ref.current?.contains(element) ?? false;
@@ -24,7 +23,6 @@ export const FileEditorSlotPane: React.FC<{ shown: boolean; interactive: boolean
       focused.blur();
       if (outside instanceof HTMLElement && outside.isConnected) outside.focus({ preventScroll: true });
     };
-    // The frame holds the keyboard only once the window's own blur is over.
     let cancelRelease = () => {};
     const releaseAfterBlur = () => {
       cancelRelease();

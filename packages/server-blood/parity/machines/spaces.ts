@@ -193,6 +193,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): SpaceScenes => ({
   'requests, chats and events of a space': async (play) => {
     const windows = await play.listen(play.hub, '/api/openchamber/events');
     const events = await play.listen(play.hub, '/api/event');
+    const window = await play.socket(play.hub);
     const made = await make(play, toolsOf(play));
     const { docker, id, folder } = made;
     docker.calls.splice(0); docker.inside.splice(0);
@@ -230,10 +231,13 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): SpaceScenes => ({
     for (const tag of ['ready-', 'permission-', 'question-']) await rang(tag);
     docker.say(id, '/api/event', { id: 'e9', type: 'session.execution.failed', data: { ...chat, error: { message: 'It broke' } }, location: { directory: folder } });
     await rang('error-');
+    const calm = () => window.events.filter((event) => JSON.stringify(event).includes('"phase":"idle"')).length;
+    for (let i = 0; i < 80 && calm() < 3; i += 1) await Bun.sleep(250);
     const mine = (list: Json[]) => list.filter((item: any) => /inside|foreign|space|invented/.test(JSON.stringify(item)) && item?.type !== 'openchamber:space-progress');
     const order = (item: any) => `${item.type} ${item.properties?.tag ?? ''}`;
     play.note('window events', mine(windows.events).sort((one, two) => order(one).localeCompare(order(two))));
     play.note('chat events', mine(events.events));
+    play.note('socket events', mine(window.events).sort((one, two) => order(one).localeCompare(order(two))));
     for (const [name, target, more] of [['terminal', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, {}], ['signed out', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { cookie: '' }], ['unknown', `/api/echo/socket?directory=${encodeURIComponent(folder)}`, {}],
       ['other page', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { origin: 'https://example.com' }], ['no such space', '/api/terminal/ws?directory=%2Fspaces%2Fbbbbbbbbbbbb%2Fapp', {}], ['by path', `/api/spaces/${id}/terminal/ws`, {}]] as const) play.note(`socket ${name}`, await socket(play, target, more));
     docker.down.server = true; await docker.cut();

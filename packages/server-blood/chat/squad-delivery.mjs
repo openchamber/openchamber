@@ -1,4 +1,3 @@
-// Run with isolated.sh node chat/squad-delivery.mjs SERVER LIB [park|peer|passes].
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -9,7 +8,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { cleanup, launch, profile, readReply, root, sibling, toolReply } from './fixtures.mjs';
 
 const [, , binary, lib, selected] = process.argv;
-// The desktop host owns schedule.lock and drives the real squad scheduler.
 const token = `oc_client_desktop_${randomUUID()}`;
 const commands = new Map();
 const calls = [];
@@ -204,7 +202,6 @@ async function peers(owner) {
   assert.deepEqual(pool(recipient).messages.map(m => m.pending), [['coordinator']]);
   assert.equal(pool(outsider).messages.length, 0);
   await cleanup.pop()();
-  // Pre-mailbox records had no messages array. A missing field must not break another squad's queue.
   const db = new DatabaseSync(database);
   try {
     assert.equal(db.prepare("update pools set body=json_remove(body,'$.messages') where id=?")

@@ -286,7 +286,7 @@ static void run(int mode) {
     assert(supervisor >= 0);
     if (!supervisor) {
         witness = mode == 3 ? 1 : mode == 4 ? 2 : 0;
-        supervise(input[0], ready[1], receipt[1], cancel[0], ".", NULL, NULL, limit);
+        supervise(input[0], ready[1], receipt[1], cancel[0], ".", NULL, NULL, limit, 0);
         _exit(82);
     }
     close(input[0]);

@@ -6,7 +6,6 @@ import { useConfigStore } from '@/stores/useConfigStore';
 const BASE_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 4_000;
 
-/** Repeats a failed app initialization while `wanted`. A new `epoch` starts the attempts over. */
 export const useInitializationRetry = ({ wanted, epoch, maxAttempts = Infinity, onExhausted }: {
   wanted: boolean;
   epoch?: number;
@@ -29,8 +28,6 @@ export const useInitializationRetry = ({ wanted, epoch, maxAttempts = Infinity, 
         onExhausted?.();
         return;
       }
-      // Each attempt already waits for OpenCode on the server (a held health
-      // probe), so the gap between attempts stays short.
       cancelWait = afterDelay(Math.min(BASE_DELAY_MS * 2 ** (attempts - 1), MAX_DELAY_MS), () => void retry());
     };
 

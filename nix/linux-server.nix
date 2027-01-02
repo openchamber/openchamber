@@ -63,7 +63,6 @@ in stdenv.mkDerivation {
     grep '  include/' distribution/voice.sha256 > headers
     export OC_NIX_VOICE_MANIFEST="$TMPDIR/voice.sha256"
     cat headers voice-libs > "$OC_NIX_VOICE_MANIFEST"
-    export OC_VOICE_ARM64_SHA256=$(sha256sum < voice-libs | cut -d' ' -f1)
     cd ../..
   '';
   buildPhase = ''

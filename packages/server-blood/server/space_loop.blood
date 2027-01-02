@@ -41,8 +41,9 @@ priv fn space_retry(failures: u64) -> u64 {
 }
 
 priv fn space_inject(mut p: Pages, id: str, event: std.json.Value, now: u64) {
-    node_remote_event(mut p, id, "space", event, now)
-    node_event_window(mut p, "data: ${event.encode()}\n\n")
+    let heard = node_remote_event(mut p, id, "space", event, now)
+    let own = field_text(event, "type").starts_with("openchamber:")
+    node_event_window(mut p, .Space(id.clone()), if own { "global" } else { field_text(space_at(event, "location"), "directory") }, event.clone(), heard)
 }
 
 priv fn space_control_say(mut p: Pages, kind: str, fields: str) { node_window_notice(mut p, "{\"type\":\"$kind\",\"properties\":{$fields}}") }

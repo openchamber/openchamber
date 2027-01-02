@@ -20,3 +20,7 @@ supervised Node PID and duplex pipe. Windows checks the live PID and requires
 sibling executables. Managed plugins require the packaged module tree under
 the test entry. On Linux the next server can adopt a surviving Core, so the
 fixture holds its lease across both restarts.
+
+### Chat harness and scheduling notes
+
+Pre-mailbox squad records had no `messages` array, and a missing field must not break another squad's queue; the desktop host owns `schedule.lock` and drives the real squad scheduler. Heap enumeration can take longer than the reconnect deadline under CPU pressure. In the fixture provider, Core offers the listed tools only inside `execute` where a refusal throws, an unknown action or broken script also throws and only a named refusal is a reply, and leaving out mode and window still finds the provider's only window. A lead wakes for each decision and once per finished request, never per member.

@@ -714,7 +714,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             if changed {
                 settings_applied(config, pages)
                 // Unlike an installed extension, a new policy is told to every window.
-                pages.with_mutex { mut p => p.routing_events.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#) }
+                pages.with_mutex { mut p => p.routing_events.push(GUESTS_FOR_ALL.clone()) }
             }
         }
         for id in expired { reset_streams(id, peers, events, reg, pages) }
@@ -747,6 +747,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 notices.push(r#"{"type":"openchamber:agent-memory-changed","properties":{"scope":"global"}}"#)
             }
             // Kept off the general socket, as on web.
+            if std.mem.replace(mut p.usage_guests.changed, false) {
+                notices.push(r#"{"type":"openchamber:quota-providers-changed","properties":{}}"#)
+            }
             if std.mem.replace(mut p.guests_changed, false) {
                 p.control_events.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
             }
@@ -824,15 +827,21 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         if !lively && config.native_voice { lively = voice.with_mutex({ mut h => !h.streams.is_empty() }) || !voice_sockets.with({ mut list => list.is_empty() }) }
         events.with { mut feeds =>
             if resume && !ensure_feed(mut feeds, config.root) { return }
-            let (live, foldered) = pages.with_mutex { mut p =>
+            let (live, foldered, far) = pages.with_mutex { mut p =>
                 let notices = std.mem.take(mut p.live_notices)
                 for event in p.activity.cooled(machine_time()) { notices.push(event.clone()) }
+                for event in node_remotes_cool(mut p, machine_time()) { notices.push(event.clone()) }
                 notice_share(mut p, notices)
-                (move notices, folder_events_take(mut p))
+                (move notices, folder_events_take(mut p), std.mem.take(mut p.far_news))
             }
             for feed in mut feeds {
                 if resume { feed.running = true }
                 show_notices(mut feed, live)
+                for item in far {
+                    let delivery = feed.hub.remote(item.owner, item.directory, item.payload)
+                    live_event(mut feed, delivery, item.payload, std.sys.Clock.now())
+                    show_notices(mut feed, item.notices)
+                }
                 for (folder, event) in foldered { publish_local(mut feed, [event.clone()], folder) }
                 for id in learned { feed.gate.hide(.Host, id); feed.hub.hide(.Host, id) }
                 publish_local(mut feed, changes)
@@ -1445,9 +1454,14 @@ priv fn folder_events_take(mut p: Pages) -> Vec<(str, str)> {
     out
 }
 
+// Told to every window on every channel, and without properties, unlike a change of one extension.
+priv const GUESTS_FOR_ALL: str = r#"{"type":"openchamber:guests-changed"}"#
+
 priv fn panel_only(frame: str) -> bool {
+    if frame == GUESTS_FOR_ALL { return false }
     for kind in ["scheduled-task-ran", "session-created", "agent-memory-changed", "browser-provider-reset", "file-open-request", "plan-open-request", "worktree-changed",
-        "settings-changed", "themes-changed", "quota-credentials-changed", "source-control-providers-changed", "tracker-providers-changed"] {
+        "settings-changed", "themes-changed", "guests-changed", "guest-plugin-options-changed", "source-control.activity", "source-control-providers-changed",
+        "tracker-providers-changed", "quota-providers-changed", "quota-credentials-changed"] {
         if frame.starts_with("{\"type\":\"openchamber:$kind\"") { return true }
     }
     false

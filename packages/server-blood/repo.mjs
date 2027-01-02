@@ -18,7 +18,6 @@ const git = (...args) => execFileSync('/usr/bin/git', args, { cwd: base, encodin
 const children = [];
 async function serve(root, ownerProfile) {
   const token = randomUUID();
-  // unshare -Ur grants namespace root permission to read even the mode-000 fixture.
   const [command, ...args] = process.platform === 'linux' && process.geteuid() === 0
     ? ['/usr/bin/setpriv', '--bounding-set=-dac_override,-dac_read_search', process.argv[2]]
     : [process.argv[2]];
@@ -61,7 +60,6 @@ try {
   await initial('identities', 400, 'POST', { ...dev, sshKey: 'forbidden' });
   assert.equal((await initial('identities', 200, 'POST', dev)).id, dev.id);
   assert.equal(statSync(`${profile}/git-identities.json`).mode & 0o777, 0o600);
-  // Hand off the profile after exit. Concurrent worktrees share only Git state.
   const [child, exit] = children.pop();
   child.kill('SIGTERM');
   assert.deepEqual(await exit, [0, null]);

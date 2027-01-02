@@ -44,7 +44,6 @@ const env = { HOME: home, PATH: '/usr/bin:/bin', OPENCHAMBER_LOCAL_DIRECTORY: pr
 const replies = [];
 const searches = new Set();
 const composer = () => page.locator('#root [contenteditable=true]:visible, #root textarea:visible').first();
-// History also shows "Local", even before the composer has a model.
 const waitForModel = () => page.locator('[data-chat-input-footer]:visible').getByText('Local', { exact: true }).waitFor();
 const visible = text => page.getByText(text, { exact: true }).filter({ visible: true }).first();
 const button = name => page.getByRole('button', { name, exact: true }).first();
@@ -87,8 +86,6 @@ async function open() {
       console.log(r.status(), path);
     }
   });
-  // Observe the first sidebar read on each fresh login. A retry can hide
-  // an empty-index 503 both before and after the server restart.
   const firstChildren = response('/api/openchamber/session-index/children');
   await page.goto(`http://${lan.address}:${port}`, { waitUntil: 'domcontentloaded' });
   assert.equal(await page.evaluate(() => navigator.onLine), true);
@@ -165,7 +162,6 @@ try {
   console.log('History bytes', messages.length);
   assert.ok(messages.includes(file.buffer.toString('base64')));
   assert.ok(messages.includes('first prompt'));
-  // The attachment is inline in the same user message as the prompt.
   await page.getByText(/^first prompt\b/).filter({ visible: true }).first().waitFor();
   for (const text of [file.name, 'First answer', 'Queue delivered']) await visible(text).waitFor();
   await waitForModel();

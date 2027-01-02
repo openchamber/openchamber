@@ -151,8 +151,6 @@ try {
   const denied = await fetch(`${base}/api/session/${closed}`, { headers: { ...headers, 'x-opencode-directory': tree } });
   assert.equal(denied.status, 403);
   release();
-  // The active list hides revoked sessions. Verify Core's actual outcome
-  // after a later event has made it through the same delivery queue.
   await turn(barrier, 'last-turn', 1, 'succeeded');
   expect(barrier, 4, 'completed', 'b');
   const readReceipts = () => JSON.parse(readFileSync(`${profile}/linear-session-status.json`));

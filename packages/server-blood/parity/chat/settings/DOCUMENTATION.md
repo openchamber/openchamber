@@ -10,3 +10,5 @@
 - `field-foreign` sends what the old server takes from nobody: computed answers, state of one window, what the desktop app writes itself, old names and unknown names.
 - Skipped files hold random names or what the server prepares for OpenCode. Other groups compare them.
 - In `field-news` a window knows its own save by the `client` name it sent, and the general socket stays silent.
+- `isolatedSpacesSshHost` names the machine by number. With isolated spaces on, both servers connect to it, and a name would be asked of the network.
+- The general socket greets a client after a restart when the server is up again. Whether that falls inside the scene depends on the load, so the greetings are not compared. Any other event there still is.

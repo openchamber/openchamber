@@ -71,8 +71,8 @@ func untar(data []byte, visit func(*tar.Header, io.Reader)) {
 }
 
 type inputs struct {
-	archives, npm, bun, checkout, app, brew, voice, bottles, info, tag, rename, sign string
-	coreOnly, noVoice                                                                bool
+	archives, npm, bun, checkout, app, brew, libs, voice, bottles, info, tag, rename, sign string
+	coreOnly, noVoice                                                                      bool
 }
 type metadata map[string]any
 
@@ -200,7 +200,7 @@ func installCore(modules, kit, digest string) {
 func collect(action string, args []string) {
 	var in inputs
 	flags := flag.NewFlagSet(action, flag.ExitOnError)
-	for key, dest := range map[string]*string{"bun-cache": &in.bun, "npm-cache": &in.npm, "archives": &in.archives, "checkout": &in.checkout, "app": &in.app, "brew": &in.brew, "voice": &in.voice, "bottles": &in.bottles, "bottle-info": &in.info} {
+	for key, dest := range map[string]*string{"bun-cache": &in.bun, "npm-cache": &in.npm, "archives": &in.archives, "checkout": &in.checkout, "app": &in.app, "brew": &in.brew, "libs": &in.libs, "voice": &in.voice, "bottles": &in.bottles, "bottle-info": &in.info} {
 		flags.StringVar(dest, key, "", "local path")
 	}
 	flags.StringVar(&in.tag, "bottle-tag", "arm64_golden_gate", "bottle tag")

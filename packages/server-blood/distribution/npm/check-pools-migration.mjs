@@ -52,7 +52,6 @@ try {
   assert.equal(view.pool.tasks[1].legacyVerify, true);
   assert.equal(view.page.facts[0].text, 'port 80');
   assert.equal(view.status.tasks[1].sessionId, 'ses');
-  // A build with the 2.12.1 status also returns resources for every task. The current upstream omits an empty one.
   for (const task of view.status.tasks) {
     if (view.status.free !== undefined) assert.ok(Array.isArray(task.resources));
     if (!task.resources?.length) delete task.resources;

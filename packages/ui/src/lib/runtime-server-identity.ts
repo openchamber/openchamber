@@ -57,7 +57,6 @@ export const askServerId = (
   timeoutMs = SERVER_IDENTITY_TIMEOUT_MS,
 ): Promise<ServerAnswer> => withTimeLimit(timeoutMs, (signal) => readServerId(address, requestHeaders, signal));
 
-/** A gateway may refuse a plain /health. Only then do its saved headers go out, never the token. */
 export const askSavedServerId = (
   address: string,
   gatewayHeaders: Record<string, string> | null | undefined,
@@ -69,7 +68,7 @@ export const askSavedServerId = (
   return readServerId(address, Object.fromEntries(gateway), signal);
 });
 
-const parseJson = (body: string): unknown => {
+const parseJson = (body: string) => {
   try {
     return JSON.parse(body);
   } catch {
@@ -87,7 +86,6 @@ type ExpectedServer = {
 };
 
 const WAKE_TICK_MS = 15_000;
-// Browsers slow a hidden page's timers to one a minute, so only a longer silence means the device slept.
 const WAKE_GAP_MS = 90_000;
 const REFUSAL_RECHECK_MS = 30_000;
 
@@ -179,7 +177,6 @@ const ask = (server: ExpectedServer): Promise<'same' | 'other' | null> => {
   return server.asking;
 };
 
-/** Whether the saved login may go out. Rejects while nobody answers, or when the window moved to another address meanwhile. */
 export const confirmRuntimeServer = async (): Promise<boolean> => {
   const server = expected;
   if (!server) return true;

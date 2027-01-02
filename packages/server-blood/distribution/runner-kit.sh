@@ -3,17 +3,11 @@ set -euo pipefail
 arch=${1:?Expected x64 or arm64}
 case "$arch:$(uname -sm)" in
   'x64:Linux x86_64') machine='Advanced Micro Devices X86-64' ;;
-  'arm64:Linux aarch64')
-    machine=AArch64
-    [[ ${OC_VOICE_ARM64_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || {
-      echo 'Pin OPENCHAMBER_LINUX_ARM64_VOICE_SHA256 before building arm64' >&2
-      exit 1
-    }
-    ;;
+  'arm64:Linux aarch64') machine=AArch64 ;;
   *) echo "Expected a native Linux $arch runner" >&2; exit 1 ;;
 esac
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v4}
-[[ $kit == /* && -s $kit/SHA256SUMS && -d $kit/blood/pkgs && -d $kit/sysroot/usr/lib/$(uname -m)-linux-gnu ]] || {
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v5}
+[[ $kit == /* && -s $kit/SHA256SUMS && -d $kit/blood/pkgs && -d $kit/sysroot/usr/lib/$(uname -m)-linux-gnu && -x $kit/toolchain/bin/clang ]] || {
   echo "Provision $kit or configure the $arch kit URL and digest" >&2
   exit 1
 }
@@ -25,6 +19,8 @@ done
 [[ $(blood --version) == 'blood 0.0.30 '* ]]
 [[ $(go env GOVERSION) == go1.27* && $(go env GOARCH) == "$(dpkg --print-architecture)" ]]
 [[ $(bun --version) == 1.4.5 && $(bun -e 'console.log(process.arch)') == "$arch" ]]
+# The package carries this Bun. The usual one of x64 needs AVX2.
+cmp "$(realpath "$(command -v bun)")" "$kit/bin/bun"
 [[ $(/usr/bin/node -p 'process.versions.node.split(".")[0]+":"+process.arch') == "24:$arch" ]]
 {
   echo "OC_BLOOD_KIT=$kit"

@@ -74,3 +74,4 @@ A listener who leaves while others wait for the same engine gives up the place (
 - The odd requests to speech addresses end with a second on the dictation socket: a request without a voice starts a fetch, and that fetch has to stay in its scene.
 - A scene that starts a download waits until the status names no running download, because a download is refused or done whenever the machine gets to it.
 - Without a model the local dictation starts to fetch it and tells a failure once, so each of those scenes begins with an empty model folder.
+- The address nobody knows has a label of 64 letters: a lookup fails with the same `ENOTFOUND` as an unknown name, but the resolver refuses it itself and asks no DNS server, which the stand would report.

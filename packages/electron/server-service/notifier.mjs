@@ -53,7 +53,6 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
       child.once('error', done);
       child.stdin.end(input);
     })).catch((error) => {
-      // spawn throws when the machine is out of file handles; the next notification still gets its turn.
       log.warn('[service] the notifier could not start:', error?.message || error);
     });
   };

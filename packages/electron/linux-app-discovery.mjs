@@ -28,7 +28,6 @@ const LINUX_CLI_BY_APP_ID = {
   'sublime-text': 'subl',
 };
 
-// Each of these is part of another product's name.
 const EXACT_DESKTOP_NAMES = new Set(['antigravity', 'antigravity ide', 'visual studio']);
 
 const uniqueStrings = (values) => {

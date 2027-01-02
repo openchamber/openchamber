@@ -19,7 +19,7 @@ uint64_t oclaunch_pid(void) { return (uint64_t)getpid(); }
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/pidfd.h>
+#include <linux-floor.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -73,7 +73,7 @@ int32_t oclaunch_image(int32_t attach) {
         attempted = 1;
         parent = getppid();
         snprintf(executable,sizeof executable,"/proc/%d/exe",parent);
-        lifetime = pidfd_open(parent,0);
+        lifetime = (int)syscall(oc_sys_pidfd_open,parent,0);
         image = open(executable,O_RDONLY|O_CLOEXEC);
         if (OC_OWNER_IMAGE[0] == '/' && current() && matches_build() && current()) return 1;
     } else if (!attach && current()) return 1;

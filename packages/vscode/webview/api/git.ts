@@ -417,7 +417,6 @@ export const createVSCodeGitAPI = (): GitAPI => ({
       return requestWorktreeBootstrapStatus(directory);
     },
     create: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
-      // The project's create command runs before the answer and may take minutes.
       return sendBridgeMessageWithOptions<GitWorktreeCreateResult>('api:git/worktrees', {
         directory,
         method: 'POST',

@@ -1,16 +1,16 @@
 // Starts world.mjs for a stand: a certificate every server trusts, a hosts file that leads the
-// public names to this machine, and one address per server. Blood refuses private addresses for
+// public names to this machine and names the machine itself (git asks for it), and one address per server. Blood refuses private addresses for
 // public hosts, so the addresses only look public: they live on lo and end with the stand.
 import { spawn, spawnSync } from 'bun';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 
 export const hosts = ['api.anthropic.com', 'platform.claude.com', 'console.anthropic.com', 'chatgpt.com', 'auth.openai.com', 'api.openai.com', 'api.cline.bot', 'api2.cursor.sh', 'cursor.com', 'api.deepinfra.com',
   'api.deepseek.com', 'exe.dev', 'hyper.charm.land', 'api.z.ai', 'open.bigmodel.cn', 'api.kimi.com', 'api.kimi.ai', 'api.moonshot.ai', 'openrouter.ai', 'nano-gpt.com', 'api.github.com', 'github.com',
   'ghe.example.com', 'api.ghe.example.com', 'api.minimax.io', 'www.minimax.io', 'api.minimaxi.com', 'www.minimaxi.com', 'ollama.com', 'pass.wafer.ai', 'opencode.ai', 'console.opencode.ai', 'api.neuralwatt.com', 'portal.neuralwatt.com',
   'api.kilo.ai', 'app.kilo.ai', 'zenmux.ai', 'grok.com', 'auth.x.ai', 'accounts.x.ai', 'api.x.ai', 'management-api.x.ai', 'api.mistral.ai', 'console.mistral.ai', 'gateway.example.com', 'push.example.com', 'push2.example.com',
-  'api.push.apple.com', 'api.sandbox.push.apple.com', 'api.openchamber.dev', 'api.ngrok.com', 'api.trycloudflare.com', 'relay.example.com', 'registry.npmjs.org', 'models.dev', 'fcm.googleapis.com', 'oauth2.googleapis.com',
+  'api.push.apple.com', 'api.sandbox.push.apple.com', 'api.openchamber.dev', 'api.ngrok.com', 'api.trycloudflare.com', 'relay.example.com', 'relay.openchamber.dev', 'registry.npmjs.org', 'models.dev', 'fcm.googleapis.com', 'oauth2.googleapis.com',
   'downloads.openchamber.dev', 'npm.example.com', 'proxy.example.com', 'huggingface.co', 'raw.githubusercontent.com', 'files.pythonhosted.org', 'speech.example.com', 'host.docker.internal',
   'else.example', 'tracker.example.com', 'forge.example.com', 'gitlab.com', 'gitlab.example.com', 'gitea.example.com', 'codeberg.org', 'forgejo.example.com', 'gerrit.example.com', 'linear.app', 'api.linear.app', 'uploads.linear.app'];
 
@@ -34,7 +34,7 @@ export async function openWorld(count: number) {
     const address = `11.77.${process.pid % 250}.${(Math.floor(process.pid / 250) % 30) * 8 + i + 1}`;
     run([...ip, 'addr', 'add', `${address}/32`, 'dev', 'lo']);
     addresses.push(address);
-    writeFileSync(file(`hosts-${i}`), `127.0.0.1 localhost\n${hosts.map((host) => `${address} ${host}`).join('\n')}\n`);
+    writeFileSync(file(`hosts-${i}`), `127.0.0.1 localhost elsewhere.example.com\n127.0.1.1 ${hostname()}\n${hosts.map((host) => `${address} ${host}`).join('\n')}\n`);
   }
   const child = spawn(['node', path.join(import.meta.dir, 'world.mjs'), file('leaf.key'), file('leaf.pem'), file('port'), ...addresses], { stdout: 'inherit', stderr: 'inherit' });
   for (let i = 0; !existsSync(file('port')) || readFileSync(file('port'), 'utf8') === ''; i += 1) {

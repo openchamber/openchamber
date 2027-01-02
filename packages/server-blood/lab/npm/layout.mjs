@@ -1,5 +1,3 @@
-// layout.mjs WORK NAME TESTS PACKAGE: puts the test files of WORK/TESTS beside a built server in WORK/run/NAME.
-// PACKAGE is a packages/web directory with build/server, either a reference or an installed package.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -14,7 +12,6 @@ fs.mkdirSync(build, { recursive: true });
 fs.symlinkSync(path.join(source, 'node_modules'), path.join(root, 'node_modules'));
 for (const p of ['account-core', 'sdk', 'ui']) copy(path.join(source, 'packages', p), path.join(root, 'packages', p));
 for (const p of ['test', 'bin', 'src', 'scripts', 'node_modules']) copy(path.join(source, 'packages/web', p), path.join(web, p));
-// Tests reach these by paths relative to server/, which sits one level deeper in a build.
 for (const link of ['test', 'bin', 'src', 'scripts']) fs.symlinkSync(`../${link}`, path.join(build, link));
 fs.symlinkSync(path.join(source, 'scripts'), path.join(root, 'packages/scripts'));
 for (const p of ['account-core', 'sdk', 'ui']) fs.symlinkSync(`../${p}`, path.join(web, p));
@@ -29,7 +26,6 @@ if (installed) {
   const component = path.join(web, 'node_modules/@openchamber/web-linux-x64');
   fs.rmSync(component, { recursive: true, force: true });
   copy(path.join(pkg, '../web-linux-x64'), component);
-  // The package ships some dependencies as types only. They would hide the real ones from the tests.
   const modules = path.join(build, 'node_modules');
   const names = fs.readdirSync(modules).flatMap(n => n.startsWith('@') ? fs.readdirSync(path.join(modules, n)).map(m => `${n}/${m}`) : [n]);
   for (const n of names) {
@@ -40,7 +36,6 @@ if (installed) {
   }
 }
 
-// Test files, and helpers that no build contains.
 const server = path.join(source, 'packages/web/server');
 let files = 0;
 for (const file of fs.readdirSync(server, { recursive: true })) {

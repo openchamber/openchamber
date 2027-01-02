@@ -11,6 +11,7 @@ import { defaultWorldAnswers, gitConfigFor, putWorld, startGitWorld, takeWorldLo
 import { packageOfZip } from './fixtures.ts';
 import { fieldsOf, isFields, listOf, parse, savedOf, serversOf, textOf, type Saved, type Seen } from './read.ts';
 
+process.umask(0o022);
 const [statePath = '', target = '', out = '', ...rest] = process.argv.slice(2);
 if (!out) throw new Error('Usage: run.ts <state.json> <old|name> <out.json> [--only <regexp>] [--record <cases.jsonl>] [--replay <cases.jsonl>]');
 const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };

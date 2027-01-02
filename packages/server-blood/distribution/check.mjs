@@ -69,7 +69,6 @@ try {
       return response;
     }
     let health = await (await get('/health')).json();
-    // OpenCode starts after the server already takes requests.
     while (bundled && !health.isOpenCodeReady) {
       await Bun.sleep(100);
       health = await (await get('/health')).json();
@@ -111,7 +110,6 @@ try {
     clearTimeout(timeout);
   }
   await checkCli(root, version, env);
-  // Only the package has this one, so the system cannot stand in for it.
   const name = 'libonnxruntime.so';
   const file = join(root, 'lib', name);
   renameSync(file, `${file}.missing`);

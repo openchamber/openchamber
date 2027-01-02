@@ -59,7 +59,6 @@ const nativeHttpRequest = async (url: string, init?: RequestInit, identity = fal
     if (init?.credentials === 'omit') {
       await CapacitorCookies.clearCookies({ url }).catch(() => logMobileConnectEvent('native-http:cookies-kept', { url }));
     }
-    // The identity check decides itself when saved headers may go out.
     const headers = new Headers(init?.headers);
     const requestHeaders = identity ? headers : addRuntimeProxyHeaders(url, headers);
     const response = await CapacitorHttp.request({

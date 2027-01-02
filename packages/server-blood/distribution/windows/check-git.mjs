@@ -1,6 +1,3 @@
-// Every everyday Git request against a Windows server whose only Git is in PATH.
-// node check-git.mjs <server.exe> <folder with git.exe> [wine]
-// On Linux it needs a private Wine prefix and loopback-only network namespace.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
@@ -19,7 +16,8 @@ const drive = native ? '' : process.env.WINEPREFIX + '/drive_c';
 const win = path => native ? path.replaceAll('\\', '/') : 'C:' + path.slice(drive.length);
 const home = mkdtempSync(native ? join(tmpdir(), 'Git ') : drive + '/Git ');
 const program = native ? join(tools, 'git.exe') : '/usr/bin/git';
-const clean = {HOME: home, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH, ...(native ? {SystemRoot: process.env.SystemRoot} : {})};
+const clean = {HOME: home, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH};
+if (native) clean.SystemRoot = process.env.SystemRoot;
 const git = (cwd, ...args) => execFileSync(program, args, {cwd, encoding: 'utf8', env: clean}).trim();
 const served = `${home}/served`;
 const peer = createServer(async (req, res) => {
@@ -27,10 +25,11 @@ const peer = createServer(async (req, res) => {
   const input = [];
   for await (const chunk of req) input.push(chunk);
   const body = Buffer.concat(input);
-  const data = execFileSync(program, ['http-backend'], {input: body, env: {...clean,
+  const env = {...clean,
     GIT_PROJECT_ROOT: served, GIT_HTTP_EXPORT_ALL: '1', REQUEST_METHOD: req.method, PATH_INFO: pathname,
-    QUERY_STRING: search.slice(1), CONTENT_TYPE: req.headers['content-type'] ?? '', CONTENT_LENGTH: String(body.length),
-    ...(req.headers['content-encoding'] ? {HTTP_CONTENT_ENCODING: req.headers['content-encoding']} : {})}});
+    QUERY_STRING: search.slice(1), CONTENT_TYPE: req.headers['content-type'] ?? '', CONTENT_LENGTH: String(body.length)};
+  if (req.headers['content-encoding']) env.HTTP_CONTENT_ENCODING = req.headers['content-encoding'];
+  const data = execFileSync(program, ['http-backend'], {input: body, env});
   const split = data.indexOf('\r\n\r\n');
   for (const header of data.subarray(0, split).toString().split('\r\n')) {
     const [key, value] = header.split(': ');
@@ -57,7 +56,6 @@ try {
     git(served, 'clone', '-q', '--bare', at, `${remote}.git`);
     git(`${served}/${remote}.git`, 'config', 'http.receivepack', 'true');
     git(at, 'remote', 'add', 'origin', `http://127.0.0.1:${peer.address().port}/${remote}.git`);
-    // Folders made under C:\\ let every account of the computer write.
     if (name === 'shared') {
       if (native) execFileSync('icacls', [at, '/grant', '*S-1-5-11:(OI)(CI)M', '/T', '/Q']);
       else for (const path of ['', '/.git', '/.git/config', '/.git/HEAD']) chmodSync(at + path, 0o777);
@@ -82,9 +80,9 @@ try {
     child.once('exit', () => fail(Error('server exited before listening')));
   });
   const ask = async (method, path, query, body) => {
-    const response = await fetch(`${url}${path}${query ? '?' + new URLSearchParams(query) : ''}`, {method,
-      headers: {authorization: `Bearer ${secret}`, 'content-type': 'application/json'},
-      ...(body ? {body: JSON.stringify(body)} : {}), signal: AbortSignal.timeout(60000)});
+    const init = {method, headers: {authorization: `Bearer ${secret}`, 'content-type': 'application/json'}, signal: AbortSignal.timeout(60000)};
+    if (body) init.body = JSON.stringify(body);
+    const response = await fetch(`${url}${path}${query ? '?' + new URLSearchParams(query) : ''}`, init);
     const text = await response.text();
     try { return [response.status, JSON.parse(text)]; } catch { return [response.status, text]; }
   };
@@ -129,7 +127,6 @@ try {
     });
     for (const operation of ['fetch', 'pull', 'push']) await check(`${label} ${operation}`, async () => {
       if (operation !== 'push') {
-        // Somebody else's commit arrives on a branch of its own.
         const other = git(at, 'commit-tree', '-m', operation, 'HEAD^{tree}', '-p', 'HEAD');
         git(at, 'push', '-q', bare, `+${other}:refs/heads/main`);
       }

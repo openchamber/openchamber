@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 base=$(mktemp -d /tmp/oc-ownership.XXXXXXXX)
 trap 'rm -rf "$base"' EXIT
 mkdir "$base"/home "$base"/cache "$base"/config "$base"/data "$base"/state "$base"/runtime
-cp probe.c guardian.h guest.c ../../server/index_process.c ../../server/guest_remove.c ../../server/tree_git.h "$base/"
+cp probe.c guardian.h guest.c ../../server/index_process.c ../../server/guest_remove.c ../../server/tree_git.h ../linux-floor.h "$base/"
 cd "$base"
 env -i HOME="$base/home" TMPDIR="$base" PATH=/usr/bin:/bin \
     XDG_CACHE_HOME="$base/cache" XDG_CONFIG_HOME="$base/config" \
@@ -27,7 +27,7 @@ case "$(uname -s)" in
                 grep -A 6 -E 'AbandonProcessGroup|NOTE_FORK|NOTE_TRACK|EVFILT_PROC' ||
                 echo "No matching local manual excerpt"
         done
-        export MACOSX_DEPLOYMENT_TARGET=15.0
+        export MACOSX_DEPLOYMENT_TARGET=13.0
         xcrun clang -arch arm64 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror probe.c -o probe
         xcrun clang -arch arm64 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror guest.c -o guest
         shasum -a 256 probe guest
@@ -43,8 +43,8 @@ case "$(uname -s)" in
         ;;
     Linux)
         echo "Linux control only. No Darwin verdict."
-        cc -Wall -Wextra -Werror probe.c -o probe
-        cc -Wall -Wextra -Werror guest.c -o guest
+        cc -I. -Wall -Wextra -Werror probe.c -o probe
+        cc -I. -Wall -Wextra -Werror guest.c -o guest
         ;;
     *) exit 2 ;;
 esac

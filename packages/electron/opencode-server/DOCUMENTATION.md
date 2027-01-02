@@ -306,3 +306,7 @@ Upstream OpenCode's `GenerateHandler` binds every `/api/experimental/generate/*`
 `prepare-opencode-server.mjs` defines `process.env.NODE_ENV` as `process.env.NODE_ENV` in the engine and worker builds. Bun leaves every read in place, so the bundle sees the environment it was started with, as the same code does on Node: an unset variable stays unset and a `NODE_ENV=development` given to the server reaches the agent's shell unchanged.
 
 A constant would hide the user's own value from every library in the bundle. A rewrite of npm's `omit` default, like the other rewrites in this file, fixes one library and leaves the other reads seeing `production` in an environment that says otherwise. Deleting the variable after the install cannot tell npm's value from the user's and would remove one the user set. The define has one cost: Immer's development checks in `@opencode/core` run whenever `NODE_ENV` is not `production`, as they do on unbundled Node. They throw only on a misuse of Immer's API.
+
+### Compilation and plugin startup notes
+
+Compiling the 15 MB OpenCode bundle is a sixth of its start; the cache write waits until startup is over so it does not delay serving, and without a cache startup only takes longer. The returned cache hook saves the compiled cache once the server runs and drops caches of other versions. Loading Node's TypeScript parser on the first TypeScript plugin costs about a tenth of a second on every start.

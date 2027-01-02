@@ -254,7 +254,6 @@ async function exercise(previousToken, enterprise = false, identityOnly) {
     });
     let health = await (await request('/health')).json();
     assert.match(health.runtime, /^(desktop|web)$/);
-    // OpenCode starts after the server already takes requests.
     for (let i = 0; i < 300 && !health.isOpenCodeReady; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       health = await (await request('/health')).json();
@@ -356,7 +355,6 @@ await withCleanup(async () => {
 }, async () => {
   model.close();
   model.closeAllConnections();
-  // Node's asynchronous remover handles Windows read-only files and reports the failing leaf.
   await rm(home, { recursive: true, force: true, maxRetries: 5 });
 });
 console.log(`Windows ${target}: hub pairing, restart and revocation, Pages, signed public and PIN walkthroughs, session.send, caller refusal, Core reload, Squad, bearer rotation, lock, junction, ACL and job cleanup passed`);

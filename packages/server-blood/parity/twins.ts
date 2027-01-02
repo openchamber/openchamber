@@ -49,7 +49,8 @@ export class Place {
     writeFileSync(path.join(this.project, 'a.txt'), 'one\n');
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid', ...args], { cwd: this.project, env: { PATH: '/usr/bin:/bin', HOME: this.home, GIT_CONFIG_NOSYSTEM: '1' } });
     git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'first');
-    writeFileSync(path.join(this.data, 'settings.json'), JSON.stringify({ projects: [{ id: this.projectId, path: this.project, label: 'Lab', addedAt: 1700000000000 }], activeProjectId: this.projectId, lastDirectory: this.project }));
+    const opencode = path.join(homedir(), '.opencode/bin/opencode');
+    writeFileSync(path.join(this.data, 'settings.json'), JSON.stringify({ projects: [{ id: this.projectId, path: this.project, label: 'Lab', addedAt: 1700000000000 }], activeProjectId: this.projectId, lastDirectory: this.project, ...(existsSync(opencode) ? { opencodeBinary: opencode } : {}) }));
     this.openModel();
   }
   // A model provider on this machine, so a turn really runs and can be held open.
@@ -77,7 +78,8 @@ export class Place {
     writeFileSync(path.join(config, 'opencode.json'), JSON.stringify({ model: 'lab/lab', provider: { lab: { npm: '@ai-sdk/openai-compatible', name: 'Lab', options: { baseURL: `http://127.0.0.1:${model.server.port}/v1`, apiKey: 'lab' }, models: { lab: { name: 'Lab' } } } } }));
   }
   env(): Record<string, string> {
-    return { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: this.home, LANG: 'C.UTF-8', SHELL: '/bin/sh', OPENCHAMBER_SKIP_ONBOARDING: '1',
+    const opencodeBin = path.join(homedir(), '.opencode/bin');
+    return { PATH: `${opencodeBin}:/usr/local/bin:/usr/bin:/bin`, HOME: this.home, LANG: 'C.UTF-8', SHELL: '/bin/sh', OPENCHAMBER_SKIP_ONBOARDING: '1',
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' };
   }
   async start(options: { port?: number; env?: Record<string, string>; patience?: number } = {}): Promise<Twin> {
@@ -176,6 +178,17 @@ export class Place {
     return readdirSync('/proc').filter((name) => /^\d+$/.test(name)).filter((pid) => {
       try { return readFileSync(`/proc/${pid}/environ`, 'utf8').includes(this.root); } catch { return false; }
     }).map(Number);
+  }
+  // OpenCode 2.7.0 renames itself to OpenCode, so its command line is a single word. Count both names.
+  opencodes() {
+    return readdirSync('/proc').filter((name) => /^\d+$/.test(name)).filter((pid) => {
+      try {
+        if (!readFileSync(`/proc/${pid}/environ`, 'utf8').includes(this.root)) return false;
+        const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim();
+        if (/^\/usr\/bin\/node .*cli\.js/.test(cmd) || /\/libexec\/server( |$)/.test(cmd)) return false;
+        return /^OpenCode( |$)/.test(cmd) || /(^|\/)opencode( |$)/i.test(cmd);
+      } catch { return false; }
+    }).length;
   }
   async clean() {
     for (const twin of this.twins) if (twin.child.exitCode === null) await this.stop(twin);

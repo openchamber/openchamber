@@ -280,11 +280,11 @@ priv fn settings_fields(path: str, inner: str) -> Option<Map<str, str>> needs { 
 }
 
 priv fn settings_diff(before: Map<str, str>, after: Map<str, str>, mut keys: Vec<str>) {
-    for key in after.keys_view() {
+    for key in before.keys_view() {
         if before.lookup(key) != after.lookup(key) && !keys.contains(key) { keys.push(key.clone()) }
     }
-    for key in before.keys_view() {
-        if !after.contains(key) && !keys.contains(key) { keys.push(key.clone()) }
+    for key in after.keys_view() {
+        if !before.contains(key) && !keys.contains(key) { keys.push(key.clone()) }
     }
 }
 

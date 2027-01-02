@@ -383,3 +383,9 @@ without importing desktop settings or transport code.
 `macDesktop.ts` owns the calls only the macOS shell answers: clearing a
 session's delivered notifications and the check behind the titlebar height
 report.
+
+### Utility and runtime notes
+
+`betweenPaints` runs after the next paint and always before the paint that follows it, however busy the page is. `pointerFocus` spreads on a large focusable area whose focus outline is for keyboard arrival only; Chromium turns `:focus-visible` on at the next key after a click and when the window regains focus, so the mark stays until Tab brings focus back, and a region inside another may pass the focus of a press to the outer one so both count as pressed.
+
+A gateway may refuse a plain `/health`; only then do its saved headers go out, never the token. Whether the saved login may go out rejects while nobody answers or when the window moved to another address meanwhile. Browsers slow a hidden page's timers to one a minute, so only a longer silence means the device slept. The shell checks the host name again before it sends the login and reaches servers that refuse the page's origin. The read-only contextBridge property leaves its preload-seeded value. Restricted environments can reject listeners while the debounce timer still flushes. The app address resolves when the request leaves, so a write made before a server was chosen would land on the server the phone connects to next.

@@ -16,6 +16,7 @@
 #else
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <linux-floor.h>
 #ifdef OC_TUNNEL_CONTROL
 #include <sys/pidfd.h>
 #include <sys/signalfd.h>
@@ -211,7 +212,7 @@ int octunnel_begin(int slot, const char *args, uint64_t len, const char *token, 
         int null = open("/dev/null", O_RDONLY);
         if (null < 0 || dup2(null,0) < 0 || dup2(fds[1],1) < 0 || dup2(fds[1],2) < 0) _exit(125);
         if (size && (dup2(secret,3) < 0 || fcntl(3,F_SETFD,0))) _exit(125);
-        if (syscall(SYS_close_range, size ? 4u : 3u, ~0u, 0u)) _exit(125);
+        if (oc_close_range(size ? 4u : 3u, 0)) _exit(125);
 #ifdef OC_TUNNEL_CONTROL
         guard(parent, size != 0, path, argv, env);
 #else

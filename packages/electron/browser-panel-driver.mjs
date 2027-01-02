@@ -56,7 +56,6 @@ const EDITING_COMMANDS = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: '
 
 export const keyEventsFor = (combo, platform = process.platform) => {
   const name = String(combo || '').trim();
-  // The plus sign is also a key of its own: `+`, `Control++`.
   const pressesPlus = name === '+' || name.endsWith('++');
   const parts = (pressesPlus ? name.slice(0, -1) : name).split('+').map((part) => part.trim());
   const keyName = parts.pop() || (pressesPlus ? '+' : '');

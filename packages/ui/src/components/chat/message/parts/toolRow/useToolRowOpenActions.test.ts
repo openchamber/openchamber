@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { EditorAPI, RuntimeAPIs } from '@/lib/api/types';
+import type { EditorAPI } from '@/lib/api/types';
 import type { ToolPart } from '@/lib/opencode/model';
 import { toolChangeMetadata } from '../../../lib/toolChanges';
 import { getDiffPatchEntries, getToolFallbackDiff } from '../toolDiffUtils';
@@ -21,8 +21,8 @@ test('the row and its quick open send VS Code the same patch with blank context 
     const actions = createToolRowOpenActions({
         part, normalizedPartTool: 'edit', input: part.state.input, metadata: toolChangeMetadata(part),
         currentDirectory: '/project', isTaskTool: false, onToggle: () => undefined,
-    }, { editor, runtime: { isVSCode: true } } as RuntimeAPIs, null);
-    const target = {} as EventTarget & Element;
+    }, { editor, runtime: { isVSCode: true } }, null);
+    const target = new EventTarget();
     actions.handleMainKeyDown({ target, currentTarget: target, key: 'Enter', preventDefault() {}, stopPropagation() {} });
     actions.handleQuickOpen({ stopPropagation() {} });
     const restored = `${header}@@ -1,3 +1,3 @@\n-a\n+b\n \n c\n`;
