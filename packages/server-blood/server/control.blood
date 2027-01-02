@@ -23,7 +23,9 @@ priv struct CallTicket {
 priv const OWN_WORK: u64 = 18446744073709551615
 
 priv fn call_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool needs { std.sys.Clock } {
-    if outlives_client(meta.route_id) && meta.request_id != OWN_WORK { return archive_live(pages, meta) }
+    if meta.route_id == 307 { return archive_live(pages, meta) }
+    // Its client may be gone. Then the ticket kept for it speaks.
+    if outlives_client(meta.route_id) && meta.request_id != OWN_WORK && archive_live(pages, meta) { return true }
     pages.with_mutex { mut p =>
         if p.admission.closed { return false }
         if meta.request_id == OWN_WORK { return !p.dispatch_closed }
