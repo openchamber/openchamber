@@ -260,3 +260,27 @@ test "inviting, revoking, switching off and a new identity at once agree in the 
         } }?
     }
 }
+
+test "Relay opens though another setting is being saved at that moment" {
+    if !(std.os.target() is .Linux) { return }
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("relay-busy","",false) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            // Make the identity first: it takes the same lock in its own way.
+            assert app.call(relay_ask("/api/openchamber/relay/enable","{}")).status == 200
+            assert app.call(relay_ask("/api/openchamber/relay/disable","{}")).status == 200 && relay_is(config,false)
+            let held = "${config.profile.path}/settings.json.lock"
+            std.sys.write_text(held,"")?
+            scope {
+                let other = fork {
+                    std.sys.Clock.sleep(std.time.Duration { ns: 200000000 })
+                    let _ = try std.sys.Fs.remove(held)
+                }
+                let answer = app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE))
+                std.tasks.Task.join_ok<()>(move other)
+                assert answer.status == 201 && relay_kinds(relay_doc(answer)) == "lan relay"
+            }
+            assert relay_is(config,true)
+        } }?
+    }
+}
