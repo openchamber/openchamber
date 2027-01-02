@@ -84,7 +84,15 @@ priv fn machine_kept(path: str) -> Option<http.Response> {
     if lower == "/api/environment" || lower.starts_with("/api/environment/") {
         return .Some(json(403, r#"{"error":"Environment variables and saved secrets are set in OpenChamber on this machine itself.","code":"host_only_route"}"#))
     }
+    machine_closed(lower)
+}
+
+// These two closed a whole family of addresses to other machines, whatever the method.
+priv fn machine_closed(lower: str) -> Option<http.Response> {
     if lower == "/api/routing" || lower.starts_with("/api/routing/") { return .Some(http.Response.text(403, "Forbidden")) }
+    if lower == "/api/quota/credentials" || lower.starts_with("/api/quota/credentials/") {
+        return .Some(json(403, r#"{"code":"host_only_route","error":"Set up usage credentials in OpenChamber on this machine itself."}"#))
+    }
     .None
 }
 
@@ -103,7 +111,13 @@ priv fn key_admission(req: http.Request, scope: Access, mut current: BrowserSess
     needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let first = admission(req, scope, current, false, state)
     let path = std.text.from_utf8_slice(req.path()) ?? ""
-    if req.method() == .Options || !key_read(req.route_id, path) { return move first }
+    if req.method() == .Options {
+        let third = machine_transit(req)
+        let closed = machine_closed(std.text.ascii_lower_str(path))
+        if (third || closed.is_some()) && hub(req, scope).is_some() { return .Reply(if third { transit() } else { closed ?? transit() }) }
+        return move first
+    }
+    if !key_read(req.route_id, path) { return move first }
     if machine_kept(path) is .Some(answer) && hub(req, scope).is_some() && !machine_transit(req) { return .Reply(answer) }
     if agents_kept(req, path) && hub(req, scope) is .Some(peer) && (!peer.agents_known || peer.agents_off) {
         return .Reply(json(403, r#"{"error":"This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.","code":"refused_by_policy"}"#))

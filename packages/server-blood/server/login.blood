@@ -279,12 +279,12 @@ priv fn key_read(route: u32, path: str) -> bool {
         path != "/api/client-auth/account-grant/redeem"
 }
 
-priv fn restore_device(fields: http.ClientHeaders, config: Access, mut current: BrowserSession)
+priv fn restore_device(fields: http.ClientHeaders, config: Access, mut current: BrowserSession, quiet: bool = false)
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = fields.get("authorization") ?? return
     if !auth.starts_with("Bearer oc_client_") || fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return }
     let relay = relay_proved(fields, config)
-    let device = device_key(auth, config, relay)
+    let device = device_key(auth, config, relay, quiet)
     // A key refused over Relay keeps its direct session. relay_refused answers this request.
     if relay && device.is_none() { return }
     remember_device(auth, move device, mut current)

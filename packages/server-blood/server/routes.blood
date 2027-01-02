@@ -1014,8 +1014,8 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 // A live cookie wins, and then nobody looked at the key.
                 if losing_credential(fields, scope, current, _meta.route_id, false) != "authorization" && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
                     settle_credentials(mut fields, scope, current, _meta.route_id, scope_state.tunnel_session)
-                    if config.desktop_channel { restore_device(fields, scope, mut current) }
-                    else { restore_device(fields, config, mut current) }
+                    if config.desktop_channel { restore_device(fields, scope, mut current, key_unused(req)) }
+                    else { restore_device(fields, config, mut current, key_unused(req)) }
                 }
             }
             key = if scope_state.scope is .Local || socket_opens(req) { url_pass(req, config, mut current) } else { .None }
