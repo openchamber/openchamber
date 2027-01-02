@@ -207,6 +207,8 @@ const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
 // A run that only starts others never opens a server, so nothing else removes its folder.
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+// A stopped run ends the same way, so its folder goes too.
+for (const [signal, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => process.exit(code));
 export const standRoot = root;
 
 // Programs the server starts. Each writes down its arguments and input, then answers from a table.

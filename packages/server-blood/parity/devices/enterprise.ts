@@ -108,6 +108,8 @@ const named = (ask: Ask) => `${ask.method ?? 'GET'} ${ask.path}${ask.as ? ` as $
 // Once per distinct request: how often a server repeats a look at the same list is its own business.
 const sent = async (run: Run, label: string) => run.note(`${label}: asked outside`, Object.fromEntries((await run.outside()).map((item) => [`${item.method} ${item.url} ${item.body}`, true])));
 const walk = async (run: Run, label: string, asks: Ask[]) => {
+  // Both servers answer a webhook with "starting" for a moment after they start.
+  if (asks.some((ask) => ask.path.startsWith('/api/hooks/'))) await run.until(async () => !(await run.ask(post('/api/hooks/AAAAAAAAAAAAAAAAAAAAAA', {}, 'none'))).body.includes('"starting"'));
   run.core();
   for (const ask of asks) {
     await run.step(`${label}: ${named(ask)}`, ask);
