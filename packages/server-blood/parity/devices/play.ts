@@ -78,8 +78,8 @@ const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {
   for (const [key, value] of [...all]) if (value === '') all.delete(key);
   const command = kind === 'blood' ? ['/opt/openchamber/bin/openchamber'] : ['/usr/bin/node', path.join(installed, 'packages/web/build/bin/cli.js')];
   const kept = ['passwd', 'group', 'ld.so.cache', 'ld.so.conf', 'ld.so.conf.d', 'alternatives', 'machine-id', 'localtime', 'ssl', 'ca-certificates', 'shells', 'os-release', 'gitconfig', 'mime.types', 'hostname', 'fonts', 'bash.bashrc', 'profile'].map((name) => `/etc/${name}`).filter((name) => existsSync(name));
-  writeFileSync(at('nsswitch'), 'passwd: files\ngroup: files\nhosts: files\n');
-  writeFileSync(at('resolv'), '');
+  writeFileSync(at('nsswitch'), 'passwd: files\ngroup: files\nhosts: files dns\n');
+  writeFileSync(at('resolv'), 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n');
   if (!existsSync(at('log'))) writeFileSync(at('log'), '');
   began = readFileSync(at('log'), 'utf8').length;
   child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--unshare-uts', '--hostname', 'parity-lab', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--dir', '/etc', ...kept.flatMap((name) => ['--ro-bind', name, name]),

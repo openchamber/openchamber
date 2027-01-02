@@ -10,6 +10,7 @@ import { service } from './service.ts';
 import { work } from './work.ts';
 import { plugin } from './plugin.ts';
 import { background } from './background.ts';
+import { browser } from './browser.ts';
 
 export type Who = 'owner' | 'device' | 'hub' | 'none';
 export type Step = {
@@ -28,6 +29,8 @@ export type Step = {
   // What a socket sends, and how long its answers are collected.
   say?: Json[];
   listen?: number;
+  // Compares the events of `hear` that came since the last such step.
+  heard?: boolean;
   // Folders `look` leaves out whose temporary files are listed after this step.
   left?: string[];
   // Requests of other people that stay open while this step is asked. Nobody reads their answers.
@@ -42,6 +45,8 @@ export type Scene = {
   wait?: number;
   // What other parts of the server read from OpenCode after an event is not this group's business.
   ownOnly?: boolean;
+  // Which events a window hears meanwhile on /api/openchamber/events, see `heard`.
+  hear?: string;
   steps: Step[];
 };
 export const get = (target: string, more: Partial<Step> = {}): Step => ({ method: 'GET', target, ...more });
@@ -58,4 +63,4 @@ export const transferFrame = (head: Json, bytes?: Uint8Array | Buffer): string =
   length.writeUInt32BE(json.length, 0);
   return Buffer.concat([length, json, bytes ? Buffer.from(bytes) : Buffer.alloc(0)]).toString('base64');
 };
-export const scenes: Scene[] = [...catalog(), ...install(), ...access(), ...auth(), ...service(), ...work(), ...plugin(), ...background()];
+export const scenes: Scene[] = [...catalog(), ...install(), ...access(), ...auth(), ...service(), ...work(), ...plugin(), ...background(), ...browser()];
