@@ -17,9 +17,13 @@ export class Play {
   records: Record[] = [];
   private names = new Map<string, string>();
   private seen = 0;
+  private before = new Set<string>();
   private own: [string, string][] = [];
   private closers: (() => void)[] = [];
-  constructor(readonly hub: Server, readonly peer: Server, readonly door: Door, readonly relay: Relay) { this.seen = door.log.length; }
+  constructor(readonly hub: Server, readonly peer: Server, readonly door: Door, readonly relay: Relay) {
+    this.seen = door.log.length;
+    for (const item of door.log) if (item.headers.authorization) this.before.add(item.headers.authorization);
+  }
 
   private name(kind: string, value: string) {
     let found = this.names.get(value);
@@ -114,9 +118,14 @@ export class Play {
   passed(step: string, keep: (item: Passed) => boolean = () => true) {
     const list = this.door.log.slice(this.seen);
     this.seen = this.door.log.length;
+    const before = this.before;
+    this.before = new Set();
     const shown = new Map<string, Json>();
     for (const item of list.filter(keep)) {
       if (item.path === '/api/sessions/status?origin=own') continue;
+      // A request that was under way when the scene before removed its machine. Only the first list of a scene leaves it out,
+      // and only when the machine refused its key.
+      if (before.has(item.headers.authorization ?? '') && (item.status === 401 || item.status === 0)) continue;
       let body: Json = item.body;
       try { body = parsed(item.body); } catch {}
       const headers = Object.fromEntries(Object.entries(item.headers).filter(([name]) => !wire.has(name)));
