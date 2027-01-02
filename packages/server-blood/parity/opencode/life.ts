@@ -1,6 +1,7 @@
 // Starts, breaks and restarts the OpenCode program under both servers and compares what each of them did.
 //   bun opencode/life.ts <old checkout> <server binary> <out.json> [--only <regexp>] [--record <cases.json>] [--replay <cases.json>]
 // `--record` keeps what the old server did, `--replay` plays only the new one against that.
+import { clockEnv, clockMount } from '../clock.ts';
 import { spawn } from 'bun';
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
@@ -514,6 +515,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   else if (life.chats === '') file('home/.local/share/opencode/opencode.db', 'not a database');
   const port = await freePort();
   const env: Record<string, string> = {
+    ...clockEnv(),
     PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp', SHELL: '/bin/sh',
     XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', ...life.env,
@@ -546,7 +548,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   ordinaryFolders(dir);
   const child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['resolv.conf', 'nsswitch.conf'].flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
-    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old,
+    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', ...clockMount(), '--ro-bind', old, old,
     // The machine may have an OpenCode of its own there.
     '--tmpfs', '/usr/local/bin', '--ro-bind', realpathSync('/usr/bin/node'), '/usr/local/bin/node',
     // Neither server has a bundled OpenCode here, so both search for the program.

@@ -353,4 +353,8 @@ add('addresses not served', [...enter(),
   send('POST', `${T}/pr/thread/start`, { directory: '/p/project', repositoryId: '{{repository}}', provider: 'ext-acmegit', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', idempotencyKey: 'key-thread-start', target: { project: { owner: 'acme', name: 'widget' }, number: 3 }, body: 'x' }),
   send('POST', `${T}/discussions/comment`, { directory: '/p/project', repositoryId: '{{repository}}', provider: 'ext-acmegit', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', idempotencyKey: 'key-discussion', target: { project: { owner: 'acme', name: 'widget' }, number: 3 }, body: 'x' })]);
 
+// People of this host are known by a name, not by a number.
+add('reviewers by name', [...enter(), ...[['ann', 'bob'], ['5'], ['a\nb'], ['x'.repeat(257)], []].map((reviewers, i) => write('/pr/reviewers', `key-by-name-${i}`, { number: 3 }, { reviewers }))],
+  guest({}, {}, { limits: { commentMaxLength: 1000, reviewerId: 'login', labelsMax: 10, reviewersMax: 5 } }));
 export default out;
+export { guest as host };

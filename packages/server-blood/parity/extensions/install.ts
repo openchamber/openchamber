@@ -7,7 +7,7 @@ const gitConfig = { 'home/.gitconfig': '[url "http://127.0.0.1:{{gitport}}/"]\n\
 // `git` finds this ssh first. It writes down how it was called and goes to the sshd of this run.
 const sshWorld = withFiles({
   'tools/ssh': { text: `#!/bin/bash\necho "ssh $*" >> /p/data/ssh-calls.txt\nwords=(); for word; do words+=("\${word/#git@/}"); done\nexec /usr/bin/ssh -F /p/home/ssh/config "\${words[@]}"\n`, mode: 0o755 },
-  'home/ssh/config': 'Host *\n  HostName 127.0.0.1\n  Port {{sshport}}\n  IdentityFile /p/home/ssh/person\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n',
+  'home/ssh/config': 'Host *\n  HostName 127.0.0.1\n  Port {{sshport}}\n  User {{sshuser}}\n  IdentityFile /p/home/ssh/person\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n',
   'home/ssh/person': { text: '{{sshkey}}', mode: 0o600 },
   'data/git-identities.json': JSON.stringify({ profiles: [{ id: 'work', name: 'Work', userName: 'Mona', userEmail: 'mona@example.com', sshKey: '/p/home/ssh/person' }, { id: 'lost', name: 'Lost', userName: 'Mona', userEmail: 'mona@example.com', sshKey: "/p/home/no key's" }] }),
 }) as Files;

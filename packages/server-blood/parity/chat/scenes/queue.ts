@@ -35,7 +35,8 @@ export const scenes: Scene[] = [
     add('', { attachments: [{ id: 'att1', filename: 'a.txt', mimeType: 'text/plain', size: 1, dataUrl: 'data:text/plain;base64,YQ==', source: 'local', more: 1 }] }, 'att'), add('Variant', { sendConfig: { ...config, variant: 'high', agent: ' plan ', extra: 1 } }),
     add('Context', { context: [{ kind: 'context', text: 'First line\nSecond', metadata: { openchamberContext: { text: 'Shown\nmore' } }, instructions: ' Do so ' }, { kind: 'instruction', text: 'Hidden' }, { kind: 'synthetic', text: 'Note', id: 'msg_scene00000001' }, { kind: 'synthetic', text: 'Note', id: 'bad' }] }, 'ctx'),
     all, { method: 'POST', path: `${at()}/items/{{att}}/take` }, { method: 'POST', path: `${at()}/items/{{ctx}}/take` }, { method: 'POST', path: `${at()}/take` }] },
-  { id: 'queue-sends-everything-it-holds', chats: [chat()], steps: [busy,
+  // A recap is written a second after each turn, in the middle of the next message. Other scenes cover it.
+  { id: 'queue-sends-everything-it-holds', settings: { sessionRecapEnabled: false, sessionSuggestionEnabled: false }, chats: [chat()], steps: [busy,
     add('Look', { agentMention: 'explore', attachments: [{ id: 'att1', filename: 'a.txt', mimeType: 'text/plain', size: 1, dataUrl: 'data:text/plain;base64,YQ==', source: 'local' }, { filename: 'b c.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,YQ==' }], sendConfig: { ...config, variant: 'high' } }),
     add('Context', { context: [{ kind: 'context', text: 'Given', metadata: { a: 1 }, instructions: 'Do so' }, { kind: 'instruction', text: 'Hidden' }, { kind: 'synthetic', text: 'Note', id: 'msg_scene00000001' }] }),
     add('With a skill', { skills: ['notes', 'absent'] }), add('/Deploy now please'), add('/notes'), add('/missing command'), add('Keep', { sendConfig: { ...config, keepSessionModel: true, keepSessionAgent: true } }),

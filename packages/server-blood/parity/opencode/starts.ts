@@ -3,6 +3,7 @@
 // Every run starts on a new profile and then once more on the used one. /health is asked every 50 ms.
 // Times are milliseconds since the server process was created: it listens, the OpenCode process exists,
 // OpenCode listens, /health says ready.
+import { clockEnv, clockMount } from '../clock.ts';
 import { spawn } from 'bun';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -58,6 +59,7 @@ const serves = (pid: string) => {
 async function start(name: string, dir: string): Promise<Times> {
   const port = await freePort();
   const env: Record<string, string> = {
+    ...clockEnv(),
     PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp', SHELL: '/bin/sh',
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_DISABLE_MODELS_FETCH: '1',
     OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: core,
@@ -76,7 +78,7 @@ async function start(name: string, dir: string): Promise<Times> {
   }
   const began = performance.now();
   const child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', '--ro-bind', path.join(root, 'resolv.conf'), '/etc/resolv.conf',
-    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old,
+    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', ...clockMount(), '--ro-bind', old, old,
     ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), ...(place ? ['--ro-bind', place, place] : []), '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });

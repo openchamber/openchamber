@@ -286,7 +286,7 @@ priv fn forge_transport(config: Access, folder: str, read: std.json.Value)
 }
 
 // The Git identity of an account that has signed in, and identities of the accounts it renews.
-priv fn forge_identities(config: Access, account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>)
+priv fn forge_identities(config: Access, account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>, hosts: Vec<(str, str)>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
     let context = ocrepo.Context { data_dir: config.profile.path.clone(), directory: "", global_config: "", worktree_root: "", checkout: .None }
     let listed = ocrepo.apply(context, .List)
@@ -301,7 +301,7 @@ priv fn forge_identities(config: Access, account: std.json.Value, user: std.json
     }
     let fresh = ocrepo.apply(context, .List)
     let signed = SignedIn { provider: field_text(account, "provider"), instance: field_text(account, "instance"), id: field_text(account, "accountId"), user: user.clone() }
-    let op = identity_wanted(signed, std.json.Value.parse(fresh.body) ?? return) ?? return
+    let op = identity_wanted(signed, std.json.Value.parse(fresh.body) ?? return, hosts) ?? return
     let _ = ocrepo.apply(context, op)
 }
 
@@ -425,7 +425,10 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
     }
     fn redact(url: str) -> str { net_address(url, false) }
     fn fingerprint(url: str) -> str { fetch_digest(net_address(url, true)) }
-    fn identities(account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>) { forge_identities(config, account, user, renewed) }
+    fn identities(account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>) { 
+        let listed = provide { ExtHost(config, pages, whole.clone()) } { ext_list(config, pages) }
+        forge_identities(config, account, user, renewed, ocforge.guests_hosts(listed ?? []))
+    }
     fn git(directory: str, args: Vec<str>, input: str, env: Vec<(str, str)>) -> ocforge.Ran {
         let ran = tree_call(directory, args, ["$key=$value" for (key, value) in env], input)
         ocforge.Ran { code: ran.code, out: ran.out.clone(), err: ran.err.clone() }

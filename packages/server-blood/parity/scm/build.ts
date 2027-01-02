@@ -80,7 +80,8 @@ export const read = (provider: Provider, one: Account, path: string, more: Recor
 };
 export const write = (provider: Provider, one: Account, path: string, key: string, target: Record<string, Json>, input: Record<string, Json>, more: Record<string, Json> = {}, step: Partial<Step> = {}): Step => ({
   method: 'POST', target: `/api/source-control/${provider}${path}`, body: { ...context(provider, one) as unknown as Record<string, Json>, idempotencyKey: key, target: { project: { owner: 'acme', name: 'widget' }, ...target }, ...input, ...more }, ...step });
+// Both servers look at the chats of scm-ext-trackers.ts for a while after they ended.
 export const scene = (name: string, steps: Step[], more: Omit<Partial<Scene>, 'name' | 'steps'> = {}): Scene => ({
-  name, whole: true, world: {}, steps, ...more, files: { ...clean, ...more.files }, skip: `^repository-identities/|^guest-plugin-secret-bindings|^settings|^remote-clients|^opencode-trust|^projects/${more.skip ? `|${more.skip}` : ''}` });
+  name, whole: true, world: {}, steps, ...more, files: { ...clean, ...more.files }, skip: `^repository-identities/|^guest-plugin-secret-bindings|^settings|^remote-clients|^opencode-trust|^projects/|^GET /api/session/ses_\\w+k\\d${more.skip ? `|${more.skip}` : ''}` });
 export const ok = (json: Json, headers?: Record<string, string>): Answer => ({ json, ...(headers ? { headers } : {}) });
 export type { Answer, Json, Scene, Step, World };
