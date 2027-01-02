@@ -442,6 +442,12 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
     .None
 }
 
+// A quiet connection is let go after 4 seconds, as in the old server. Node closes one after 5, and a POST
+// that goes out at that moment is lost: only reads are sent again by themselves.
+priv fn opencode_connections() -> http.ClientReactorConfig {
+    http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_idle_pool_timeout_ms(4000)
+}
+
 priv fn chat_named(raw: str) -> bool {
     if raw.starts_with("[") { return true }
     let doc = std.json.Value.parse(raw) ?? return false
