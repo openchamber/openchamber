@@ -36,7 +36,6 @@ function register(root) {
 try {
   mkdirSync(cwd, { recursive: true });
   writeFileSync(join(workspace, 'workspace.blood'), `Workspace { members: [${std ? '"std", ' : ''}"core", "ocquota"] }\n`);
-  // A kit compiler has no standard library of its own.
   if (std) cpSync(std, join(workspace, 'std'), { recursive: true });
   cpSync(resolve(import.meta.dirname, '../../domains/ocquota'), join(workspace, 'ocquota'), {
     recursive: true,
@@ -75,9 +74,7 @@ ${methods.map(({ id, fn, mode }) => `        ${id} => ${mode === 'text' ? `c.str
     }
 }
 `);
-  // The caller's compiler brings the headers, libraries and system floor of the package.
   const compiler = process.env.BLOOD_CC || 'clang';
-  // The program that loads the addon defines the functions of Node-API.
   let link = ['-Wl,-z,undefs'];
   if (target.startsWith('darwin')) link = ['-Wl,-undefined,dynamic_lookup'];
   if (target.startsWith('win32')) {
@@ -85,7 +82,6 @@ ${methods.map(({ id, fn, mode }) => `        ${id} => ${mode === 'text' ? `c.str
     writeFileSync(join(work, 'node.def'), `LIBRARY node.exe\nEXPORTS\n${[...new Set(names)].map(name => JSON.parse(name)).join('\n')}\n`);
     const lib = join(work, 'node.lib');
     execFileSync('rust-lld', ['-flavor', 'link', '/lib', `/machine:${target.slice(6)}`, `/def:${join(work, 'node.def')}`, `/out:${lib}`]);
-    // An import names a file, but that program may be bun.exe or an Electron app.
     writeFileSync(join(work, 'host.c'), `struct info { unsigned size; const void *descriptor; void **entry; const char *dll; };
 typedef void *(*hook)(unsigned, struct info *);
 __declspec(dllimport) void *GetModuleHandleW(const void *);
@@ -109,7 +105,6 @@ done
 exec '${compiler}' "$@" ${link.map(arg => `'${arg}'`).join(' ')}
 `, { mode: 0o700 });
   const env = { ...process.env, BLOOD_CC: cc, BLOOD_DB: join(work, 'store'), BLOOD_THREADS: '1', BLOOD_JOBS: '1' };
-  // The compiler's own choice needs AVX2, or ARMv8.2 on Linux. Every Apple silicon runs the default.
   if (target !== 'darwin-arm64') env.BLOOD_CPU = 'generic';
   const run = (...args) => execFileSync(process.env.BLOOD || 'blood', args, { env, cwd, stdio: 'inherit' });
   if (!std) {
