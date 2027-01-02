@@ -29,7 +29,6 @@ const { installWindowBlurLog, takeWindowTransparencyFailure } = await import('./
 
 const originalPlatform = process.platform;
 const originalDataDir = process.env.OPENCHAMBER_DATA_DIR;
-const originalTransparency = process.env.OPENCHAMBER_TRANSPARENT_WINDOW;
 let dataDir;
 
 const setPlatform = (platform) => {
@@ -68,8 +67,7 @@ afterEach(() => {
   displays = [{ workArea }];
   setPlatform(originalPlatform);
   fs.rmSync(path.join(dataDir, 'settings.json'), { force: true });
-  if (originalTransparency === undefined) delete process.env.OPENCHAMBER_TRANSPARENT_WINDOW;
-  else process.env.OPENCHAMBER_TRANSPARENT_WINDOW = originalTransparency;
+  fs.rmSync(path.join(dataDir, 'themes'), { recursive: true, force: true });
 });
 
 afterAll(() => {
@@ -246,16 +244,16 @@ test('macOS keeps the hidden title bar with its traffic lights', () => {
 });
 
 test.each([
-  ['linux', false, '1', true],
-  ['linux', true, '1', false],
-  ['linux', false, '', false],
-  ['linux', false, 'true', false],
-  ['win32', false, '1', false],
-  ['darwin', false, '1', false],
-])('window and renderer agree on native transparency for %s with native frame %s and opt-in %s', (platform, nativeFrame, requested, expected) => {
+  ['linux', false, '#10141880', true],
+  ['linux', true, '#10141880', false],
+  ['linux', false, '#101418', false],
+  ['win32', false, '#10141880', false],
+  ['darwin', false, '#10141880', false],
+])('window and renderer agree on native transparency for %s with native frame %s and theme background %s', (platform, nativeFrame, background, expected) => {
   setPlatform(platform);
   writeSettings({ desktopLinuxNativeFrame: nativeFrame });
-  process.env.OPENCHAMBER_TRANSPARENT_WINDOW = requested;
+  fs.mkdirSync(path.join(dataDir, 'themes'));
+  fs.writeFileSync(path.join(dataDir, 'themes', 'custom.json'), JSON.stringify({ colors: { surface: { background } } }));
   expect(mainWindowOptions().transparent).toBe(expected);
   expect(buildWindowChromeOptions().transparent).toBe(expected);
   expect(buildRendererAdditionalArguments()).toContain(`--openchamber-transparent-window=${expected ? '1' : '0'}`);
