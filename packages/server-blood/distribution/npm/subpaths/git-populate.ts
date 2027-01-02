@@ -1,6 +1,6 @@
-import { stat, unlink } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { setTimeout as wait } from 'node:timers/promises';
+const wait = (milliseconds: number) => new Promise<void>(resolve => setTimeout(resolve, milliseconds));
 import { binding } from './native.js';
 import { normalizeGitOutputPath } from './lib/git/output-path.js';
 import { acquireMissingWorktreeObjects, buildWorktreeNoNetworkEnv, WORKTREE_POPULATE_CONFIG_ARGS } from './lib/git/worktree-population-recovery.js';
@@ -16,7 +16,7 @@ export function failure(message?: string) {
 }
 async function identity(path: string) {
   try {
-    const info = await stat(path);
+    const info = await fsp.stat(path);
     return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
@@ -51,7 +51,7 @@ export function population({ runGitCommand, buildGitEnv, ensureWorktreeLongpaths
     const locked = await attempt();
     if (!locked) return;
     if (!path || !before || await identity(path) !== before) throw failure(locked.message);
-    await unlink(path).catch(error => { if (error?.code !== 'ENOENT') throw error; });
+    await fsp.unlink(path).catch(error => { if (error?.code !== 'ENOENT') throw error; });
     const final = await attempt();
     if (final) throw failure(final.message);
   };

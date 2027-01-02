@@ -1,9 +1,3 @@
-// Local smart-HTTP Git remote for parity scenes.
-// Serves bare repositories through `git http-backend` on 127.0.0.1.
-// URL /s/<fixture>/<repo>.git maps to <root>/<fixture>/<repo>.git.
-// A URL path starting /p/ is used as an absolute sandbox path.
-// URL /auth/... requires Basic parity:secret, or the token of the GitLab stand-in.
-// /api/v4/user answers like a GitLab that knows one token. URL /closed/... refuses every login.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -67,7 +61,6 @@ const backend = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     res.end('Not found\n');
     return;
   }
-  // Optional per-fixture delay lets a scene cancel an operation while its transfer is waiting.
   const delayFile = path.join(path.dirname(target.repository), '.http-delay');
   if (fs.existsSync(delayFile)) {
     const delay = Number.parseInt(fs.readFileSync(delayFile, 'utf8').trim(), 10);

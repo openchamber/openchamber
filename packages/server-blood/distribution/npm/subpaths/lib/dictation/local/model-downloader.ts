@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { createRequire } from 'node:module';
 import { binding } from '../../../native.js';
 import { modelInterpreter } from '../../../model-interpreter.js';
 import { platformRequire } from '../../../platform-require.js';
@@ -100,7 +101,13 @@ export function describeTarFailure(code: number | null, stderr: string) {
 }
 function archive(cwd: string, args: string[], tar = false) {
   return new Promise<void>((resolve, reject) => {
-    const command: string = tar ? 'tar' : platformRequire()('7zip-bin').path7za.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+    let command = 'tar';
+    if (!tar) {
+      let sevenZip: { path7za: string };
+      try { sevenZip = createRequire(import.meta.url)('7zip-bin'); }
+      catch { sevenZip = platformRequire()('7zip-bin'); }
+      command = sevenZip.path7za.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+    }
     const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let tail = '';
     child.stderr.on('data', chunk => { tail = (tail + String(chunk)).slice(-4096); });

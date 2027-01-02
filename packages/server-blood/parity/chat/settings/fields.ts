@@ -1,9 +1,7 @@
-// Every field PUT /api/config/settings takes: saved, sent wrong, cleared, saved for one kind of client, and read
-// back after a restart. The search of parity/prepare.ts keeps a request only when it reaches new code of the old
-// server, so a field that shares its code with others can be missing there. This list names them all.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { z } from 'zod';
 import type { Json } from '../../model.ts';
 import type { Ask, Scene, Step } from '../play.ts';
 
@@ -20,8 +18,7 @@ const number: Json[] = [15, 0, 1, 99.6, -4, 100000];
 const lists: Json[] = [{ openai: ['a', 'a', 1], ' ': ['b'], empty: [] }, {}];
 const names = (...all: string[]): Json[] => [...all, ` ${all[0]} `, 'somethingElse'];
 
-// The first value is never the one a new profile has.
-export const fields: Record<string, Json[]> = {
+const fields = new Map(Object.entries<Json[]>({
   themeId: ['nord', ''], useSystemTheme: no, themeVariant: names('light', 'dark'), lightThemeId: ['day', ''], darkThemeId: ['night', ''], locale: names('uk', 'en', 'de'),
   lastDirectory: ['/p/other/', '~/x', ''], homeDirectory: ['/p/home/', '~', ''], opencodeBinary: ['', '  ', '~/none'], outboundProxyUrl: ['http://127.0.0.1:9', '', 'ftp://x', 'http://u:p@127.0.0.1:9/'],
   serverUpdateChannel: names('canary', 'stable'), securityScopedBookmarks: some, pinnedDirectories: [['/p/other/', '~/x', '', 3, '/p/other'], []],
@@ -75,47 +72,49 @@ export const fields: Record<string, Json[]> = {
   globalBehaviorPrompt: text, responseStyleEnabled: yes, responseStylePreset: names('concise', 'detailed', 'mentor', 'noFiller', 'custom'), responseStyleCustomInstructions: text, pwaAppName: [' Mine ', 'x'.repeat(100), ''], pwaOrientation: names('portrait', 'landscape', 'system'),
   mobileKeyboardMode: names('resize-content', 'native'), desktopWindowControlsPosition: names('left', 'right', 'auto'), desktopWindowControlsStyle: names('classic', 'traffic-lights'), inputBarOffset: number,
   projects: [[row('/p/project', { label: 'Renamed', icon: 'star', color: 'red' }), row('/p/other')]], activeProjectId: [pid('/p/other'), '', 'nobody'],
-};
-// Fields that open the server to others or end what runs. They have scenes of their own.
-const alone: Record<string, Json[]> = { useGlobalOpenCodeService: yes, desktopUiPassword: [' Another1! ', ''], managedRemoteTunnelToken: [' token-one ', '', null], managedRemoteTunnelPresetTokens: [{ one: ' token-one ', ' ': 'x', two: '' }, {}] };
-// Not accepted from anyone: computed answers, state of one window, what the desktop app writes, old names and names nobody knows.
-const registry = JSON.parse(readFileSync(path.join(process.env.OLD ?? path.join(homedir(), 'openchamber-main'), 'packages/web/server/lib/settings/settings-registry.json'), 'utf8')) as { fields: Record<string, unknown> };
-const foreign = [...Object.keys(registry.fields).filter((key) => !(key in fields) && !(key in alone)), 'approvedDirectories', 'collapsedProjects', 'projectRemovalVersions', 'version', 'nobodyKnowsThis', 'namedTunnelToken', 'toString'];
+}));
+const alone = new Map(Object.entries<Json[]>({ useGlobalOpenCodeService: yes, desktopUiPassword: [' Another1! ', ''], managedRemoteTunnelToken: [' token-one ', '', null], managedRemoteTunnelPresetTokens: [{ one: ' token-one ', ' ': 'x', two: '' }, {}] }));
+const registryPath = path.join(process.env.OLD ?? path.join(homedir(), 'openchamber-main'), 'packages/web/server/lib/settings/settings-registry.json');
+const registry = z.object({ fields: z.record(z.string(), z.json()) }).parse(JSON.parse(readFileSync(registryPath, 'utf8')));
+const foreign = [...Object.keys(registry.fields).filter((key) => !fields.has(key) && !alone.has(key)), 'approvedDirectories', 'collapsedProjects', 'projectRemovalVersions', 'version', 'nobodyKnowsThis', 'namedTunnelToken', 'toString'];
 
 const put = (body: Json, tail = ''): Ask => ({ method: 'PUT', path: SETTINGS + tail, body });
 const get = (tail = ''): Ask => ({ path: SETTINGS + tail });
 const again: Step[] = [get(), { restart: 'stop' }, get()];
-// What the server prepares for OpenCode, and random names, belong to other groups.
 const scene = (id: string, steps: Step[]): Scene => ({ id: `field-${id}`, steps, brief: true, skip: ['^opencode\\.managed\\.json$', '^openchamber-limit-failover/', '^spaces/owner$', '^opencode-service\\.log$'] });
-// A model group without a value ends the whole request with 500, and a list of projects acts on the field beside it.
 const single = ['usageModelGroups', 'projects', 'activeProjectId', 'managedLocalTunnelConfigPath'];
-const plain = Object.keys(fields).filter((key) => !single.includes(key));
+const plain = [...fields.keys()].filter((key) => !single.includes(key));
 const groups = [...Array.from({ length: Math.ceil(plain.length / 24) }, (_, i) => [String(i + 1).padStart(2, '0'), plain.slice(i * 24, i * 24 + 24)] as const), ...single.map((key) => [key, [key]] as const)];
 const all = (keys: readonly string[], value: (key: string) => Json) => Object.fromEntries(keys.map((key) => [key, value(key)]));
-const of = (key: string, at = 0) => { const values = fields[key] as Json[]; return values[at % values.length] as Json; };
+const samplesOf = (key: string): Json[] => {
+  const values = fields.get(key);
+  if (!values) throw new Error(`No values for ${key}`);
+  return values;
+};
+const sampleAt = (values: Json[], at: number): Json => {
+  const value = values[at % values.length];
+  if (value === undefined) throw new Error('A field without values');
+  return value;
+};
+const of = (key: string, at = 0) => sampleAt(samplesOf(key), at);
 const wrong: Json[] = [7, -1, 1.5, 'x', '', ' ', 'true', true, false, [], ['x'], [null], {}, { a: 1 }, { a: null }, 'Ünï😀\u0000\n'];
 
 export const scenes: Scene[] = [
-  // One server for a group of fields: a start costs more than all of its requests.
   ...groups.map(([name, keys]) => scene(name, [
-    // As the interface sends them, one by one, and read back after a restart.
     ...keys.map((key) => put({ [key]: of(key) })), ...again,
-    ...keys.flatMap((key) => (fields[key] as Json[]).slice(1).concat(of(key)).map((value) => put({ [key]: value }))), get(),
-    // What was saved stays when a wrong value comes, and some fields are cleared by an empty one.
+    ...keys.flatMap((key) => samplesOf(key).slice(1).concat(of(key)).map((value) => put({ [key]: value }))), get(),
     ...wrong.map((value) => put(all(keys, () => value))), get(),
     put(all(keys, of)), put(all(keys, () => null)), get(), put(all(keys, of)), put(all(keys, () => '')), get(),
     put(all(keys, of), '?surface=mobile'), get(), get('?surface=mobile'), put(all(keys, (key) => of(key, 1)), '?surface=desktop'), get('?surface=vscode'), get('?surface=desktop'),
     put(all(keys, (key) => of(key, 1))), get(), get('?surface=mobile'), get('?surface=desktop'),
   ])),
-  // Whether a shared OpenCode is there to join after the restart depends on the machine.
-  ...Object.entries(alone).map(([key, values]) => ({ ...scene(`alone-${key}`, [...values.map((value) => put({ [key]: value })), ...wrong.map((value) => put({ [key]: value })), put({ [key]: values[0] as Json }), ...again, put({ [key]: null }), get()]), deaf: true })),
+  ...[...alone].map(([key, values]) => ({ ...scene(`alone-${key}`, [...values.map((value) => put({ [key]: value })), ...wrong.map((value) => put({ [key]: value })), put({ [key]: sampleAt(values, 0) }), ...again, put({ [key]: null }), get()]), deaf: true })),
   scene('foreign', [...foreign.map((key) => put({ [key]: 'x' })), put({ ...Object.fromEntries(foreign.map((key) => [key, true])), gitmojiEnabled: true }), put({ ...Object.fromEntries(foreign.map((key) => [key, { a: 1 }])) }), ...again]),
   scene('all', [put(all(plain, of)), ...again, put(all(plain, () => null)), get()]),
   scene('projects-acts', [
     put({ activeProjectId: pid('/p/other'), lastDirectory: '/p/other' }), get(), put({ projects: [row('/p/project')], projectRemovals: { [pid('/p/other')]: 0 } }), get(), put({ projects: [row('/p/project'), row('/p/other')], projectAdditions: { [pid('/p/other')]: 1 }, activeProjectId: pid('/p/other') }),
     ...again, put({ removedProjectIds: [pid('/p/other')] }), put({ projects: null, activeProjectId: null }), put({ projects: [] }), ...again,
   ]),
-  // Who hears of a save. The general socket stays silent, and a window knows its own save by its name.
   scene('news', [
     { stream: 'panel', path: '/api/openchamber/events' },
     put({ gitmojiEnabled: true }, '?client=window-1'), put({ gitmojiEnabled: true }, '?client=window-1'), put({ nodeIcon: 'docker', themeId: 'nord' }, '?surface=mobile'), put({ nobodyKnowsThis: 1 }), put({ fontSize: 'x', padding: 80 }),

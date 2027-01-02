@@ -1,22 +1,20 @@
-// Limit resets and gifts: what the lists say, and everything that can happen to the one request that
-// spends a reset.
 import type { Json } from '../model.ts';
 import type { Answer, Scene, Step } from '../scenes.ts';
 import { book, broken, credentials, noFiles, own, refusals } from './providers.ts';
 
 const out: Scene[] = [];
 const login = (integrationID: string, value: Record<string, Json>) => credentials([{ id: 'cred_1', integrationID, label: 'Work', active: true, value }]);
-const oauth = (more: Record<string, Json> = {}): Record<string, Json> => ({ type: 'oauth', methodID: 'oauth', access: 'invented-access', refresh: 'invented-refresh', expires: 4102444800000, metadata: {}, ...more });
+const oauth = (more: Record<string, Json> = {}) => ({ type: 'oauth', methodID: 'oauth', access: 'invented-access', refresh: 'invented-refresh', expires: 4102444800000, metadata: {}, ...more } satisfies Record<string, Json>);
 const cores = { claude: login('anthropic', oauth()), codex: login('openai', oauth({ methodID: 'chatgpt-browser', metadata: { accountID: 'acct_codex123' } })) };
 const list = (id: string): Step => ({ target: `/api/quota/${id}/limit-resets` });
-// `<account>` is the mark the last list gave.
 const use = (id: string, more: Record<string, Json> = {}, rest: Partial<Step> = {}): Step => ({ method: 'POST', target: `/api/quota/${id}/limit-reset/use`, body: { kind: id === 'claude' ? 'weekly' : 'general', account: '<account>', ...more }, ...rest });
 const add = (name: string, id: 'claude' | 'codex', world: Record<string, Answer>, steps: Step[], more: Partial<Scene> = {}) => out.push(own({ name, core: cores[id], files: noFiles, world, steps, ...more }));
 const spoken: [string, Json][] = [
   ...['reset', 'already_used', 'not_limited', 'cooldown', 'ineligible', 'unavailable', 'news'].flatMap((result): [string, Json][] => [[result, { result }], [`${result} with a reason`, { result, reason: 'Said so: 100%' }]]),
   ...['reset', 'nothing_to_reset', 'no_credit', 'already_redeemed', 'news'].map((code): [string, Json] => [`code ${code}`, { code }])];
 
-for (const id of ['claude', 'codex'] as const) {
+const providers: ('claude' | 'codex')[] = ['claude', 'codex'];
+for (const id of providers) {
   for (const variant of book.resets[id]?.variants ?? []) {
     const kinds: Record<string, Json>[] = id === 'claude' ? [{ kind: 'weekly' }, { kind: 'session' }, { kind: 'model', model: 'Fable' }, { kind: 'model', model: 'Other' }, { kind: 'model' }, { kind: 'general' }] : [{}];
     for (const kind of kinds) add(`${id}, ${variant.name}: use ${JSON.stringify(kind)}`, id, variant.answers, [list(id), use(id, kind), list(id), use(id, kind)]);
@@ -25,7 +23,6 @@ for (const id of ['claude', 'codex'] as const) {
       const kind = variant.name.startsWith('session') ? { kind: 'session' } : {};
       const all: [string, Answer][] = [...refusals, ...(answer.json === undefined ? [] : broken(answer.json).map((one): [string, Answer] => [one.at, { ...answer, json: one.value }])),
         ...(request.startsWith('POST') ? spoken.map(([name, json]): [string, Answer] => [name, { json }]) : [])];
-      // The list and the mark first, then the trouble, twice.
       for (const [name, trouble] of all) add(`${id}, ${variant.name}: ${short} ${name}`, id, variant.answers, [list(id), { ...use(id, kind), world: { ...variant.answers, [request]: trouble } }, use(id, kind), list(id)]);
     }
   }
@@ -60,6 +57,6 @@ gifted('no login', [gift()], good, credentials([]));
 gifted('no list of logins', [gift()], good, { 'GET /api/credential': { status: 500, json: {} } });
 gifted('a sign-in instead of a key', [gift()], good, login('zai', oauth()));
 for (const [name, answer] of refusals) gifted(name, [gift()], { [url]: answer });
-for (const json of [{ success: false, msg: 'Used already' }, { success: 'true' }, { success: false }, { success: false, msg: 7 }, { success: true }, { success: false, msg: '' }] as Json[]) gifted(JSON.stringify(json), [gift()], { [url]: { json } });
-// The daily check takes every 23th.
+const failedGifts: Json[] = [{ success: false, msg: 'Used already' }, { success: 'true' }, { success: false }, { success: false, msg: 7 }, { success: true }, { success: false, msg: '' }];
+for (const json of failedGifts) gifted(JSON.stringify(json), [gift()], { [url]: { json } });
 export default process.env.RUN ? out.filter((scene, i) => i % 23 === 0 || / good$/.test(scene.name)) : out;

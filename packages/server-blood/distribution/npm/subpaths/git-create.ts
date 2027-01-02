@@ -111,7 +111,11 @@ export function createWorktreeOperation(deps: Setup): API['createWorktree'] {
           if (path !== context.worktreeRoot && isInsideOrSameDirectory(context.worktreeRoot, path) && !(attached?.success && attached.stdout.trim() === 'true')) {
             const key = await bootstrap.canonical(path);
             const removed = await rmdir(path).then(() => true, cause => cause?.code === 'ENOENT');
-            if (removed && failure) {
+            const current = bootstrap.states.get(key);
+            if (removed && current?.status === 'failed') {
+              bootstrap.rollback.add(current);
+              await options.bootstrapStore?.remove(key, { ifMissingFailed: true }).catch(reason => console.warn('Failed to release the bootstrap record of a rolled-back worktree:', reason));
+            } else if (removed && failure) {
               bootstrap.rollback.add(failure);
               await options.bootstrapStore?.remove(key, { ifMissingFailed: true }).catch(reason => console.warn('Failed to release the bootstrap record of a rolled-back worktree:', reason));
             }

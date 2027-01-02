@@ -13,8 +13,10 @@ import { answerHostCalls, embeddedSocket, launchBloodChild, resolveUiPassword } 
 import { platformComponent } from './select.mjs';
 import { parseServeCliOptions } from './subpaths/lib/server-frame/cli-options.ts';
 import { isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR } from '../../../host-shared/lib/enterprise-mode.ts';
+import { applyConnectAttemptTimeout } from '../../../host-shared/lib/network-defaults.ts';
 import { createDesktopLocalClientToken, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustDesktopLocalClientToken } from '../../../host-shared/lib/client-auth/desktop-local-token.ts';
 
+applyConnectAttemptTimeout();
 const loopback = '127.0.0.1';
 const windows = process.platform === 'win32';
 const signals = ['SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGHUP', 'SIGUSR2'];

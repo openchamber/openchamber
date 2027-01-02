@@ -25,7 +25,7 @@ async function lookup(host: string, user: string): Promise<Answer> {
   const args = user ? ['auth', 'token', '--user', user] : ['auth', 'token'];
   try {
     const { stdout } = await run('gh', args, {
-      env: { ...process.env, GH_HOST: host }, timeout: 5000, windowsHide: true, encoding: 'utf8',
+      env: { ...process.env, GH_HOST: host }, timeout: 5000, windowsHide: true, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
     });
     return { answered: true, missing: false, token: stdout.trim() || null };
   } catch (error) {
