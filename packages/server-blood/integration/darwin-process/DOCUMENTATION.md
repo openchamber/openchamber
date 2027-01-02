@@ -101,8 +101,9 @@ group check. Both `ocindex_step` and `ocindex_free` report failure if cleanup
 failed, even if a survivor still holds the output open. The supervisor never
 retries signals after reaping. A permission failure can leave a live process.
 The test denies both signals before delivery, requires a failure within
-3.5 seconds and releases the survivor through a private file. The same test
-covers an exited leader with a child holding stdout. The 12 second failsafe
+3.5 seconds and releases the survivor through a private file. An ordinary exit
+of Git is a success even while a child still holds stdout, and that child
+goes on. Cancellation sends SIGTERM first, so Git removes its lock files. The 12 second failsafe
 is longer than either assertion.
 
 Use `guardian.h` only inside a trusted single-threaded launcher with an

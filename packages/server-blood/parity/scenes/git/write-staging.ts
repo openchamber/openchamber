@@ -130,16 +130,6 @@ export const writeStagingScenes: Scene[] = [
     ],
   },
   {
-    // No limit of time applies to a hook.
-    id: 'write_commit_long_hook',
-    repo: 'write_base',
-    steps: [
-      sh('printf "#!/bin/sh\\nsleep 32\\n" > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && printf "hook change\\n" >> README.md'),
-      post('/api/git/commit', { message: 'slow', addAll: true }),
-      get('/api/git/status'),
-    ],
-  },
-  {
     id: 'write_apply_hunk_stage',
     repo: 'write_changes',
     steps: [

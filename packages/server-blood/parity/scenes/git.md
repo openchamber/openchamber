@@ -40,3 +40,4 @@ A checkout whose clone left file contents on the server gets those of the new fo
 ## History
 
 `read_log_folder_beside_files` adds a folder next to files whose names start the same. libgit2 loses such a folder when the server asks it for changed folders instead of files.
+`write_commit_hook_output` has a hook that prints 200 KB of random bytes and another that leaves a program holding the output open. A limit on the output or a wait for its end fails the commit.
