@@ -615,6 +615,44 @@ its own store and its own path to paired machines, and can arrive before the
 call it names. Code Mode drops nested progress, so the bundled OpenCode passes
 a card's progress to its row (`packages/web/opencode-server/DOCUMENTATION.md`).
 
+## Telling an agent who sent a prompt
+
+A prompt another session sent is an ordinary user message whose metadata names
+the sender (`openchamber.promptedBy`), and OpenCode does not show metadata to
+the model. `prompt-origin.ts` puts a `<system-update>` block in front of such a
+message in the request: which session the message came from, by id and title,
+and that it is not from the user. It names a session and not an author, since
+the server also writes prompts on a session's behalf
+(`../dispatch-results/provider-recovery.ts`). It states facts only. What the
+message may decide stays with the receiving agent, which can be working for a
+lead that passes on a real decision of the user. It does not say how to answer,
+because that differs: a session created with `ownWork` reports with
+`openchamber_report`, a `returnResult` reply travels by itself, and a squad
+worker may not send. The managed plugin and the external bridge plugin both add
+it, each only while it has a connection to OpenChamber. Only one of them has,
+so a process that loads both adds one block.
+
+- Only the request copy changes. The chat, search, copied text and the title
+  request use the stored message, which never contains the block.
+- The block is built from the message's own metadata, so it stays with its
+  message when prompts are queued, steered together or copied into a fork, and
+  is the same text on every request, which keeps the provider's prompt cache.
+- The title is text another session chose. It is cut to one quoted line with
+  `<` escaped, so it cannot close the block: OpenCode's system prompt tells
+  models to follow `<system-update>` blocks.
+- A prompt without `promptedBy` gets no block: the user's own, one a session
+  sends to itself, a slash command and a send from another machine.
+- After a compaction OpenCode quotes the latest turn inside its checkpoint as
+  plain text, without the block. A provider's native compaction can keep recent
+  user messages as they are, but without their metadata, so those lose the
+  block as well.
+
+### Why a request hook and not a note beside the prompt
+
+A synthetic message is a separate inbox item. With a busy recipient, several
+senders or the user writing in between, nothing ties it to the prompt it
+describes. Text added to the prompt itself would show in the chat.
+
 ## Security invariants
 
 - `squad.*` uses the calling `sessionID` even when a payload supplies another
