@@ -305,7 +305,9 @@ priv fn squad_pass(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>
     let broken = false
     // Bound a pass across squads. Each squad enforces its own member limits.
     let collect = std.json.Value.Null
-    for _ in 0..64 {
+    // The old server hands out work when something happened, not when it only looks at who works.
+    let most: i32 = if host.look { 0 } else { 64 }
+    for _ in 0..most {
         let next = squad_schedule(host, db, "next", squad_fields([("collect",.Bool(true))]))
         if next.status == 200 && !queue_value(next.body,"collectAt").is_null() {
             collect = queue_value(next.body,"collectAt")
@@ -354,5 +356,6 @@ priv fn squad_pass(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>
     watched = move kept
     let running = if sent.status == 200 { sent.body.len() } else { tickets.len() }
     if sent.status != 200 { again = true }
-    ocsquad.Response { status: 200, body: squad_fields([("again", .Bool(again)), ("running", std.json.Value.parse("$running") ?? .Null), ("collectAt",collect)]), changes: [] }
+    let ended = host.look && running < tickets.len()
+    ocsquad.Response { status: 200, body: squad_fields([("again", .Bool(again)), ("ended", .Bool(ended)), ("running", std.json.Value.parse("$running") ?? .Null), ("collectAt",collect)]), changes: [] }
 }

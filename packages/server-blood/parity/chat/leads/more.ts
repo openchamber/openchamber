@@ -1,6 +1,6 @@
 // What happens to a lead by itself: compaction at work, files changed by hand,
 // another project, and background work of its agents.
-import { A, AT, B, BRIEF, L, callback, chat, end, lead, member, report, scene, sent, start, tool, user, worker } from './kit.ts';
+import { A, AT, B, BRIEF, L, callback, chat, end, lead, member, report, rests, scene, sent, start, told, tool, user, wait, worker, works } from './kit.ts';
 import type { Json } from '../../model.ts';
 import type { Step } from '../play.ts';
 
@@ -50,7 +50,7 @@ export const scenes = [
     { method: 'POST', path: '/api/openchamber/node/agent-action', as: 'hub', body: { action: 'lead.overview', input: { sessionId: L } } }, callback('lead-review', {})], { files }),
   // A squad of a lead whose project is not the one the server opened.
   scene('squad-elsewhere', [tool(L, 'squad.create', { title: 'Parser squad', approvedModels: ['stub/alpha'], squad: { goal: 'Ship the parser', roles: [{ name: 'execute', model: 'stub/alpha' }], tasks: [{ key: 'a', title: 'Task a', outcome: 'It reads files', authority: 'You choose the library', role: 'execute' }] } }, { keep: { squad: 'data.squadId' } }),
-    pause(1500), tool(L, 'squad.list'), member(N, 'report.send', { state: 'done', summary: 'Parsed', outcome: 'pass', evidence: ['It parses'] }), end(N, 'Parsed'), pause(3000), tool(L, 'squad.result', { squadId: '{{squad}}' }), tool(L, 'lead.board')],
+    wait(1500, works('a', 1)), tool(L, 'squad.list'), member(N, 'report.send', { state: 'done', summary: 'Parsed', outcome: 'pass', evidence: ['It parses'] }), end(N, 'Parsed'), wait(3000, rests('a'), told(1)), tool(L, 'squad.result', { squadId: '{{squad}}' }), tool(L, 'lead.board')],
   { chats: [lead({}, { directory: '/p/other' })], files, settings: { approvedModels: ['stub/alpha'] } }),
   // An agent waits on what it started: refused without anything running, bound to a job, and told when the job is gone.
   scene('waits-on-job', [create(), report(N, 'waiting', { waitingFor: 'the build' }), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }, { id: 'sh_scene2', kind: 'shell', sessionID: N, command: 'make docs' }] } },
