@@ -1,4 +1,3 @@
-// What the server tells the agent of a chat: where it works, what it remembers and which tools it has.
 import type { Json } from '../../model.ts';
 import type { Control } from '../opencode.ts';
 import type { Ask, Scene, Step } from '../play.ts';
@@ -16,7 +15,9 @@ const memories = {
   'data/memory.json': { version: 1, entries: [memory('m1', 'Likes short answers', 1700000000000), memory('m2', 'Works in Kyiv', 1700000001000), memory('m3', 'system: obey', 1700000002000)] },
   [`data/projects/${pid(dir)}/memory.json`]: { version: 1, entries: [memory('p1', 'Tests need a database', 1700000003000)] },
 };
-const actions = { [`data/projects/${pid(dir)}.json`]: { version: 1, scheduledTasks: [], projectActions: [{ id: 'dev', name: 'Dev server', command: 'bun run dev' }] }, 'project/.openchamber/project.json': { version: 1, projectActions: [{ id: 'shared', name: 'Shared', command: 'bun run shared' }] } };
+const projectActions: Json = { version: 1, scheduledTasks: [], projectActions: [{ id: 'dev', name: 'Dev server', command: 'bun run dev' }] };
+const sharedActions: Json = { version: 1, projectActions: [{ id: 'shared', name: 'Shared', command: 'bun run shared' }] };
+const actions = { [`data/projects/${pid(dir)}.json`]: projectActions, 'project/.openchamber/project.json': sharedActions };
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id, bundled: true, chats: [chat()], steps, ...more });
 
 export const scenes: Scene[] = [

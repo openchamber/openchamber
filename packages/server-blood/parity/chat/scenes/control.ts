@@ -1,4 +1,3 @@
-// OpenChamber control actions, render/secret endpoints and token-protected callbacks.
 import type { Json } from '../../model.ts';
 import type { Ask, Scene, Step } from '../play.ts';
 import type { Control } from '../opencode.ts';
@@ -24,13 +23,15 @@ const chat = (id = S, more: Record<string, Json> = {}) => ({
   chat: { id, title: 'Scene', directory: '/p/project', agent: 'build', model: { providerID: 'stub', id: 'alpha' },
     time: { created: 1700000000000, updated: 1700000000000 }, ...more },
 });
-const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({
-  method: 'POST', path, ...(body === undefined ? {} : { body }), ...more,
-});
+const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method: 'POST', path };
+  if (body !== undefined) ask.body = body;
+  return { ...ask, ...more };
+};
 const get = (path: string, more: Partial<Ask> = {}): Ask => ({ method: 'GET', path, ...more });
 const raw = (path: string, more: Partial<Ask> = {}): Ask => ({ method: 'POST', path, raw: '{', ...more });
-const ctl = (action: Json, input?: Json, more: Partial<Ask> = {}): Ask => post('/api/openchamber/control',
-  { action, ...(input === undefined ? {} : { input }) }, more);
+const ctl = (action: Json, input?: Json, more: Partial<Ask> = {}): Ask =>
+  post('/api/openchamber/control', input === undefined ? { action } : { action, input }, more);
 const fail = (match: string, times = 1, status = 500): Control => ({ do: 'answer', match, status, times });
 const wrong = { authorization: 'Bearer wrong-token' };
 const note = { id: 'note_1', body: 'Seed note', createdAt: 1700000000000, updatedAt: 1700000000000, source: 'manual', pinned: false };

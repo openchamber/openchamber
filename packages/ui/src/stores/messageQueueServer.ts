@@ -115,3 +115,33 @@ export const readOwnerSnapshot = (owner: UpstreamKey, signal?: AbortSignal) => r
     '/api/message-queue',
     { directory: upstreamRootDirectory(owner), signal },
 );
+
+const isRefused = (error: Error & { status?: number }) => error.status !== undefined && error.status < 500 && error.status !== 408;
+
+type EnqueueAttempt = {
+    target: { sessionId: string; directory: string };
+    owner: UpstreamKey;
+    clientKey: string;
+    request: RuntimeFetchOptions;
+    isWanted: () => boolean;
+    isRuntime: () => boolean;
+};
+
+export const enqueueOnce = async ({ target, owner, clientKey, request, isWanted, isRuntime }: EnqueueAttempt) => {
+    const enqueue = () => requestJson(serverEnqueueResponseSchema, `${sessionPath(target.sessionId)}/items`, request);
+    try {
+        return await enqueue();
+    } catch (error) {
+        if (!isWanted() || (error instanceof Error && isRefused(error))) throw error;
+    }
+    try {
+        return await enqueue();
+    } catch (error) {
+        if (!isWanted()) throw error;
+        const snapshot = await readOwnerSnapshot(owner, AbortSignal.timeout(15_000));
+        const session = snapshot.sessions.find((row) => row.sessionId === target.sessionId && row.directory === target.directory);
+        const accepted = session?.items.find((item) => item.clientKey === clientKey);
+        if (!isRuntime() || !session || !accepted) throw error;
+        return { session, revision: snapshot.revision, itemId: accepted.id };
+    }
+};

@@ -1,4 +1,3 @@
-// Sessions, metadata, archive, quiet compaction, permission modes and auto-review.
 import type { Json } from '../../model.ts';
 import type { Ask, Scene, Step } from '../play.ts';
 import type { Control } from '../opencode.ts';
@@ -31,9 +30,11 @@ const settings = {
 const roleScene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({
   id, steps, ...more,
 });
-const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({
-  method: 'POST', path, ...(body === undefined ? {} : { body }), ...more,
-});
+const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method: 'POST', path };
+  if (body !== undefined) ask.body = body;
+  return { ...ask, ...more };
+};
 const get = (path: string, more: Partial<Ask> = {}): Ask => ({ method: 'GET', path, ...more });
 const raw = (path: string, more: Partial<Ask> = {}): Ask => ({ method: 'POST', path, raw: '{', ...more });
 const fail = (match: string, times = 1, status = 500): Control => ({ do: 'answer', match, status, times });
@@ -50,10 +51,10 @@ const runBody = (original = S, review = T, more: Record<string, Json> = {}) => (
 const linkEntry = {
   id: 'owner/repo#1', title: 'Bug', url: 'https://github.com/owner/repo/issues/1', kind: 'issue',
 };
-const archiveBody = (ids: Json, archivedAt?: Json) => ({ ids, ...(archivedAt === undefined ? {} : { archivedAt }) });
+const archiveBody = (ids: Json, archivedAt?: Json): Json =>
+  archivedAt === undefined ? { ids } : { ids, archivedAt };
 
 export const scenes: Scene[] = [
-  // A client may ask only for the head of any address it can read.
   { id: 'sessions-heads', chats: [chat()], steps: [{ sleep: 1500 }, ...['/api/session', '/api/session?limit=1', '/api/session/active', '/api/session/ses_scene0001', '/api/session/ses_scene0001/message', '/api/session/ses_scene0001/inbox', '/api/auto-review', '/api/goals/objective/ses_scene0001', '/api/message-queue', '/api/openchamber/message-search?query=a', '/api/openchamber/message-search/status', '/api/openchamber/render/later', '/api/openchamber/session-index/children?parentID=ses_scene0001', '/api/openchamber/sessions/ses_scene0001/metadata', '/api/permission-auto-accept', '/api/session-drafts', '/api/session-folders', '/api/session-knowledge/summary', '/api/session-todos/ses_scene0001'].map((path): Ask => ({ method: 'HEAD', path }))] },
   {
     id: 'sessions-create-prompt-title',
@@ -563,7 +564,6 @@ export const scenes: Scene[] = [
     ],
   },
   {
-    // Without the recap, which is written while the review begins.
     id: 'review-holds-the-queue', settings: { sessionRecapEnabled: false, sessionSuggestionEnabled: false },
     chats: [chat(S), chat(T)],
     steps: [
