@@ -196,6 +196,9 @@ pub fn Runtime.reconnected(mut r: Runtime, now: i64) {
     soon(mut r, now)
 }
 
+/// Why the last run failed, in the words of whoever refused.
+pub fn Runtime.trouble(r: Runtime) -> str { r.error.clone() ?? "" }
+
 /// When `tick` has something to do next.
 pub fn Runtime.due(r: Runtime) -> i64 {
     if r.stopped { return std.i64.MAX }

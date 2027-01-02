@@ -20,6 +20,25 @@ test "the UI password env keeps the old order and the legacy fallback" {
     }
 }
 
+test "OPENCHAMBER_DIST_DIR replaces the local dist like the old package" {
+    if !(std.os.target() is .Linux) { return }
+    let cases: Vec<(Vec<(str, str)>, str)> = [
+        ([("OPENCHAMBER_DIST_DIR", "/override/dist"), ("OPENCHAMBER_LOCAL_DIST", "/local/dist")], "/override/dist"),
+        ([("OPENCHAMBER_DIST_DIR", "  /override//dist/  "), ("OPENCHAMBER_LOCAL_DIST", "/local/dist")], "/override/dist"),
+        ([("OPENCHAMBER_DIST_DIR", "   "), ("OPENCHAMBER_LOCAL_DIST", "/local/dist")], "/local/dist"),
+        ([("OPENCHAMBER_LOCAL_DIST", "/local/dist")], "/local/dist"),
+    ]
+    provide { std.sys.Host } {
+        for (env, expected) in cases {
+            let map = std.sys.EnvMap.empty()
+            for (name, value) in env { map = map.set(name, value) ?? std.sys.EnvMap.empty() }
+            provide { std.sys.Env.Fixed(map) } {
+                assert configured_dist() == expected
+            }
+        }
+    }
+}
+
 test "TRY_CF_TUNNEL starts a quick tunnel only when no tunnel setting is named" {
     assert tunnel_env_choice("", "", "", "", "", false).is_none()
     assert tunnel_env_choice("", "", "", "", "", true) == .Some(("cloudflare", "quick"))

@@ -359,6 +359,33 @@ test "only the proven process is taken over" {
     }
 }
 
+test "a titled OpenCode without arguments keeps its launch and port" {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, Native } {
+        if !(std.os.target() is .Linux) { return }
+        let node = std.sys.Env.var("OC_TEST_NODE") ?? "/usr/bin/node"
+        if !(std.sys.Fs.exists(node) ?? false) { return }
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let tool = "${tmp.path()}/tool"
+        let script = "#!/bin/sh\nexec \"$node\" --title=OpenCode -e 'require(\"node:net\").createServer().listen(0,\"127.0.0.1\",function(){console.log(\"server listening on http://127.0.0.1:\"+this.address().port)});setInterval(function(){},1000)'\n"
+        tool_at(tool, script)
+        let profile = "${tmp.path()}/p"
+        let first = start(tool, profile, 5000, RetryPlugin {}, "", [], "mark") catch { _ => { assert false; return } }
+        let pid = first.pid().to_u64()
+        let port = first.port()
+        assert port != 0
+        let kept = abandon(move first)
+        defer kept.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let taken: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
+        let .Some(child) = move taken else { assert false; return }
+        assert child.pid().to_u64() == pid && child.port() == port && child.launch() == "mark"
+        retire(move child)
+        assert identity(pid).is_empty()
+        let none: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
+        if move none is .Some(x) { stop(move x); assert false }
+    }
+}
+
 test "the preload joins the Node options of the person and gives them back" {
     let env: Vec<str> = ["NODE_OPTIONS=--max-old-space-size=4096", "LANG=C"]
     preload_option(mut env, "ours()")
