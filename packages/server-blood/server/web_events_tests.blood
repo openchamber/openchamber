@@ -1,7 +1,6 @@
 namespace server
 
 // Real admission, SessionWorker and the handlers that store shared state.
-// Sessions and Git answer with fixed receipts: only their status matters here.
 priv layer SharedStateWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.WorkerHandler needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.route_id == 851 {
@@ -10,9 +9,6 @@ priv layer SharedStateWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
             return .Reply(checked_settings(req,meta,config,pages,reader,false,Selection {},false) { => false })
         }
         if meta.route_id == 55 || meta.route_id == 56 { return .Reply(local_state(req,config)) }
-        if meta.route_id == 182 {
-            return .Reply(json(200,"{\"sessionId\":\"ses_new\",\"directory\":\"${config.root}\",\"title\":\"Plan\",\"promptDispatched\":true}"))
-        }
         .Reply(json(200,"{}"))
     }
 }
@@ -25,7 +21,6 @@ priv layer SharedStateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         b.add_with_plan(http.Method.Put,"/api/config/settings",851,write)?
         b.add_with_plan(http.Method.Put,"/api/session-drafts/{id}",55,write)?
         b.add_with_plan(http.Method.Delete,"/api/session-drafts/{id}",56,.Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(http.Method.Post,"/api/openchamber/control",182,write)?
     }
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         let verdict = admission(req,config,BrowserSession {})
@@ -70,12 +65,10 @@ test "a saved change reaches every live window once and a refused client announc
         provide { SharedStateApp(config,pages) } {
             let app = http.TestServer.new()?
             let draft = r#"{"directory":"/one","projectId":"p","text":"later"}"#
-            let create = r#"{"action":"session.create","input":{"prompt":"go"}}"#
             let calls: Vec<http.TestReq> = [
                 http.TestReq.put("/api/config/settings?surface=web&client=writer").body_json(r#"{"themeId":"fixture"}"#),
                 http.TestReq.put("/api/session-drafts/one").body_json(draft),
                 http.TestReq.delete("/api/session-drafts/one"),
-                http.TestReq.post("/api/openchamber/control").body_json(create),
             ]
             for req in calls {
                 assert app.call(req.clone().host("localhost:4321")).status == 401
@@ -109,12 +102,10 @@ test "a saved change reaches every live window once and a refused client announc
             let frames: Vec<str> = []
             for item in sent { if item.conn.slot == slot { frames.push(item.frame.data.clone()) } }
             assert told_kinds(frames) == ["openchamber:settings-changed","openchamber:session-drafts-changed",
-                "openchamber:session-drafts-changed","openchamber:session-created"]
+                "openchamber:session-drafts-changed"]
             assert frames[0].contains("\"changedKeys\":[\"themeId\"]") && frames[0].contains("\"client\":\"writer\"")
-            assert frames[3].contains("\"sessionId\":\"ses_new\"") && frames[3].contains("\"directory\":\"$root\"") &&
-                frames[3].contains("\"promptDispatched\":true")
         }
-        assert sent.len() == 8
+        assert sent.len() == 6
     }
 }
 
@@ -168,7 +159,17 @@ test "a worktree made in a terminal is announced on the next read, one made here
         tree_notice(config,pages,root,true)
         tree_notice(config,pages,root,false)
         tree_notice(config,pages,"$base",true)
-        assert pages.with_mutex({ mut p => p.routing_events.len() }) == 2
+        assert pages.with_mutex({ mut p => std.mem.take(mut p.routing_events).len() }) == 2
+        // One the server made for a chat belongs to the main checkout, not to the folder the server started in.
+        let away = Access { root: base.clone(), port: 1, token: "owner", upstream: 0 }
+        tree_told(away,pages,272,"$base/tree",.Null)
+        let made = pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }
+        assert told_kinds(made) == ["openchamber:worktree-changed"] && made[0].contains("\"$root\"")
+        // A renamed branch counts only when a checkout stands on it.
+        tree_told(away,pages,242,"$base/tree",net_pair("newName","nobody"))
+        assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+        tree_told(away,pages,242,"$base/tree",net_pair("newName","other"))
+        assert pages.with_mutex({ mut p => p.routing_events.len() }) == 1
     }
 }
 

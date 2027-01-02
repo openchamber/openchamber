@@ -802,8 +802,10 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     if !fallback.is_empty() { out.push("startDirectoryFallback", .Str(fallback)) }
     if setup.skipped.len() > 0 { out.push("untrustedSetupCommandsSkipped", setup.skipped) }
     if lead { out.push("lead", .Bool(true)) }
-    if prompt.is_empty() { return fork_replace(out.finish(), "promptDispatched", .Bool(false)) }
-    out.finish()
+    let receipt = out.finish()
+    if prompt.is_empty() { receipt = fork_replace(receipt, "promptDispatched", .Bool(false)) }
+    created_notice(pages, receipt)
+    receipt
 }
 
 // The model, agent and variant a new chat starts with, checked in the folder it starts in.
@@ -1082,7 +1084,9 @@ priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync
         if idle is .Some(record) { out.push("baselineIdleRecordId", if record.is_empty() { .Null } else { .Str(record.clone()) }) }
         service_receipt(mut out, sent)
         service_chosen(mut out, sent, goal)
-        return out.finish()
+        let receipt = out.finish()
+        if fork { created_notice(pages, receipt) }
+        return receipt
     } catch {
         ServiceStop { status, message, code, .. } => {
             let partial = if id != source { "fork-created" } else if marked { "goal-configured" } else { "" }

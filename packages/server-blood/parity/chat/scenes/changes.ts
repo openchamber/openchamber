@@ -9,8 +9,9 @@ import { offer as trackerOffer } from '../../scenes/scm-ext-trackers.ts';
 import type { Ask, Scene, Step } from '../play.ts';
 
 const S = 'ses_scene0001';
+const FAR = 'ses_scene0002';
 const AUTO = { providerID: 'openchamber', id: 'auto' };
-const chat = (id = S) => ({ do: 'chat' as const, chat: { id, title: 'Scene', directory: '/p/project', agent: 'build', model: { providerID: 'stub', id: 'alpha' }, time: { created: 1700000000000, updated: 1700000000000 } } });
+const chat = (id = S, directory = '/p/project') => ({ do: 'chat' as const, chat: { id, title: 'Scene', directory, agent: 'build', model: { providerID: 'stub', id: 'alpha' }, time: { created: 1700000000000, updated: 1700000000000 } } });
 const ask = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({ method, path, ...(body === undefined ? {} : { body }), ...more });
 const all: Step[] = [{ stream: 'control', path: '/api/openchamber/events' }, { stream: 'notices', path: '/api/notifications/stream' }, { stream: 'phone', path: '/api/openchamber/events', as: 'device' }, { sleep: 500 }];
 const slow = (...steps: Step[]): Step[] => steps.flatMap((step) => [step, { sleep: 900 }]);
@@ -18,6 +19,9 @@ const scene = (name: string, steps: Step[], more: Partial<Scene> = {}): Scene =>
 
 const model = (modelID: string) => ({ providerID: 'stub', modelID });
 const control = (action: string, input: Json) => ask('POST', '/api/openchamber/control', { action, input });
+// The old server tells windows of worktrees once any Git address was asked, which an open window does first.
+const window = ask('GET', '/api/git/check?directory=/p/project');
+const byAgent = (action: string, input: Record<string, Json>, more: Partial<Ask> = {}): Step => ask('POST', '/api/openchamber/agent-tool', { tool: 'openchamber', input: { action, ...input }, sessionID: FAR, contextDirectory: '/p/other', callID: 'call_scene1' }, { as: 'none', headers: { authorization: 'Bearer {{agentToken}}' }, ...more });
 const category = (name: string, more: Record<string, Json> = {}): Json => ({ builtin: false, name, description: `Work of ${name}`, model: model('alpha'), variant: null, agent: null, ...more });
 const routes: Record<string, Json> = { 'data/routing.json': { version: 1, enabled: true, fallback: { model: model('alpha'), variant: null }, minConfidence: 0.5, preserveCache: false, categories: {
   trivial: { builtin: true, deleted: true }, research: { builtin: true, deleted: true }, implement: { builtin: true, deleted: true }, small: category('Small'), large: category('Large', { variant: 'high' }) } } };
@@ -60,7 +64,16 @@ export const scenes: Scene[] = [
   ...[true, false].map((fine) => scene(fine ? 'agent-reads-extension-usage' : 'agent-reads-usage-without-logins',
     [over(granted(metered)), { sleep: 1500 }, ...(fine ? logins : [refused]), ...(fine ? ['ext-acme', undefined, 'ext-none'] : ['ext-acme', 'zai-coding-plan', 'claude', 'cursor', undefined]).map(readUsage), ask('GET', '/api/quota/ext-acme')],
     { files: Object.fromEntries(Object.entries(installed(metered)).filter(([, content]) => content !== null)) as Record<string, Json>, skip: ['^guest-services/'], settings: { agentUsageToolEnabled: true } })),
-  scene('chat-in-a-worktree', [ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'Empty' }), { sleep: 1500 }, ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'In a tree', worktree: { name: 'task-one' } }), { sleep: 3000 }, ask('POST', '/api/git/worktrees?directory=/p/project', { name: 'task-two', branchName: 'task/two', startRef: 'main' }, { keep: { tree: 'path' } }), { sleep: 3000 }, ask('DELETE', '/api/git/worktrees?directory=/p/project', { directory: '{{tree}}', deleteLocalBranch: true }), { sleep: 2000 }], { repo: [] }),
+  scene('chat-in-a-worktree', [window, ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'Empty' }), { sleep: 1500 }, ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'In a tree', worktree: { name: 'task-one' } }), { sleep: 3000 }, ask('POST', '/api/git/worktrees?directory=/p/project', { name: 'task-two', branchName: 'task/two', startRef: 'main' }, { keep: { tree: 'path' } }), { sleep: 3000 }, ask('DELETE', '/api/git/worktrees?directory=/p/project', { directory: '{{tree}}', deleteLocalBranch: true }), { sleep: 2000 }], { repo: [] }),
+  // Agents work in a repository that is not the folder the server was started for.
+  ...[
+    { name: 'creates', steps: [byAgent('session.create', { title: 'Empty' }), byAgent('session.create', { title: 'In a tree', prompt: 'Hello', worktree: 'task-one' }, { keep: { tree: 'data.worktree.path' } }), byAgent('session.create', { title: 'Own', outcome: 'The parser works', authority: 'Anything here', ownWork: true, worktree: 'task-two' }), byAgent('session.create', { worktree: 'task-three', startRef: 'nowhere' })] },
+    { name: 'forks', steps: [byAgent('session.fork', { sessionId: FAR, prompt: 'Go on' }), byAgent('session.send', { sessionId: S, prompt: 'Hello' }), byAgent('session.fork', { sessionId: FAR })] },
+    { name: 'moves-and-names', steps: [byAgent('session.moveToWorktree', { worktree: 'moved' }), byAgent('work.name', { title: 'Login timeout' }), byAgent('work.name', { title: 'Login timeout' }), byAgent('session.moveToWorktree', {})] },
+    { name: 'names-a-placeholder', steps: [ask('POST', `/api/git/worktrees?directory=${encodeURIComponent('/p/other')}`, { mode: 'new', name: 'calm-otter', branchName: 'calm-otter', generatedBranchName: 'calm-otter' }, { keep: { tree: 'path' } }),
+      byAgent('session.create', { directory: '{{tree}}', title: 'There' }, { keep: { id: 'data.sessionId' } }), byAgent('work.name', { sessionId: '{{id}}', title: 'Login timeout', branch: 'fix/login-timeout' })] },
+  ].map(({ name, steps }) => scene(`agent-${name}`, [window, ...steps], { bundled: true, chats: [chat(), chat(FAR, '/p/other')],
+    repo: [['init', '-q', '-b', 'main', '../other'], ...['../other', '.'].flatMap((at) => [['-C', at, 'config', 'user.name', 'Scene'], ['-C', at, 'config', 'user.email', 'scene@parity.invalid']]), ['-C', '../other', 'add', '-A'], ['-C', '../other', 'commit', '-q', '-m', 'First']] })),
   scene('todos-and-terminal', [ask('PUT', `/api/session/${S}/todos`, { todos: [{ content: 'One', status: 'pending' }] }), ask('POST', '/api/terminal/create', { cwd: '/p/project', cols: 80, rows: 24 }, { keep: { shell: 'sessionId' } }), ask('DELETE', '/api/terminal/{{shell}}')]),
   scene('context-and-goal', [ask('POST', `/api/openchamber/sessions/${S}/metadata`, { patch: { openchamber: { pinned: true } } }), { opencode: { do: 'start', id: S } }, { opencode: { do: 'end', id: S, text: 'Done.' } }, { sleep: 2200 }]),
 ];

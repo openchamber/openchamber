@@ -19,7 +19,9 @@ priv layer LiveTrees(config: Access, home: str, env: std.sys.EnvMap, meta: http.
         provide { std.sys.Env.Fixed(env.clone()) } {
             if id == 274 { return tree_title_set(config, folder, field_text(body, "title"), field_text(body, "by"), field_text(body, "session"), home, meta, pages, repo) }
             if worktree_git_route(id) { return worktree_git(id, folder, body, config, pages) }
-            tree_ask(id, config, folder, body, home, meta, pages, repo)
+            let answer = tree_ask(id, config, folder, body, home, meta, pages, repo)
+            if answer.status == 200 { tree_told(config, pages, id, folder, body) }
+            move answer
         }
     }
     fn git(folder: str, args: Vec<str>) -> GitRan {

@@ -45,14 +45,6 @@ priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Share
             let frame = "{\"type\":\"openchamber:session-drafts-changed\",\"properties\":{\"updatedAt\":${machine_time()}}}"
             pages.with_mutex { mut p => p.routing_events.push(frame.clone()) }
         },
-        301 | 303 => created_notice(pages,std.json.Value.parse_bytes(reply.body.as_bytes()) ?? return),
-        182 | 183 => {
-            let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return
-            let action = field_text(doc,"action")
-            // Other actions answer with whole transcripts. Do not read those again.
-            if !shared_action(action) { return }
-            call_notices(config,pages,action,doc.get("input") ?? .Null,std.json.Value.parse_bytes(reply.body.as_bytes()) ?? return)
-        },
         4 | 143 => tree_notice(config,pages,request_folder(req),false),
         25 | 26 | 147 => {
             let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return
@@ -63,14 +55,7 @@ priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Share
                 if roots.contains(path) { tree_notice(config,pages,path,false) }
             }
         },
-        242 => {
-            let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return
-            let name = field_text(doc,"newName")
-            let place = if request_folder(req).is_empty() { config.root.clone() } else { request_folder(req) }
-            let common = tree_common(place) ?? return
-            let count: u64 = if tree_worktree_on(common,name) { 1 } else { 0 }
-            tree_push(config,pages,place,count)
-        },
+        242 | 272 => tree_told(config,pages,id,request_folder(req),std.json.Value.parse_bytes(req.body_bytes()) ?? return),
         266 | 267 | 268 => {
             let reqdoc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
             let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null
@@ -78,12 +63,6 @@ priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Share
             let holder = if id == 266 { reqdoc.get("plan") ?? .Null } else { reqdoc.get("state") ?? .Null }
             let place = if holder.is_object() { field_text(holder,"repoRoot").trim() } else { "" }
             tree_push(config,pages,if place.is_empty() { config.root.clone() } else { place },count)
-        },
-        // A new worktree belongs to the main checkout, whichever folder asked.
-        272 => {
-            let place = if request_folder(req).is_empty() { config.root.clone() } else { request_folder(req) }
-            let common = tree_common(place) ?? return
-            tree_push(config,pages,if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { place },1)
         },
         // Move. Title, pin, archive, restore and removal tell it themselves, and only when they changed something.
         288 => tree_notice(config,pages,request_folder(req),true),
@@ -123,6 +102,19 @@ priv fn integrate_notices(id: u32, request: std.json.Value, doc: std.json.Value)
         if id == 268 { return 3 }
     }
     0
+}
+
+// Worktrees made and branches renamed, by an address or by the server itself.
+priv fn tree_told(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u32, folder: str, body: std.json.Value)
+    needs { std.sys.Fs, std.sys.Clock } {
+    let place = if folder.is_empty() { config.root.clone() } else { folder.clone() }
+    let common = tree_common(place) ?? return
+    match id {
+        // A new worktree belongs to the main checkout, whichever folder asked.
+        272 => tree_push(config,pages,if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { place },1),
+        242 => tree_push(config,pages,place,if tree_worktree_on(common,field_text(body,"newName")) { 1 } else { 0 }),
+        _ => {},
+    }
 }
 
 priv fn tree_push(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, count: u64)

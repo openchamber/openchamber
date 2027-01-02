@@ -18,8 +18,11 @@ priv fn tree_title_set(config: Access, folder: str, title: str, by: str, session
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let body = service_replace(net_pair("title", title), "by", .Some(.Str(by.clone())))
     if !session.is_empty() { body = service_replace(body, "session", .Some(.Str(session.clone()))) }
+    // The same title again is no change.
+    let names = "${tree_common(folder) ?? folder.clone()}/config"
+    let before = std.sys.Fs.read_text(names) ?? ""
     let answer = tree_ask(274, config, folder, body, home, meta, pages, owner)
-    if answer.status == 200 { tree_push(config, pages, folder, 1) }
+    if (std.sys.Fs.read_text(names) ?? "") != before { tree_push(config, pages, folder, 1) }
     move answer
 }
 
