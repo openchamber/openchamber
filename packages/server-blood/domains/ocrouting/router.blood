@@ -130,6 +130,28 @@ pub fn Selection.model_body(s: Selection) -> str {
     "{\"model\":${std.json.encode(model.finish())}}"
 }
 
+/// What windows hear of one routed message.
+pub fn Selection.event(s: Selection, session: str, at: u64, ms: u64, error: str) -> str {
+    let out = std.json.object()
+    out.push("sessionId", .Str(session.clone()))
+    out.push("at", std.json.Value.from_u64(at))
+    out.push("category", if s.category.is_empty() { .Null } else { .Str(s.category.clone()) })
+    out.push("confidence", std.json.Value.from_f64(s.confidence))
+    out.push("reason", .Str(s.reason.clone()))
+    out.push("ms", std.json.Value.from_u64(ms))
+    if !s.held_from.is_empty() {
+        let held = std.json.object()
+        held.push("requested", .Str(s.held_from.clone()))
+        out.push("cacheHold", held.finish())
+    }
+    if !error.is_empty() { out.push("error", .Str(error.clone())) }
+    out.push("providerID", .Str(s.model.provider.clone()))
+    out.push("modelID", .Str(s.model.id.clone()))
+    out.push("variant", if s.model.variant.is_empty() { .Null } else { .Str(s.model.variant.clone()) })
+    out.push("agent", if s.category_agent.is_empty() { .Null } else { .Str(s.category_agent.clone()) })
+    "{\"type\":\"openchamber:routing.decision\",\"properties\":${std.json.encode(out.finish())}}"
+}
+
 pub fn Selection.agent_body(s: Selection) -> Option<str> {
     if s.agent.is_empty() { return .None }
     .Some("{\"agent\":${std.json.encode(s.agent)}}")

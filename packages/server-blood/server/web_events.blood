@@ -280,11 +280,11 @@ priv fn settings_fields(path: str, inner: str) -> Option<Map<str, str>> needs { 
 }
 
 priv fn settings_diff(before: Map<str, str>, after: Map<str, str>, mut keys: Vec<str>) {
-    for key in after.keys_view() {
+    for key in before.keys_view() {
         if before.lookup(key) != after.lookup(key) && !keys.contains(key) { keys.push(key.clone()) }
     }
-    for key in before.keys_view() {
-        if !after.contains(key) && !keys.contains(key) { keys.push(key.clone()) }
+    for key in after.keys_view() {
+        if !before.contains(key) && !keys.contains(key) { keys.push(key.clone()) }
     }
 }
 
@@ -317,7 +317,7 @@ priv fn settings_look(mut watch: SettingsWatch, config: Access, pages: std.sync.
     }
     for (source,keys) in [("settings",std.mem.take(mut watch.changed_settings)),("preferences",std.mem.take(mut watch.changed_preferences))] {
         if keys.is_empty() { continue }
-        let frame = "{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)}}}"
+        let frame = "{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)},\"origin\":\"external\"}}"
         pages.with_mutex { mut p => p.routing_events.push(frame.clone()) }
     }
 }

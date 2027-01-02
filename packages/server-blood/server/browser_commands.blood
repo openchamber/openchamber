@@ -156,7 +156,6 @@ priv layer BrowserFiles(root: str, temp: str): ocbrowser.Files needs { std.sys.F
 
 priv struct ControlBeat {
     connection_id: str = "",
-    account_owner: bool = false,
     opened: u64,
     conn: http.ConnId,
     interval: u64,
@@ -169,18 +168,17 @@ priv struct ControlBeat {
 // Duplex runs outside the SSE reactor. Keep each request on its existing
 // connection so disconnect, logout and ticket replacement discard it.
 priv fn window_file(mut p: Pages, event: str) -> bool needs { std.sys.Clock } {
-    queue_window_event(mut p,event,false)
+    queue_window_event(mut p,event)
 }
 
-priv fn queue_window_event(mut p: Pages, event: str, account_only: bool) -> bool needs { std.sys.Clock } {
+priv fn queue_window_event(mut p: Pages, event: str) -> bool needs { std.sys.Clock } {
     if p.admission.closed { return false }
     let now = std.sys.Clock.now()
     let recipients: Vec<u64> = []
     let slow: Vec<http.ConnId> = []
     p.browser_commands.beats.for_each { request, beat =>
         if p.calls.lookup(beat.conn.slot) is .Some(ticket) && ticket.id == request &&
-            (ticket.until == 0 || ticket.until > now) && !p.revoked.contains(beat.conn.raw()) &&
-            (!account_only || beat.account_owner) {
+            (ticket.until == 0 || ticket.until > now) && !p.revoked.contains(beat.conn.raw()) {
             if beat.file_bytes + event.len() <= TOOL_BACKLOG { recipients.push(request) }
             else if beat.file_bytes > 0 { slow.push(beat.conn) }
         }
@@ -291,15 +289,9 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
     let id = (std.Uuid.v4() ?? return .Abort).text()
     let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
     let capable = false
-    let fields = request_headers(req) ?? return .Abort
-    // Admission has verified the owner bearer or browser cookie. Device
-    // bearers and one-use URL grants never receive account projections.
-    let account_owner = authorized(fields,config.token) ||
-        (fields.get("cookie").is_some() && fields.get("authorization").is_none())
     let interval: u64 = 25000
     for (key,value) in args {
         if key == "browser" && value == "1" { capable = true }
-        if key == URL_KEY { account_owner = false }
         if key == "heartbeat" { interval = std.num.clamp(std.num.parse_u64(value.trim()) ?? 25000,15000,30000) }
     }
     if !http.SseHub.subscribe(meta.conn_id,id) { return .Reply(problem(503,"Too many browser connections")) }
@@ -309,7 +301,7 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
     pages.with_mutex { mut p =>
         let ns = interval * 1000000
         let revision = p.browser_commands.context_revision
-        p.browser_commands.beats.insert(meta.request_id, ControlBeat { conn: meta.conn_id, connection_id: id.clone(), interval: ns, account_owner,
+        p.browser_commands.beats.insert(meta.request_id, ControlBeat { conn: meta.conn_id, connection_id: id.clone(), interval: ns,
             opened, due: opened + ns, context_revision: revision })
         // One that only shows pages still receives browser.open.
         let _ = browser_drivers(mut p.browser_commands)

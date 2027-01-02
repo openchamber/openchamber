@@ -56,7 +56,6 @@ priv fn advance_refresh(mut r: Recovery, pages: std.sync.Shared<std.sync.Mutex<P
             .ReadDone { chunk, .. } => {
                 let (left, committed) = pages.with_mutex { mut p =>
                     let result = refresh_feed(mut p, r.read, chunk.data, chunk.done, now)
-                    if result.1 { node_window_notice(mut p,"{\"type\":\"$STATUSES_READY\",\"properties\":{}}") }
                     result
                 }
                 more = left

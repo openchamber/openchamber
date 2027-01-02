@@ -106,7 +106,7 @@ priv fn local_settings_notice(raw:str,args:Vec<(str,str)>) -> Option<str> {
     }
     if keys.is_empty() { return .None }
     let client = local_event_client(args)
-    .Some("{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)}$client}}")
+    .Some("{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)},\"origin\":\"save\"$client}}")
 }
 
 priv fn local_event_client(args:Vec<(str,str)>) -> str {

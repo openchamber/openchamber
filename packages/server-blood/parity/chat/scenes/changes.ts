@@ -1,0 +1,51 @@
+// What windows are told when something changes, on every channel they listen to. The socket is always
+// open; these scenes open the two event streams beside it, because an event on the wrong channel is
+// either lost for some windows or heard twice by others. reports/events.md lists the events.
+import type { Json } from '../../model.ts';
+import { dropped, granted, installed } from '../../scm/guest.ts';
+import type { Ask, Scene, Step } from '../play.ts';
+
+const S = 'ses_scene0001';
+const AUTO = { providerID: 'openchamber', id: 'auto' };
+const chat = (id = S) => ({ do: 'chat' as const, chat: { id, title: 'Scene', directory: '/p/project', agent: 'build', model: { providerID: 'stub', id: 'alpha' }, time: { created: 1700000000000, updated: 1700000000000 } } });
+const ask = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({ method, path, ...(body === undefined ? {} : { body }), ...more });
+const all: Step[] = [{ stream: 'control', path: '/api/openchamber/events' }, { stream: 'notices', path: '/api/notifications/stream' }, { stream: 'phone', path: '/api/openchamber/events', as: 'device' }, { sleep: 500 }];
+const slow = (...steps: Step[]): Step[] => steps.flatMap((step) => [step, { sleep: 900 }]);
+const scene = (name: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `changes-${name}`, chats: [chat()], steps: [...all, ...slow(...steps)], ...more });
+
+const model = (modelID: string) => ({ providerID: 'stub', modelID });
+const control = (action: string, input: Json) => ask('POST', '/api/openchamber/control', { action, input });
+const category = (name: string, more: Record<string, Json> = {}): Json => ({ builtin: false, name, description: `Work of ${name}`, model: model('alpha'), variant: null, agent: null, ...more });
+const routes: Record<string, Json> = { 'data/routing.json': { version: 1, enabled: true, fallback: { model: model('alpha'), variant: null }, minConfidence: 0.5, preserveCache: false, categories: {
+  trivial: { builtin: true, deleted: true }, research: { builtin: true, deleted: true }, implement: { builtin: true, deleted: true }, small: category('Small'), large: category('Large', { variant: 'high' }) } } };
+const judge: Record<string, Json> = { ...routes,
+  'data/classification.json': { version: 1, source: 'custom' },
+  'data/classifier-endpoint.json': { version: 1, endpoint: { url: 'http://127.0.0.1:STUB/classify', model: 'judge', key: 'scene-key' } },
+};
+const says = (answers: Json, status = 200): Step => ({ opencode: { do: 'answer', match: 'POST /classify', status, times: 1, body: { answers } } });
+const picks = (choice: string, confidence = 0.9) => says({ category: { choice, confidence } });
+const pickAuto: Step = ask('POST', `/api/session/${S}/model`, { model: AUTO });
+const say = (text: string): Step[] => [ask('POST', `/api/session/${S}/prompt`, { text }), { sleep: 400 }, { opencode: { do: 'end', id: S, text: 'Done.' } }, { sleep: 2200 }];
+
+const memory = (id: string): Json => ({ id, type: 'fact', title: 'A fact', body: 'Of use', createdAt: 1700000000000, updatedAt: 1700000000000 });
+const memories = { 'data/memory.json': { version: 1, entries: [memory('mem_1'), memory('mem_2')] } };
+const acme = { id: 'acme', name: 'Acme', provides: ['quota', 'tracker'], contributes: { quota: { providers: ['acme'] } }, rules: {} } as unknown as Parameters<typeof granted>[0];
+const over = (step: { method?: string; target?: string; body?: Json }): Step => ask(step.method ?? 'GET', step.target ?? '/', step.body);
+
+export const scenes: Scene[] = [
+  scene('settings', [ask('PUT', '/api/config/settings', { showReasoningTraces: false }), ask('PUT', '/api/config/settings', { showReasoningTraces: false }), ask('PUT', '/api/config/settings', { themeId: 'flexoki-dark' })]),
+  // The old server puts what is missing back on its own after such an edit. The settings group compares that.
+  scene('settings-by-hand', [{ put: 'data/settings.json', text: '{"showReasoningTraces":false}' }, { sleep: 2500 }], { skip: ['settings.json', 'preferences.json'] }),
+  scene('file-open', [{ put: 'project/result.md', text: '# Result' }, control('file.open', { path: '/p/project/result.md' }), control('file.open', { path: 'result.md', directory: '/p/project' }), control('file.open', { path: '/p/project/none.md' })]),
+  scene('themes', [{ put: 'data/themes/mine.json', text: '{"metadata":{"id":"mine","name":"Mine","variant":"dark"}}' }, { sleep: 2500 }]),
+  scene('routing-settings', [ask('PUT', '/api/routing/token', { token: 'abc' }), ask('PUT', '/api/routing/classifier', { source: 'off' }), ask('DELETE', '/api/routing/token'), ask('PUT', '/api/routing', { config: {} })]),
+  scene('routing-no-classifier', [pickAuto, ...say('Fix the parser')], { files: routes }),
+  scene('routing-picks', [pickAuto, picks('small'), ...say('Fix the parser'), picks('large', 0.95), ...say('Design the whole system'), picks('small', 0.1), ...say('Hm')], { files: judge }),
+  scene('routing-classifier-fails', [pickAuto, says({}, 500), ...say('Fix the parser'), says({}), ...say('Fix it again')], { files: judge }),
+  scene('memory-by-hand', [ask('PATCH', '/api/agent-memory/mem_1?scope=global', { title: 'Another' }), ask('DELETE', '/api/agent-memory/mem_2?scope=global'), ask('PATCH', '/api/agent-memory/none?scope=global', { title: 'x' })], { files: memories, settings: { agentMemoryToolEnabled: true } }),
+  scene('folders-and-drafts', [ask('PUT', '/api/session-drafts/one', { directory: '/p/project', text: 'Later' }), ask('DELETE', '/api/session-drafts/one'),
+    ask('POST', '/api/session-folders', { version: 1, foldersMap: { '/p/project': [{ id: 'f1', name: 'One', sessionIds: [S], createdAt: 1700000000000 }] }, collapsedFolderIds: [], updatedAt: 1700000000001 })]),
+  scene('usage-login', [ask('PUT', '/api/quota/credentials/ollama-cloud', { credential: { cookie: 'session=invented' } }), ask('DELETE', '/api/quota/credentials/ollama-cloud')]),
+  scene('extension', [over(granted(acme)), over({ method: 'PUT', target: '/api/guests/acme/enabled', body: { enabled: false } }), over({ method: 'PUT', target: '/api/guests/acme/enabled', body: { enabled: true } }), over(dropped(acme))], { files: installed(acme) as Record<string, Json> }),
+  scene('context-and-goal', [ask('POST', `/api/openchamber/sessions/${S}/metadata`, { patch: { openchamber: { pinned: true } } }), { opencode: { do: 'start', id: S } }, { opencode: { do: 'end', id: S, text: 'Done.' } }, { sleep: 2200 }]),
+];

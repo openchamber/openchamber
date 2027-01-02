@@ -348,6 +348,7 @@ priv fn node_status_accept(mut p: Pages, node: str, binding: str, status: std.js
 // Open control streams only. The replayed event stream would repeat an old
 // state after a reconnect, and a new window reads the machine itself.
 priv fn node_window_notice(mut p: Pages, frame: str) {
+    if p.notice_frames.len() < 128 { p.notice_frames.push(frame.clone()) }
     if p.browser_commands.beats.is_empty() { return }
     p.node_events.notices.push(frame.clone())
     p.browser_commands.context_pending = true

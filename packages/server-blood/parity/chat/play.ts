@@ -317,10 +317,14 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const clean = (text: string) => text.replaceAll(url, '<server>').replaceAll(`127.0.0.1:${port}`, '<host>').replaceAll(`127.0.0.1:${stub.port}`, '<opencode>').replace(new RegExp(`(?<!\\d)${port}(?!\\d)`, 'g'), '<port>');
   // Frames carry a clock and ids of their own. Heartbeats come whenever they like.
   const frame = (text: string, into: (line: string) => void) => {
-    const value = parse(clean(text));
+    // A key of this stream, and how long a classifier took.
+    const value = parse(clean(text).replace(/"uiToken":"[^"]*"/, '"uiToken":"<token>"').replace(/(openchamber:routing\.decision".*"ms":)[1-9]\d*/, '$1"<ms>"'));
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const payload = (value.payload ?? value) as Record<string, Json>;
       const type = String(payload?.type ?? value.type ?? '');
+      // Which settings a hand edit touched is a set: the order is that of the file.
+      const moved = payload.properties as Record<string, Json> | undefined;
+      if (type === 'openchamber:settings-changed' && moved?.origin === 'external') (moved.changedKeys as string[]).sort();
       if (/heartbeat|^server\.(connected|heartbeat)$|^openchamber:(node|machine)/.test(type) || (scene.quiet ?? []).some((item) => new RegExp(item).test(type))) return;
       const { eventId: _e, id: _i, cursor: _c, ...rest } = value as Record<string, Json>;
       if (rest.payload && typeof rest.payload === 'object' && !Array.isArray(rest.payload) && /^(oc-|evt_)/.test(String(rest.payload.id ?? ''))) { const { id: _p, ...left } = rest.payload; rest.payload = left; }

@@ -1422,7 +1422,9 @@ priv fn folder_events_take(mut p: Pages) -> Vec<(str, str)> {
 }
 
 priv fn panel_only(frame: str) -> bool {
-    for kind in ["scheduled-task-ran", "session-created", "agent-memory-changed", "browser-provider-reset", "file-open-request", "plan-open-request", "worktree-changed"] {
+    for kind in ["scheduled-task-ran", "session-created", "agent-memory-changed", "browser-provider-reset", "file-open-request", "plan-open-request", "worktree-changed",
+        "settings-changed", "themes-changed", "guests-changed", "guest-plugin-options-changed", "source-control.activity", "source-control-providers-changed",
+        "tracker-providers-changed", "quota-providers-changed", "quota-credentials-changed"] {
         if frame.starts_with("{\"type\":\"openchamber:$kind\"") { return true }
     }
     false
