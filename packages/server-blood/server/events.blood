@@ -9,6 +9,16 @@ priv fn heartbeat_interval(value: str) -> u64 {
     (ms * 1000000.0).to_u64()
 }
 
+// When the next heartbeat is due. As on the old server all streams beat together, on whole intervals of the wall clock,
+// so a sleeping computer wakes once for all of them. `wall` is in milliseconds.
+priv fn beat_due(now: u64, wall: u64, interval: u64) -> u64 { now + interval - (wall * 1000000) % interval }
+
+// The same right after a heartbeat. One that came a moment before its time is not repeated at it.
+priv fn beat_again(now: u64, wall: u64, interval: u64) -> u64 {
+    let due = beat_due(now, wall, interval)
+    if due - now < interval / 10 { due + interval } else { due }
+}
+
 priv struct Subscription {
     pub folder: str,
     pub interval: u64,
@@ -195,7 +205,7 @@ priv fn attach_events(events: std.sync.Mutex<Vec<Events>>, id: u64, move conn: h
             peer.cursor = sub.cursor.clone()
             peer.scoped = sub.scoped
             peer.interval = sub.interval
-            peer.beat = std.sys.Clock.now() + sub.interval
+            peer.beat = beat_due(std.sys.Clock.now(), machine_time(), sub.interval)
             peer.aware = sub.aware
             if e.since != 0 { event_ready(mut peer, e.hub) }
             else if peer.aware && e.connected_once { queue(mut peer, r#"{"type":"upstream-unavailable"}"#) }
