@@ -8,8 +8,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 group=${1:-settings}
 [[ ${1:-} != --accept ]] || group=${2:-settings}
-# Every stand and player sees one stable day, away from midnight.
-if [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
+# Every stand and player sees one stable day, away from midnight. Files keep the real time: the disk
+# stamps a new folder with it, and the server compares that with its own clock.
+if [[ $group == files ]]; then unset LD_PRELOAD PARITY_CLOCK PARITY_CLOCK_DIR PARITY_CLOCK_SHIFT_MS
+elif [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
   eval "$(env -u LD_PRELOAD -u PARITY_CLOCK bun clock.ts env)"
 fi
 # Each stand (and each share of source control) gets its own loopback, so one stand's
@@ -198,7 +200,7 @@ if [[ $group == files ]]; then
   target=server/parity_files_tests.blood
   own=$(mktemp -d "$kept/.files.XXXXXX"); at=$(cd .. && pwd -P)
   run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
-    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --ro-bind "$PARITY_CLOCK_DIR" /parity-clock --setenv LD_PRELOAD /parity-clock/clock.so --setenv PARITY_CLOCK /parity-clock/clock --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
+    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
 elif [[ $group == git ]]; then
   target=server/parity_git_tests.blood
   # Git scenes mostly wait for small programs, so several shares of them run at once.
