@@ -589,7 +589,7 @@ priv fn publish_settings(reader: Reader, dev: u64, inode: u64, update: std.json.
         }
         break
     }
-    let lock = exclusive(dir, SETTINGS_LOCK)?
+    let lock = settings_lock(dir)?
     defer std.os.close_quiet(move lock)
     defer unlink_owned(dir, SETTINGS_LOCK, lock)
     let old = current_data(dir, SETTINGS)?
