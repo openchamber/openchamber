@@ -308,7 +308,7 @@ priv fn leader_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             }
             waited = true
         }
-        let again = match move turn_wait(stop,1000000000) { .Err(.Timeout) => true, _ => false }
+        let again = match move turn_wait(stop,if held.len_linear() == 0 { 1000000000 } else { BELL_NS }) { .Err(.Timeout) => true, _ => false }
         if !again { break }
     }
     if held.len_linear() > 0 { let _ = try std.sys.Fs.remove("${config.profile.path}/$LEADER_NAME") }
