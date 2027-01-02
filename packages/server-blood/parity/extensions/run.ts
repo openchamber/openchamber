@@ -361,7 +361,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       const text = typeof value === 'string' ? value : value.text;
       const mode = typeof value === 'string' ? (name.startsWith('data/') ? 0o600 : undefined) : value.mode;
       mkdirSync(path.dirname(full), { recursive: true });
-      const resolved = substitute(text, { gitport: String(gitWorld.port), sshport: String(gitWorld.ssh.port), sshkey: gitWorld.ssh.key });
+      const resolved = substitute(text, { gitport: String(gitWorld.port), sshport: String(gitWorld.ssh.port), sshkey: gitWorld.ssh.key, sshuser: gitWorld.ssh.user });
       if (resolved.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(resolved.slice(3), full); }
       else writeFileSync(full, resolved, mode === undefined ? {} : { mode });
       if (typeof value !== 'string') aged(full, value.hours);
