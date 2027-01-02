@@ -69,6 +69,7 @@ export type Scene = { id: string; steps: Step[];
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
 export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
+const isNow = (at: number) => Math.abs(at - Date.now()) < 86_400_000 || Math.abs(at - Date.now() + clockShift()) < 600_000;
 type Cell = string | number | null | Uint8Array;
 
 process.umask(0o077);
@@ -153,14 +154,14 @@ export class Names {
       .replace(/(?<=workflow-webhook-events\/)[\w-]{16}(?=\.json)/g, (all) => this.name('letter', all))
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/(?<=\/chats\/)\d{4}-\d\d-\d\d(?=\/)/g, (all) => !this.timeline && [0, 120_000].some((ago) => new Date(Date.now() - ago).toISOString().startsWith(all)) ? '<today>' : all)
-      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
+      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (isNow(Date.parse(all)) ? '<now iso>' : all))
       .replace(/(webhook-timestamp\W+)\d+(?=…)/g, '$1<now>')
-      .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
+      .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (isNow(Number(all)) ? '<now>' : all));
   }
   value(value: Json | undefined): Json {
     if (value === undefined) return null;
     if (typeof value === 'number' && this.timeline) { const shown = this.timeline.number(value); return shown === String(value) ? value : shown; }
-    if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 ? '<now>' : value;
+    if (typeof value === 'number') return isNow(value) ? '<now>' : value;
     if (typeof value === 'string') return this.text(value);
     if (Array.isArray(value)) return value.map((item) => this.value(item));
     if (this.flows && value && typeof value === 'object' && 'key' in value && 'name' in value && 'startedAt' in value && 'endedAt' in value) value = { ...value, startedAt: '<step>', endedAt: '<step>' };
