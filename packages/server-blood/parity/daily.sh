@@ -323,6 +323,8 @@ cp "$log" "$kept/$group.last.log"
 grep -vE '^ok: |^ *DIFFERENT' "$log" | tail -12 || :
 # One line per difference, the most frequent first.
 grep -E '^ *DIFFERENT' "$log" | sort -u | cut -f3 | sort | uniq -c | sort -rn | head -40 || :
+# Their names, for a run of these alone: SCENE=<name> daily.sh <group>.
+grep -E '^ *DIFFERENT' "$log" | cut -f2 | sort -u | head -50 | sed 's/^/red /' || :
 grep -qE "parity $group: [1-9][0-9]* requests" "$log" || { echo 'Nothing was compared' >&2; exit 2; }
 if [[ -n $accept ]]; then bun accept.ts "cases/$group.accepted.tsv" < "$log"; exit 0; fi
 exit "$rc"

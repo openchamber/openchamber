@@ -236,6 +236,11 @@ bash integration/cli-native-package/build.sh "$work"
   time "$blood" build server.main --release -o "$work/native"
   if [[ -n $db ]]; then [[ $(< "$db/k2-cache/checkout-root.main") == "$work" ]]; fi
 )
+if ! $resources_only && ! $install_store; then
+  # JS modules of the npm package call the Blood code through this file.
+  oc_mark "Node addon"
+  BLOOD="$blood" BLOOD_CC="$work/clang" /usr/bin/node "$here/npm/build-native.mjs" "$work/openchamber.node"
+fi
 oc_mark install
 if $resources_only; then
   resources=("$work"/{lib/libocgittransport.a,oc-workflow-vm})
@@ -271,6 +276,10 @@ fi
   sha256sum libexec/server > ui-server.sha256
   cat "$work/ui-dist.sha256" >> ui-server.sha256
   sha256sum ui-server.sha256 >> SHA256SUMS
+  if ! $install_store; then
+    install -m 755 "$work/openchamber.node" bin/openchamber.node
+    sha256sum bin/openchamber.node >> SHA256SUMS
+  fi
 )
 mv -T "$work/data" "$work/install/data"
 install -m 755 distribution/voice-desktop.sh "$work/install/bin/desktop"

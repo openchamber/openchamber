@@ -65,13 +65,23 @@ priv fn compare(reader: std.ffi.MutPtr<u8>, path: str, previous: str, context: u
 priv fn changes_for(reader: std.ffi.MutPtr<u8>, file: str) -> Files needs { Native } fails { Error } {
     let changes = Files {}
     let count = compare(reader, file, "", 0)?
+    let first: u64 = 0
     // A one-path comparison cannot see the source of a rename. Only expand
     // to the full tree when the destination appears to be a new file.
     if !file.is_empty() && count == 1 {
         if Native.delta(reader, 0) < 0 { fail .Read }
-        if text(reader, 10)? == "A" { count = compare(reader, "", "", 0)? }
+        if text(reader, 10)? == "A" {
+            let _ = compare(reader, "", "", 0)?
+            // Counting the lines of every other file could take seconds.
+            provide { std.mem.Arena } {
+                let at = Native.find(reader, cstr(file)?)
+                if at < 0 { fail .Read }
+                first = at.to_u64()
+            }
+            count = first + 1
+        }
     }
-    for i in 0..count {
+    for i in first..count {
         let binary = success(Native.delta(reader, i))?
         let kind = text(reader, 10)?
         changes.files.push(File {

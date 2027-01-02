@@ -2,6 +2,7 @@
 # Link a prepared tree with the offline Windows SDK and real import libraries.
 set -euo pipefail
 umask 077
+here=$(cd "$(dirname "$0")" && pwd -P)
 [[ $# == 4 ]] || { echo 'link.sh STAGE KIT x64|arm64 NEW-OUTPUT-DIR' >&2; exit 2; }
 stage=$(realpath -e "$1")
 kit=$(realpath -e "$2")
@@ -97,7 +98,9 @@ bytes=$(printf '%s' "$digest" | xxd -r -p | od -An -tu1 -v | xargs | tr ' ' ',')
 printf 'static const unsigned char automation_digest[32] = {%s};\n' "$bytes" > "$tmp/automation_digest.h"
 blood build server.main --target "$target" --dev -o "$tmp/bin/server.exe"
 grep -aq '>UTF-8</activeCodePage>' "$tmp/bin/server.exe"
-for file in "$tmp"/bin/*.exe; do
+# JS modules of the npm package call the Blood code through this file.
+node "$here/../npm/build-native.mjs" "$tmp/bin/openchamber.node" --target "win32-$3" --std "$stage/std"
+for file in "$tmp"/bin/*.{exe,node}; do
   llvm-readobj-18 --file-headers "$file" | grep -Fx "Format: $machine"
 done
 mv -T "$tmp/bin" "$out"

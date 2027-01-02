@@ -55,12 +55,13 @@ if (action !== 'inputs') {
   const cli = ['bin/openchamber', 'bin/openchamber-native', 'libexec/oc-cli-commands'];
   for (const file of cli) accessSync(file, constants.X_OK);
   assert.equal(hash(cli[0]), hash(cli[1]));
-  for (const file of [...cli, 'libexec/server', 'libexec/npm-owner', 'libexec/oc-workflow-vm', 'libexec/oc-workflow-engine',
+  const addon = files('bin').filter(name => name.endsWith('.node'));
+  for (const file of [...cli, ...addon, 'libexec/server', 'libexec/npm-owner', 'libexec/oc-workflow-vm', 'libexec/oc-workflow-engine',
     ...files('lib'), ...files(core).filter(name => execFileSync('/usr/bin/file', ['-b', name], { encoding: 'utf8' }).startsWith('Mach-O'))]) {
     assert.equal(readBinaryArchitecture(file, 'darwin'), arch, file);
     execFileSync('/usr/bin/codesign', ['--verify', '--strict', ...dryRun ? [] : ['-R', requirement], file]);
     const deps = execFileSync('/usr/bin/otool', ['-L', file], { encoding: 'utf8' }).trimEnd().split('\n').slice(1);
-    if (file.startsWith(`${core}/`)) {
+    if (file.startsWith(`${core}/`) || addon.includes(file)) {
       const id = execFileSync('/usr/bin/otool', ['-D', file], { encoding: 'utf8' }).trimEnd().split('\n')[1];
       if (id && deps[0]?.trim().split(' (compatibility version')[0] === id) deps.shift();
     }

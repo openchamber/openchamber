@@ -252,23 +252,9 @@ priv fn voice_engines_rest(pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u
 // engine-threads.ts: at most eight, fewer inside a container with a CPU quota,
 // and two when the quota cannot be read.
 priv fn voice_threads() -> u64 needs { std.sys.Fs, std.os.Libc } {
-    if !(std.os.target() is .Linux) { return std.num.max(1, std.num.min(8, std.os.cpu_count())) }
-    std.num.min(voice_cpus(std.sys.Fs.read_text("/proc/self/status") ?? ""), voice_quota({ path => std.sys.Fs.read_text(path) ?? "" }))
-}
-
-// Cpus_allowed_list holds ranges such as "0-3,8".
-priv fn voice_cpus(status: str) -> u64 {
-    let count: u64 = 0
-    for row in status.lines() {
-        if !row.starts_with("Cpus_allowed_list:") { continue }
-        for part in row[18..].trim().split(",") {
-            let ends = part.split("-")
-            let low = std.num.parse_u64(ends[0]) ?? continue
-            let high = std.num.parse_u64(ends[ends.len() - 1]) ?? continue
-            if high >= low { count += high - low + 1 }
-        }
-    }
-    if count == 0 { 8 } else { count }
+    let count = std.num.max(1, std.num.min(8, std.os.cpu_count()))
+    if !(std.os.target() is .Linux) { return count }
+    std.num.min(count, voice_quota({ path => std.sys.Fs.read_text(path) ?? "" }))
 }
 
 priv fn voice_quota(read: (str) -> str) -> u64 {

@@ -47,6 +47,25 @@ priv fn gitlog_context(raw: str) -> Option<u64> {
     .Some(count)
 }
 
+// Git writes UTC in a strict ISO date as Z since 2.45 and as +00:00 before.
+priv fn gitlog_zulu(said: str) -> bool {
+    let words = said.trim().split(" ")
+    if words.len() < 3 { return true }
+    let parts = words[2].split(".")
+    let major = std.num.parse_u64(parts[0]) ?? return true
+    if major != 2 || parts.len() < 2 { return major > 2 }
+    (std.num.parse_u64(parts[1]) ?? 45) >= 45
+}
+
+priv fn gitlog_version(config: Access) -> str needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["--version"]
+    cmd.cwd = "/"
+    cmd.env = .Some(reveal_entries(environment_sealed(config.shell_env)))
+    let data = sb_run(cmd, false, "", 2500000000) ?? return ""
+    std.text.from_utf8_lossy(data.view_of())
+}
+
 priv fn gitlog_hash(hash: str, max_digits: u64 = 40) -> bool {
     if hash.len() < 7 || hash.len() > max_digits { return false }
     for i in 0..hash.len() {
@@ -149,7 +168,8 @@ priv fn gitlog_failure(root: str, route: u32, hash: str, options: ocgitlog.Optio
     problem(500, message)
 }
 
-priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { std.sys.Fs, ocgitlog.Native, std.sys.Stdio } {
+priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome
+    needs { std.sys.Fs, ocgitlog.Native, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let route = req.route_id
     if route < 90 || route > 93 || (req.method() != http.Method.Get && req.method() != http.Method.Head) {
         return .Reply(problem(404, "Not found"))
@@ -199,6 +219,7 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
         from: ocknowledge.clean(fields.lookup("from") ?? ""), to: fields.lookup("to") ?? "",
         all: (fields.lookup("all") ?? "") == "true", file: fields.lookup("file") ?? "",
     }
+    if route == 90 && !options.all { options.zulu = gitlog_zulu(gitlog_version(config)) }
     let diff = ocgitlog.DiffOptions { directory: git_start(config),
         path: fields.lookup("path") ?? "", previousPath: fields.lookup("previousPath") ?? "",
         binary: (fields.lookup("binary") ?? "") == "true",

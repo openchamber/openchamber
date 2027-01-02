@@ -36,8 +36,10 @@ optional dependency during install and update. Both local modes mark every
 package private and never run in either publication job.
 
 The Node-API addon belongs to the platform component at `bin/openchamber.node`.
-Build it with the matching checkout's `build-native.mjs`. For a private split
-test against an existing direct archive without the addon, pass the matching
+The direct archive of every target already has it, built by
+`build-native.mjs` in `build.sh`, `macos/direct.sh` and `windows/link.sh`. A public
+package without it is refused. For a private split test against an older
+archive without the addon, build it from the matching checkout and pass the
 revision, target and built file after `--local-split`:
 
 ```sh

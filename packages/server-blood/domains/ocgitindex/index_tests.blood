@@ -18,3 +18,8 @@ test "literal paths cannot escape or expand into other files" {
     assert (try relative_path("/etc")).is_err()
     assert (try relative_path(".git/config")).is_err()
 }
+
+test "only a staged removal or rename needs the whole status" {
+    for status in ["D  old.txt\0", "R  new.txt\0old.txt\0", " M a\0D  b\0"] { assert moved(status) }
+    for status in ["", " D gone.txt\0", "?? D.txt\0", "AM a\0M  b\0"] { assert !moved(status) }
+}

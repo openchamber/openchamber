@@ -65,6 +65,7 @@ try {
   if (cli) {
     copy(cli, join(root, 'bin/openchamber.exe'));
     copy(join(binaries, 'oc-cli-commands.exe'), join(root, 'libexec/oc-cli-commands.exe'));
+    copy(join(binaries, 'openchamber.node'), join(root, 'bin/openchamber.node'));
   }
   const data = join(root, 'data');
   const voice = sums(data, files(join(data, 'espeak-ng-data')));
