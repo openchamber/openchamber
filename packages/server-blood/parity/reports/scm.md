@@ -13,7 +13,8 @@ GitHub, GitLab, Gitea, Forgejo, Gerrit, Git hosts and trackers of extensions, Li
 | GitHub Enterprise: sign-in, lists, a comment, a merge | 10 scenes | 0 |
 | A start with a saved watch and with accounts that have no Git profile | 2 scenes | 0 |
 | Followed merges, worktrees of pull requests, watches | 17, 32 and 26 scenes | 0 |
-| `daily.sh scm` on the merged branch | 6843 requests in 1613 scenes, 4 servers side by side, 6 minutes on a busy machine | 0, no accepted differences |
+| `daily.sh scm` at `8f0e2dfb38` | 6843 requests in 1613 scenes, 4 servers side by side, 6 minutes on a busy machine | 0, no accepted differences |
+| The scenes added and changed since | 953 requests in 131 scenes | 0 |
 
 Compared for every scene: status, headers and body, files on disk with their modes, requests to the service with their headers and bodies, calls to OpenCode and, where the scene says so, notifications. Roles: the owner's session, a phone, another machine and nobody.
 
