@@ -18,7 +18,7 @@ import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, 
 import { createIndexSelectionStore, type IndexSelectionStore } from './indexSelectionStore';
 import { ModelPickerNotSelectedRow } from './ModelPickerNotSelectedRow';
 import { ModelPickerSectionRail } from './ModelPickerSectionRail';
-import { pickRowTooltipPlacement, useModelPickerSectionRail } from './useModelPickerSectionRail';
+import { getRowTooltipOffset, pickRowTooltipPlacement, TOOLTIP_COLLISION_PADDING, useModelPickerSectionRail } from './useModelPickerSectionRail';
 import type { SpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
@@ -152,7 +152,7 @@ const ModelPickerRowCard: React.FC<{
 }> = ({ store, navigation, itemRefs, active, hasStartRail, layoutVersion, describe, labels }) => {
   const index = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
   const entry = entryOf(navigation[index]);
-  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left'; offset: number } | null>(null);
+  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left' } | null>(null);
 
   React.useEffect(() => {
     setPlacement(null);
@@ -160,7 +160,7 @@ const ModelPickerRowCard: React.FC<{
     const timeout = window.setTimeout(() => {
       const anchor = itemRefs.current[index];
       const next = pickRowTooltipPlacement(anchor ?? null, hasStartRail);
-      if (anchor && next) setPlacement({ anchor, ...next });
+      if (anchor && next) setPlacement({ anchor, side: next.side });
     }, 450);
     return () => window.clearTimeout(timeout);
   }, [active, entry, hasStartRail, index, itemRefs]);
@@ -179,7 +179,7 @@ const ModelPickerRowCard: React.FC<{
 
   return (
     <Tooltip open onOpenChange={() => {}}>
-      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={placement.offset} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
+      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={(data) => getRowTooltipOffset(data.side, placement.anchor, hasStartRail)} collisionAvoidance={{ side: 'flip', align: 'flip', fallbackAxisSide: 'none' }} collisionPadding={TOOLTIP_COLLISION_PADDING} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
         <ModelPickerCardBody metadata={metadata} providerName={providerName} labels={labels} />
       </TooltipContent>
     </Tooltip>

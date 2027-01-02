@@ -93,11 +93,16 @@ card shows. `ModelPickerRowCard` follows the highlighted row and anchors to it
 (`TooltipContent anchor`).
 
 The card follows the highlighted row's current DOM element when virtualization
-remounts it and closes when the row disappears. Its offset clears the list's
-padding and leaves about 10px between the picker and the card. It only appears
-when a side has room for its full width plus the offset, so it cannot cover the
-list. A provider name alone warrants a card because it distinguishes same-named
-models even when capability and cost data are absent.
+remounts it and closes when the row disappears. The side offset is a function of
+the side Base UI actually renders: on the rail's side it leaves a 16px gap outside
+the rail's measured outer edge, otherwise 20px from the row, so a flip between
+left and right can never carry the other side's offset onto the rail. Placement
+budgets the measured `max-w-xs` width (which scales with root font size) and the
+8px collision padding before preferring right over left. Perpendicular top/bottom
+fallback is disabled so the card never lands on top of the list or rail. It only
+appears when a side has room for its full width plus the offset. A provider name
+alone warrants a card because it distinguishes same-named models even when
+capability and cost data are absent.
 
 ### Why row heights are measured by kind and not by row
 
