@@ -74,7 +74,18 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     if tree is .Some(scope) {
         result = tree_apply(scope, body, config, home, meta, pages, deadline, mut pin, naming, creating, pull)
     } else if meta.route_id >= 240 {
-        result = refs_apply(bound, body, config, home, begun, pages, deadline)
+        let lock = "${checkout.common_dir}/$INTEGRATE_LOCK"
+        let looks = meta.route_id == 262 || meta.route_id == 263
+        let busy = looks && !repo_missing(lock)
+        result = refs_apply(bound, body, config, home, begun, pages, deadline, "", busy)
+        // A look beside a running integration can meet its files half written. Web reads only whole records.
+        for _ in 0..50 {
+            let now = looks && !repo_missing(lock)
+            if busy == now && (result.status != 409 || !now) { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+            busy = now
+            result = refs_apply(bound, body, config, home, begun, pages, deadline, "", busy)
+        }
     } else {
         provide { std.mem.Arena } {
             if (try std.ffi.CStr.from_str(home)) is .Ok(value) {
