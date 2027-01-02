@@ -13,6 +13,9 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #endif
 
 // Gives a finished file its name unless the name is taken. A disk without hard links, such as exFAT, gets a
@@ -101,6 +104,16 @@ static int holder(int dir) {
     return pid > 0 && pid <= INT_MAX ? (int)pid : 0;
 }
 
+// kill() also finds a thread by its number. After a crash in a container the old
+// number often belongs to a thread of the new server, which is not the owner.
+static int process_lives(pid_t pid) {
+#ifdef __linux__
+    return syscall(SYS_tgkill, pid, pid, 0) == 0 || errno != ESRCH;
+#else
+    return kill(pid, 0) == 0 || errno != ESRCH;
+#endif
+}
+
 // Serialize stale-lock takeover among native writers. The PID hard link is also
 // visible to the web server and survives until the last network read settles.
 int32_t ocusage_lock(const char *path, int32_t acquire) {
@@ -127,7 +140,7 @@ int32_t ocusage_lock(const char *path, int32_t acquire) {
 #endif
     int owner = holder(dir);
     if (owner < 0) goto done;
-    if (owner > 0 && owner != getpid() && (kill(owner, 0) == 0 || errno != ESRCH)) {
+    if (owner > 0 && owner != getpid() && process_lives(owner)) {
         result = 0;
         goto done;
     }
