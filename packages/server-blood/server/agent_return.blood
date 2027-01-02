@@ -187,10 +187,11 @@ priv enum Returned { Delivered, Gone, Kept }
 // The machine names a recipient, but only this computer's record chooses
 // one. Anything else stays in the machine's outbox: a quick first answer can
 // arrive before the record of its session.
-priv fn return_deliver(config: Access, entry: std.json.Value, node: str, name: str) -> Returned
-    needs { ocrepo.Native, WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
+priv fn return_deliver(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, node: str, name: str) -> Returned
+    needs { std.sys.Process, ocrepo.Native, WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
     if !ocdispatch.outbox_valid(entry) { return .Kept }
     let recipient = queue_value(entry,"recipient")
+    if field_text(recipient,"kind") == "workflow-agent" { return if runs_receive(config,queue,node,entry) { .Delivered } else { .Kept } }
     let child = field_text(entry,"sessionId")
     let book = return_book(config) ?? return .Kept
     let row = book.recent(node,child,machine_time()) ?? return .Kept
@@ -224,8 +225,8 @@ priv fn return_deliver(config: Access, entry: std.json.Value, node: str, name: s
 
 // One page at a time: acknowledge what this computer has stored before
 // asking for more. The result says whether the machine answered.
-priv fn return_drain(config: Access, node: str, name: str) -> bool
-    needs { ocrepo.Native, ReturnPeer,WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
+priv fn return_drain(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, node: str, name: str) -> bool
+    needs { std.sys.Process, ocrepo.Native, ReturnPeer,WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
     let after = ""
     for _ in 0..1000 {
         let path = if after.is_empty() { OUTBOX_PATH.clone() } else { "$OUTBOX_PATH?after=$after" }
@@ -236,7 +237,7 @@ priv fn return_drain(config: Access, node: str, name: str) -> bool
         let finished: Vec<str> = []
         for i in 0..rows.len() {
             let entry = rows.at(i) ?? continue
-            let result = return_deliver(config,entry,node,name)
+            let result = return_deliver(config,queue,entry,node,name)
             if result == .Kept { continue }
             if result == .Gone || queue_flag(entry,"final") { finished.push(field_text(entry,"sessionId")) }
             handled.push(field_text(entry,"id"))
@@ -257,9 +258,9 @@ priv fn return_drain(config: Access, node: str, name: str) -> bool
     true
 }
 
-priv fn return_stored(config: Access, node: str, name: str, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>) -> bool
-    needs { ocrepo.Native, ReturnPeer,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
-    provide { WatchDatabase(db,timer) } { return_drain(config,node,name) }
+priv fn return_stored(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, node: str, name: str, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>) -> bool
+    needs { std.sys.Process, ocrepo.Native, ReturnPeer,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
+    provide { WatchDatabase(db,timer) } { return_drain(config,queue,node,name) }
 }
 
 priv struct ReturnWatch {
@@ -277,7 +278,7 @@ priv fn return_pause(watch: ReturnWatch, now: u64, failures: u64) -> u64 {
 }
 
 priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut watch: ReturnWatch, told: Set<str>)
-    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,
+    needs { std.sys.Process, ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,
         occapabilities.Idna,DesktopChannel,PushDisk } {
     let book = return_book(config) ?? return
     if book.rows.is_empty() && told.is_empty() { return }
@@ -299,7 +300,7 @@ priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
                 let db = orchestrator(config)
                 let timer = std.sync.Mutex.new(WatchTimer {})
                 defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
-                provide { ReturnLink(config,link) } { return_stored(config,id,machine.name,db,timer) }
+                provide { ReturnLink(config,link) } { return_stored(config,queue,id,machine.name,db,timer) }
             }
             .Err(_) => false,
         }
@@ -314,7 +315,7 @@ priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 // Both directions share one task: a computer can be a hub and a machine.
 priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     stop: std.sync.Channel<u8>)
-    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,occapabilities.Idna,DesktopChannel,PushDisk } {
+    needs { std.sys.Process, ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,occapabilities.Idna,DesktopChannel,PushDisk } {
     if !schedule_core(config) || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
     let watch = ReturnWatch {}
     let remote = RemoteWatch {}

@@ -146,6 +146,7 @@ if [[ $group == machines ]]; then
   }
   rc=0; machines machines || rc=$?
   machines machines-domain --domain || rc=$?
+  machines machines-agents --agents || rc=$?
   machines machines-leads --leads || rc=$?
   if [[ -x ${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode} ]]; then machines machines-moves --moves || rc=$?; else echo 'No OpenCode here, moves of chats not played'; fi
   exit "$rc"
