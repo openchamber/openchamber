@@ -153,7 +153,7 @@ priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
                 continue
             }
             if !line.starts_with("{\"type\":") { account_asked(config, pages, queue, std.json.Value.parse(line) ?? continue); continue }
-            pages.with_mutex { mut p => let _ = queue_window_event(mut p, line, true) }
+            pages.with_mutex { mut p => node_window_notice(mut p, line) }
         }
     }
 }

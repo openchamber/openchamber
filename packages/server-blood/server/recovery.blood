@@ -36,6 +36,8 @@ priv fn refresh_feed(mut p: Pages, read: ocsync.Read, data: [u8], done: bool, no
         for event in adopted { p.live_notices.push(event.clone()) }
         // Windows still show what they knew before the connection was lost.
         if committed { p.routing_events.push(r#"{"type":"openchamber:session-statuses-ready","properties":{}}"#) }
+        // What extensions can do depends on OpenCode, so open windows read them again at its first answer.
+        if committed && !std.mem.replace(mut p.opencode_met, true) { p.routing_events.push(GUESTS_FOR_ALL.clone()) }
     }
     (progress is .More, committed)
 }
@@ -56,7 +58,6 @@ priv fn advance_refresh(mut r: Recovery, pages: std.sync.Shared<std.sync.Mutex<P
             .ReadDone { chunk, .. } => {
                 let (left, committed) = pages.with_mutex { mut p =>
                     let result = refresh_feed(mut p, r.read, chunk.data, chunk.done, now)
-                    if result.1 { node_window_notice(mut p,"{\"type\":\"$STATUSES_READY\",\"properties\":{}}") }
                     result
                 }
                 more = left

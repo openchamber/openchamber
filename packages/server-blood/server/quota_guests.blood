@@ -1,0 +1,81 @@
+namespace server
+
+// Extensions that report usage, as quota/extension-quotas.ts and extension-quota.ts had them.
+
+priv const USAGE_GUEST_MS: u64 = 20000
+
+priv struct UsageGuests {
+    priv rows: Vec<std.json.Value> = [],
+    // All a window or a read takes from them, to tell a new list from the same one.
+    priv known: Option<str> = .None,
+    // Every window hears when the list is not the one it knows.
+    priv changed: bool = false,
+}
+
+priv fn usage_guest(guest: std.json.Value) -> bool {
+    ocext.enabled(guest) && ocext.provides(guest, "quota") && occonfig.truthy(ocext.field(guest, "quota")) &&
+        ocext.granted(guest).contains("service") && ocext.approved(guest) && ocquota.valid_guest(ocext.text(guest, "id"))
+}
+
+priv fn usage_guests_settle(mut u: UsageGuests, guests: Vec<std.json.Value>) {
+    let rows: Vec<std.json.Value> = []
+    let parts: Vec<std.json.Value> = []
+    for guest in guests {
+        if !usage_guest(guest) { continue }
+        rows.push(guest.clone())
+        for key in ["id", "name", "icon", "version", "quota", "packageRoot", "service", "capabilityGrants"] { parts.push(ocext.field(guest, key)) }
+    }
+    let now = ocext.list(parts).encode()
+    if u.known is .Some(old) && old == now { return }
+    // Nobody had a list before the first one.
+    if u.known.is_some() { u.changed = true }
+    u.rows = rows
+    u.known = .Some(now)
+}
+
+// Gives a registry the extensions of the last list.
+priv fn usage_guests_hear(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, quota: std.sync.Mutex<ocquota.Registry>) {
+    if !ext_open(config) { return }
+    let rows = pages.with_mutex { mut p => p.usage_guests.rows.clone() }
+    let list: Vec<ocquota.Extension> = []
+    for guest in rows {
+        list.push(ocquota.Extension { guestId: ocext.text(guest, "id"), name: ocext.text(guest, "name"), icon: ocext.text(guest, "icon"),
+            providers: [id.as_str() ?? "" for id in ocext.items(ocext.field(ocext.field(guest, "quota"), "providers"))] })
+    }
+    quota.with { mut r => r.reconcile(.Some(list)) }
+}
+
+// The same after a look at what is installed now. A list that cannot be read changes nothing.
+priv fn usage_guests_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, quota: std.sync.Mutex<ocquota.Registry>)
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let _ = ext_list(config, pages)
+    usage_guests_hear(config, pages, quota)
+}
+
+// Asks the service of an extension for its usage. It gets only the logins its manifest names.
+priv fn usage_guest_ask(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, a: ocquota.Adapter, entries: std.json.Value, at: ocquota.At) -> ocquota.Response
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let rows = pages.with_mutex { mut p => p.usage_guests.rows.clone() }
+    let guest = std.json.Value.Null
+    for row in rows { if "ext-${ocext.text(row, "id")}" == a.id { guest = row.clone() } }
+    if guest.is_null() { return .Failed("${a.name} could not answer: the extension may no longer report usage") }
+    let providers = ocext.field(ocext.field(guest, "quota"), "providers")
+    let logins = ocquota.guest_logins(entries, providers)
+    if providers.len() > 0 && occonfig.names(logins).is_empty() { return .Missing }
+    let input = std.json.object()
+    input.push("credentials", logins)
+    let body = std.json.object()
+    body.push("v", std.json.Value.from_u64(1))
+    body.push("requestId", .Str(ocext.new_uuid() ?? ""))
+    body.push("method", .Str("usage.read"))
+    body.push("provider", .Str(a.id.clone()))
+    body.push("input", input.finish())
+    let ask = ExtAsk { method: "POST", path: "/quota", body: .Some(ext_bytes(body.finish().encode())), timeout_ms: USAGE_GUEST_MS, max: 1000000, idle_ms: 600000 }
+    match ext_service(config, pages, config.extensions.env, guest, ask, || pages.with_mutex({ mut p => p.extensions.services.closed })) {
+        .Ok(got) => {
+            if got.status != 200 { return .Malformed("HTTP ${got.status}") }
+            ocquota.guest_usage(ext_json(got.body.clone()) ?? return .Malformed("not JSON"), at)
+        },
+        .Err((code, message)) => .Failed("${a.name} could not answer (${if code.is_empty() { "error" } else { code }}): $message"),
+    }
+}

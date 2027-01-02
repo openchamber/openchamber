@@ -116,7 +116,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
       if (kind.includes('source-control')) continue;
       if (after < before - 2) found.push(`last ${kind}: earlier than the last change`);
     }
-    const unsignalled = (t: Transcript): Transcript => ({ ...t, events: t.events.filter((line) => !signal.test(line)) });
+    const unsignalled = (t: Transcript): Transcript => ({ ...t, events: t.events.filter((line) => !signal.test(line)), sockets: Object.fromEntries(Object.entries(t.sockets).map(([name, list]) => [name, list.filter((line) => !signal.test(line))])) });
     [a, b] = [unsignalled(a), unsignalled(b)];
     const unordered = (t: Transcript): Transcript => ({ ...t, events: t.events.map((line) => line.replace(/msg_stub\d+/g, 'msg_stub')).sort(), sent: [...t.sent].sort() });
     if (['leads-no-lead', 'leads-squad-messages', 'leads-squad-early-plan', 'leads-work-send-result', 'leads-job-at-work'].includes(a.scene)) [a, b] = [unordered(a), unordered(b)];

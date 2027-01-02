@@ -149,6 +149,8 @@ priv struct Pages {
     priv control_events: Vec<str> = [],
     // Status changes learned outside the event stream.
     priv live_notices: Vec<str> = [],
+    // What other computers and spaces said, for the sockets.
+    priv far_news: Vec<FarNews> = [],
     priv preview: PreviewState = PreviewState {},
     priv indexing: SearchInbox = SearchInbox {},
     priv warming: Warming = Warming {},
@@ -182,6 +184,9 @@ priv struct Pages {
     priv walk_joins: WalkJoins = WalkJoins {},
     priv global_memory_changed: bool = false,
     priv guests_changed: bool = false,
+    priv usage_guests: UsageGuests = UsageGuests {},
+    // OpenCode answered once since this server started.
+    priv opencode_met: bool = false,
     priv extensions: ExtState = ExtState {},
     // For the replayed global stream, see space_events.blood.
     // Isolated spaces are turned on, so a request can belong to one.

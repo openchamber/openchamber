@@ -1250,9 +1250,10 @@ in a disposable Linux network and mount namespace. Only `lo` is available.
 The fixture CA and hostname exist only in this namespace. The fixture
 accepts only the synthetic key.
 
-`/api/quota/extensions` lists the usage providers registered by extensions.
-None of the extensions this server runs can report usage, so the list is
-empty. `/api/quota/accounts/usage` lists the stored logins of the requested
+`/api/quota/extensions` lists the extensions that report usage. Their
+service answers `usage.read` with the logins of the providers it named, and
+`/api/quota/ext-*` shows it. Windows hear `quota-providers-changed` when that
+list changes. `/api/quota/accounts/usage` lists the stored logins of the requested
 providers with their local state: `missing`, `expired` or `unsupported`. The
 server has no usage read for a stored login. `/api/quota/accounts/readable`
 therefore counts none, and Work Status does not offer the account view.
