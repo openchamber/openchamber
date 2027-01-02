@@ -89,6 +89,8 @@ const inside = (name: string, value: Json | undefined): Json | undefined => {
 export function compare(a: Transcript, b: Transcript): string[] {
   const found: string[] = [];
   const files = new Set<string>();
+  // The number of the server process hangs on how many processes its start took.
+  [a, b] = [a, b].map((t) => ({ ...t, took: JSON.parse(JSON.stringify(t.took).replace(/"ownerPid":\d+/g, '"ownerPid":0')) as Transcript['took'] })) as [Transcript, Transcript];
   if (group === 'leads') [a, b] = [renumbered(a), renumbered(b)];
   for (const [i, first] of a.took.entries()) {
     const second = b.took[i];
