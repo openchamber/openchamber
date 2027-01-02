@@ -144,11 +144,11 @@ func moveWork(dir int, in relayFrame) ([]byte, error) {
 		sealed, err := projectSeal(recipient, []byte(in.Content), moveJSON([]string{ask.To, ask.Purpose}))
 		return []byte(sealed), err
 	case "move-unseal":
-		_, key, err := projectKeys(dir, in.ServerID)
+		own, _, key, err := projectKeys(dir)
 		if err != nil {
 			return nil, err
 		}
-		return projectOpen(key, in.Content, moveJSON([]string{in.ServerID, ask.Purpose}))
+		return projectOpen(key, in.Content, moveJSON([]string{own, ask.Purpose}))
 	case "move-save":
 		return moveSave(dir, in.Content)
 	case "move-files":
