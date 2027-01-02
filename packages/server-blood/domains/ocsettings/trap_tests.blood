@@ -1,0 +1,15 @@
+namespace ocsettings
+
+test "space settings edit keeps a UTF-8 BOM and inserts the key after the brace" {
+    let data = "\u{feff}{\"a\":1}"
+    let expected = space_doc(data)?
+    let out = space_edit(data, expected, "isolatedSpacesEnabled", .Bool(true))?
+    assert out.starts_with("\u{feff}{")
+    let doc = space_doc(out)?
+    assert field(doc, "isolatedSpacesEnabled").as_bool() == .Some(true)
+}
+
+test "root-relative extraction skips a multi-byte command safely" {
+    let orphan = std.json.Value.parse(r#"{"setup-worktree":["echo $é/ROOT_PROJECT_PATH/x"],"projectActions":[{"command":"cd $ROOT_PROJECT_PATH/src"}]}"#)?
+    assert migrate_root_rels(orphan) == ["src"]
+}

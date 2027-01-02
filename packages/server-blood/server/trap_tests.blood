@@ -1,0 +1,137 @@
+namespace server
+
+test "forwarded protocol parsing keeps multi-byte values" {
+    assert sc_standard_protocols("proto=é") == ["é"]
+    assert sc_standard_protocols("proto=\"é\"") == ["é"]
+    assert sc_standard_protocols("for=é;proto=https") == ["https"]
+    assert sc_unquote("\"é\"") == "é"
+}
+
+test "content type charset with multi-byte text is ignored, not sliced" {
+    assert web_charset("application/json; 🔥🔥🔥") == ""
+    assert web_charset("text/plain; charset=UTF-8") == "utf-8"
+}
+
+test "a node folder with a multi-byte character around the id is refused" {
+    assert node_folder_parts("/nodes/0123456789aé").is_none()
+    assert node_folder_parts("/nodes/0123456789ab") == .Some(("0123456789ab", "/"))
+}
+
+test "host and submodule path checks reject multi-byte input safely" {
+    assert !net_host_plain("é")
+    assert !net_host_plain("é.example")
+    assert net_host_plain("example.com")
+    assert (try net_module_path("é:/x")).is_ok()
+    assert (try net_module_path("é/x")).is_ok()
+    assert (try net_module_path("a/é")).is_ok()
+}
+
+test "review failure details truncate without cutting a character" {
+    let body = "${"a".repeat(199)}é"
+    let got = review_failure("GET", "/x", http.ClientResponse { status: 500, body: std.bytes.of_str(body) })
+    assert got.status == 500
+    assert got.detail.contains("é")
+}
+
+test "machine asset and key names reject multi-byte leading bytes" {
+    assert !node_guest_asset("é.png")
+    assert !node_guest_asset("/é.png")
+    assert node_guest_asset("a/b.png")
+    assert !node_guest_key("é")
+    assert node_guest_key("a.b")
+}
+
+test "extension doctype scan does not slice through a character" {
+    assert ext_doctype_end(" <!docty🔥") == 0
+    assert ext_doctype_end(" <!doctype html>") == 16
+}
+
+test "docker error phrases compare bytes, not character slices" {
+    assert space_disk_phrase("том is in use", "is in use")
+    assert !space_disk_phrase("том is in useful", "is in use")
+}
+
+test "a shown URL trims punctuation without cutting its last character" {
+    assert net_shown_url("https://example.com/é").contains("example.com")
+    assert net_shown_url("https://example.com/x).").ends_with(").")
+}
+
+test "branch cleanup handles a final multi-byte character" {
+    assert move_branch_base("feature-é", false) == "feature-é"
+    assert move_branch_base("feature-é/", false) == "feature-é"
+}
+
+test "page links with multi-byte starts are refused without a boundary trap" {
+    assert page_parse_link("🔥🔥🔥🔥").is_none()
+    let token = "a".repeat(22)
+    let digest = "b".repeat(43)
+    assert page_parse_link("https://example.com/p/$token#$digest") is .Some(_)
+}
+
+test "space success answers with short or multi-byte text stay answers" {
+    let short = space_inside_text("\x01")?
+    assert short.status == 0 && short.body.is_empty()
+    let split = space_inside_text("\x01éé")?
+    assert split.status == 0 && split.body.is_empty()
+    let ok = space_inside_text("\x010200body")?
+    assert ok.status == 200 && ok.body == "body"
+}
+
+test "space channel status parsing rejects a multi-byte status token" {
+    assert (try space_http_parse("HTTP/1.1 éé\r\nX: 1\r\n\r\n", false)).is_err()
+    let ok = space_http_parse("HTTP/1.1 200 OK\r\nX: 1\r\n\r\nbody", false)?
+    assert ok.status == 200 && ok.body == "body"
+}
+
+test "session move path shorter than an id is refused without a range trap" {
+    assert forward_session_move(http.Method.Post, "/api/session/move").is_none()
+    assert forward_session_move(http.Method.Post, "/api/session/ses_1/move") == .Some("ses_1")
+}
+
+test "word capitalisation steps over a whole multi-byte first character" {
+    assert capital("é") == "é"
+    assert capital("🔥abc") == "🔥abc"
+    assert capital("abc") == "Abc"
+}
+
+test "proxy CIDR matching with a full prefix does not shift by 64" {
+    assert proxy_cidr("2001:db8::1", "2001:db8::/64")
+    assert !proxy_cidr("2001:db9::1", "2001:db8::/64")
+}
+
+test "page deadline saturates a huge requested number of hours" {
+    provide { std.sys.Host } {
+        assert page_deadline(0, .Some(1.0e300)) == page_deadline(0, .None)
+        let end = publication_end(1000, std.json.Value.parse(r#"{"hours":1.0e300}"#) ?? .Null)
+        assert end.as_u64() == .Some(std.u64.MAX)
+    }
+}
+
+test "voice download progress saturates extreme byte counts" {
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    voice_seen(pages, "kokoro", std.u64.MAX, std.u64.MAX)
+    assert pages.with_mutex { p => p.voice_files.jobs.is_empty() }
+}
+
+test "agent context token sum saturates instead of overflowing" {
+    let tokens = std.json.Value.parse(r#"{"input":18446744073709551615,"output":18446744073709551615,"reasoning":1,"cache":{"read":18446744073709551615,"write":18446744073709551615}}"#) ?? .Null
+    assert context_used(tokens) == std.u64.MAX
+}
+
+test "webhook seen timestamps prune without overflowing" {
+    let row = std.json.Value.parse(r#"{"seen":{"a":18446744073709551615,"b":1000,"c":0}}"#) ?? .Null
+    let got = hook_pruned(row, 2000)
+    assert got.is_object()
+}
+
+test "timer summary counts saturate when added across projects" {
+    assert timer_count_add(std.u64.MAX, 1) == std.u64.MAX
+}
+
+test "lead step token sum saturates instead of overflowing" {
+    let s = LeadSleep {}
+    let payload = std.json.Value.parse(r#"{"type":"session.step.ended","data":{"sessionID":"ses_abc","tokens":{"input":18446744073709551615,"cache":{"read":1,"write":1}}}}"#) ?? .Null
+    lead_sleep_event(mut s, payload, 0)
+    assert s.steps.len() == 1
+}

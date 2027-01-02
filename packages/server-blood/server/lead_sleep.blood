@@ -70,7 +70,7 @@ priv fn lead_sleep_event(mut s: LeadSleep, payload: std.json.Value, now: u64) {
         let cache = queue_value(tokens, "cache")
         let (read, hit, wrote) = (queue_value(tokens, "input").as_u64() ?? return, queue_value(cache, "read").as_u64() ?? return,
             queue_value(cache, "write").as_u64() ?? return)
-        if read + hit + wrote > STEP_TOKENS { s.steps.push((id.clone(), field_text(data, "finish") == "stop")) }
+        if std.u64.saturating_add(std.u64.saturating_add(read, hit), wrote) > STEP_TOKENS { s.steps.push((id.clone(), field_text(data, "finish") == "stop")) }
         return
     }
     if kind == "session.compaction.ended" || kind == "session.deleted" {
@@ -210,7 +210,7 @@ priv fn sleep_last_turn(rows: std.json.Value) -> (u64, Option<u64>) {
             let cache = queue_value(used, "cache")
             tokens = 0
             for part in [queue_value(used, "input"), queue_value(used, "output"), queue_value(used, "reasoning"),
-                queue_value(cache, "read"), queue_value(cache, "write")] { tokens += part.as_u64() ?? 0 }
+                queue_value(cache, "read"), queue_value(cache, "write")] { tokens = std.u64.saturating_add(tokens, part.as_u64() ?? 0) }
         }
         let time = queue_value(row, "time")
         let at = queue_value(time, "completed").as_u64() ?? queue_value(time, "created").as_u64() ?? continue

@@ -119,6 +119,10 @@ priv fn publication_http(mut req:http.Request,config:Access,pages:std.sync.Share
     publication_work(config,pages,key,input)
 }
 
+priv fn publication_end(now: u64, input: std.json.Value) -> std.json.Value {
+    page_stamp(std.u64.saturating_add(now, std.u64.saturating_mul((queue_value(input,"hours").as_f64() ?? 0.0).to_u64(), 3600000)))
+}
+
 priv fn publication_work(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,key:str,input:std.json.Value) -> http.Response
     needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, std.sys.Random, http.Client } {
     let old = match publication_keep(config,pages,key,.None) { .Ok(row) => row.clone(), .Err(text) => return page_error(500,text) }
@@ -146,7 +150,7 @@ priv fn publication_work(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
         if queue_value(state,"id") != id || !queue_flag(state,"closed") { return page_error(502,"Could not revoke publication") }
         return match publication_keep(config,pages,key,.Some(.Null)) { .Ok(_) => none, .Err(text) => page_error(500,text) }
     }
-    let end = page_stamp(queue_now() + (queue_value(input,"hours").as_f64() ?? 0.0).to_u64() * 3600000)
+    let end = publication_end(queue_now(), input)
     let document = squad_fields([("v",page_stamp(1)),("title",queue_value(input,"title")),("html",queue_value(input,"html"))])
     let packet = if action == "create" {
         squad_fields([("action",.Str(action.clone())),("access",queue_value(input,"access")),("expiresAt",end.clone()),("document",document)])

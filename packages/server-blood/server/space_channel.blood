@@ -51,7 +51,7 @@ priv fn space_http_parse(output: str, gate: bool) -> SpaceAnswer fails { SpaceFa
     let lines = head.split("\r\n")
     let first = lines[0]
     let parts = first.split(" ")
-    let status = if first.starts_with("HTTP/") && parts.len() > 1 && parts[1].len() >= 3 { parts[1][0..3].parse_u64() ?? 0 } else { 0 }
+    let status = if first.starts_with("HTTP/") && parts.len() > 1 && parts[1].len() >= 3 && parts[1].is_char_boundary(3) { parts[1][0..3].parse_u64() ?? 0 } else { 0 }
     if status == 0 { fail space_unreadable(gate, "answered with something that is not HTTP") }
     if lines.len() > 201 { fail space_unreadable(gate, "answered with more than 200 header lines") }
     SpaceAnswer { status, body: output[end + 4..output.len()].clone() }

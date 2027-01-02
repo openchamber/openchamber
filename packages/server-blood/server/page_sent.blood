@@ -391,7 +391,7 @@ priv fn page_deadline(start: u64, hours: Option<f64>) -> u64 needs { std.sys.Clo
         left -= step
     }
     let .Some(n) = hours else { return at }
-    std.num.min(at, start + (n * 3600000.0 + 0.5).floor().to_u64())
+    std.num.min(at, std.u64.saturating_add(start, (n * 3600000.0 + 0.5).floor().to_u64()))
 }
 
 priv fn page_zone(ms: u64) -> i64 needs { std.sys.Clock } {

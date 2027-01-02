@@ -1,0 +1,207 @@
+namespace server
+
+priv layer TrapGate: DispatchGate { fn current() -> bool { true } }
+
+// A valid private profile and an ordinary project folder, as the server
+// requires before it talks to OpenCode.
+priv fn trap_with_config(prefix: str, body: (Access) -> () fails E)
+    needs { std.sys.Host, std.os.Libc } fails { E, std.sys.IoError, std.os.Errno, std.NotFound, std.Malformed } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+    let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix(prefix)? }
+    defer home.close_quiet()
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(),path)?
+    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+    let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("trap-root")? }
+    defer repo.close_quiet()
+    {
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+    }
+    let root = std.sys.Fs.resolve(repo.path())?
+    let config = Access { root: root.clone(), port: 4321, token: "", upstream: 1, upstream_auth: "Basic fixture", managed: true,
+        profile: profile(path,root), automation_root: fork_root(root), options: octrust.Options { home: path.clone(), global_dirs: [] } }
+    assert(valid_profile(config))
+    body(config)?
+}
+
+priv fn trap_write_script(dir: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${dir}/${name}"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.Truncate, 493)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+}
+
+test "lead sleep token sums saturate on extreme counters" {
+    let payload = std.json.Value.parse(r#"{"type":"session.step.ended","data":{"sessionID":"ses_a","finish":"stop","tokens":{"input":18446744073709551615,"cache":{"read":1,"write":1}}}}"#)?
+    let sleep = LeadSleep {}
+    lead_sleep_event(mut sleep, payload, 0)
+    assert sleep.steps.len() == 1 && sleep.steps[0].1
+    let rows = std.json.Value.parse(r#"[{"type":"assistant","tokens":{"input":18446744073709551615,"output":1,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"completed":2}}]"#)?
+    let (tokens, _) = sleep_last_turn(rows)
+    assert tokens == std.u64.MAX
+}
+
+test "agent context sums and fallback keep their meaning at the limits" {
+    let tokens = std.json.Value.parse(r#"{"total":0,"input":18446744073709551615,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}"#)?
+    assert context_used(tokens) == std.u64.MAX
+    let bad = std.json.Value.parse(r#"{"total":0,"input":1,"output":"x","reasoning":0,"cache":{"read":0,"write":0}}"#)?
+    assert context_used(bad) == 0
+}
+
+test "agent context percentage saturates for huge token counts" {
+    let used: u64 = 100000000000000000
+    let size: u64 = 10000000000000000000
+    let history = "{\"data\":[{\"type\":\"assistant\",\"tokens\":{\"total\":${std.json.Value.from_u64(used).encode()}},\"model\":{\"providerID\":\"p\",\"id\":\"m\"}}]}"
+    let models = "{\"data\":[{\"providerID\":\"p\",\"id\":\"m\",\"limit\":{\"context\":${std.json.Value.from_u64(size).encode()}}}]}"
+    let stub = http.ClientStubConfig { routes: [
+        http.StubRoute.text(.Get, .Target { target: "/api/session/ses_a/message?limit=50&order=desc" }, 200, history),
+        http.StubRoute.text(.Get, .Target { target: "/api/model" }, 200, models),
+    ] }
+    let config = Access { root: "/r", port: 4321, token: "", upstream: 1, upstream_auth: "Basic x" }
+    let line = provide { http.Client.Stub(move stub) } { context_line(config, "ses_a") }
+    assert line == .Some("Context: 100000000000000k/10000000000000000k (1%) · 0 compactions")
+}
+
+test "notice pause timestamp additions saturate" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
+        trap_with_config("trap-notice") { config =>
+            for kind in ["shell", "image"] {
+                let jobs = "{\"data\":[{\"kind\":\"$kind\",\"status\":\"running\",\"time\":{\"started\":18446744073709551615}}]}"
+                let stub = http.ClientStubConfig { routes: [
+                    http.StubRoute.text(.Get, .Exact { path: "/api/session/active" }, 200, r#"{"data":{}}"#),
+                    http.StubRoute.text(.Get, .Target { target: "/api/experimental/job?sessionID=ses_a&descendants=true&status=running" }, 200, jobs),
+                ] }
+                let paused = provide { http.Client.Stub(move stub) } { notice_paused(config.clone(), "ses_a") }
+                assert paused
+            }
+        }?
+    }
+}
+
+test "goal shell wait addition saturates" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
+        trap_with_config("trap-goal") { config =>
+            let messages = r#"{"data":[{"id":"msg_a","type":"assistant","time":{"created":50,"completed":60},"tokens":{"input":1,"output":0},"content":[{"type":"text","text":"done"}],"finish":"stop"}]}"#
+            let stub = http.ClientStubConfig { routes: [
+                http.StubRoute.text(.Get, .Exact { path: "/api/session/active" }, 200, r#"{"data":{}}"#),
+                http.StubRoute.text(.Get, .Target { target: "/api/experimental/job?sessionID=ses_goal&descendants=true&status=running" }, 200, r#"{"data":[{"kind":"shell","status":"running","time":{"started":18446744073709551615}}]}"#),
+                http.StubRoute.text(.Get, .Target { target: "/api/session/ses_goal/message?limit=40&order=desc" }, 200, messages),
+            ] }
+            let goal = ocgoals.Goal { id: "g", objective: "Do it", created: 10 }
+            let (seen, _) = provide { http.Client.Stub(move stub) } { goal_read(config.clone(), config.clone(), "ses_goal", goal, 20) }
+            assert seen is .Background
+        }?
+    }
+}
+
+test "webhook seen timestamp addition saturates" {
+    let row = std.json.Value.parse(r#"{"seen":{"old":18446744073709551615},"log":[]}"#)?
+    let out = hook_pruned(row, 1)
+    let seen = out.get("seen") ?? .Null
+    assert seen.is_object() && (seen.get("old") ?? .Null).as_u64() == .Some(std.u64.MAX)
+}
+
+test "device expiry difference, multiplication and addition saturate" {
+    provide { occrypt.Crypto, std.sys.Host } {
+        let expired = BrowserSession {}
+        let before = std.sys.Clock.now()
+        let old: Option<ocpairing.Device> = .Some(ocpairing.Device { client_id: "phone", until: std.i64.MIN })
+        remember_device("Bearer trap-expired", move old, mut expired)
+        let .Some(grant) = expired.active.get_cloned(0) else { assert false; return }
+        assert grant.until >= before && grant.until <= std.sys.Clock.now()
+        let huge = BrowserSession {}
+        let far: Option<ocpairing.Device> = .Some(ocpairing.Device { client_id: "phone", until: std.i64.MAX })
+        remember_device("Bearer trap-huge", move far, mut huge)
+        let .Some(big) = huge.active.get_cloned(0) else { assert false; return }
+        assert big.until == std.u64.MAX
+    }
+}
+
+test "image job started addition saturates in own work" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, TrapGate } {
+        trap_with_config("trap-own") { config =>
+            let stub = http.ClientStubConfig { routes: [
+                http.StubRoute.text(.Get, .Target { target: "/api/experimental/job?sessionID=ses_a&descendants=true" }, 200, r#"{"data":[{"kind":"image","status":"running","sessionID":"ses_a","time":{"started":18446744073709551615}}]}"#),
+                http.StubRoute.text(.Get, .Exact { path: "/api/form" }, 200, r#"{"data":[]}"#),
+                http.StubRoute.text(.Get, .Exact { path: "/api/permission/request" }, 200, r#"{"data":[]}"#),
+            ] }
+            let work = provide { http.Client.Stub(move stub) } { own_work(config.clone(), "ses_a", .Null, [], 0) }
+            assert work is .Some(_)
+        }?
+    }
+}
+
+test "orphan wait grace addition saturates" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
+        trap_with_config("trap-waits") { config =>
+            let queue = std.sync.Shared.new_mutex(queue_init(config.clone()))
+            defer queue.release_mutex()
+            queue.with_mutex { mut q => q.waits.version = "2.12.1"; q.waits.version_at = machine_time() }
+            let row = "{\"data\":[{\"id\":\"automation_1\",\"name\":\"OpenChamber script wait ${script_owner(config)}\",\"time\":{\"created\":18446744073709551615}}]}"
+            let stub = http.ClientStubConfig { routes: [
+                http.StubRoute.text(.Get, .Exact { path: "/api/experimental/automation" }, 200, row),
+            ] }
+            provide { http.Client.Stub(move stub) } { waits_orphans(config, queue) }
+            assert queue.with_mutex { mut q => q.waits.orphans != 0 }
+        }?
+    }
+}
+
+test "task lock timestamp addition saturates" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("trap-lock")?
+        defer tmp.close_quiet()
+        let file = "${tmp.path()}/project.json"
+        let lock = "$file.lock"
+        std.sys.write_text(lock, "{\"pid\":${own_pid()},\"at\":18446744073709551615,\"turn\":0}")?
+        scope {
+            let path = lock.clone()
+            let running = fork {
+                std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+                std.sys.Fs.remove(path) ?? ()
+            }
+            let turn = task_lock(file) ?? ""
+            assert !turn.is_empty() && turn.contains("\"pid\":${own_pid()}")
+            std.tasks.Task.join_ok<()>(move running)
+        }
+    }
+}
+
+test "trigger claim expiry addition saturates" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("trap-trigger")?
+        defer tmp.close_quiet()
+        let config = Access { root: "/work", port: 0, token: "", upstream: 0, profile: Profile { path: tmp.path().clone() } }
+        let folder = "${config.profile.path}/workflow-trigger-claims"
+        std.sys.Fs.make_dir_all(folder)?
+        let slot = "slot-one"
+        let old = "$folder/${trigger_cut(slot)}-old"
+        std.sys.write_text(old, "18446744073709551615")?
+        assert (trigger_claim(config, slot.clone(), "new".clone()) ?? false)
+        assert (std.sys.Fs.exists(old) ?? false)
+    }
+}
+
+test "icon updated timestamp addition saturates" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        trap_with_config("trap-icon") { config =>
+            std.sys.write_text("${config.profile.path}/settings.json", r#"{"projects":[{"id":"p1","path":"/repo","iconImage":{"mime":"image/png","source":"custom","updatedAt":18446744073709551615}}]}"#)?
+            std.sys.write_text("${config.profile.path}/preferences.json", "{}")?
+            let pages = std.sync.Shared.new_mutex(pages_new(config.root.clone()))
+            defer pages.release_mutex()
+            let reader = ocsettings.Reader.new(config.profile.path.clone())
+            let image = CustomImage { mime: "image/png", bytes: std.bytes.of_str("x") }
+            let reply = icon_change(config.clone(), http.RequestMeta { route_id: 1511 }, pages, mut reader, icon_key("p1", false), image, "", false)
+            assert reply.status == 500
+        }?
+    }
+}
+
+test "space work byte sums saturate on extreme object sizes" {
+    assert space_bytes_add(std.u64.MAX, 1) == std.u64.MAX
+    assert space_bytes_add(9000000000000000000, 9000000000000000000) == 18000000000000000000
+    assert space_bytes_add(std.u64.MAX, std.u64.MAX) == std.u64.MAX
+}

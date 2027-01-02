@@ -247,7 +247,7 @@ pub fn gerrit_pulls(session: Session, context: Context, ask: Listing) -> std.jso
     let q = std.text.join(parts, " ")
     let rows: Vec<(str, str)> = [("q", q)]
     for option in ["CURRENT_REVISION", "LABELS", "SUBMITTABLE", "DETAILED_ACCOUNTS"] { rows.push(("o", option.clone())) }
-    let page = gerrit_page(api.clone(), "/changes/", rows, (ask.page - 1) * 20, 20, true)?
+    let page = gerrit_page(api.clone(), "/changes/", rows, std.u64.saturating_mul(std.u64.saturating_sub(ask.page, 1), 20), 20, true)?
     let items: Vec<std.json.Value> = []
     for raw in page.items { items.push(gerrit_require_change(raw, api.clone(), project.clone())?) }
     obj([("items", list(items)), ("page", n(ask.page)), ("hasMore", b(page.more))])

@@ -142,7 +142,9 @@ fn lab_parse_uint_at(x: str, from: u64) -> Option<(u64, u64)> {
     let at = from
     let value: u64 = 0
     while at < x.len() && x.byte(at) >= '0' && x.byte(at) <= '9' {
-        value = value * 10 + (x.byte(at) - 48).to_u64()
+        let digit = (x.byte(at) - 48).to_u64()
+        if value > (std.u64.MAX - digit) / 10 { return .None }
+        value = value * 10 + digit
         at += 1
     }
     .Some((value, at))

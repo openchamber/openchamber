@@ -1,0 +1,11 @@
+namespace ocschedule
+
+test "multi-byte cron fields are rejected without slicing" {
+    let names: Vec<str> = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    assert cron_named("jané", names.clone(), 1) == .Some("1é")
+    assert cron_named("éjan", names.clone(), 1) == .Some("é1")
+    assert cron_named("JAN", names.clone(), 1) == .Some("1")
+    assert cron_named("jé", names, 1) == .Some("jé")
+    assert cron_parse("0 0 * * jané *").is_none()
+    assert cron_parse("0 0 * * JAN *") is .Some(_)
+}

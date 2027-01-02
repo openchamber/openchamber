@@ -18,7 +18,8 @@ priv fn space_source(dir: std.os.DirFd) -> Option<Source> needs { std.os.Libc } 
 }
 
 priv fn space_doc(data: str) -> std.json.Value fails { Refused } {
-    let doc = std.json.Doc.parse_with(data,std.json.ParseOptions { max_depth: 1024, surrogates: .Reject }) ?? fail Refused {}
+    let start: u64 = if data.starts_with("\u{feff}") { 3 } else { 0 }
+    let doc = std.json.Doc.parse_with(data[start..data.len()],std.json.ParseOptions { max_depth: 1024, surrogates: .Reject }) ?? fail Refused {}
     let value = doc.to_value()
     if !unique_fields(value) || !valid_document(value,false) { fail Refused {} }
     value
@@ -43,7 +44,8 @@ priv fn space_edit(data: str, expected: std.json.Value, key: str, value: std.jso
         out.push(data[found.end..data.len()])
         move out
     } else {
-        let offset = std.json.skip_ws(data,0) + 1
+        let start: u64 = if data.starts_with("\u{feff}") { 3 } else { 0 }
+        let offset = start + std.json.skip_ws(data[start..data.len()].clone(), 0) + 1
         let out = data[0..offset].clone()
         out.push(std.json.encode(key))
         out.push(":")

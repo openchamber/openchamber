@@ -417,9 +417,9 @@ priv fn migrate_root_rels(orphan: std.json.Value) -> Vec<str> {
             let cur = pos + 1
             let cur2 = if cur < len && command.byte(cur) == '{' { cur + 1 } else { cur }
             let label = ""
-            if cur2 + 17 <= len && command[cur2..cur2 + 17] == "ROOT_PROJECT_PATH" {
+            if cur2 + 17 <= len && command.is_char_boundary(cur2 + 17) && command[cur2..cur2 + 17] == "ROOT_PROJECT_PATH" {
                 label = "ROOT_PROJECT_PATH"
-            } else if cur2 + 18 <= len && command[cur2..cur2 + 18] == "ROOT_WORKTREE_PATH" {
+            } else if cur2 + 18 <= len && command.is_char_boundary(cur2 + 18) && command[cur2..cur2 + 18] == "ROOT_WORKTREE_PATH" {
                 label = "ROOT_WORKTREE_PATH"
             }
             if label.is_empty() { pos += 1; continue }
