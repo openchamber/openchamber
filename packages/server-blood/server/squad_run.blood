@@ -182,7 +182,9 @@ priv fn squad_observe(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Hos
     }
     if queue_flag(ticket,"stopping") || !queue_value(a,"report").is_null() { return false }
     let jobs = queue_value(turn,"jobs")
-    if jobs.is_array() && (working || queue_value(turn,"working") == .Bool(false)) {
+    // A server may have died before it sent the assignment. This pass sends it, so the worker does not rest.
+    let unsent = !working && !seen.sent && ocsquad.unsent(ticket,turn)
+    if !unsent && jobs.is_array() && (working || queue_value(turn,"working") == .Bool(false)) {
         let job = !working && ocsquad.job_running(ticket,jobs)
         if queue_value(a,"idleSince").is_null() != working || queue_flag(a,"jobRunning") != job {
             let activity = if working { "active" } else if job { "job" } else { "idle" }

@@ -40,7 +40,7 @@ static size_t password_text(const char **text) {
     return end - first;
 }
 
-// Never persist the password or its ciphertext in the profile. A new
+// The state file never holds the password, only the record web had does. A new
 // key and anonymous sealed descriptor belong to each launch. File-based
 // launches skip this entirely so a removed file cannot be bypassed.
 static void seal_password(Password *password) {

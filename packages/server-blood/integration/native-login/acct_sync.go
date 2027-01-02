@@ -203,7 +203,7 @@ func (r *acctRuntime) watch(a *acctAdapter, sched *acctScheduler, halt <-chan st
 			return
 		case <-time.After(pause):
 		}
-		began := parityNow()
+		began := time.Now()
 		now, ok := look()
 		pause = max(time.Second, 20*time.Since(began))
 		if !ok {

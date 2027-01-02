@@ -20,18 +20,18 @@ func (r *acctRuntime) settingsLocked(run func()) {
 	dir := acctMust(os.Open(r.dir))
 	defer dir.Close()
 	name := filepath.Join(r.dir, "settings.json.lock")
-	for until := parityNow().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for until := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			break
 		}
-		if parityNow().After(until) {
+		if time.Now().After(until) {
 			panic(err)
 		}
 	}
 	// Writers of a single setting take only the lock file, for the moment of a save.
 	lock, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
-	for until := parityNow().Add(2 * time.Second); os.IsExist(err) && parityNow().Before(until); {
+	for until := time.Now().Add(2 * time.Second); os.IsExist(err) && time.Now().Before(until); {
 		time.Sleep(10 * time.Millisecond)
 		lock, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	}

@@ -15,6 +15,19 @@ test "a visitor of a server without a password hears its events and has a name f
     }
 }
 
+// npm-owner starts the server of an npm install and stops it when this answer is no.
+test "the key of this server is its owner with a password and without one" {
+    provide { std.sys.Host, occrypt.Crypto } {
+        for password in ["", "invented"] {
+            let config = Access { root: "/project", port: 4321, upstream: 4096, token: "owner", web_session: true, open_ui: password.is_empty(), ui_password: password.clone() }
+            let own = forward_test_req("GET", "/api/openchamber/update-check", "Authorization: Bearer owner\r\n", "", 801)?
+            let other = forward_test_req("GET", "/api/openchamber/update-check", "Authorization: Bearer other\r\n", "", 801)?
+            assert owner_request(own, config)
+            assert !owner_request(other, config)
+        }
+    }
+}
+
 test "without a password a key that opens nothing closes no terminal, another site and a relay still meet a closed door" {
     provide { std.sys.Host, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, occrypt.Crypto, std.os.Libc } {
         let config = Access { root: "/project", port: 4321, upstream: 4096, token: "owner", profile: Profile { path: "/profile" }, web_session: true, open_ui: true, relay_proof: RELAY_TEST_PROOF }

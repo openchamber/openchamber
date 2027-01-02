@@ -30,7 +30,7 @@ Ten deliberate faults of this group are in `parity/mutants.tsv`. Nine are caught
 | A restart in the middle of work loses nothing and delivers nothing twice | yes | `work-restart`, `work-ends-while-down`, `held-restart`, `squad-restart` |
 | Journals and squads saved by the old server | yes | the restart scenes with `PARITY_MOVED=1`, `saved-lead` |
 | Requests from a paired computer, also with its agents turned off | yes | `elsewhere`, `agents-off` |
-| A lead and its agents on another computer: work, report, question and answer, stop, failure, death of either server, a broken line | yes | `machines/leads.ts`, `daily.sh machines`; also Blood with the old server in both directions |
+| A lead and its agents on another computer: work, report, question and answer, stop, failure, death of either server, a broken line, what its own helpers spend | yes | `machines/leads.ts`, `daily.sh machines`; also Blood with the old server in both directions |
 
 ## Deliberately the same only from outside
 
@@ -40,10 +40,9 @@ Ten deliberate faults of this group are in `parity/mutants.tsv`. Nine are caught
 - The chat of a squad worker gets its name from Blood before the request, so a repeat after a crash cannot open a second one.
 - Raw validator text in the errors of `lead.wake`, `lead.board` and reports is a plain sentence in Blood.
 - In the second after another prompt to an archived agent the board says "working" without "between turns".
-- After a restart the board of Blood says at once that an agent on another computer works. The old server writes "state not confirmed yet" until that agent does something.
+- After a restart the board of Blood says that an agent on another computer works as soon as that computer has answered which chats run. Until the answer, and after a broken connection, it says "state not confirmed yet". The old server says so until that agent does something.
 - Reviews of several leads that are due at the same moment run one after another.
 
 ## Not compared
 
-- What agents of an agent on another computer spend. Blood counts only the agents a lead started itself.
 - Team channels: the old server at this commit has no `channel.*` actions.

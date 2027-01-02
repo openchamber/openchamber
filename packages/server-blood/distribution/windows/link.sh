@@ -91,6 +91,7 @@ chmod 700 "$tmp/cc"
 cd "$stage"
 export BLOOD_STD_STORE=0 BLOOD_CC="$tmp/cc"
 blood build wfhost.main --target "$target" --dev -o "$tmp/bin/oc-workflow-vm.exe"
+blood build occli.main --target "$target" --dev -o "$tmp/bin/oc-cli-commands.exe"
 digest=$(sha256sum < "$tmp/bin/oc-workflow-vm.exe" | cut -d' ' -f1)
 bytes=$(printf '%s' "$digest" | xxd -r -p | od -An -tu1 -v | xargs | tr ' ' ',')
 printf 'static const unsigned char automation_digest[32] = {%s};\n' "$bytes" > "$tmp/automation_digest.h"

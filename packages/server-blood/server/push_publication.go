@@ -105,7 +105,7 @@ func publicationPost(in relayFrame, key *ecdsa.PrivateKey, path, meta string, bo
 		raw, _, err := publicationRequest(in, req, false, viewer)
 		return raw, err
 	}
-	ts := strconv.FormatInt(parityNow().UnixMilli(), 10)
+	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	sig, err := relaySignature(key, strings.Join([]string{ts, "share", in.ServerID, "POST", req.URL.EscapedPath(), publicationHash(body), meta}, "."))
 	if err != nil {
 		return nil, err

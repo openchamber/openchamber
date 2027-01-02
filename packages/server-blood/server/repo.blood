@@ -32,8 +32,7 @@ priv fn repo_select(mut state: RepoOwner, root: str) {
 
 priv fn repo_text(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
     let st = std.os.lstat(path) ?? return .None
-    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 ||
-        !ocdirlock.owned_at(path, st, 0) { return .None }
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return .None }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4194304) ?? return .None
     try bytes.to_str()
 }
@@ -43,10 +42,10 @@ priv fn repo_missing(path: str) -> bool needs { std.os.Libc } {
     false
 }
 
-// A file of the repository itself. Git reads it whatever its mode says, as long as the same user owns it.
+// A file of the repository itself. Git reads it whatever its mode says.
 priv fn repo_file(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
     let st = std.os.lstat(path) ?? return .None
-    if std.sys.stat_meta(st).kind != .File || (!(std.os.target() is .Windows) && !ocdirlock.owned_at(path, st, 0)) { return .None }
+    if std.sys.stat_meta(st).kind != .File { return .None }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4194304) ?? return .None
     try bytes.to_str()
 }

@@ -168,7 +168,7 @@ func enrolOpen(enc *ecdh.PrivateKey, p enrolPending, h pageSignedHead, digest st
 }
 
 func (o *loginOwner) enrolCurrent() bool {
-	return o.index >= 0 && o.next > parityNow().UnixMilli() && o.beat.Owner.AccountID == o.row.Account &&
+	return o.index >= 0 && o.next > time.Now().UnixMilli() && o.beat.Owner.AccountID == o.row.Account &&
 		o.beat.Owner.AccessEpoch != 0 && slices.Contains(o.beat.LiveDeviceIDs, o.row.Device) && o.files.current()
 }
 
@@ -293,7 +293,7 @@ func (o *loginOwner) settleEnrol(cancel bool) int {
 		if cancel {
 			return 409
 		}
-		if parityNow().UnixMilli() < p.Expires {
+		if time.Now().UnixMilli() < p.Expires {
 			if !o.answerChallenge(keys, &p, answer.Challenge, answer.Reveal != nil) {
 				return 503
 			}
@@ -381,7 +381,7 @@ func (o *loginOwner) startEnrol(code string) (int, enrolMap) {
 	secret := pageRandom(32)
 	defer clear(secret)
 	p := enrolPending{Type: "enrol", Space: "acct:" + o.row.Account, ID: page64(pageRandom(18)), Key: page64(key), Code: code,
-		Expires: parityNow().Add(10 * time.Minute).UnixMilli(), Secret: page64(secret)}
+		Expires: time.Now().Add(10 * time.Minute).UnixMilli(), Secret: page64(secret)}
 	r := enrolRequest{ID: p.ID, DeviceID: keys.Device, EncPub: keys.Enc.Public, SignPub: keys.Sign.Public}
 	tag := r.proof(p.Space, key, "tag")
 	if len(tag) != 32 || !o.storeEnrol(keys, &p) {
@@ -389,7 +389,7 @@ func (o *loginOwner) startEnrol(code string) (int, enrolMap) {
 	}
 	body := enrolMap{"id": r.ID, "encPub": r.EncPub, "signPub": r.SignPub, "enrolNonce": page64(nonce), "tag": page64(tag), "commit": page64(pageHash(secret))}
 	var reply struct{ ExpiresAt int64 }
-	if !o.enrolCurrent() || o.call(o.row.Token, "POST", enrolPath, pageJSON(body), &reply) != 200 || reply.ExpiresAt <= parityNow().Unix() || reply.ExpiresAt > parityNow().Unix()+600 {
+	if !o.enrolCurrent() || o.call(o.row.Token, "POST", enrolPath, pageJSON(body), &reply) != 200 || reply.ExpiresAt <= time.Now().Unix() || reply.ExpiresAt > time.Now().Unix()+600 {
 		return 503, nil
 	}
 	p.Expires = reply.ExpiresAt * 1000
@@ -412,7 +412,7 @@ func (o *loginOwner) enrolRequest(id string) (enrolStatus, enrolRequest, int) {
 			continue
 		}
 		if selected.ID != "" || r.DeviceID == o.row.Device || !slices.Contains(o.beat.LiveDeviceIDs, r.DeviceID) ||
-			r.CreatedAt <= parityNow().Unix()-600 || r.CreatedAt > parityNow().Unix()+60 || !pagePoints(r.EncPub, r.SignPub) ||
+			r.CreatedAt <= time.Now().Unix()-600 || r.CreatedAt > time.Now().Unix()+60 || !pagePoints(r.EncPub, r.SignPub) ||
 			len(pageBytes(r.EnrolNonce)) != 16 || len(pageBytes(r.Tag)) != 32 {
 			return s, enrolRequest{}, 410
 		}
@@ -502,7 +502,7 @@ func (o *loginOwner) admitEnrol(id, code string, mode enrolMode, claim *enrolCla
 	h := prev
 	h.Seq++
 	h.Prev = &s.Head.Digest
-	h.At = uint64(parityNow().UnixMilli())
+	h.At = uint64(time.Now().UnixMilli())
 	h.Signer.Type, h.Signer.ID = "device", o.row.Device
 	h.Devices = append(slices.Clone(prev.Devices), pageMember{r.DeviceID, kind, r.EncPub, r.SignPub, h.Seq, nil})
 	if !h.valid(o.row.Account, s.Incarnation) || !h.follows(&prev, s.Head.Digest) {
@@ -637,21 +637,21 @@ func (o *loginOwner) enrolAction(q loginWire) any {
 
 func (o *loginOwner) enrolView(reply enrolMap) {
 	reply["requests"] = []enrolMap{}
-	if o.index < 0 || o.next <= parityNow().UnixMilli() {
+	if o.index < 0 || o.next <= time.Now().UnixMilli() {
 		return
 	}
 	if o.enrolEnded != "" {
 		reply["ended"] = o.enrolEnded
 	}
 	// An approval that waits for the person to confirm the code outlives the request.
-	if keys, p, ok := o.pendingEnrol(); ok && o.state == 202 && (p.Challenge != nil || p.Expires > parityNow().UnixMilli()) {
+	if keys, p, ok := o.pendingEnrol(); ok && o.state == 202 && (p.Challenge != nil || p.Expires > time.Now().UnixMilli()) {
 		view := p.public(keys)
 		view["link"] = enrolLink("add-device", o.row.Account, p.Code, p.ID)
 		reply["enrolment"] = view
 	}
 	if o.session != nil && o.session.Current() {
 		reply["requests"] = o.enrolRequests
-		if i := o.invitation; i != nil && i.expires > parityNow().UnixMilli() {
+		if i := o.invitation; i != nil && i.expires > time.Now().UnixMilli() {
 			reply["invitation"] = enrolMap{"link": enrolLink("join-account", o.row.Account, i.code, ""), "expiresAt": i.expires}
 		}
 		if o.joined != nil {
@@ -683,7 +683,7 @@ func (o *loginOwner) projectEnrolments(raw []json.RawMessage) {
 	for _, item := range raw {
 		var r enrolRequest
 		if json.Unmarshal(item, &r) != nil || !pageDeviceID.MatchString(r.ID) || !pageDeviceID.MatchString(r.DeviceID) ||
-			r.CreatedAt <= parityNow().Unix()-600 || r.CreatedAt > parityNow().Unix()+60 {
+			r.CreatedAt <= time.Now().Unix()-600 || r.CreatedAt > time.Now().Unix()+60 {
 			continue
 		}
 		for _, d := range list.Devices {

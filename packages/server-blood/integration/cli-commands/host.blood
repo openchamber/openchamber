@@ -884,9 +884,9 @@ priv fn check_open_code() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
     match std.sys.Env.var("OPENCODE_BINARY") {
         .Some(raw) => {
             if !raw.is_empty() {
-                let resolved = if raw.starts_with("/") { raw.clone() } else {
+                let resolved = if path_abs(raw) { raw.clone() } else {
                     let cwd = std.path.resolve(".") catch { std.sys.IoError { .. } => "." }
-                    std.path.resolve(std.path.join(cwd, raw.clone())) catch { std.sys.IoError { .. } => raw.clone() }
+                    std.path.resolve(path_join(cwd, raw.clone())) catch { std.sys.IoError { .. } => raw.clone() }
                 }
                 if is_executable(resolved) { return true }
                 write_err_line("Warning: OPENCODE_BINARY=\"${raw}\" is not an executable file. Falling back to default OpenCode lookup.")

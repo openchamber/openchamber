@@ -124,6 +124,11 @@ priv fn coordinator_wait(p: std.json.Value, t: std.json.Value) -> bool {
     has(p,"requests") && text(t,"key") == "coordinator" && text(latest_entry(get(t,"attempt"),"updates"),"state") == "waiting"
 }
 
+/// Whether the assignment of this attempt is not in the chat.
+pub fn unsent(ticket: std.json.Value, turn: std.json.Value) -> bool {
+    get(turn,"records").is_array() && find(items(turn,"records"),"id",assignment_id(ticket)).is_null()
+}
+
 // The next step for an admitted attempt, with the rules and wording of web
 // agent-session.ts. `turn` is what the host just read: `working` (the chat or a
 // child of it, null when unknown), `jobs` (null when unknown) and `records`.
@@ -140,7 +145,7 @@ pub fn watch(ticket: std.json.Value, turn: std.json.Value, final_report: bool, m
     if !stopping && !seen.sent {
         // Other turns may follow the baseline: a cut one, or one the user wrote.
         // Only the assignment itself proves that it arrived.
-        if find(rows,"id",assignment_id(ticket)).is_null() { return .Send }
+        if unsent(ticket,turn) { return .Send }
     }
     let running: u64 = 0
     for job in items(turn,"jobs") {

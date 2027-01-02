@@ -21,9 +21,9 @@ export async function checkCli(root, version, env) {
     cwd, env: { PATH: '' }, encoding: 'utf8',
   }).trim();
   assert.equal(info('--version'), version);
-  assert.deepEqual(JSON.parse(info('-v', '--json')), { version });
+  assert.deepEqual(JSON.parse(info('-v', '--json')), { status: 'ok', version });
   assert.match(info('--help'), /--ui-password/);
-  const { pid, port } = cli('start');
+  const { pid, port } = cli('serve');
   try {
     if (process.platform === 'darwin') {
       const images = execFileSync('/usr/sbin/lsof', ['-anP', '-p', String(pid), '-d', 'txt', '-Fn'], { encoding: 'utf8' });
@@ -51,7 +51,7 @@ export async function checkCli(root, version, env) {
       writeFileSync(passwordFile, password, { mode: 0o600 });
       local.OPENCHAMBER_UI_PASSWORD_FILE = 'ui-password';
     }
-    const started = fromFile ? cli('start') : cli('start', '--ui-password', password);
+    const started = fromFile ? cli('serve') : cli('serve', '--ui-password', password);
     delete local.OPENCHAMBER_UI_PASSWORD_FILE;
     try {
       const state = readFileSync(windows

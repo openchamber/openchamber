@@ -71,7 +71,7 @@ func livePageGrant(l accountLease, client string) (pageGrant, bool) {
 	}
 	g, ok := src.PageGrant(client)
 	return g, ok && g.Method == "account-grant" && g.Client == client && g.Account == l.g.binding.Account &&
-		g.Revision != "" && !g.Revoked && (g.ExpiresAt == 0 || g.ExpiresAt > parityNow().UnixMilli()) && l.Current()
+		g.Revision != "" && !g.Revoked && (g.ExpiresAt == 0 || g.ExpiresAt > time.Now().UnixMilli()) && l.Current()
 }
 
 func (b pageBinding) live(l accountLease) bool {

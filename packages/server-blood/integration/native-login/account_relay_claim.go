@@ -64,7 +64,7 @@ func (o *loginOwner) claim() {
 			defer claimHeld.Unlock()
 			claimHeld.running = false
 			if state != "" {
-				claimHeld.token, claimHeld.server, claimHeld.state, claimHeld.at = token, server, state, parityNow().UnixMilli()
+				claimHeld.token, claimHeld.server, claimHeld.state, claimHeld.at = token, server, state, time.Now().UnixMilli()
 			}
 		}()
 		server, state = claimServer(files, api, token, device, facts, last)
@@ -92,7 +92,7 @@ func claimServer(files loginFiles, api, token, device string, facts claimFacts, 
 	if err != nil {
 		return "", ""
 	}
-	server, now := relayIdentity(key), parityNow().UnixMilli()
+	server, now := relayIdentity(key), time.Now().UnixMilli()
 	if facts.Server != nil && *facts.Server == server &&
 		(facts.State == "claimed" || facts.State == "conflict" && last != 0 && now-last < claimRetryMS) {
 		return "", ""

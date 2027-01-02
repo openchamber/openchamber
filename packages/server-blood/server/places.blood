@@ -301,10 +301,9 @@ priv fn leader_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
         if held.len_linear() == 0 {
             if leader_take(config) is .Some(fd) {
                 held.push_linear(move fd)
-                if waited {
-                    std.sys.Stdio.eprintln("The other server stopped. This one goes on with its squads and Relay")
-                    queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0; q.hurry = true }
-                }
+                if waited { std.sys.Stdio.eprintln("The other server stopped. This one goes on with its squads and Relay") }
+                // Also at the start: on a busy machine the squads may have asked before the lead was taken.
+                queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0; q.hurry = true }
             }
             waited = true
         }

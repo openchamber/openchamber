@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -91,11 +92,22 @@ func useColor(tty bool) bool {
 	return tty && os.Getenv("TERM") != "dumb" && os.Getenv("NO_COLOR") == "" && os.Getenv("NODE_DISABLE_COLORS") == ""
 }
 
+// Old Windows consoles miss some of these signs, and only the terminals below are known to have them.
+func drawsUnicode(system string, env func(string) string) bool {
+	term, program := env("TERM"), env("TERM_PROGRAM")
+	if system != "windows" {
+		return term != "linux"
+	}
+	return env("CI") != "" || env("WT_SESSION") != "" || env("TERMINUS_SUBLIME") != "" || env("ConEmuTask") == "{cmd::Cmder}" ||
+		program == "Terminus-Sublime" || program == "vscode" || term == "xterm-256color" || term == "alacritty" ||
+		env("TERMINAL_EMULATOR") == "JetBrains-JediTerm"
+}
+
 func newFrame() frame {
-	term := os.Getenv("TERM")
+	unicode := drawsUnicode(runtime.GOOS, os.Getenv)
 	color := useColor(stdoutTTY())
 	symbol := func(glyph, console, code string) string {
-		if term == "linux" {
+		if !unicode {
 			glyph = console
 		}
 		if color {

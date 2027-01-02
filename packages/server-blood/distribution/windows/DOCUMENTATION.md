@@ -44,6 +44,14 @@ and pinning the guest packages first. For npm, pass the target's full native
 `openchamber.exe` as the last argument. The server launcher cannot replace
 that CLI. The desktop archive alone is insufficient for npm.
 
+`link.sh` also builds `oc-cli-commands.exe` from `integration/cli-commands`.
+`prepare.sh` leaves out its `calls_posix.blood` and takes the Windows calls
+from `overlay/occli`. Blood lets only `std` declare extern services, so
+`overlay/std/os/occli.blood` declares them. The launcher passes the command
+line through an inherited pipe and gets serve, stop, restart, status and
+logs back. `--launch-settings` and `--session-owners` of `openchamber.exe`
+serve that program alone.
+
 ## Build the Windows transport
 
 Use one pinned checkout and a private offline Linux environment. The x64

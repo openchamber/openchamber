@@ -156,6 +156,45 @@ priv fn far_send(config: Access, call: occaller.Call, link: AgentLink, node: str
     .Ok(return_receipt(out,"pending",if wake.is_null() { RETURN_PENDING.clone() } else { return_woken(wake) }))
 }
 
+priv struct FarHelper {
+    node: str,
+    session: str,
+    // `<computer>:<chat>`
+    parent: str,
+    // The lead. The agent between them may be closed while its helper still works.
+    owner: str = "",
+    title: str = "",
+    at: u64 = 0,
+}
+
+priv fn far_born(mut p: Pages, node: str, session: str, payload: std.json.Value) {
+    let data = queue_value(payload,"data")
+    let link = queue_value(queue_value(data,"metadata"),"openchamber")
+    let parent = field_text(data,"parentID")
+    let kind = field_text(link,"kind")
+    if parent.is_empty() && (kind == "workflow-agent" || kind == "operator-child") && queue_value(link,"remoteOwner").is_null() { parent = field_text(link,"parentID") }
+    if parent.is_empty() { return }
+    if p.node_events.born.len() >= 4096 { p.node_events.born = [] }
+    p.node_events.born.push(FarHelper { node:node.clone(),session:session.clone(),parent:"$node:$parent",title:field_text(data,"title"),at:queue_value(payload,"created").as_u64() ?? 0 })
+}
+
+// A helper may end before it is written down.
+priv fn far_helps(p: Pages, node: str, session: str) -> bool {
+    if !p.node_events.helpers_read { return p.node_events.ended.len() < 4096 }
+    for row in p.node_events.born { if row.node == node && row.session == session { return true } }
+    p.node_events.helpers.contains("$node:$session")
+}
+
+// What the machine itself said since its stream opened. Before that an agent counts as unknown.
+priv fn far_heard(p: Pages, mut item: oclead.Remote) {
+    if p.node_events.cut.get_view(item.node) is .Some(old) && old.contains(item.session) { return }
+    let .Some(remote) = p.node_events.remotes.get_view(item.node) else { return }
+    item.linked = true
+    item.known = remote.activity.knows(item.session)
+    item.busy = !(remote.activity.status(item.session) is .Idle)
+    item.held = remote.activity.waiting(item.session)
+}
+
 // Where the agents of every lead on other computers stand, from the streams of those computers.
 priv fn far_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !lead_clock_kept(config) || !pages.with_mutex({ mut p => p.lead_time.has_leads() }) { return }
@@ -166,12 +205,12 @@ priv fn far_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
         let rows: Vec<oclead.Remote> = []
         for row in open {
             let item = oclead.Remote { node:row.node.clone(),session:row.session.clone(),parent:row.parent.clone() }
-            if !p.node_events.cut.contains(row.node) && p.node_events.remotes.get_view(row.node) is .Some(remote) {
-                item.linked = true
-                item.known = remote.activity.knows(row.session)
-                item.busy = !(remote.activity.status(row.session) is .Idle)
-                item.held = remote.activity.waiting(row.session)
-            }
+            far_heard(p,mut item)
+            rows.push(item)
+        }
+        for (_,row) in p.node_events.helpers.entries() {
+            let item = oclead.Remote { node:row.node.clone(),session:row.session.clone(),parent:row.owner.clone() }
+            far_heard(p,mut item)
             rows.push(item)
         }
         p.lead_time.remotes(rows,now)
@@ -179,20 +218,85 @@ priv fn far_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
     }
 }
 
+// Whose team a chat there belongs to. A closed agent is known only to the database.
+priv fn far_owner(pages: std.sync.Shared<std.sync.Mutex<Pages>>, db: ocorchestrator.Db, key: str) -> str needs { ocorchestrator.Native } {
+    let owner = pages.with_mutex { mut p => p.lead_time.owner(key) }
+    if !owner.is_empty() { return owner }
+    let kept = oclead.worker_owner(db,key) ?? return ""
+    pages.with_mutex { mut p => p.lead_time.owner(kept) }
+}
+
+// What could not be written down waits for the next pass, unless the chat has said something newer.
+priv fn far_again(pages: std.sync.Shared<std.sync.Mutex<Pages>>, node: str, session: str, used: std.json.Value) {
+    pages.with_mutex { mut p =>
+        let key = (node.clone(),session.clone())
+        if p.node_events.spent.get_view(key).is_none() { p.node_events.spent.insert(key,used.clone()) }
+    }
+}
+
 priv fn far_team(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { ocorchestrator.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     far_look(config,pages)
-    let spent = pages.with_mutex { mut p => std.mem.take(mut p.node_events.spent) }
-    if spent.is_empty() { return }
+    if !pages.with_mutex({ mut p => p.lead_time.has_leads() && (!p.node_events.helpers_read || !p.node_events.spent.is_empty() || !p.node_events.born.is_empty() || !p.node_events.ended.is_empty()) }) { return }
     let book = return_book(config) ?? return
     let db = ocorchestrator.open(config.profile.path) ?? return
     defer db.close()
+    if !pages.with_mutex({ mut p => p.node_events.helpers_read }) {
+        let kept = oclead.helpers(db) ?? return
+        pages.with_mutex { mut p =>
+            p.node_events.helpers_read = true
+            for (node,session,parent,owner) in kept { p.node_events.helpers.insert("$node:$session",FarHelper { node:node.clone(),session:session.clone(),parent:parent.clone(),owner:owner.clone() }) }
+        }
+        far_look(config,pages)
+    }
+    let (spent,born,ended) = pages.with_mutex { mut p =>
+        (std.mem.take(mut p.node_events.spent),std.mem.replace(mut p.node_events.born,[]),std.mem.replace(mut p.node_events.ended,[]))
+    }
+    let later: Set<str> = Set.new()
+    for row in born {
+        if book.find(row.node,row.session).is_some() { continue }
+        // A helper of a helper may arrive together with it.
+        if later.contains(row.parent) {
+            let _ = later.insert("${row.node}:${row.session}")
+            pages.with_mutex { mut p => p.node_events.born.push(row.clone()) }
+            continue
+        }
+        let owner = far_owner(pages,db,row.parent)
+        if owner.is_empty() { continue }
+        let worker = squad_fields([("node",.Str(row.node.clone())),("id",.Str(row.session.clone())),("parent",.Str(row.parent.clone())),
+            ("title",.Str(row.title.clone())),("born",std.json.Value.from_u64(row.at))])
+        let saved: Option<()> = try db.transaction { tx => try oclead.save_worker(tx,owner,worker) }
+        if saved.is_none() {
+            let _ = later.insert("${row.node}:${row.session}")
+            pages.with_mutex { mut p => p.node_events.born.push(row.clone()) }
+            continue
+        }
+        let held = row.clone()
+        held.owner = owner.clone()
+        pages.with_mutex { mut p => p.node_events.helpers.insert("${row.node}:${row.session}",held.clone()) }
+        far_look(config,pages)
+    }
+    for (_,row) in pages.with_mutex({ mut p => p.node_events.helpers.clone() }).entries() {
+        let used = spent.lookup((row.node.clone(),row.session.clone())) ?? continue
+        let owner = pages.with_mutex { mut p => p.lead_time.owner(row.owner) }
+        if owner.is_empty() { continue }
+        let worker = squad_fields([("node",.Str(row.node.clone())),("id",.Str(row.session.clone())),("parent",.Str(row.parent.clone())),
+            ("tokens",team_tokens(queue_value(used,"tokens"))),("cost",queue_value(used,"cost"))])
+        let saved: Option<()> = try db.transaction { tx => try oclead.save_worker(tx,owner,worker) }
+        if saved.is_none() { far_again(pages,row.node,row.session,used) }
+    }
+    for key in ended {
+        let saved: Option<()> = try db.transaction { tx => try oclead.settle_worker(tx,key) }
+        if saved.is_none() || later.contains(key) { pages.with_mutex { mut p => p.node_events.ended.push(key.clone()) }; continue }
+        pages.with_mutex { mut p => let _ = p.node_events.helpers.remove(key) }
+    }
     for row in book.open() {
         let used = spent.lookup((row.node.clone(),row.session.clone())) ?? continue
         let owner = pages.with_mutex { mut p => p.lead_time.owner(row.parent) }
         if owner.is_empty() { continue }
         let worker = squad_fields([("node",.Str(row.node.clone())),("id",.Str(row.session.clone())),("parent",.Str(row.parent.clone())),
             ("title",.Str(row.title.clone())),("tokens",team_tokens(queue_value(used,"tokens"))),("cost",queue_value(used,"cost"))])
-        let _ = try db.transaction { tx => try oclead.save_worker(tx,owner,worker) }
+        let saved: Option<()> = try db.transaction { tx => try oclead.save_worker(tx,owner,worker) }
+        if saved.is_none() { far_again(pages,row.node,row.session,used) }
     }
 }
 
