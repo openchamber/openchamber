@@ -20,6 +20,7 @@ export type BwrapOptions = { cwd?: string; shell?: string; args?: string[]; time
 export type BwrapResult = { code: number; stdout: string; stderr: string };
 export type SandboxPaths = { scenesDir: string; here: string; scratch: string; wrapperPath: string; emptyHome: string; fixturesScript: string; snapshotScript: string };
 export type Sandbox = { paths: SandboxPaths; runBwrap: (server: Server, options: BwrapOptions) => Promise<BwrapResult>; cleanup: () => void };
+export type SandboxOptions = { scratchPrefix?: string; timeoutLabel?: string };
 
 export const hostSceneRoot = (server: Server, sceneId: string) => path.join(server.dir, 's', sceneId);
 export const pSceneRoot = (sceneId: string) => `/p/s/${sceneId}`;
@@ -28,9 +29,11 @@ export const removeTree = (folder: string): void => {
   orElse(() => rmSync(folder, { recursive: true, force: true }), undefined);
 };
 
-export const createSandbox = (scenesDir: string): Sandbox => {
+export const createSandbox = (scenesDir: string, options: SandboxOptions = {}): Sandbox => {
   const here = path.dirname(scenesDir);
-  const scratch = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), 'parity-scenes-'));
+  const scratchPrefix = options.scratchPrefix ?? 'parity-scenes-';
+  const timeoutLabel = options.timeoutLabel ?? 'run';
+  const scratch = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), scratchPrefix));
   const wrapperPath = path.join(scratch, 'git');
   const emptyHome = path.join(scratch, 'home');
   mkdirSync(emptyHome);
@@ -65,14 +68,14 @@ export const createSandbox = (scenesDir: string): Sandbox => {
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
-      return { code: timedOut ? 124 : code, stdout, stderr: timedOut ? `${stderr}\nrun: timeout` : stderr };
+      return { code: timedOut ? 124 : code, stdout, stderr: timedOut ? `${stderr}\n${timeoutLabel}: timeout` : stderr };
     } finally { clearTimeout(timer); }
   };
   const cleanup = () => removeTree(scratch);
   return { paths, runBwrap, cleanup };
 };
 
-export const snapshot = async (sandbox: Sandbox, server: Server, sceneId: string, hostSafe = false): Promise<string> => {
+export const snapshot = async (sandbox: Sandbox, server: Server, sceneId: string, hostSafe = false, calmText: (text: string) => string = (text) => text): Promise<string> => {
   const hostRoot = hostSceneRoot(server, sceneId);
   const gitDir = path.join(hostRoot, 'repo', '.git');
   const canHost = hostSafe && existsSync(gitDir) && lstatSync(gitDir).isDirectory() && !existsSync(path.join(gitDir, 'worktrees'));
@@ -86,11 +89,11 @@ export const snapshot = async (sandbox: Sandbox, server: Server, sceneId: string
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
-    if (code === 0) return stdout;
+    if (code === 0) return calmText(stdout);
     return `@@ snapshot-error\n${code}\n${stdout}\n${stderr}`;
   }
   const result = await sandbox.runBwrap(server, { cwd: '/p', args: [sandbox.paths.snapshotScript, pSceneRoot(sceneId)], timeoutMs: 20_000 });
-  if (result.code === 0) return result.stdout;
+  if (result.code === 0) return calmText(result.stdout);
   return `@@ snapshot-error\n${result.code}\n${result.stdout}\n${result.stderr}`;
 };
 

@@ -8,11 +8,11 @@ import type { Stand } from './scene.ts';
 
 const sleep = (ms: number) => Bun.sleep(ms);
 
-const projectIdFor = (dir: string) => `path_${Buffer.from(dir).toString('base64url')}`;
+export const projectIdFor = (dir: string) => `path_${Buffer.from(dir).toString('base64url')}`;
 
-const projectPath = (project: Json): string => isObject(project) ? String(project.path ?? '') : '';
+export const projectPath = (project: Json): string => isObject(project) ? String(project.path ?? '') : '';
 
-const projectsOf = async (server: Server): Promise<Json[] | undefined> => {
+export const projectsOf = async (server: Server): Promise<Json[] | undefined> => {
   try {
     const response = await fetch(`${server.url}/api/config/settings`, {
       headers: { cookie: server.cookie, origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'identity' },

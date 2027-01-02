@@ -26,3 +26,18 @@ A kept address also exports its origin as `{{name_origin}}` for later steps. `PA
 Project registration runs before token minting and is verified on both servers because each server reloads settings from disk. Startup chatter and settings-watch events from registration are drained before scenes start.
 
 Event streams are stopped and each server's `s/` working folders and the scratch folder are removed after all scenes run. A server may still write into a scene's folder while it is removed, so a failed removal is ignored. Results are sorted in selected scene order so the output is deterministic.
+
+## Recording
+`record.ts` records the Git scenes played to the old servers `a` and `b`, one half on each, for the daily check. Without `--half` it starts the two halves as separate processes of itself, then merges their headers and writes the scenes and requests in order.
+
+The player asks one request at a time, so a request answered later by its start/join pair is recorded as an ordinary request with the keep fields of both steps. Scenes that need a socket, a device or hub token, or an event stream are skipped before playing; a scene answered by OpenCode is skipped when its reply comes from the stand-in.
+
+Derived recording scenes keep one representative for every address and kind of broken request, so a canon with setup steps covers an address with one slow run, and their serial numbers match the runner's. The recorder checks the wrong-method variant against a methods set of only GET.
+
+The recorder normalizes without the runner's per-server id table, marks future expiry values, the machine host name, UUIDs and the first line of an HTML page before its first `<br>`, and keeps its own request builder without tokens, with custom authorization sent as a header and no request description. Its step expansion templates request fields only, and its snapshot waits for a background worktree bootstrap to leave the pending state.
+
+Each scene is judged by its own part of the data files: what its lists and maps added, changed or removed since the scene started, matching the Blood parity tests. The Git identities and OpenCode worktree links left by an earlier scene are removed before the next scene because they would change its answers, and the stand-in stub is pinged before each scene because a stand with no requests for a while stops itself.
+
+Large fixed payloads are stored gzipped so `cases/git.jsonl` stays small, while snapshots stay readable. A scene whose output contains a random worktree name has its snapshots removed because the same worktree gets a new name on every run, and a scene whose reply comes from live OpenCode is reported as skipped because the player has no OpenCode. Recording uses the shared sandbox with its own scratch prefix and timeout label so its error messages keep the `record:` prefix.
+
+The two normalization paths differ because the runner maps opaque ids in first-seen order per server while the recorder stores stable markers in one recording; remote client entries are still sorted and their generated ids and token hashes blanked in both.
