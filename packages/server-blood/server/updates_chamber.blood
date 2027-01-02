@@ -19,7 +19,12 @@ priv fn update_install(host: UpdateRuntime, version: str, required: str, feed: s
     if host.manager == "foreground" {
         return update_answer(409,r#"{"error":"Foreground servers must be updated by their service manager. Set OPENCHAMBER_SYSTEMD_UNIT when running under systemd, or run openchamber update and restart the service."}"#)
     }
+    if host.manager == "system-unit" {
+        let words = "OpenChamber runs as a system service (${host.unit}) under a non-root user, so it can't update itself. Update the copy this service runs with the package manager and account that installed it, then run systemctl restart ${host.unit}."
+        return update_answer(409,"{\"code\":\"SYSTEM_UNIT_UPDATE_MANUAL\",\"error\":${std.json.encode(words)}}")
+    }
     if !host.busy.is_empty() { return update_answer(409,"{\"code\":\"${host.busy}\",\"error\":${std.json.encode(host.busy_message)}}") }
+    if host.manager == "systemd" && host.pending { return update_answer(409,r#"{"error":"An update is already running."}"#) }
     let target = update_target(version)
     if target.is_empty() {
         let message = "Invalid target version for update: $version"
@@ -36,18 +41,24 @@ priv fn update_install(host: UpdateRuntime, version: str, required: str, feed: s
         args.push("--allow-build=msgpackr-extract")
         args.push("--allow-build=node-pty")
     }
-    args.push(if host.manager == "npm" { "@openchamber/web@$target" } else { "@openchamber/native@$target" })
+    let own = host.manager == "npm" || host.manager == "systemd" || host.manager == "supervisor"
+    args.push(if own { "@openchamber/web@$target" } else { "@openchamber/native@$target" })
     let error = UpdateInstaller.run(args)
-    if !error.is_empty() { return update_answer(500,"{\"error\":${std.json.encode(error)}}") }
+    if !error.is_empty() { return update_answer(if host.manager == "systemd" { 409 } else { 500 },"{\"error\":${std.json.encode(error)}}") }
     let out = std.json.object()
     out.push("success",.Bool(true))
     out.push("version",.Str(version.clone()))
     out.push("packageManager",.Str(pm.clone()))
     out.push("autoRestart",.Bool(host.manager != "container"))
-    if host.manager == "container" { out.push("message",.Str("Update starting, server will stay online")) }
+    if host.manager == "systemd" {
+        out.push("message",.Str("Update queued; OpenChamber will restart after installation completes"))
+        out.push("restartManager",.Str("systemd"))
+        out.push("jobId",.Str(host.job.clone()))
+        out.push("logPath",.Str(if host.user_unit { "journalctl --user-unit ${host.job}.service" } else { "journalctl -u ${host.job}.service" }))
+    } else if host.manager == "container" { out.push("message",.Str("Update starting, server will stay online")) }
     else {
         out.push("message",.Str("Update starting, server will restart shortly"))
-        out.push("restartManager",.Str(if host.manager == "npm" { "cli" } else { host.manager.clone() }))
+        out.push("restartManager",.Str(if host.launchd { "service" } else if host.manager == "npm" { "cli" } else { host.manager.clone() }))
     }
     update_answer(200,out.finish().encode())
 }
@@ -116,11 +127,21 @@ priv fn update_check(host: UpdateRuntime, feed: std.json.Value, route: u32, quer
         if install { return update_answer(503,r#"{"code":"DESKTOP_UPDATER_UNAVAILABLE","error":"The desktop updater is not available."}"#) }
         return update_answer(503,r#"{"available":false,"code":"DESKTOP_UPDATER_UNAVAILABLE","error":"The desktop updater is not available."}"#)
     }
+    if !install && update_text(query,"updateStatus") == "true" {
+        if !host.restart_error.is_empty() {
+            return update_answer(503,"{\"code\":\"UPDATE_RESTART_FAILED\",\"error\":${std.json.encode(host.restart_error)}}")
+        }
+        if host.manager == "systemd" && host.pending {
+            return update_answer(200,"{\"available\":true,\"currentVersion\":${std.json.encode(host.version)}}")
+        }
+    }
+    if install && host.manager == "supervisor" && host.pending { return update_install(host,host.pending_version,"",feed) }
     if !install && host.failed && update_text(query,"updateStatus") == "true" {
         return update_answer(503,"{\"code\":\"UPDATE_INSTALL_FAILED\",\"error\":\"Update failed\",\"currentVersion\":${std.json.encode(host.version)}}")
     }
     let requested = update_text(query,"currentVersion").trim()
-    let current = if install || requested.is_empty() { host.version.clone() } else { requested }
+    let held = !host.restart_error.is_empty() || (host.manager == "systemd" && host.pending)
+    let current = if install || held || requested.is_empty() { host.version.clone() } else { requested }
     if app == "mobile-capacitor" && update_text(query,"platform").trim() == "android" && current != "unknown" {
         return update_android(feed,current)
     }

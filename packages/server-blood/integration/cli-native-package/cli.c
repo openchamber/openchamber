@@ -851,6 +851,7 @@ int main(int argc, char **argv) {
             // web kept no password that came from a file for the other commands.
             if (setenv("OPENCHAMBER_FOREGROUND_BIND", bind_host, 1) ||
                 (file ? setenv("OPENCHAMBER_LOCAL_PASSWORD_FROM", "file", 1) : unsetenv("OPENCHAMBER_LOCAL_PASSWORD_FROM")) ||
+                (file ? setenv("OPENCHAMBER_LOCAL_PASSWORD_PATH", file, 1) : unsetenv("OPENCHAMBER_LOCAL_PASSWORD_PATH")) ||
                 (api_only && setenv("OPENCHAMBER_API_ONLY", "true", 1))) fail("Cannot configure the foreground server");
             // The supervisor owns this PID, its logs and restart policy. The
             // profile locks and password recovery descriptor close on exec.

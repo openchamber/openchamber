@@ -34,6 +34,15 @@ priv struct UpdateRuntime {
     // Why a restart would hurt right now, code and words.
     busy: str = ""
     busy_message: str = ""
+    // The service of systemd, and the name of the job that updates it.
+    unit: str = ""
+    job: str = ""
+    user_unit: bool = false
+    // The startup service of macOS starts this server again.
+    launchd: bool = false
+    pending: bool = false
+    pending_version: str = ""
+    restart_error: str = ""
 }
 
 priv fn update_reason(host: UpdateRuntime) -> str {

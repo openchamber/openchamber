@@ -22,6 +22,9 @@ priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
 }
 
 // The command of the package this server came with, or nothing.
+priv const UPDATE_BUSY: str = "A shell command is running. Let it finish or stop it, then retry the update."
+priv const UPDATE_UNSURE: str = "Could not check for running shell commands. Check the OpenCode connection and retry the update."
+
 priv fn update_program() -> str needs { LaunchImage } {
     let path = std.bytes.Bytes.zeroed(4096)
     let size = LaunchImage.update_program(mut path.slice_mut(0,4096))
@@ -36,10 +39,16 @@ priv fn update_package_manager(program: str) -> str {
     "npm"
 }
 
-priv layer StandaloneUpdates(profile: str, port: u16): UpdateInstaller needs { LaunchImage } {
+priv layer StandaloneUpdates(profile: str, port: u16, kind: i32, unit: str, job: str): UpdateInstaller needs { LaunchImage } {
     fn run(args: Vec<str>) -> str {
         if args.len() > 0 && args[args.len() - 1].starts_with("@openchamber/web@") {
-            return if LaunchImage.update_run(std.bytes.of_str(profile), port.to_i32()) == 1 { "" } else { "Failed to install update" }
+            let target = args[args.len() - 1]["@openchamber/web@".len()..args[args.len() - 1].len()]
+            let said = std.bytes.Bytes.zeroed(4096)
+            let size = LaunchImage.update_run(std.bytes.of_str(profile), port.to_i32(), kind, std.bytes.of_str(unit),
+                std.bytes.of_str(job), std.bytes.of_str(target), mut said.slice_mut(0,4096))
+            if size == 0 { return "" }
+            let words = std.text.from_utf8_slice(said.slice_mut(0,size.to_u64())) ?? ""
+            return if size == 1 || words.is_empty() { "Failed to install update" } else { words }
         }
         if args.len() != 4 || args[0] != "npm" || args[1] != "install" || args[2] != "-g" ||
             !args[3].starts_with("@openchamber/native@") { return "Installation unavailable" }
@@ -562,7 +571,7 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
         pinned: policy.opencodeBinary.is_some() || policy.policyError.is_some(),
         desktop: config.token.starts_with("oc_client_desktop_"),
     }
-    let npm = (config.update_manager == "npm" || ((config.update_manager == "foreground" || config.update_manager == "contained") && !update_program().is_empty())) && config.cli_ui
+    let npm = (config.update_manager == "npm" || (config.update_manager == "foreground" && !update_program().is_empty())) && config.cli_ui
     let program = if npm { update_program() } else { "" }
     if !program.is_empty() {
         host.pm = update_package_manager(program)
@@ -579,15 +588,36 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
     if !host.desktop && !host.enterprise_hub && policy.policyError.is_none() && (!config.managed || npm) && config.supervised.is_none() {
         host.manager = config.update_manager.clone()
     }
-    // The startup service keeps its OpenCode, so the restart of the update would end a running command.
-    if route == 803 && !program.is_empty() && host.manager == "npm" && LaunchImage.update_watched() == 1 {
+    let kind: i32 = 0
+    if (route == 801 || route == 803) && !program.is_empty() && (host.manager == "npm" || host.manager == "foreground") {
+        let recorded = std.sys.Fs.exists("${config.profile.path}/run/openchamber-${config.port}.json") ?? false
+        kind = LaunchImage.update_watched(if recorded { 1 } else { 0 }, std.bytes.of_str(config.systemd_unit))
+        host.manager = match kind { 2 => "foreground", 3 => "contained", 4 => "systemd", 5 => "system-unit", 6 => "supervisor", _ => "npm" }
+        host.launchd = kind == 1
+        host.unit = config.systemd_unit.clone()
+        host.user_unit = !(std.sys.Env.var("MANAGERPID") ?? "").is_empty()
+        host.job = "openchamber-update-${machine_time()}"
+        let asked = std.bytes.Bytes.zeroed(128)
+        let state = LaunchImage.update_state(mut asked.slice_mut(0,128))
+        host.pending = state == 1 || state == 2
+        host.pending_version = (std.text.from_utf8_slice(asked.slice_mut(0,128)) ?? "").trim().clone()
+        host.restart_error = match state {
+            3 => "Update installed. Could not restart the service. Retry the update.",
+            4 => "Update installed. The server did not restart. $UPDATE_BUSY",
+            5 => "Update installed. The server did not restart. $UPDATE_UNSURE",
+            7 => "Could not finish the update. Check the service and retry.",
+            _ => "",
+        }
+    }
+    // A service keeps its OpenCode, so the restart of the update would end a running command.
+    if route == 803 && host.manager == "systemd" {
         let shells = update_shells_state(config,pages)
         if shells == "busy" {
             host.busy = "UPDATE_SHELL_BUSY"
-            host.busy_message = "A shell command is running. Let it finish or stop it, then retry the update."
+            host.busy_message = UPDATE_BUSY.clone()
         } else if shells != "idle" {
             host.busy = "UPDATE_SHELL_UNKNOWN"
-            host.busy_message = "Could not check for running shell commands. Check the OpenCode connection and retry the update."
+            host.busy_message = UPDATE_UNSURE.clone()
         }
     }
     let profile = config.profile.path
@@ -599,9 +629,10 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
         host.failed = std.sys.Fs.exists("$profile/update-install.failed") ?? false
     }
     let electron = (host.desktop || config.embedded_updates) && (web || route == 803)
-    let told = route == 801 && host.failed && update_text(query,"updateStatus") == "true"
+    let told = (route == 801 && (host.failed || (host.manager == "systemd" && host.pending) || !host.restart_error.is_empty()) && update_text(query,"updateStatus") == "true") ||
+        (route == 803 && host.manager == "supervisor" && host.pending)
     // A company registry is often on the private network and without TLS.
-    provide { StandaloneUpdates(config.profile.path.clone(), config.port), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { StandaloneUpdates(config.profile.path.clone(), config.port, kind, host.unit.clone(), host.job.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if (route == 801 || route == 803) && !host.enterprise_hub && !electron && !told {
             let usage_allowed = !hub(req, config).is_some() && !policy.enterpriseMode && !policy.doNotTrack
             feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, usage_allowed)
@@ -635,7 +666,7 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
         }
     }
     if !valid_profile(config) { return problem(503,"Private profile unavailable") }
-    provide { StandaloneUpdates(config.profile.path.clone(), config.port) } {
+    provide { StandaloneUpdates(config.profile.path.clone(), config.port, kind, host.unit.clone(), host.job.clone()) } {
         let reply = update_dispatch(host,feed,route,query)
         json(reply.status,move reply.body)
     }

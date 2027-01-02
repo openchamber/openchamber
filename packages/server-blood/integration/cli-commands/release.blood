@@ -314,6 +314,13 @@ pub fn release_restore(release: RetainedRelease) -> bool needs { std.sys.Process
     release_run_script("rm -rf ${tree_q} && mv ${previous_q} ${tree_q}")
 }
 
+// What brings the version before back when the install or this command was killed halfway.
+pub fn release_recovery(release: RetainedRelease) -> str {
+    let tree = quote_posix_shell_arg(release.tree.clone())
+    let previous = quote_posix_shell_arg(release.previous.clone())
+    "[ -e $previous ] || exit 0\nrm -rf $tree && mv $previous $tree\n"
+}
+
 pub fn release_stash(release: RetainedRelease, version: str) -> bool needs { std.sys.Process } {
     let live = quote_posix_shell_arg(release.tree.clone())
     let kept = quote_posix_shell_arg(release.previous.clone())
