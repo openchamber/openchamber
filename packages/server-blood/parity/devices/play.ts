@@ -16,6 +16,7 @@ import './device.ts';
 import './relay.ts';
 import './access.ts';
 import './slow.ts';
+import './fault.ts';
 
 process.umask(0o077);
 const [kind = '', place = '', wanted = '', out = ''] = process.argv.slice(2);
@@ -190,7 +191,7 @@ const outside: Run['outside'] = async () => {
     return { method, url, headers: kept, body };
   });
 };
-const run: Run = { kind, note, step, ask, open, until, policy, start, stop, file: write, keys, cookie: () => cookie,
+const run: Run = { kind, note, step, ask, open, until, policy, start, stop, file: write, authority: world.authority, keys, cookie: () => cookie,
   exit: async () => { const code = await Promise.race([child?.exited, Bun.sleep(8000).then(() => null)]); return code ?? null; },
   rights: (name, folders, plain) => { const walk = (one: string): void => { const folder = statSync(one).isDirectory(); chmodSync(one, folder ? folders : plain); if (folder) for (const item of readdirSync(one)) walk(path.join(one, item)); }; walk(at('p', name)); },
   seen: (name) => { try { return readFileSync(at('p', name), 'utf8'); } catch { return ''; } },

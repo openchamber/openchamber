@@ -18,7 +18,8 @@ server.on('message', (message, rinfo) => {
       at += 1 + len;
     }
     const name = labels.join('.').toLowerCase() || '?';
-    fs.appendFileSync(log, `${name}\n`);
+    // Names under .invalid exist nowhere, and a scene that needs such a name asks for one.
+    if (!name.endsWith('.invalid')) fs.appendFileSync(log, `${name}\n`);
     const end = message.indexOf(0, 12) + 5;
     if (end < 17 || end > message.length) return;
     const question = message.subarray(12, end);

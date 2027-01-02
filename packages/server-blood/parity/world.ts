@@ -44,6 +44,7 @@ export async function openWorld(count: number) {
   const port = readFileSync(file('port'), 'utf8');
   return {
     ca: '/etc/ssl/certs/parity-ca.pem',
+    authority: { certificate: file('ca.pem'), key: file('ca.key') },
     control: (number: number) => `http://127.0.0.1:${port}/${number}`,
     // Over /etc of the sandbox only. /etc itself is mounted read-only, so existing files are covered.
     binds: (number: number) => ['--tmpfs', '/etc/ssl/certs', '--ro-bind', file('roots.pem'), '/etc/ssl/certs/ca-certificates.crt', '--ro-bind', file('ca.pem'), '/etc/ssl/certs/parity-ca.pem',

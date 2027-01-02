@@ -2,10 +2,8 @@
 .	^GET /API/Credential$	.	The address in capitals gives the page, which holds no keys. The old server said 403.
 .	^GET /health	lastOpenCodeLaunchDiagnostics|nodeBinaryResolved|openCodeProxy	Blood has no Node and no proxy process of its own to describe.
 policy, permissions	^PUT /api/permission-auto-accept	.	The old server needs an answer the stand-in of OpenCode does not give.
-^(policy, pairing/|launch, .*/pairing$)	^POST /api/client-auth/pairing/sessions as (phone|hub)	.	A blocked device that makes a link is refused as a stranger, 401, before the policy is named.
 policy, updates	^asked outside$	opencode%2Fcli|registry.npmjs.org/npm	Blood asks for the latest OpenCode only when it could install it.
-^policy, relay	^POST /api/openchamber/relay/enable	lastError	The field is left out where the old server wrote null.
-^policy, extensions	^GET /api/config/skills/catalog/source	Cloning into	The words of git about its own folder.
+^(policy, relay/|launch, .*/relay$)	^POST /api/openchamber/relay/enable	lastError (\(nothing\) => .*Unexpected server response: 404|Unexpected server response: 404 => .*\(nothing\))$	Whether the first attempt has failed by the time of the answer is chance. The words are compared in fault.ts.
 ^(policy, (pairing|providers|machines)/|launch, .*/(pairing|providers|machines)$)	^(GET|POST|PATCH|DELETE) /api/(client-auth|integration|openchamber/nodes)	^\.cache-control \(nothing\)	The refusal says no-store. The old one left it out.
 ^(the key ends while connected|from the link to the last request|a device a device brought in|signed out everywhere)$	^(its streams|streams of .*)$	open => .*ended	A stream ends with the key that opened it. The old server left it open.
 ^without a password$	^(the list|revoke)$	lastUsedAt|lastTransport	The last use of a device is written down where no password is set too.

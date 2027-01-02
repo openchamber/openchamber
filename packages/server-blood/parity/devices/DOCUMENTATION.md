@@ -1,6 +1,6 @@
 # Scenes of enterprise mode, connected devices and access
 
-`run.ts` plays the scenes on both servers and compares what they did. `play.ts` plays one scene on one server in a network namespace of its own, started by the command a person starts. Scenes are in `enterprise.ts` (policies), `device.ts` (from the link to the last request), `relay.ts` (a phone outside the network), `access.ts` (sign-ins and tunnels) and `slow.ts` (an OpenCode that takes its time). `seed.ts` is the profile an old server left, `calm.ts` hides random and clock values. What the scenes proved is in `reports/enterprise-devices.md`.
+`run.ts` plays the scenes on both servers and compares what they did. `play.ts` plays one scene on one server in a network namespace of its own, started by the command a person starts. Scenes are in `enterprise.ts` (policies), `device.ts` (from the link to the last request), `relay.ts` (a phone outside the network), `access.ts` (sign-ins and tunnels) `slow.ts` (an OpenCode that takes its time) and `fault.ts` (why a relay cannot be reached). `seed.ts` is the profile an old server left, `calm.ts` hides random and clock values. What the scenes proved is in `reports/enterprise-devices.md`.
 
 ## Running
 
@@ -41,7 +41,11 @@
 - In `access, many sign-ins` every command with the password signs in once while a page stays open beside them.
 - In `access, slow OpenCode` the second question comes after six seconds. Blood asks for the document again in the background and knows about a second later than the old server.
 
+- `fault.ts` needs a name that does not exist, and `.invalid` is reserved for that. The network trap of the stand does not report such names.
+- A relay with several addresses that refuses all of them gives "control socket closed (1006)" in the old server, because Node.js puts no words into that error. No scene has it: glibc takes one address per name from a hosts file.
+
 ## What is left out of the comparison
 
 - `openchamber:session-todos` in what a phone hears. Both servers say it once after connecting to OpenCode, and whether the phone listens by then is chance.
-- How far the first attempt to reach a relay that is not there got.
+- Whether the first attempt to reach a relay has failed by the time `relay/enable` answers. The words themselves are compared in `fault.ts`.
+- In a refused certificate, the advice to start Node.js with another option, and in `write EPROTO` the numbers and source file of OpenSSL. In a failed `git clone`, the folder and options each server uses for itself.

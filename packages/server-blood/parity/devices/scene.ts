@@ -29,6 +29,7 @@ export type Run = {
   log: () => string;
   outside: () => Promise<{ method: string; url: string; headers: Record<string, string>; body: string }[]>;
   answers: (next: JsonRecord) => Promise<void>;
+  authority: { certificate: string; key: string };
   keys: Record<string, string>;
   cookie: () => string;
 };
