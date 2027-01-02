@@ -25,7 +25,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -160,7 +159,7 @@ func webRequest(p pushRequest) (*http.Request, error) {
 		return nil, badPush
 	}
 	jwt, err := jwtES256(key, map[string]string{"alg": "ES256", "typ": "JWT"},
-		map[string]any{"aud": audience, "exp": time.Now().Unix() + 43200, "sub": p.Config.Subject})
+		map[string]any{"aud": audience, "exp": parityNow().Unix() + 43200, "sub": p.Config.Subject})
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +195,7 @@ func phoneRequest(p pushRequest) (*http.Request, error) {
 		return nil, badPush
 	}
 	jwt, err := jwtES256(key, map[string]string{"alg": "ES256", "kid": cfg.KeyID},
-		map[string]any{"iss": cfg.TeamID, "iat": time.Now().Unix()})
+		map[string]any{"iss": cfg.TeamID, "iat": parityNow().Unix()})
 	if err != nil {
 		return nil, err
 	}

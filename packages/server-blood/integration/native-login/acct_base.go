@@ -158,7 +158,7 @@ func (r *acctRuntime) after(d time.Duration, name string, run func()) *time.Time
 
 func acctWarn(name, message string) { fmt.Fprintf(os.Stderr, "[%s] %s\n", name, message) }
 
-func acctNow() float64 { return float64(time.Now().UnixMilli()) }
+func acctNow() float64 { return float64(parityNow().UnixMilli()) }
 
 // Pages that listen get each event in the order main would have sent it.
 func (r *acctRuntime) emit(kind string, properties any) {

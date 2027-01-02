@@ -130,3 +130,25 @@ test "a commit waits for the project command, staging and renaming a branch do n
     let others: Vec<u32> = [4, 25, 238, 241, 242]
     for id in others { assert !environment_git_action(id) }
 }
+
+test "an edit of one project leaves the command result of another alone" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        environment_bench { config, top =>
+            std.sys.Fs.make_dir_all("$top/other")?
+            let pages = std.sync.Shared.new_mutex(pages_new())
+            defer pages.release_mutex()
+            let command = "echo TOOL=1"
+            for path in [config.root.clone(), "$top/other"] {
+                let spot = EnvironmentSpot { path: path.clone(), root: path.clone() }
+                let _ = environment_run(config, pages, EnvironmentJob { spot, command: command.clone() }, true)
+            }
+            environment_forget_project(config, pages, EnvironmentProject { key: environment_saved(config, config.root), path: config.root.clone() })
+            pages.with_mutex { mut p =>
+                assert !p.environment.status.contains(config.root)
+                assert p.environment.status.contains("$top/other")
+                assert p.environment.kept.len() == 1
+            }
+        }?
+    }
+}

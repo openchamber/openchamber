@@ -1,8 +1,9 @@
 namespace server
 
 // The owner opening, creating or cloning a folder as a project confirms it. The interface marks that act
-// with `projectAdditions`. A list of projects without the mark confirms nothing, so a stale window,
-// a copied settings file or Account cannot open a folder. See project_paths for what a grant is worth.
+// with `projectAdditions`. A client that does not know the mark adds a project by sending the list, as in
+// web. A project that was removed comes back only with the mark, so a stale window cannot return it.
+// Account adds no folders this way. See project_paths for what a grant is worth.
 @derive(Eq)
 priv enum ProjectConfirmed { Done, Missing, Private, Full, Busy, Failed }
 
@@ -86,6 +87,52 @@ priv fn project_row(rows: std.json.Value, key: str, value: str) -> std.json.Valu
         if field_text(row, key) == value { return row }
     }
     .Null
+}
+
+priv fn project_absent(path: str) -> bool needs { std.sys.Fs } {
+    ocdirlock.rooted(path) && !path.contains("\0") && !folder_away(ocdirlock.clean(path)) && directory(resolved_path(path)).is_empty()
+}
+
+// The list as web reads it: a project goes by the ID of its path, and a new row whose folder is not there is
+// left out. A new row without a mark counts as marked at the beginning, so the save takes it unless the
+// project was ever removed.
+priv fn project_marked(stored: std.json.Value, update: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    let rows = update.get("projects") ?? return update.clone()
+    let marks = update.get("projectAdditions") ?? .Null
+    if !rows.is_array() || (!marks.is_null() && !marks.is_object()) { return update.clone() }
+    let old = stored.get("projects") ?? .Null
+    let active = field_text(update, "activeProjectId")
+    let out = std.json.object()
+    let seen = Set.new<str>()
+    let lost = Set.new<str>()
+    for i in 0..rows.len() {
+        let path = field_text(rows.at(i) ?? .Null, "path")
+        if project_row(old, "path", path).is_null() && project_absent(path) { let _ = lost.insert(ocknowledge.project_id(path)) }
+    }
+    if marks is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let id = keys.get(i)
+            // The mark of a folder that is not there goes with its row.
+            if !lost.contains(id) && seen.insert(id.clone()) { out.push(id.clone(), values.get(i)) }
+        }
+    }
+    let list: Vec<str> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let path = field_text(row, "path")
+        let id = field_text(row, "id")
+        if id.trim().is_empty() || !ocdirlock.rooted(path) { list.push(row.encode()); continue }
+        let own = ocknowledge.project_id(path)
+        if project_row(old, "path", path).is_null() {
+            if lost.contains(own) { continue }
+            if seen.insert(own.clone()) { out.push(own.clone(), std.json.Value.from_u64(0)) }
+        }
+        if active == id { active = own.clone() }
+        list.push((if id == own { row } else { service_replace(row, "id", .Some(.Str(own))) }).encode())
+    }
+    let result = service_replace(update, "projects", .Some(std.json.Value.parse("[${std.text.join(list, ",")}]") ?? .Null))
+    if !active.is_empty() { result = service_replace(result, "activeProjectId", .Some(.Str(active))) }
+    service_replace(result, "projectAdditions", if seen.is_empty() { .None } else { .Some(out.finish()) })
 }
 
 // A folder picked through a link is stored under its real path, which is what gets confirmed.

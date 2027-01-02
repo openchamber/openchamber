@@ -184,7 +184,7 @@ func pageWrap(head pageHead, device string, pub, ctx []byte, id, key string) str
 }
 func pagePrepare(p pageProof, a pagePacket, head pageHead) any {
 	if len(head.Devices) == 0 || len(pageBytes(head.Digest)) != 32 || len(pageBytes(p.Root)) != 32 ||
-		head.Incarnation == "" || len(a.Document) == 0 || a.Deadline <= time.Now().UnixMilli()+300000 {
+		head.Incarnation == "" || len(a.Document) == 0 || a.Deadline <= parityNow().UnixMilli()+300000 {
 		return nil
 	}
 	id, key := page64(pageRandom(16)), pageRandom(32)
@@ -314,7 +314,7 @@ func pageDraft(body string, local bool) any {
 	if !pageAuthority.Propose(p) {
 		return nil
 	}
-	now := time.Now()
+	now := parityNow()
 	end := now
 	for left := 48 * time.Hour; left > 0; {
 		midnight := time.Date(end.Year(), end.Month(), end.Day()+1, 0, 0, 0, 0, end.Location())
@@ -410,7 +410,7 @@ func pageReceive(a pageInboxProvider, p pageProof, r pageIncoming, host string) 
 	m := s.Manifest
 	context := pageBytes(m.Context)
 	var c pageContext
-	now := time.Now().UnixMilli()
+	now := parityNow().UnixMilli()
 	if len(context) > 4096 || json.Unmarshal(context, &c) != nil || !bytes.Equal(context, pageJSON(c)) || c.V != 1 ||
 		c.ID != r.ShareID || c.To.Account != p.Account || c.To.Root != p.Root || len(pageBytes(c.To.Digest)) != 32 ||
 		c.From.Account != s.FromAccountID || c.From.Device != m.DeviceID || len(utf16.Encode([]rune(c.From.Name))) > 80 ||
@@ -474,7 +474,7 @@ func pageReceive(a pageInboxProvider, p pageProof, r pageIncoming, host string) 
 	if name == "" {
 		name = c.From.Account
 	}
-	if c.Deadline <= time.Now().UnixMilli() || sender.Account != p.Account && (sender.confirmSender == nil || !sender.confirmSender(name)) {
+	if c.Deadline <= parityNow().UnixMilli() || sender.Account != p.Account && (sender.confirmSender == nil || !sender.confirmSender(name)) {
 		return nil
 	}
 	return pageObject{"html": d.HTML, "row": pageObject{"version": 1, "id": r.ID, "base": r.Base, "shareId": r.ShareID, "host": host, "linkKey": "", "secrets": nil,
@@ -530,7 +530,7 @@ func pageInbox(req pageWire) any {
 	}
 	var c pageContext
 	context, key, manifest := pageBytes(k.Context), pageBytes(k.PageKey), pageBytes(k.Manifest)
-	now := time.Now().UnixMilli()
+	now := parityNow().UnixMilli()
 	if json.Unmarshal(context, &c) != nil || c.ID != r.ShareID || c.To.Account != p.Account || c.To.Root != p.Root ||
 		!c.Want || c.Deadline <= now || len(key) != 32 || len(manifest) != 32 || len(context) > 4096 {
 		return nil

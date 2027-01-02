@@ -255,7 +255,7 @@ func (c *spaceCall) refuse(status int, code, message string) {
 		Code  string `json:"code"`
 	}{message, code})
 	out := bytes.TrimSuffix(body.Bytes(), []byte("\n"))
-	c.client.SetWriteDeadline(time.Now().Add(time.Second))
+	c.client.SetWriteDeadline(parityNow().Add(time.Second))
 	h := make(http.Header)
 	if !c.WS {
 		for _, pair := range c.Extra {
@@ -277,7 +277,7 @@ var spaceSqueezable = regexp.MustCompile(`(?i)^(?:text/[^;]*|[^;]*\+(?:json|xml|
 func (c *spaceCall) vary(h http.Header) {
 	if !c.Squeeze || h.Get("Content-Range") != "" ||
 		!spaceSqueezable.MatchString(h.Get("Content-Type")) || strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream") ||
-		 strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-transform") {
+		strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-transform") {
 		return
 	}
 	old := strings.Join(h.Values("Vary"), ", ")
@@ -679,7 +679,7 @@ func (s *spaceSession) login(ctx context.Context, expired string) (string, error
 	case s.lock <- struct{}{}:
 	}
 	defer func() { <-s.lock }()
-	if s.cookie != "" && s.cookie != expired && time.Now().Before(s.renew) {
+	if s.cookie != "" && s.cookie != expired && parityNow().Before(s.renew) {
 		return s.cookie, nil
 	}
 	s.cookie = ""
@@ -724,7 +724,7 @@ func (s *spaceSession) login(ctx context.Context, expired string) (string, error
 						ttl = time.Duration(age) * time.Second
 					}
 				}
-				s.cookie, s.renew = strings.TrimSpace(parts[0]), time.Now().Add(ttl*9/10)
+				s.cookie, s.renew = strings.TrimSpace(parts[0]), parityNow().Add(ttl*9/10)
 				return s.cookie, nil
 			}
 		}
@@ -851,7 +851,7 @@ func (c *spaceCall) socket(s *spaceSession, req *http.Request, src *bufio.Reader
 	}
 	go func() { io.Copy(conn, src); c.cancel() }()
 	_, err = io.Copy(c.client, back)
-	c.client.SetWriteDeadline(time.Now().Add(time.Second))
+	c.client.SetWriteDeadline(parityNow().Add(time.Second))
 	if err != nil {
 		io.WriteString(c.client, "\x88\x13\x03\xf3space_unreachable")
 	} else {

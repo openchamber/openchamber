@@ -62,7 +62,7 @@ func (r *acctRuntime) project() {
 		return
 	}
 	old := r.shown
-	next := &acctProjected{key: key, at: time.Now(), live: &atomic.Bool{}}
+	next := &acctProjected{key: key, at: parityNow(), live: &atomic.Bool{}}
 	next.live.Store(true)
 	var o *loginOwner
 	if row != nil {

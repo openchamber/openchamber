@@ -705,11 +705,11 @@ func (h *hostChannel) enqueue(ctx context.Context, frame []byte, heartbeat, full
 	q.bytes += len(frame)
 	h.bytes += len(frame)
 	h.frames++
-	at := time.Now().Add(h.wait(kind, stream, frame, heartbeat, full))
+	at := parityNow().Add(h.wait(kind, stream, frame, heartbeat, full))
 	if h.flushAt.IsZero() || at.Before(h.flushAt) || h.bytes >= relayBatchBytes || h.frames >= relayBatchFrames {
 		h.flushAt = at
 		if h.bytes >= relayBatchBytes || h.frames >= relayBatchFrames {
-			h.flushAt = time.Now()
+			h.flushAt = parityNow()
 		}
 		h.wakeWriter()
 	}
@@ -835,7 +835,7 @@ func (h *hostChannel) write() {
 // When the next stream lacks credit nothing overtakes it, or a run of small
 // frames could starve a large one.
 func (h *hostChannel) pick() (plain []byte, wait time.Duration) {
-	now := time.Now()
+	now := parityNow()
 	due := h.frames > 0 && !now.Before(h.flushAt)
 	limit := 1
 	if h.batch {

@@ -54,16 +54,24 @@ priv fn session_project_request(req: http.Request, meta: http.RequestMeta, confi
     }
 }
 
-// The name environment.json keeps this project under, or the refusal.
-priv fn environment_key(req: http.Request, config: Access) -> Result<str, http.Response> needs { std.sys.Fs, std.os.Libc } {
+priv struct EnvironmentProject {
+    // The name environment.json keeps this project under.
+    key: str
+    // The folder of a saved project, otherwise empty.
+    path: str
+}
+
+// As in web, a project is any valid ID. Only its command needs a saved project.
+priv fn environment_project(req: http.Request, config: Access) -> Result<EnvironmentProject, http.Response> needs { std.sys.Fs, std.os.Libc } {
     let project = ""
     std.enc.push_percent_decode(mut project, req.param(0) ?? "") ?? return .Err(problem(400, "Invalid project id"))
     if !occapabilities.valid_project(project) { return .Err(problem(400, "Invalid project id")) }
-    if project != ocknowledge.project_id(config.root) { return .Err(problem(403, "Project not authorized")) }
     if !valid_profile(config) { return .Err(problem(503, "Private profile unavailable")) }
-    let .Some(key) = ocknowledge.environment_key(ocknowledge.Sources { profile: config.profile.path.clone(),
-        root: config.root.clone(), now_ms: 0 }) else { return .Err(problem(500, "Failed to read project environment")) }
-    .Ok(key)
+    let .Some(key) = ocknowledge.environment_key_of(ocknowledge.Sources { profile: config.profile.path.clone(),
+        root: config.root.clone(), now_ms: 0 }, project) else { return .Err(problem(500, "Failed to read project environment")) }
+    let path = ""
+    for place in environment_listed(config) { if ocknowledge.project_id(place) == project { path = place.clone() } }
+    .Ok(EnvironmentProject { key, path })
 }
 
 priv fn environment_connection_secure(req: http.Request, meta: http.RequestMeta, config: Access,
@@ -76,14 +84,14 @@ priv fn environment_connection_secure(req: http.Request, meta: http.RequestMeta,
 priv fn project_environment_view(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
-    let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
-    let view = occapabilities.project_environment(config.profile.path, key) catch { error => return json(500, error.json()) }
+    let project = match environment_project(req, config) { .Ok(found) => found, .Err(answer) => return answer }
+    let view = occapabilities.project_environment(config.profile.path, project.key) catch { error => return json(500, error.json()) }
     let out = std.json.object()
     out.push("names", std.json.Value.parse(std.json.encode(view.names)) ?? .Null)
     out.push("command", if view.command is .Some(command) { .Str(command.clone()) } else { .Null })
     out.push("secrets", std.json.Value.parse(std.json.encode(view.secrets)) ?? .Null)
     out.push("agents", .Bool(view.agents))
-    let status = pages.with_mutex { mut p => p.environment.status.lookup(config.root) }
+    let status = pages.with_mutex { mut p => p.environment.status.lookup(project.path) }
     out.push("status", std.json.Value.parse(status ?? "null") ?? .Null)
     // As in web: a saved secret needs an HTTPS or same-machine connection.
     out.push("canSaveSecrets", .Bool(!space_here(config) && environment_connection_secure(req, meta, config, pages)))

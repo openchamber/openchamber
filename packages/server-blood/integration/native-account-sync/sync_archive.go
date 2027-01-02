@@ -79,7 +79,7 @@ func syncArchive(raw []byte, include bool) []byte {
 	if json.Unmarshal(raw, &doc) != nil || !doc.Lease.Active || !doc.Lease.Allowed || doc.Lease.Keyspace == "" || doc.Lease.Generation <= 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	now := parityNow().UTC()
 	stamp := now.Format("2006-01-02")
 	root := "openchamber-export-" + stamp + "/"
 	type file struct {
