@@ -20,6 +20,8 @@ fi
 # an unknown address fails at once, and its name reaches the log.
 if [[ -z ${PARITY_NET_ISOLATED:-} && -z ${PARITY_NET:-} ]]; then
   [[ -n ${PARITY_DENY_LOG:-} ]] || export PARITY_DENY_LOG=$(mktemp "${TMPDIR:-/tmp}/parity-deny.XXXXXX")
+  # A scene gives the server an address that does not exist.
+  [[ $group != speech ]] || export PARITY_ABSENT_NAME=nowhere.example
   exec "$PWD/netns.sh" bash "$0" "$@"
 fi
 accept=
