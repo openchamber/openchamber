@@ -2,16 +2,65 @@ import React from 'react';
 import { isRightToLeft } from '@/lib/i18n';
 
 const ROW_TOOLTIP_OFFSET = 20;
-const RAIL_TOOLTIP_EXTRA = 44;
+const RAIL_TOOLTIP_GAP = 16;
+const RAIL_TOOLTIP_FALLBACK_EXTRA = 44;
+export const TOOLTIP_COLLISION_PADDING = 8;
+
+const findRowTooltipRail = (row: Element): Element | null => {
+  let scope = row.parentElement;
+  while (scope) {
+    const rail = scope.querySelector('[data-model-picker-rail="true"]');
+    if (rail) return rail;
+    scope = scope.parentElement;
+  }
+  return null;
+};
+
+const measureRowTooltipMaxWidth = (): number => {
+  const probe = document.createElement('div');
+  probe.className = 'max-w-xs';
+  probe.style.position = 'fixed';
+  probe.style.visibility = 'hidden';
+  probe.style.pointerEvents = 'none';
+  document.body.appendChild(probe);
+  try {
+    const maxWidth = Number.parseFloat(window.getComputedStyle(probe).maxWidth);
+    if (Number.isFinite(maxWidth) && maxWidth > 0) return maxWidth;
+  } finally {
+    probe.remove();
+  }
+  const rootFontRaw = window.getComputedStyle(document.documentElement).fontSize;
+  const rootFontSize = Number.parseFloat(rootFontRaw);
+  const baseFont = Number.isFinite(rootFontSize) && rootFontRaw.endsWith('px') ? rootFontSize : 16;
+  return baseFont * 20;
+};
+
+export const getRowTooltipOffset = (side: string, row: Element | null, hasStartRail: boolean): number => {
+  if (!row || !hasStartRail) return ROW_TOOLTIP_OFFSET;
+  const rtl = isRightToLeft(row);
+  const railSide = rtl ? 'right' : 'left';
+  if (side !== railSide) return ROW_TOOLTIP_OFFSET;
+  const rail = findRowTooltipRail(row);
+  if (rail) {
+    const rowRect = row.getBoundingClientRect();
+    const railRect = rail.getBoundingClientRect();
+    if (railRect.width > 0) {
+      const clearance = rtl ? railRect.right - rowRect.right : rowRect.left - railRect.left;
+      return Math.max(ROW_TOOLTIP_OFFSET, clearance + RAIL_TOOLTIP_GAP);
+    }
+  }
+  return ROW_TOOLTIP_OFFSET + RAIL_TOOLTIP_FALLBACK_EXTRA;
+};
 
 export const pickRowTooltipPlacement = (row: Element | null, hasStartRail: boolean): { side: 'right' | 'left'; offset: number } | null => {
   if (!row) return null;
   const rect = row.getBoundingClientRect();
-  const railSide = hasStartRail ? (isRightToLeft(row) ? 'right' : 'left') : null;
-  const rightOffset = ROW_TOOLTIP_OFFSET + (railSide === 'right' ? RAIL_TOOLTIP_EXTRA : 0);
-  if (window.innerWidth - rect.right >= 320 + rightOffset) return { side: 'right', offset: rightOffset };
-  const leftOffset = ROW_TOOLTIP_OFFSET + (railSide === 'left' ? RAIL_TOOLTIP_EXTRA : 0);
-  if (rect.left >= 320 + leftOffset) return { side: 'left', offset: leftOffset };
+  const maxWidth = measureRowTooltipMaxWidth();
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+  const rightOffset = getRowTooltipOffset('right', row, hasStartRail);
+  const leftOffset = getRowTooltipOffset('left', row, hasStartRail);
+  if (viewportWidth - rect.right >= maxWidth + rightOffset + TOOLTIP_COLLISION_PADDING) return { side: 'right', offset: rightOffset };
+  if (rect.left >= maxWidth + leftOffset + TOOLTIP_COLLISION_PADDING) return { side: 'left', offset: leftOffset };
   return null;
 };
 

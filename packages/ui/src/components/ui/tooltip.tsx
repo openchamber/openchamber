@@ -251,10 +251,12 @@ function TooltipTrigger({
 }
 
 type ContentProps = React.ComponentProps<typeof BaseTooltip.Popup> & {
-  sideOffset?: number;
+  sideOffset?: React.ComponentProps<typeof BaseTooltip.Positioner>["sideOffset"];
   side?: "top" | "right" | "bottom" | "left";
   align?: "start" | "center" | "end";
   anchor?: React.ComponentProps<typeof BaseTooltip.Positioner>["anchor"];
+  collisionAvoidance?: React.ComponentProps<typeof BaseTooltip.Positioner>["collisionAvoidance"];
+  collisionPadding?: React.ComponentProps<typeof BaseTooltip.Positioner>["collisionPadding"];
   surface?: "label" | "card";
 };
 
@@ -266,13 +268,15 @@ function TooltipContent({
   children,
   style,
   anchor,
+  collisionAvoidance,
+  collisionPadding,
   surface = "label",
   ...props
 }: ContentProps) {
   return (
     <TooltipPartBoundary>
       <BaseTooltip.Portal>
-        <BaseTooltip.Positioner sideOffset={sideOffset} side={side} align={align} anchor={anchor} className="z-[130]">
+        <BaseTooltip.Positioner sideOffset={sideOffset} side={side} align={align} anchor={anchor} collisionAvoidance={collisionAvoidance} collisionPadding={collisionPadding} className="z-[130]">
           <BaseTooltip.Popup
             data-slot="tooltip-content"
             className={cn(
