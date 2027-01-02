@@ -145,6 +145,7 @@ _bind
 _bsearch
 _bzero
 _calloc
+_ceil
 _chdir
 _chmod
 _chroot
@@ -189,6 +190,7 @@ _fflush
 _fgetc
 _fgets
 _flock
+_floor
 _fopen
 _fopen$DARWIN_EXTSN
 _fork
@@ -474,6 +476,7 @@ _task_self_trap
 _thread_info
 _time
 _timespec_get
+_trunc
 _umask
 _uname
 _ungetc
