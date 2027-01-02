@@ -208,6 +208,13 @@ places these files under `$inputs/KEY`.
   `libexec/server`. Windows uses `.exe` for all 3. Every target must have the
   same UI manifest. Disposable images cannot serve as release inputs.
 
+`build/server/index.js` is also a program. The `openchamber update` of the Node
+version starts it from the package it just installed, waits for a message over
+Node's channel and stops the server when none comes. Run that way it becomes
+`openchamber serve --foreground` in the same process, and a helper sends the
+message once `/health` answers. The same updater refuses a package without
+`build/opencode-server/serve.mjs` and `assets/manifest.json`, so both are packed.
+
 Every packing mode builds the ESM entry and the complete `host-shared/lib`
 tree with declarations under `build/server`. Use `@openchamber/web/server/index.js`
 or the package root for the server and `@openchamber/web/server/lib/*.js`

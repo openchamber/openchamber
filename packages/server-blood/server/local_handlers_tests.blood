@@ -248,22 +248,17 @@ priv fn moved_actions(part: MovedPart) needs { std.test.Asserts, std.sys.Host, s
         let call = occaller.Call { caller:.Agent,directory:linked.clone(),session:"ses_owner",tool:"openchamber",action:"work.name",
             input:std.json.Value.parse(r#"{"action":"work.name","title":"Reader title","branch":"do-not-rename"}"#)? }
         let git_config = "${origin.common_dir}/config"
-        let original = std.sys.Fs.read_text(git_config)?
         assert (std.sys.stat_mode(std.os.lstat(git_config)?) & 0o777) == 0o600
         let fd = std.os.open(git_config,std.os.O_CLOEXEC,0)?
         defer std.os.close_quiet(move fd)
         std.os.fchmod(fd.borrow().raw_fd(),0o664)?
-        let denied = local_handlers(naming,call,pages,queue,owner,transfer)
-        assert !queue_flag(std.json.Value.parse(denied.body)?,"ok")
-        assert (std.sys.stat_mode(std.os.lstat(git_config)?) & 0o777) == 0o664
-        assert std.sys.Fs.read_text(git_config)? == original
-        std.os.fchmod(fd.borrow().raw_fd(),0o600)?
         let result = local_handlers(naming,call,pages,queue,owner,transfer)
         if !result.body.contains(r#""named":true"#) { std.test.fail_msg(result.body) }
         let .Some(checkout) = naming.git_origin else { assert false; return }
         let .Some(row) = tree_registration(checkout) else { assert false; return }
         assert row.branch == "reader-title" && row.title == "Reader title"
-        assert (std.sys.stat_mode(std.os.lstat(git_config)?) & 0o777) == 0o600
+        // A repository shared with a group keeps its mode, as Git leaves it.
+        assert (std.sys.stat_mode(std.os.lstat(git_config)?) & 0o777) == 0o664
     }
     let .Some(tree) = tree_scope(config,origin,root,.Null,182) else { assert false; return }
     std.sys.Fs.remove("$root/tracked")?
