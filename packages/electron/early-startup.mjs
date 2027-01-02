@@ -311,7 +311,7 @@ const usesFramelessChrome = () => (
 const usesTransparentWindow = () => shouldUseLinuxTransparency({
   platform: process.platform,
   frameless: usesFramelessChrome(),
-  requested: process.env.OPENCHAMBER_TRANSPARENT_WINDOW,
+  themesDir: path.join(path.dirname(settingsFilePath()), 'themes'),
 });
 
 const prefersWindowTransparency = () => (process.platform === 'linux'

@@ -247,9 +247,11 @@ Type `/new-theme` and what you want in a chat, for example `/new-theme a dark fo
 
 ### See-through windows on Linux
 
-On Linux, start the desktop app with `OPENCHAMBER_TRANSPARENT_WINDOW=1` and keep the default title bar (not the native one in Settings) to let the desktop show through the window. The amount comes from the theme's own colors: give `colors.surface.background`, `colors.surface.muted` or `colors.surface.elevated` an alpha, such as `#101418cc` or `rgb(16 20 24 / 0.8)`, and those surfaces show that much of the desktop. Docked panels are cards on the `surface.background` canvas, so the canvas behind a panel adds to its fill. A theme whose surface colors are opaque, or whose alpha OpenChamber cannot read (a `var()` or `color-mix()`), stays opaque.
+On Linux, a theme alone can let the desktop show through the window of the desktop app; keep the default title bar (not the native one in Settings). The amount comes from the theme's own colors: give `colors.surface.background`, `colors.surface.muted` or `colors.surface.elevated` an alpha, such as `#101418cc` or `rgb(16 20 24 / 0.8)`, and those surfaces show that much of the desktop. Docked panels are cards on the `surface.background` canvas, so the canvas behind a panel adds to its fill. A theme whose surface colors are opaque, or whose alpha OpenChamber cannot read (a `var()` or `color-mix()`), stays opaque.
 
-Without the environment variable, with the native title bar, and on other platforms and runtimes, the window stays opaque and the theme renders as it always has. In a see-through window text and icons drop their alpha so they stay readable, and the composer and the sidebar while it peeks over the chat keep opaque fills, because messages scroll under them.
+The app prepares its window for this at startup when the `themes` folder on your computer has a see-through theme. Restart it once after adding your first one; after that, switching themes applies live. See-through windows have no system shadow or rounded corners.
+
+With the native title bar, and on other platforms and runtimes, the window stays opaque and the theme renders as it always has. In a see-through window text and icons drop their alpha so they stay readable, and the composer and the sidebar while it peeks over the chat keep opaque fills, because messages scroll under them.
 
 ## Tune the theme in the app
 

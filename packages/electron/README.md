@@ -508,13 +508,16 @@ the setting. Mini Chat stays solid. If a start with it on never shows a window,
 the next start turns it off and says so; `main.log` has the reason under
 `[window-blur]`.
 
-Linux frameless windows can also opt into a native alpha channel with
-`OPENCHAMBER_TRANSPARENT_WINDOW=1` at launch. Themes then control background
-alpha through the alpha of their surface colours. The early window,
-additional app windows and Mini Chat share the same eligibility check.
-Preload exposes `transparentWindow` as a read-only window capability. An unset
-variable, any other value or a native Linux title bar keeps theme colours
-opaque. There is no whole-window opacity adjustment.
+Linux frameless windows get a native alpha channel when a theme in the local
+`themes` folder has alpha on `surface.background`, `surface.muted` or
+`surface.elevated`. The channel is fixed when a window is created, so main reads
+the folder then: switching between installed themes is live, while the first
+see-through theme needs a restart. Without one, windows stay opaque and keep the
+native shadow and rounded corners, which Electron drops from transparent windows.
+The early window, additional app windows and Mini Chat share the same check.
+Preload exposes `transparentWindow` as a read-only window capability. A native
+Linux title bar keeps theme colours opaque. There is no whole-window opacity
+adjustment.
 
 macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation.
 
