@@ -28,6 +28,16 @@ priv fn git_index_route(id: u32) -> bool { id >= 235 && id <= 239 }
 // Only work on the list of worktrees has the repository to itself. Under web a branch or a merge waits for nobody.
 priv fn git_alone_route(id: u32) -> bool { (tree_route(id) && id != 270 && id != 271) || git_move_route(id) }
 
+// Running, ending and going on with an integration share one checkout and one journal. Web keeps them apart with this file.
+priv const INTEGRATE_LOCK: str = "openchamber-integrate.lock"
+priv fn integrate_alone(id: u32, body: std.json.Value) -> bool {
+    if id == 266 {
+        let commits = (body.get("plan") ?? .Null).get("commits") ?? .Null
+        return !commits.is_array() || commits.len() != 0
+    }
+    id == 267 || id == 268
+}
+
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
     creating: bool = false, pull: octree.Pull = octree.Pull {}) -> http.Response
@@ -47,6 +57,15 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
         if !call_live(pages, begun) { return problem(401, "Authentication required") }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
+    let integrating: Option<Profile> = .None
+    if integrate_alone(meta.route_id, body) {
+        integrating = source_lock_take(dir, INTEGRATE_LOCK, SOURCE_LOCK_WAIT_MS)
+        if integrating.is_none() {
+            if !repo_missing("${checkout.common_dir}/$INTEGRATE_LOCK") { return json(200, r#"{"kind":"busy"}"#) }
+            return problem(500, "Source control lock $INTEGRATE_LOCK failed. Retry in a moment.")
+        }
+    }
+    defer { if integrating is .Some(held) { source_lock_release(dir, held) } }
     if !repo_live(config, begun, pages) || repo_bind(config.root) != .Some(checkout.clone()) ||
         directory(home).is_empty() { return problem(409, "Checkout changed") }
     let .Run(bound) = q.begin(ticket, config.root) else { return problem(409, "Checkout changed") }

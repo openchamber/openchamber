@@ -705,12 +705,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
                 let head_only = req.method() == http.Method.Head
                 return output.with_mutex { mut state => git_send(mut state, meta, head_only, move result) }
             }
-            if meta.route_id == 4 && config.git_writes {
-                if voice_query(req, "afterIndexWrites") == "1" && repo_bind(config.root) is .Some(bound) {
-                    let turn = repo.with { mut state => (state.turns.get_cloned(bound.git_dir) ?? RepoTurns {}).given }
-                    if !repo_wait(repo, bound, turn, meta, pages) { return .Reply(problem(401, "Authentication required")) }
-                }
-            }
+            // `afterIndexWrites` was waited for in wait_lane.blood.
             http.Outcome.Reply(git_status(req, config, meta, pages))
         }
     }

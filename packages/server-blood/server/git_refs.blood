@@ -54,8 +54,8 @@ priv struct RefTicket {
     ticket: u64
 }
 
-// Additional queues are scoped to this transaction. The common flock
-// excludes all other runtimes until each checkout has been reconciled.
+// Additional queues are scoped to this transaction. An integration holds its
+// own lock file until each checkout has been reconciled.
 priv fn refs_begin(mut tickets: Vec<RefTicket>, co: ocrepo.Checkout) -> bool needs { ocrepo.Native } {
     for item in tickets { if item.co.git_dir == co.git_dir { return item.co == co } }
     let queue = ocrepo.Writes.new(co)
