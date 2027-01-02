@@ -348,6 +348,7 @@ priv fn ext_outbound(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str,
     for name in occonfig.names(ocext.field(body, "headers")) { if !name.eq_ignore_ascii_case(grant.header) { headers.push((name.clone(), ocext.text(ocext.field(body, "headers"), name))) } }
     if !grant.header.is_empty() { headers.push((grant.header.clone(), grant.value.clone())) }
     let sent: Option<Vec<u8>> = if method == "GET" || !occonfig.has(body, "body") { .None } else { .Some(ext_bytes(ocext.text(body, "body"))) }
+    if sent.is_some() && !(headers.any { x => x.0.eq_ignore_ascii_case("content-type") }) { headers.push(("content-type", "text/plain;charset=UTF-8")) }
     let said = ext_fetch(ExtFetch { url, method, headers, body: sent, timeout_ms: std.num.min(20000, left), limit: 8000000 }, || false)
     let status: u16 = match said { .Ok(got) => got.status, .Err(_) => 0 }
     pages.with_mutex { mut p => if p.extensions.channels.handles.lookup(bearer) is .Some(row) {
