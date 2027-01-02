@@ -34,7 +34,12 @@ type command struct {
 
 func (c *command) fail(code int, message string) {
 	if c.json {
-		json.NewEncoder(os.Stdout).Encode(object{"status": "error", "error": object{"message": message}})
+		raw, err := statusFirstJSON(object{"status": "error", "error": object{"message": message}})
+		if err == nil {
+			os.Stdout.Write(raw)
+		} else {
+			json.NewEncoder(os.Stdout).Encode(object{"status": "error", "error": object{"message": message}})
+		}
 	} else {
 		printFailure(message)
 	}

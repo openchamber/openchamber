@@ -73,6 +73,14 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
     if local_squad_action(call.action) || !call.squad.is_empty() {
         return provide { AnswerGate(meta, pages) } { call_reply(callback_squad(config, call, fence, queue)) }
     }
+    // A chat on another computer is reached by its id alone.
+    if far_action(call.action) && !call.session.is_empty() && occaller.target(call.input) is .Ok(.Omitted) {
+        if far_holder(config, pages, service_text(call.input, "sessionId")) is .Some(node) {
+            let result = provide { AnswerGate(meta, pages) } { far_call(config, call, node) }
+            queue.with_mutex { mut q => q.team_due = 0; q.hurry = true }
+            return call_reply(agent_machine_finish(call, result))
+        }
+    }
     if work_here(config, call) { return callback_finished(call, lead_work(call, config, meta, pages, writes, queue)) }
     if control_serves(call.action) && (call.session.is_empty() || !owned) {
         return callback_finished(call, control_service(call, config, meta, pages, writes, queue))

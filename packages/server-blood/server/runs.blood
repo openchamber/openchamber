@@ -13,6 +13,7 @@ priv const RUNS_PARK: u64 = 1000
 priv const RUNS_POLL: u64 = 5000
 priv const RUNS_TRIES: u64 = 4
 priv const RUNS_LANES: u64 = 4
+priv const RUNS_FAR: u64 = 2
 
 // A call of the script that has no answer yet.
 priv struct RunCall {
@@ -45,6 +46,8 @@ priv struct RunWork {
     next: u64 = 0
     // What a chat on another machine is asked next.
     next_text: str = ""
+    // When that machine is reminded of the turn again.
+    rearm: u64 = 0
 }
 
 priv struct RunEnd {
@@ -98,9 +101,44 @@ priv struct RunBoard {
     priv later: Vec<str> = []
     // Triggers whose run ended.
     priv drained: Vec<str> = []
+    // Turns another computer waits for, and its prompts on their way.
+    priv hosted: Vec<HostedTurn> = []
+    priv admitting: Map<str, Admission> = Map.new()
 }
 
-priv enum RunTurn { Nothing, Load, Resume(str), Advance(str), Work(str, str), Park(str), End(str), Deliver(str), Trigger(TriggerTurn) }
+/// A prompt another computer asked for. Repeats of it wait, and hear that it was taken back.
+priv struct Admission {
+    priv held: bool = true
+    priv stopped: bool = false
+    priv waiting: u64 = 0
+}
+
+/// True: the caller sends this prompt now. False: somebody does, ask again with `again`.
+pub fn RunBoard.admit(mut b: RunBoard, key: str, again: bool) -> bool {
+    let .Some(old) = b.admitting.lookup(key) else { b.admitting.insert(key.clone(), Admission {}); return true }
+    let next = old.clone()
+    let mine = !old.held
+    if mine { next.held = true; if again { next.waiting -= 1 } } else if !again { next.waiting += 1 }
+    b.admitting.insert(key.clone(), next)
+    mine
+}
+
+pub fn RunBoard.admitted(mut b: RunBoard, key: str) {
+    let .Some(old) = b.admitting.lookup(key) else { return }
+    if old.waiting == 0 { let _ = b.admitting.remove(key); return }
+    let next = old.clone()
+    next.held = false
+    b.admitting.insert(key.clone(), next)
+}
+
+pub fn RunBoard.take_back(mut b: RunBoard, key: str) {
+    let .Some(old) = b.admitting.lookup(key) else { return }
+    let next = old.clone()
+    next.stopped = true
+    b.admitting.insert(key.clone(), next)
+}
+
+priv enum RunTurn { Nothing, Load, Resume(str), Advance(str), Work(str, str), Park(str), End(str), Deliver(str), Trigger(TriggerTurn), Hosted(str) }
 
 priv fn run_fault(status: u16, message: str) -> ServiceStop { ServiceStop { status, message: message.clone() } }
 
@@ -214,6 +252,17 @@ priv fn runs_read(config: Access, id: str) -> Option<ocrun.Run> needs { std.sys.
     ocrun.read(raw)
 }
 
+// Another living server on this profile works on it.
+priv fn runs_elsewhere(r: ocrun.Run) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let pid = r.owner ?? 0
+    if pid == 0 || pid == own_pid() { return false }
+    match task_process(pid) {
+        .Gone => false,
+        .Unknown => true,
+        .Alive(since) => r.owner_since.is_empty() || since == r.owner_since,
+    }
+}
+
 priv fn runs_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc } {
     if queue.with_mutex({ mut q => if q.flows.loaded || q.flows.loading { true } else { q.flows.loading = true; false } }) { return }
     let folder = "${config.profile.path}/$RUNS_DIR"
@@ -239,13 +288,7 @@ priv fn runs_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     let foreign: Set<str> = Set.new()
     for r in found {
         if r.state != "running" && r.state != "waiting" { continue }
-        let pid = r.owner ?? 0
-        if pid == 0 || pid == own_pid() { continue }
-        match task_process(pid) {
-            .Gone => {},
-            .Unknown => { let _ = foreign.insert(r.id.clone()) },
-            .Alive(since) => if r.owner_since.is_empty() || since == r.owner_since { let _ = foreign.insert(r.id.clone()) },
-        }
+        if runs_elsewhere(r) { let _ = foreign.insert(r.id.clone()) }
     }
     queue.with_mutex { mut q =>
         for r in found {

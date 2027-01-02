@@ -106,6 +106,14 @@ priv fn return_partial(status: u16, id: str, folder: str, message: str) -> occal
     occaller.Failure { status,partial_action:"session-created",session:id.clone(),directory:folder.clone(),message:message.clone() }
 }
 
+priv const RETURN_IDLE: str = "The machine did not dispatch the prompt, so no answer is scheduled for this request."
+priv const RETURN_PENDING: str = "The session runs on that machine in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; every later answer of it comes the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn."
+
+priv fn return_woken(wake: std.json.Value) -> str {
+    let when = if wake == .Bool(false) { "Completion wake off." } else { "Completion wakes you once." }
+    "Read reports on lead.board. $when Questions, missing results and the last work stopping wake you automatically."
+}
+
 priv fn return_receipt(receipt: std.json.Value, status: str, note: str) -> std.json.Value {
     push_change(receipt,"resultDelivery",squad_fields([("status",.Str(status.clone())),("note",.Str(note.clone()))]))
 }
@@ -124,8 +132,7 @@ priv fn return_record(config: Access, call: occaller.Call, work: ReturnWork, nod
     }
     let sent = queue_flag(receipt,"promptDispatched")
     let scheduled = work.returns && sent
-    let idle = "The machine did not dispatch the prompt, so no answer is scheduled for this request."
-    if !work.own && !scheduled { return .Ok(return_receipt(receipt,"not-scheduled",idle)) }
+    if !work.own && !scheduled { return .Ok(return_receipt(receipt,"not-scheduled",RETURN_IDLE)) }
     let now = machine_time()
     let row = ocnodes.Delegation { session:id.clone(),node:node.clone(),parent:work.parent.clone(),title:field_text(call.input,"title").trim(),
         owned:work.own,returns:scheduled }
@@ -141,13 +148,12 @@ priv fn return_record(config: Access, call: occaller.Call, work: ReturnWork, nod
     }
     if !return_change(config,{ mut book => book.add(row,now) }) { return .Err(return_partial(500,id,folder,lost)) }
     if !work.returns { return .Ok(receipt.clone()) }
-    if !scheduled { return .Ok(return_receipt(receipt,"not-scheduled",idle)) }
+    if !scheduled { return .Ok(return_receipt(receipt,"not-scheduled",RETURN_IDLE)) }
     if !work.wake.is_null() {
-        let when = if work.wake == .Bool(false) { "Completion wake off." } else { "Completion wakes you once." }
-        return .Ok(return_receipt(receipt,"pending","Read reports on lead.board. $when Questions, missing results and the last work stopping wake you automatically."))
+        return .Ok(return_receipt(receipt,"pending",return_woken(work.wake)))
     }
     .Ok(return_receipt(receipt,"pending",if work.own {
-        "The session runs on that machine in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; every later answer of it comes the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn."
+        RETURN_PENDING.clone()
     } else { "The result of this turn will be delivered automatically when it ends." }))
 }
 
@@ -181,10 +187,11 @@ priv enum Returned { Delivered, Gone, Kept }
 // The machine names a recipient, but only this computer's record chooses
 // one. Anything else stays in the machine's outbox: a quick first answer can
 // arrive before the record of its session.
-priv fn return_deliver(config: Access, entry: std.json.Value, node: str, name: str) -> Returned
-    needs { ocrepo.Native, WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
+priv fn return_deliver(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: std.json.Value, node: str, name: str) -> Returned
+    needs { std.sys.Process, ocrepo.Native, WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
     if !ocdispatch.outbox_valid(entry) { return .Kept }
     let recipient = queue_value(entry,"recipient")
+    if field_text(recipient,"kind") == "workflow-agent" { return if runs_receive(config,queue,node,entry) { .Delivered } else { .Kept } }
     let child = field_text(entry,"sessionId")
     let book = return_book(config) ?? return .Kept
     let row = book.recent(node,child,machine_time()) ?? return .Kept
@@ -218,8 +225,8 @@ priv fn return_deliver(config: Access, entry: std.json.Value, node: str, name: s
 
 // One page at a time: acknowledge what this computer has stored before
 // asking for more. The result says whether the machine answered.
-priv fn return_drain(config: Access, node: str, name: str) -> bool
-    needs { ocrepo.Native, ReturnPeer,WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
+priv fn return_drain(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, node: str, name: str) -> bool
+    needs { std.sys.Process, ocrepo.Native, ReturnPeer,WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
     let after = ""
     for _ in 0..1000 {
         let path = if after.is_empty() { OUTBOX_PATH.clone() } else { "$OUTBOX_PATH?after=$after" }
@@ -230,7 +237,7 @@ priv fn return_drain(config: Access, node: str, name: str) -> bool
         let finished: Vec<str> = []
         for i in 0..rows.len() {
             let entry = rows.at(i) ?? continue
-            let result = return_deliver(config,entry,node,name)
+            let result = return_deliver(config,queue,entry,node,name)
             if result == .Kept { continue }
             if result == .Gone || queue_flag(entry,"final") { finished.push(field_text(entry,"sessionId")) }
             handled.push(field_text(entry,"id"))
@@ -251,9 +258,9 @@ priv fn return_drain(config: Access, node: str, name: str) -> bool
     true
 }
 
-priv fn return_stored(config: Access, node: str, name: str, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>) -> bool
-    needs { ocrepo.Native, ReturnPeer,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
-    provide { WatchDatabase(db,timer) } { return_drain(config,node,name) }
+priv fn return_stored(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, node: str, name: str, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>) -> bool
+    needs { std.sys.Process, ocrepo.Native, ReturnPeer,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
+    provide { WatchDatabase(db,timer) } { return_drain(config,queue,node,name) }
 }
 
 priv struct ReturnWatch {
@@ -271,7 +278,7 @@ priv fn return_pause(watch: ReturnWatch, now: u64, failures: u64) -> u64 {
 }
 
 priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut watch: ReturnWatch, told: Set<str>)
-    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,
+    needs { std.sys.Process, ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,
         occapabilities.Idna,DesktopChannel,PushDisk } {
     let book = return_book(config) ?? return
     if book.rows.is_empty() && told.is_empty() { return }
@@ -293,7 +300,7 @@ priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
                 let db = orchestrator(config)
                 let timer = std.sync.Mutex.new(WatchTimer {})
                 defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
-                provide { ReturnLink(config,link) } { return_stored(config,id,machine.name,db,timer) }
+                provide { ReturnLink(config,link) } { return_stored(config,queue,id,machine.name,db,timer) }
             }
             .Err(_) => false,
         }
@@ -308,7 +315,7 @@ priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 // Both directions share one task: a computer can be a hub and a machine.
 priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     stop: std.sync.Channel<u8>)
-    needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,occapabilities.Idna,DesktopChannel,PushDisk } {
+    needs { std.sys.Process, ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,occapabilities.Idna,DesktopChannel,PushDisk } {
     if !schedule_core(config) || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
     let watch = ReturnWatch {}
     let remote = RemoteWatch {}
@@ -325,15 +332,21 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         if now < full && ended.is_empty() { continue }
         full = now + 1000
         provide { TimerGate(config,pages) } {
-            if !dispatch_allowed(config) { continue }
+            if !dispatch_allowed(config) {
+                // These chats are read once the server may work again.
+                pages.with_mutex { mut p => for chat in ended.items_view() { if !p.remote_ended.contains(chat) { p.remote_ended.insert(chat.clone(),now) } } }
+                continue
+            }
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
-            let wrote = remote_pass(config,mut remote,ended,fresh)
+            remote_pass(config,mut remote,ended,fresh)
+            let wrote = outbox_news(config,mut remote)
             if !wrote.is_empty() {
                 pages.with_mutex { mut p =>
-                    for hub in wrote { p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(hub)}}}") }
+                    for hub in wrote { outbox_hint(mut p,hub) }
                 }
             }
+            far_team(config,pages)
             if leads(config) { return_pass(config,queue,mut watch,pages.with_mutex { mut p => std.mem.replace(mut p.node_events.outboxes,Set.new<str>()) }) }
         }
     }
@@ -376,20 +389,22 @@ priv fn return_event_view(config: Access, node: str, payload: std.json.Value) ->
     push_change(next,"data",push_change(data,"info",return_view(config,node,queue_value(data,"info"))))
 }
 
-// The lead's board reads the reports it already has. Only the machine knows
-// whether the session runs, so its row claims nothing about that.
+// What the stream of the other computer last said comes with `lead_jobs`.
 priv fn return_roster(config: Access, owner: str) -> Vec<std.json.Value> needs { std.sys.Fs,std.os.Libc } {
     let out: Vec<std.json.Value> = []
     let book = return_book(config) ?? return out
-    for row in book.owned_by(owner) {
+    for row in book.started_by(owner) {
+        let key = "${row.node}:${row.session}"
         let item = std.json.object()
         item.push("id",.Str(row.session.clone()))
         item.push("parentID",.Str(owner.clone()))
         item.push("kind",.Str("operator-child"))
         item.push("machine",.Str(row.node.clone()))
         item.push("title",if row.title.is_empty() { .Null } else { .Str(row.title.clone()) })
-        item.push("archived",.Bool(false))
-        item.push("known",.Bool(false))
+        item.push("archived",.Bool(!row.closed.is_empty()))
+        item.push("known",.Bool(config.lead_jobs.contains("known:$key")))
+        item.push("held",.Bool(config.lead_jobs.contains("held:$key")))
+        if config.lead_jobs.lookup(key) is .Some(since) { item.push("live",std.json.Value.from_u64(since)) }
         if row.problem_at != 0 { item.push("deliveryProblemAt",std.json.Value.from_u64(row.problem_at)) }
         out.push(item.finish())
     }
@@ -507,6 +522,8 @@ priv fn return_sessions(config: Access, call: occaller.Call, node: str, here: (o
         let reply = here(first)
         if reply.status != 200 { return reply }
         local = std.json.Value.parse(reply.json) ?? return dispatch_failure(502,"Invalid session list")
+        // A list of one folder shows only what is in it.
+        if !field_text(local,"directory").is_empty() { return reply }
     }
     let machines = machine_book(config)
     let links: Map<str,Result<AgentLink,occaller.Failure>> = Map.new()

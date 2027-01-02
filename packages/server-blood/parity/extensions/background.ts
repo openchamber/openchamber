@@ -52,7 +52,8 @@ export const background = (): Scene[] => [
       on('kept', ['service'], { settle: 1500 }),
       get('/api/guests/kept/service/status'),
       call('kept', '/crash', { settle: 400 }),
-      get('/api/guests/kept/service/status', { settle: 7000 }),
+      // Both servers look every 15 seconds whether it still runs, and the diary gets its second start.
+      get('/api/guests/kept/service/status', { settle: 17_000 }),
       get('/api/guests/kept/service/status'),
       put('/api/guests/kept/enabled', { enabled: false }, { settle: 800 }),
       get('/api/guests/kept/service/status', { settle: 1500 }),

@@ -766,7 +766,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             std.mem.take(mut p.notice_frames)
         }
         for notice in notices { if !panel_only(notice) { changes.push(notice.clone()) } }
-        for frame in pages.with_mutex({ mut p => std.mem.take(mut p.socket_events) }) { changes.push(frame.clone()) }
+        for frame in pages.with_mutex({ mut p => outbox_told(mut p) }) { changes.push(frame.clone()) }
         pages.with_mutex { mut p =>
             notice_share(mut p,changes)
             notice_share(mut p,queued)
@@ -948,7 +948,8 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         // A cookie expiring just after admission must still produce a browser
         // ticket with its deadline, never a lifetime-unlimited client ticket.
         let key: Option<UrlPass> = .None
-        let scope = project_access(req, config)
+        let away = foreign_folder(req, config)
+        let scope = if away { config.clone() } else { project_access(req, config) }
         desktop_refresh(mut scope,pages)
         let scope_state = if request_headers(req) is .Some(header_set) {
             scope_state(pages, header_set, _meta.conn_id)
@@ -1008,6 +1009,14 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
                 let token = file_query(req, "outsideFileGrant")
                 let granted = !token.is_empty() && pages.with_mutex { mut p => occhatassets.allows(p.chat_grants, token, file, machine_time()) }
                 if foreign_refusal(req, config, if granted { .Some(file) } else { .None }) is .Some(refusal) { return .Reply(refusal) }
+                // Some addresses answer without a sign-in, and none of those needs the folder.
+                let signed = away && request_headers(req) is .Some(sent) && foreign_signed(req) &&
+                    (config.open_ui || key.is_some() || scope_state.tunnel_session || authorized(sent, config.token) || hub(req, scope).is_some() ||
+                        session.with({ mut current => browser_grant(sent, current, event_socket(_meta.route_id), started).is_some() }))
+                if signed {
+                    scope = project_access(req, config)
+                    desktop_refresh(mut scope,pages)
+                }
             }
             if settings_machine(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
@@ -1363,7 +1372,6 @@ priv fn large_body(limit: u64) -> http.RoutePolicy {
 
 priv fn owned_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
     b.add(http.Method.Post, "/api/openchamber/control", 182, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Get, "/api/openchamber/render/later", 290, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/secret/fields", 291, read)?
@@ -1382,10 +1390,10 @@ priv fn owned_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Get, "/api/openchamber/scheduled-tasks/status", 409, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/tool-events", 410, read)?
     b.add_with_plan(http.Method.Get, "/api/projects/{project}/scheduled-tasks", 411, read)?
-    b.add_with_plan(http.Method.Patch, "/api/projects/{project}/scheduled-tasks/{task}/loop-file", 412, write)?
-    b.add_with_plan(http.Method.Post, "/api/projects/{project}/scheduled-tasks/{task}/run", 413, write)?
-    b.add_with_plan(http.Method.Post, "/api/projects/{project}/scheduled-tasks/targets/eligible", 414, write)?
-    b.add_with_plan(http.Method.Put, "/api/projects/{project}/scheduled-tasks", 415, write)?
+    b.add(http.Method.Patch, "/api/projects/{project}/scheduled-tasks/{task}/loop-file", 412, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/projects/{project}/scheduled-tasks/{task}/run", 413, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/projects/{project}/scheduled-tasks/targets/eligible", 414, large_body(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/projects/{project}/scheduled-tasks", 415, large_body(WEB_WIRE))?
 }
 
 /// Events the request handlers left for both streams.

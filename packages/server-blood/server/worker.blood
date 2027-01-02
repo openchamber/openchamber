@@ -486,7 +486,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             if meta.route_id == 1903 || meta.route_id == 1904 { return .Reply(node_satellite_reply(config, pages, machine_manage(req, meta, config, pages, refreshes))) }
             if meta.route_id == 1900 || meta.route_id == 1902 { return .Reply(machine_link(req, meta, config, pages, refreshes)) }
             if account_machine_route(meta.route_id) { return .Reply(account_machines_request(req, meta, config, pages)) }
-            if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages)) }
+            if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages,queue)) }
             if outbox_route(meta.route_id) { return .Reply(outbox_request(req,meta,config)) }
             return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { node_session_move(req, meta, config, pages, queue) })
         }

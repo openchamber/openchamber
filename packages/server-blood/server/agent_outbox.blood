@@ -75,6 +75,13 @@ priv fn remote_unfollow(mut owner: ResultOwner, config: Access, work: RemoteWork
     let _ = save_results(mut owner,config)
 }
 
+// The frames for sockets. A hub learns from them that a result waits here for it.
+priv fn outbox_told(mut p: Pages) -> Vec<str> {
+    let frames = std.mem.take(mut p.socket_events)
+    for frame in frames { if frame.starts_with("{\"type\":\"openchamber:dispatch.outbox\"") { node_control_publish(mut p,[frame.clone()]) } }
+    frames
+}
+
 // The caller holds the lock of this profile.
 priv fn outbox_put(config: Access, dir: std.os.DirFd, entry: std.json.Value, now: u64) -> bool needs { std.sys.Fs,std.os.Libc } {
     let raw = result_raw(dir,OUTBOX) ?? return false
@@ -112,8 +119,15 @@ priv fn remote_taken(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     let entry = ocdispatch.taken_over(remote,id,server_label(config),queue_flag(old,"chosenByAuto"),at,ocnodes.stamp(at)) ?? return
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
-    if !outbox_put(config,dir,entry,at) { return }
-    pages.with_mutex { mut p => p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(remote.hub)}}}") }
+    let _ = outbox_put(config,dir,entry,at)
+}
+
+// The computer that waits for a result follows /api/openchamber/events and collects it at once.
+// Without this it looks only once a minute.
+priv fn outbox_hint(mut p: Pages, hub: str) {
+    let frame = "{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(hub)}}}"
+    p.socket_events.push(frame.clone())
+    p.control_events.push(frame)
 }
 
 // The session was deleted here or the user took it over.
@@ -131,6 +145,10 @@ priv fn remote_end(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pen
 priv struct RemoteWatch {
     due: u64 = 0,
     busy: Set<str> = Set.new(),
+    // The outbox as it was last read, and the results in it.
+    stamp: str = "",
+    looked: bool = false,
+    seen: Set<str> = Set.new(),
     // Whether another computer waits for a chat of this one.
     pending: bool = false,
 }
@@ -147,7 +165,26 @@ priv fn outbox_hubs(config: Access) -> Vec<(str,str)> needs { std.sys.Fs,std.os.
     out
 }
 
-// Returns the computer of each result written here.
+// The computers of results that appeared in the outbox. Several tasks write it, and so does another
+// server on this profile, so the file itself is watched.
+priv fn outbox_news(config: Access, mut watch: RemoteWatch) -> Vec<str> needs { std.sys.Fs,std.os.Libc } {
+    let first = !watch.looked
+    watch.looked = true
+    let st = std.os.lstat("${config.profile.path}/$OUTBOX") ?? return []
+    let time = std.sys.stat_mtime(st)
+    let stamp = "${std.sys.stat_ino(st)}.${time.sec}.${time.nsec}.${std.sys.stat_meta(st).len}"
+    if stamp == watch.stamp { return [] }
+    watch.stamp = stamp
+    let out: Vec<str> = []
+    let now: Set<str> = Set.new()
+    for (id,hub) in outbox_hubs(config) {
+        if !first && !watch.seen.contains(id) && !out.contains(hub) { out.push(hub.clone()) }
+        let _ = now.insert(id.clone())
+    }
+    watch.seen = now
+    out
+}
+
 // Read a child's history when its turn ends. The slow pass recovers an end
 // this server did not see, and finishes the holds that depend on time.
 // The old server reads a chat this long after its turn ended. Its recap comes later and looks at what this left.
@@ -162,16 +199,15 @@ priv fn chats_settled(mut ended: Map<str, u64>, now: u64) -> (Set<str>, Set<str>
     (ready,fresh)
 }
 
-priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Set.new(), fresh: Set<str> = Set.new()) -> Vec<str>
+priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Set.new(), fresh: Set<str> = Set.new())
     needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     let now = machine_time()
     let slow = now >= watch.due
     if slow { watch.due = now + 15000 }
     let busy: Set<str> = Set.new()
-    let wrote: Vec<str> = []
     watch.pending = false
     if std.sys.Fs.exists(own_path(config,RESULTS)) ?? false {
-        let owner = work_owner(config,50000000) ?? { watch.due = std.num.min(watch.due,now + 2000); return wrote }
+        let owner = work_owner(config,50000000) ?? { watch.due = std.num.min(watch.due,now + 2000); return }
         let pending = owner.file.journal.pending()
         release_results(move owner)
         let keys: Set<str> = Set.new()
@@ -179,22 +215,19 @@ priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Se
         for entry in pending {
             if entry.remote.is_none() { continue }
             watch.pending = true
-            if active.is_null() { active = dispatch_active(config) ?? { watch.due = std.num.min(watch.due,now + 2000); return wrote } }
+            if active.is_null() { active = dispatch_active(config) ?? { watch.due = std.num.min(watch.due,now + 2000); return } }
             if active.get_view(entry.child).is_some() { let _ = busy.insert(entry.child.clone()) }
             if fresh.contains(entry.child) { continue }
             if slow || ended.contains(entry.child) || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
         }
-        let before = if keys.is_empty() { [] } else { outbox_hubs(config) }
         for key in keys.items_view() {
             let owned = config.clone()
             owned.watch_owner = key.clone()
             // The store was busy. Try this child again on the next pass.
             if !dispatch_replay(owned) { watch.due = std.num.min(watch.due,now + 2000) }
         }
-        if !keys.is_empty() { for (id,hub) in outbox_hubs(config) { if !before.contains((id.clone(),hub.clone())) { wrote.push(hub.clone()) } } }
     }
     watch.busy = move busy
-    wrote
 }
 
 priv fn outbox_hold(config: Access) -> Option<ocdirlock.Held> needs { std.os.Libc,std.sys.Clock } {

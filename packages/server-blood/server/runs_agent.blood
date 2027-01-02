@@ -227,7 +227,12 @@ priv fn runs_finish(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     let .Some((agent, folder)) = found else { return }
     if !agent.session.is_empty() {
         let cost: (str, Option<std.json.Value>) = ("", .None)
-        if agent.node.is_some() { if runs_remote_usage(config, folder, agent) is .Some((_, model, usage)) { cost = (model.clone(), usage.clone()) } }
+        if agent.node.is_some() { if runs_remote_usage(config, folder, agent) is .Some((_, model, usage)) { cost = (model.clone(), usage.clone()) }
+            if cost.1.is_none() && agent.delivered is .Some(told) {
+                let read = octasks.get(told, "usage")
+                if octasks.get(read, "usage").is_object() { cost = (octasks.text(read, "model"), .Some(octasks.get(read, "usage"))) }
+            }
+        }
         else if (try service_session(service_scope(config, folder), agent.session)) is .Ok(row) { cost = ocrun.usage_of(row) }
         if cost.1.is_some() {
             let (model, usage) = cost
@@ -429,6 +434,18 @@ priv fn runs_submit(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             }
         }
         .None
+    }
+    let away: Option<(str, std.json.Value)> = queue.with_mutex { mut q =>
+        for h in q.flows.hosted { if h.session == session && h.schema is .Some(schema) { return .Some((h.key(), schema.clone())) } }
+        .None
+    }
+    if away is .Some((key, schema)) {
+        let .Some(raw) = ocrun.field_of(input, "answer") else { fail run_fault(400, "answer is required: your answer as a JSON object") }
+        let value = ocrun.handed(schema, raw) catch { ocrun.Refused { status, message } => fail run_fault(status, message) }
+        let kept = octasks.fields([])
+        octasks.set_null(mut kept, "value", value)
+        if !key.is_empty() { hosted_keep(config, key, octasks.fields([("answer", kept)]))? }
+        return octasks.fields([("accepted", .Bool(true)), ("note", .Str("Accepted as your answer. End your turn now; nothing else you write is read."))])
     }
     let .Some((id, key, schema)) = found else { fail run_fault(403, "$RUN_ANSWER is only for a workflow agent whose prompt asks for a schema answer") }
     let .Some(raw) = ocrun.field_of(input, "answer") else { fail run_fault(400, "answer is required: your answer as a JSON object") }

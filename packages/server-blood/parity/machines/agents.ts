@@ -1,6 +1,6 @@
 // Agents of a workflow on another computer. Both computers have the stand-in for OpenCode of the chat scenes.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode } from '../chat/opencode.ts';
@@ -26,11 +26,11 @@ const origin = (server: Server) => {
 // What a server asked of its OpenCode about chats, without the reading that differs with the moment.
 const worked = (server: Server, from: number): Json => chats(server).log.slice(from).filter((item) => item.method !== 'GET' && item.path.startsWith('/api/session')).map((item) => ({ method: item.method, path: item.path, body: item.body }));
 
-type Far = { id: string; name: string; run: string; hubFrom: number; peerFrom: number };
-const ready = async (play: Play, script: string): Promise<Far> => {
+type Far = { at: number; id: string; name: string; run: string; hubFrom: number; peerFrom: number };
+export const ready = async (play: Play, script: string): Promise<Far> => {
   for (const server of [play.hub, play.peer]) origin(server);
   mkdirSync(path.join(play.hub.dir, 'project/.openchamber/workflows'), { recursive: true });
-  await play.send(play.hub, 'PUT', '/api/config/settings', { body: { agentWorkflowToolEnabled: true } });
+  for (const server of [play.hub, play.peer]) await play.send(server, 'PUT', '/api/config/settings', { body: { agentWorkflowToolEnabled: true } });
   const added = await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
   const id = String(added.body?.node?.id ?? 'aaaaaaaaaaaa');
   let name = '';
@@ -39,21 +39,26 @@ const ready = async (play: Play, script: string): Promise<Far> => {
     const row = (list.body?.nodes ?? []).find((item: any) => item.id === id);
     if (row?.reach === 'online' && row.projects !== null) name = String(row.name); else await Bun.sleep(200);
   }
-  play.same(name, '<name>');
+  play.same(name, '<computer>');
   // A computer that was just added takes no agents until its person allows it.
   await play.send(play.hub, 'PATCH', `${NODES}/${id}`, { body: { agents: true } });
   writeFileSync(path.join(play.hub.dir, 'project/.openchamber/workflows/far.js'), code(script.replaceAll('NAME', JSON.stringify(name)).replaceAll('NODE', JSON.stringify(id))));
-  return { id, name, run: '', hubFrom: chats(play.hub).log.length, peerFrom: chats(play.peer).log.length };
+  return { at: Date.now(), id, name, run: '', hubFrom: chats(play.hub).log.length, peerFrom: chats(play.peer).log.length };
 };
 const start = async (play: Play, far: Far) => {
   const begun = await play.send(play.hub, 'POST', `${FLOWS}/start`, { body: { directory: '/p/project', name: 'far' } });
   far.run = String(begun.body?.runId ?? begun.body?.run?.id ?? 'wf_none00000000');
   play.same(far.run, '<run>');
+  const chat = String(begun.body?.sessionId ?? '');
+  if (chat) play.same(chat, '<chat of the run>');
   play.note('start', { status: begun.status, body: begun.body });
 };
-const detail = (play: Play, far: Far) => play.send(play.hub, 'GET', `${FLOWS}/${far.run}`);
 const over = async (play: Play, far: Far, seconds = 90) => {
-  for (let turn = 0; turn < seconds * 4; turn += 1) { const now = await detail(play, far).catch(() => null); if (['completed', 'failed', 'stopped', 'interrupted'].includes(String(now?.body?.run?.state ?? now?.body?.state))) break; await Bun.sleep(250); }
+  for (let turn = 0; turn < seconds * 4; turn += 1) {
+    const now = await play.send(play.hub, 'GET', `${FLOWS}?directory=${here}`).catch(() => null);
+    if (['completed', 'failed', 'stopped', 'interrupted'].includes(String((now?.body?.runs ?? []).find((item: any) => item.id === far.run)?.state))) break;
+    await Bun.sleep(250);
+  }
   await Bun.sleep(600);
 };
 // The turn of the n-th chat there is asked for and starts.
@@ -73,8 +78,12 @@ const finish = async (play: Play, far: Far) => {
   play.note('kept', JSON.parse(readFileSync(path.join(play.hub.dir, 'data/workflow-runs', `${far.run}.json`), 'utf8')) as Json);
   play.note('asked there', worked(play.peer, far.peerFrom));
   play.note('asked here', worked(play.hub, far.hubFrom));
-  const left = path.join(play.peer.dir, 'data/machine-work');
-  play.note('kept there', existsSync(left) ? readdirSync(left).filter((name) => !/lock|tmp/.test(name)).sort() : 'nothing');
+  const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Json;
+  const turns = path.join(play.peer.dir, 'data/node-workflow-turns');
+  const files = existsSync(turns) ? readdirSync(turns).filter((name) => name.endsWith('.json')).map((name) => path.join(turns, name)).filter((file) => statSync(file).mtimeMs >= far.at).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs) : [];
+  play.note('turns kept there', files.map(read));
+  const box = path.join(play.peer.dir, 'data/dispatch-outbox.json');
+  if (existsSync(box)) play.note('outbox there', ((read(box) as any).entries ?? []).filter((item: any) => item.recipient?.runId === far.run));
   await play.send(play.hub, 'DELETE', `${NODES}/${far.id}`);
 };
 const prompts = (play: Play) => chats(play.peer).log.filter((item) => item.method === 'POST' && /\/prompt/.test(item.path)).length;

@@ -41,6 +41,8 @@ export type Step = Ask
   // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
   | { pass: number }
   | { answer: string }
+  // Whether a request sent with `later` still waits for its answer.
+  | { pending: string }
   | { together: Ask[] }
   // All of `load` at once. `meanwhile` is asked one by one before the first of them ends.
   | { load: Ask[]; meanwhile?: Ask[] }
@@ -105,7 +107,7 @@ const DOOR = `#!/usr/bin/node
 const net = require('node:net');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.7.0'); process.exit(0); }
-require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args }));
+require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args, pid: process.pid }));
 const of = (name, other) => { const at = args.indexOf(name); return at < 0 ? other : args[at + 1]; };
 const server = net.createServer((near) => {
   const far = net.connect(STUB, '127.0.0.1');
@@ -115,6 +117,8 @@ const server = net.createServer((near) => {
 }).listen(Number(of('--port', 0)), of('--hostname', '127.0.0.1'), () => console.log('opencode server listening on http://' + of('--hostname', '127.0.0.1') + ':' + server.address().port));
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0));
 `;
+/** A bundled OpenCode that passes everything on to the stand-in at this port. */
+export const doorTo = (port: number) => DOOR.replace('\n', "\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n").replace('STUB', String(port));
 const HOST = hostname().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const REPO_ENV = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Scene', GIT_AUTHOR_EMAIL: 'scene@parity.invalid', GIT_COMMITTER_NAME: 'Scene', GIT_COMMITTER_EMAIL: 'scene@parity.invalid',
   GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
@@ -166,7 +170,7 @@ export class Names {
       value = value.replace(/\bBun\/\d[\d.]*/g, 'Bun/<version>');
       value = value.replace(/(?<="x-openchamber-sig":")[\w-]+/g, '<signature>').replace(/(?<=workflow-trigger-claims\/[0-9a-f]{24}-)[0-9a-f]{24}/g, '<claim>');
       // How long an agent or a reply of a workflow took.
-      value = value.replace(/^((?:agent|reply)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
+      value = value.replace(/^((?:agent|reply|ask)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
       for (const [id, name] of this.seen) if (/^<(secret|hook) /.test(name)) value = value.replaceAll(id, name);
     }
     for (const [id, name] of this.given) value = value.replaceAll(id, name);
@@ -240,7 +244,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
   const door = scene.bundled !== false ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
-  put(door, (scene.bundled !== false ? DOOR.replace('\n', "\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n") : DOOR).replace('STUB', String(stub.port)));
+  put(door, scene.bundled !== false ? doorTo(stub.port) : DOOR.replace('STUB', String(stub.port)));
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
@@ -468,6 +472,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const reads: string[] = [];
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
+  const answered = new Set<string>();
   // The new server names its prompts and the chats of squad workers itself, so that a repeated request cannot arrive twice.
   // An id the scene gave has to arrive.
   const plain = (item: { path: string; body?: unknown }) => { const { id, ...rest } = item.body as Record<string, Json>; return typeof id === 'string' && id.startsWith('ses_scene') ? item.body as Json : rest; };
@@ -475,7 +480,12 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
-    for (let same = 0; same < 4;) { await Bun.sleep(100); same = Object.keys(filesNow()).length === 0 ? same + 1 : 0; }
+    // An early scene also compares what runs wrote before that, whichever of the two was quicker.
+    const begun: Record<string, Json> = {};
+    for (let same = 0; same < 4;) {
+      await Bun.sleep(100); const fresh = filesNow(); same = Object.keys(fresh).length === 0 ? same + 1 : 0;
+      if (scene.early) for (const [name, text] of Object.entries(fresh)) if (name.startsWith('workflow-')) begun[name] = text as Json;
+    }
     clock.push(Date.now());
     gather.raw.length = 0;
     stub.log.length = 0;
@@ -486,7 +496,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     for (const step of scene.steps) {
       if ('world' in step) { await gatherWorld(); await setWorld(step.world); continue; }
       if ('path' in step && !('socket' in step) && !('stream' in step)) {
-        if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
+        if (step.later) { const later = step.later; waiting.set(later, ask(step).finally(() => answered.add(later))); await Bun.sleep(60); continue; }
         const one = await ask(step);
         await settle();
         if (!step.aside) took.push({ ...one, files: filesNow(false) });
@@ -532,7 +542,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         // A run writes its file while the request goes out. The next step compares it.
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
-      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
+      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: Object.fromEntries(Object.entries({ ...begun, ...filesNow() }).filter(([, text]) => !scene.early || text !== '<removed>')) as never }); for (const name of Object.keys(begun)) delete begun[name]; }
+      else if ('pending' in step) took.push({ at: step.pending, body: answered.has(step.pending) ? 'has its answer' : 'still waits', files: {} });
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
       else if ('load' in step) {

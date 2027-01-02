@@ -1,14 +1,18 @@
 namespace server
 
 test "only servers of the person's own folders are asked for a file" {
-    let named = foreign_named([("path", "//Evil.example/share/a.png"), ("other", " '\\\\nas\\files\\x' ")])
+    let named = foreign_named(["//Evil.example/share/a.png", " '\\\\nas\\files\\x' "])
     assert named == ["evil.example", "nas"]
     assert !foreign_known(named, ["//nas/files/project", "C:/work"])
     assert foreign_known(named, ["\\\\NAS\\files", "//evil.example/share/project"])
-    assert foreign_named([("path", "C:/a"), ("path", "/a"), ("path", "//wsl$$/Ubuntu/a"), ("path", "a//b/c"), ("q", "//x")]).is_empty()
+    assert foreign_named(["C:/a", "/a", "//wsl$$/Ubuntu/a", "a//b/c", "//x"]).is_empty()
+    // Every spelling Windows reads as the same server.
+    for path in ["//h//s/x", "\\\\h\\\\s\\x", "/\\h/s", "'\"//H/s/x\"'", " \"'//h/s'\" "] { assert foreign_named([path.clone()]) == ["h"] }
+    assert foreign_named(["//wsl$$/../h/s"]) == ["wsl$$"]
+    for path in ["///h/s", "//h", "//h//", "//wsl.localhost//Ubuntu/a", "file://h/s"] { assert foreign_named([path.clone()]).is_empty() }
     // Device paths belong to nobody.
     for path in ["//?/UNC/evil/share", "\\\\.\\UNC\\evil\\share"] {
-        assert !foreign_known(foreign_named([("path", path.clone())]), [path.clone()])
+        assert !foreign_known(foreign_named([path.clone()]), [path.clone()])
     }
     assert foreign_reads("/api/fs/RAW/") && foreign_reads("/api/fs/stat") && !foreign_reads("/api/fs/list")
     let page = http.ClientHeaders.new()
@@ -18,4 +22,13 @@ test "only servers of the person's own folders are asked for a file" {
     app.set("sec-fetch-dest", "empty") ?? { assert false }
     app.set("accept", "image/png") ?? { assert false }
     assert !foreign_page(app)
+}
+
+test "addresses that answer without a sign-in never get the folder they name" {
+    let folder = "directory=//evil/share"
+    assert !foreign_signed(forward_test_req("GET", "/health?$folder")?)
+    assert !foreign_signed(forward_test_req("GET", "/?$folder")?)
+    assert !foreign_signed(forward_test_req("OPTIONS", "/api/git/status?$folder")?)
+    assert !foreign_signed(forward_test_req("GET", "/api/version?$folder", "", "", 140)?)
+    assert foreign_signed(forward_test_req("GET", "/API/git/status?$folder")?)
 }

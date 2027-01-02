@@ -76,3 +76,13 @@ test "a machine's extension event is checked, keyed to the machine and limited" 
     assert node_guest_event(mut p,CREATE_NODE,event,2).is_none()
     assert node_guest_event(mut p,CREATE_NODE,event,1000000003).is_some()
 }
+
+test "a turn on another computer is followed from its own events" {
+    let p = pages_new()
+    for (kind,working) in [("started",true),("succeeded",false)] {
+        let event = std.json.Value.parse("{\"type\":\"session.execution.$kind\",\"location\":{\"directory\":\"/nodes/$CREATE_NODE/p/project\"},\"data\":{\"sessionID\":\"ses_far\"}}")?
+        node_remote_event(mut p,CREATE_NODE,"pair",event,5)
+        let remote = p.node_events.remotes.get_view(CREATE_NODE) ?? fail std.NotFound {}
+        assert remote.activity.knows("ses_far") && !(remote.activity.status("ses_far") is .Idle) == working
+    }
+}
