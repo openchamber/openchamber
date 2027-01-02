@@ -123,12 +123,14 @@ func (s *stand) processes(want func(int, map[string]string) bool) []int {
 	return found
 }
 
-func (s *stand) servers() []int {
+func (s *stand) programs(name string) []int {
 	return s.processes(func(pid int, _ map[string]string) bool {
 		exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-		return strings.HasPrefix(exe, s.root) && strings.HasSuffix(strings.TrimSuffix(exe, " (deleted)"), "/libexec/server")
+		return strings.HasPrefix(exe, s.root) && strings.HasSuffix(strings.TrimSuffix(exe, " (deleted)"), "/libexec/"+name)
 	})
 }
+
+func (s *stand) servers() []int { return s.programs("server") }
 
 // Only the server gives this variable, and only to OpenCode, whose commands inherit it.
 func (s *stand) opencodes() []int {
@@ -264,15 +266,12 @@ func put(t *testing.T, name, text string, mode os.FileMode) {
 	}
 }
 
-func TestInstalledOpenCode(t *testing.T) { lives(t, os.Getenv("OPENCODE"), false) }
+func TestInstalledOpenCode(t *testing.T) { lives(t, os.Getenv("OPENCODE")) }
 
 // The package brings this one and runs it with Node. It loses its command line.
-func TestBundledOpenCode(t *testing.T) { lives(t, "", false) }
+func TestBundledOpenCode(t *testing.T) { lives(t, "") }
 
-// A server started without npm has a supervisor, which starts the next one by itself.
-func TestBundledOpenCodeUnderSupervisor(t *testing.T) { lives(t, "", true) }
-
-func lives(t *testing.T, binary string, supervised bool) {
+func lives(t *testing.T, binary string) {
 	root, err := os.MkdirTemp(os.Getenv("TMPDIR"), "opencode-real-")
 	if err != nil {
 		t.Fatal(err)
@@ -300,15 +299,26 @@ func lives(t *testing.T, binary string, supervised bool) {
 		t.Fatalf("%s", out)
 	}
 	native := installed + "/node_modules/@openchamber/web-linux-x64"
-	if out, e := exec.Command("cp", "--remove-destination", os.Getenv("SERVER"), native+"/libexec/server").CombinedOutput(); e != nil {
-		t.Fatalf("%s", out)
+	for _, name := range []string{"server", "npm-owner"} {
+		if out, e := exec.Command("cp", "--remove-destination", os.Getenv("LIBEXEC")+"/"+name, native+"/libexec/"+name).CombinedOutput(); e != nil {
+			t.Fatalf("%s", out)
+		}
 	}
 	put(t, root+"/npm/bin/.keep", "", 0o600)
 	if err = os.Symlink("../lib/node_modules/@openchamber/web/bin/openchamber.exe", root+"/npm/bin/openchamber"); err != nil {
 		t.Fatal(err)
 	}
 	// npm brings the next version: the same files under another number.
-	put(t, root+"/tools/npm", "#!/bin/sh\necho \"$*\" >> '"+root+"/npm.log'\ncase \"$*\" in\n*install*|*add*) for f in '"+installed+"/package.json' '"+native+"/package.json'; do sed -i 's/\"2\\.[0-9.]*\"\\(,\\?\\)$/\"2.99.0\"\\1/' \"$f\"; done ;;\n--version) echo 11.0.0 ;;\n*prefix*) echo '"+root+"/npm' ;;\n*root*) echo '"+root+"/npm/lib/node_modules' ;;\n*view*) echo 2.99.0 ;;\n*) echo '{}' ;;\nesac\n", 0o755)
+	put(t, root+"/tools/npm", `#!/bin/sh
+case "$*" in
+*install*) for f in '`+installed+`/package.json' '`+native+`/package.json'; do sed -i 's/\("version": *"\|"@openchamber\/web-linux-x64": *"\)2\.[0-9.]*"/\12.99.0"/' "$f"; done ;;
+--version) echo 11.0.0 ;;
+prefix*) echo '`+root+`/npm' ;;
+root*) echo '`+root+`/npm/lib/node_modules' ;;
+list*) echo '`+root+`/npm/lib'; echo '└── @openchamber/web@2.99.0' ;;
+view*) echo 2.99.0 ;;
+esac
+`, 0o755)
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1") {
 			w.WriteHeader(404)
@@ -338,23 +348,6 @@ func lives(t *testing.T, binary string, supervised bool) {
 	server := s.servers
 
 	serve := func() { s.run("serve", "--port", port) }
-	if supervised {
-		serve = func() {
-			out, e := os.OpenFile(root+"/out.txt", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-			if e != nil {
-				t.Fatal(e)
-			}
-			defer out.Close()
-			c := exec.Command(native+"/libexec/server", "--port", port)
-			c.Dir, c.Stdout, c.Stderr = root+"/project", out, out
-			c.Env = append([]string{"OPENCHAMBER_LOCAL_PERSISTENT=1", "OPENCHAMBER_LOCAL_CLI_UI=1", "OPENCHAMBER_LOCAL_OPENCODE_DISCOVER=1", "OPENCHAMBER_LOCAL_DIRECTORY=" + root + "/project",
-				"OPENCHAMBER_LOCAL_UI_PASSWORD=" + password, "OPENCHAMBER_LOCAL_TOKEN=" + strings.Repeat("ab", 32), "OPENCHAMBER_LOCAL_DIST=" + native + "/dist", "OPENCHAMBER_VERSION=2.12.1"}, s.env...)
-			if e = c.Start(); e != nil {
-				t.Fatal(e)
-			}
-			go func() { _ = c.Wait() }()
-		}
-	}
 	serve()
 	s.ready("first start")
 	before := s.one("first start")
@@ -374,21 +367,25 @@ func lives(t *testing.T, binary string, supervised bool) {
 	}
 	_ = syscall.Kill(worker, syscall.SIGKILL)
 	s.until("the killed server is gone", 10*time.Second, func() bool { return parent(worker) == 0 })
-	if !supervised {
-		serve()
-	}
 	s.ready("after the crash")
 	if now := s.one("after the crash"); now != before {
 		t.Fatalf("after the crash OpenCode is %d, it was %d", now, before)
 	}
 	s.finish("after the crash", chat, 30*time.Second)
 
-	// The supervisor dies too, as when the whole group is killed or the command was started in the foreground.
+	// What starts the next server dies too, as when the memory runs out.
 	chat = s.ask()
-	for _, pid := range server() {
+	for _, pid := range append(s.programs("npm-owner"), server()...) {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
-	s.until("no server", 10*time.Second, func() bool { return len(server()) == 0 })
+	s.until("no server", 10*time.Second, func() bool {
+		// A dead process may still be giving its port back.
+		free, e := net.Listen("tcp", "127.0.0.1:"+port)
+		if e == nil {
+			_ = free.Close()
+		}
+		return e == nil && len(server()) == 0
+	})
 	serve()
 	s.ready("started again")
 	if now := s.one("started again"); now != before {
@@ -396,45 +393,20 @@ func lives(t *testing.T, binary string, supervised bool) {
 	}
 	s.finish("started again", chat, 30*time.Second)
 
-	leave := func() {
-		for _, pid := range server() {
-			if !contains(server(), parent(pid)) {
-				_ = syscall.Kill(pid, syscall.SIGTERM)
-			}
-		}
-		s.until("no server and no OpenCode after the end", 15*time.Second, func() bool { return len(server()) == 0 && len(s.opencodes()) == 0 })
-	}
-	steps := []string{"restart", "update"}
-	if supervised {
-		steps = []string{"ended and started"}
-	}
-	for _, name := range steps {
+	for _, name := range []string{"restart", "update"} {
 		chat = s.ask()
-		if supervised {
-			leave()
-			serve()
-		} else {
-			s.run(name)
-		}
+		s.run(name)
 		s.ready(name)
 		s.one(name)
-		s.finish(name, chat, 120*time.Second)
+		// As before: the turn ends where it was and the chat says so. The next one works.
+		s.until(name+": the interrupted turn in the chat", 30*time.Second, func() bool {
+			_, body := s.request("GET", "/api/session/"+chat+"/message", nil)
+			return bytes.Contains(body, []byte("first part")) && bytes.Contains(body, []byte("Step interrupted"))
+		})
+		s.finish(name, s.ask(), 30*time.Second)
 		s.one(name + ", later")
 	}
 
-	if supervised {
-		leave()
-	} else {
-		s.run("stop")
-	}
+	s.run("stop")
 	s.until("nothing after stop", 10*time.Second, func() bool { return len(server()) == 0 && len(s.opencodes()) == 0 })
-}
-
-func contains(list []int, one int) bool {
-	for _, item := range list {
-		if item == one {
-			return true
-		}
-	}
-	return false
 }
