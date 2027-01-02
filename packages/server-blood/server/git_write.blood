@@ -12,7 +12,7 @@ priv fn git_stream(p: std.ffi.MutPtr<u8>, field: i32) -> Option<str> needs { Ind
 // Like web, a write that began ends on its own, also when its client left.
 priv fn git_begun(meta: http.RequestMeta) -> http.RequestMeta {
     // An archive keeps its own list of running requests.
-    if meta.route_id == 307 { return meta.clone() }
+    if meta.route_id == 307 { return meta }
     http.RequestMeta { request_id: OWN_WORK, conn_id: meta.conn_id, route_id: meta.route_id }
 }
 
