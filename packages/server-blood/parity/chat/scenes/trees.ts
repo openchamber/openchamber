@@ -1,15 +1,13 @@
-// Chats in their own worktree: created there, moved there and named there.
 import type { Json } from '../../model.ts';
 import type { Ask, Scene, Step } from '../play.ts';
-import type { Control } from '../opencode.ts';
 
 const S = 'ses_scene0001';
 const at = encodeURIComponent('/p/project');
 const who = [['config', 'user.name', 'Scene'], ['config', 'user.email', 'scene@parity.invalid']];
 const dirty = [...who, ['rm', '-q', '--cached', 'draft.txt', 'staged.txt'], ['commit', '-q', '--amend', '-m', 'First'], ['add', 'staged.txt']];
 const files = { 'project/draft.txt': 'draft\n', 'project/staged.txt': 'staged\n', 'project/sub/kept.txt': 'kept\n' };
-const chat = (id = S, more: Record<string, Json> = {}): Control => ({
-  do: 'chat', chat: { id, title: 'Scene', directory: '/p/project', agent: 'build', model: { providerID: 'stub', id: 'alpha' }, time: { created: 1700000000000, updated: 1700000000000 }, ...more },
+const chat = (id = S, more: Record<string, Json> = {}) => ({
+  do: 'chat' as const, chat: { id, title: 'Scene', directory: '/p/project', agent: 'build', model: { providerID: 'stub', id: 'alpha' }, time: { created: 1700000000000, updated: 1700000000000 }, ...more },
 });
 const ctl = (action: string, input: Json, more: Partial<Ask> = {}): Ask => ({ path: '/api/openchamber/control', body: { action, input }, ...more });
 const create = (body: Record<string, Json>, more: Partial<Ask> = {}): Ask => ({ path: '/api/openchamber/sessions', body: { directory: '/p/project', ...body }, ...more });
@@ -20,7 +18,14 @@ const look: Step[] = [
 ];
 const folders = (members: string[], scope = '/p/project') => ({ 'data/sessions-directories.json': { version: 1, updatedAt: 1700000000000, foldersMap: { [scope]: [{ id: 'folder-1', name: 'Work', sessionIds: members, createdAt: 1700000000000, parentId: null }] }, collapsedFolderIds: [] } });
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id, steps, bundled: true, repo: who, files, chats: [chat()], ...more });
-const setup = (personal: Record<string, Json>, shared?: Record<string, Json>) => ({ [`data/projects/path_${Buffer.from('/p/project').toString('base64url')}.json`]: { version: 2, ...personal }, ...(shared ? { 'project/.openchamber/project.json': { version: 1, ...shared } } : {}) });
+const setup = (personal: Record<string, Json>, shared?: Record<string, Json>) => {
+  const personalFile: Json = { version: 2, ...personal };
+  const personalKey = `data/projects/path_${Buffer.from('/p/project').toString('base64url')}.json`;
+  const result = { [personalKey]: personalFile };
+  if (!shared) return result;
+  const sharedFile: Json = { version: 1, ...shared };
+  return Object.assign(result, { 'project/.openchamber/project.json': sharedFile });
+};
 const move = (input: Record<string, Json>, more: Partial<Ask> = {}) => ctl('session.moveToWorktree', { sessionId: S, ...input }, more);
 
 export const scenes: Scene[] = [
@@ -67,10 +72,11 @@ export const scenes: Scene[] = [
   ], { files: { ...files, ...folders([]) } }),
 ];
 
-const pinned = { openchamber: { context_obligatory_messages: [{ id: 'msg_scene_two', createdAt: 1700000000200, role: 'assistant' }, { id: 'msg_scene_one', createdAt: 1700000000100, role: 'user' }, { id: 7 }] } };
-const said = [{ id: 'msg_scene_one', type: 'user', text: ' First words ', time: { created: 1700000000100 } }, { id: 'msg_scene_two', type: 'assistant', content: [{ type: 'text', text: 'Reply' }, { type: 'tool', id: 'x' }, { type: 'text', text: ' more ' }], time: { created: 1700000000200 } }];
+const pinnedMessages: Json[] = [{ id: 'msg_scene_two', createdAt: 1700000000200, role: 'assistant' }, { id: 'msg_scene_one', createdAt: 1700000000100, role: 'user' }, { id: 7 }];
+const pinned = { openchamber: { context_obligatory_messages: pinnedMessages } };
+const said: Json[] = [{ id: 'msg_scene_one', type: 'user', text: ' First words ', time: { created: 1700000000100 } }, { id: 'msg_scene_two', type: 'assistant', content: [{ type: 'text', text: 'Reply' }, { type: 'tool', id: 'x' }, { type: 'text', text: ' more ' }], time: { created: 1700000000200 } }];
 const keeps = (id: string, where: string, more: Partial<Scene> = {}): Scene => ({
-  id, chats: [{ ...chat(S, { directory: where, metadata: pinned }), messages: said } as Control], steps: [
+  id, chats: [{ ...chat(S, { directory: where, metadata: pinned }), messages: said }], steps: [
     { opencode: { do: 'compact', id: S } }, { until: { sent: `/${S}/synthetic` } }, { sleep: 300 },
     { opencode: { do: 'compact', id: S } }, { sleep: 400 }, { path: `/api/openchamber/sessions/${S}/metadata` },
   ], ...more,
@@ -85,7 +91,6 @@ const far = { sessionId: 'ses_remote01', chosenByAuto: true };
 const hub = (action: string, input: Json, more: Partial<Ask> = {}) => ctl(action, input, { as: 'hub', ...more });
 const mine = { keep: { id: 'sessionId' } };
 scenes.push(
-  // The owner of this computer closed it to agents of the other one.
   scene('hub-turned-off-by-the-owner', [hub('models.list', {}), { path: '/api/client-auth/clients', keep: { hubClient: 'clients.0.id' }, aside: true },
     { method: 'PATCH', path: '/api/client-auth/clients/{{hubClient}}', body: { agentsOff: true }, aside: true }, hub('models.list', {}), { path: '/api/openchamber/node/agent-action', body: { action: 'models.list' }, as: 'hub' }, hub('session.create', { directory: '/p/project', prompt: 'Hello' })]),
   scene('hub-acts-like-the-owner', [
@@ -101,7 +106,6 @@ scenes.push(
     hub('session.send', { sessionId: '{{id}}', remoteOwner: { ...far, teamRules: 'New', rulesOnly: true } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Loose', remoteOwner: { sessionId: 'ses_other001', returnResult: false } }),
     hub('session.stop', { sessionId: '{{id}}' }), hub('session.stop', { sessionId: '{{id}}', remoteOwner: far }), hub('session.archive', { sessionId: '{{id}}' }), { path: `/api/openchamber/sessions/{{id}}/metadata` },
   ]),
-  // The child said it waits, and what it waits for is gone without a word. It is asked about that once.
   ...(['ended', 'nothing'] as const).map((kind) => scene(`hub-child-waits-for-${kind === 'ended' ? 'a-lost-command' : 'nothing'}`, [
     { opencode: { do: 'answer', match: '^GET .*/experimental/job', status: 200, body: { data: [] } } }, { opencode: { do: 'answer', match: '^GET .*/api/shell/', status: 404, body: { _tag: 'ShellNotFoundError', message: 'No such shell' } } },
     hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: far }, mine), { sleep: 500 },
@@ -109,7 +113,6 @@ scenes.push(
     { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Waiting' } }, { sleep: 100000 }, hub('session.status', { sessionId: '{{id}}', remoteOwner: far }),
     { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Nothing came' } }, { sleep: 20000 },
   ])),
-  // The user of this computer takes the chat over. The other one hears of it, followed or not.
   ...[true, false].map((follows) => scene(`hub-loses-a-chat${follows ? '' : '-it-asked-once'}`, [
     hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, ...(!follows && { ownWork: false }) } }, mine), { sleep: 500 }, { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } }, { sleep: 3000 },
     { method: 'POST', path: '/api/openchamber/sessions/{{id}}/metadata', body: { patch: { openchamber: { remoteOwner: null, kind: null } } } }, { sleep: 20000 }, hub('session.status', { sessionId: '{{id}}', remoteOwner: far }),

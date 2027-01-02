@@ -1,9 +1,7 @@
-// Waits that an extension declares: its service starts, checks and stops them.
 import type { Json } from '../../../model.ts';
 import type { Ask, Scene, Step } from '../../play.ts';
 import { CLOCK, S, T, chat, end, sent, tool, wait } from './kit.ts';
 
-// The service says what a file tells it to, and writes down what it is asked.
 const program = `
 import http from 'node:http';
 import fs from 'node:fs';
@@ -22,14 +20,15 @@ http.createServer(async (req, res) => {
 `;
 const answers = 'project/answers.json', diary: Step = { look: 'project/diary.txt' };
 const quietly = { fired: false };
-type Said = Record<string, { status?: number; body?: Json; rows?: Json[] }>;
+type Answer = { status?: number; body?: Json; rows?: Json[] };
+type Said = Record<string, Answer>;
 const words = (more: Said = {}) => JSON.stringify({ start: { body: { ok: true, state: { n: 1 }, label: 'build 7' } }, check: { rows: [quietly] }, stop: { body: { ok: true } }, ...more });
 const say = (more: Said): Step => ({ put: answers, text: words(more) });
 const waits: Json[] = [{ id: 'build', title: 'A build', description: 'the build ends', params: { number: { type: 'number', required: true }, name: { type: 'string' }, deep: { type: 'boolean' } }, interval: 10_000, stop: true },
   { id: 'plain', title: 'Anything', description: 'something happens', interval: 10_000 }];
 const manifest = (list: Json[]) => JSON.stringify({ name: '@acme/builds', version: '1.0.0', type: 'module', openchamber: { apiVersion: 1, contributes: {
   panel: { id: 'builds', name: 'Builds', icon: 'icon.svg', entry: 'index.html' }, service: { entry: 'service/main.mjs', runtime: 'host' }, waits: list } } });
-const files: Record<string, Json> = {
+const files = {
   'ext/builds/package.json': manifest(waits), 'ext/builds/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1h14v14H1z"/></svg>\n', 'ext/builds/index.html': '<!doctype html><title>Panel</title>\n',
   'ext/builds/service/main.mjs': program, [answers]: words(),
   'data/extensions.json': { paths: ['/p/ext/builds'], installedIds: { '/p/ext/builds': 'builds' }, sources: { '/p/ext/builds': 'zip' }, capabilityGrants: {}, storageIds: { builds: '00000000-0000-4000-8000-000000000001' } },
@@ -40,12 +39,14 @@ const mine = tool('wait.list');
 const start = (args: Json = { number: 7 }, more: Record<string, Json> = {}, from = S): Ask => tool('wait.start', { source: 'builds/build', args, ...more }, { keep: { wait: 'data.waiting.waitId' }, from });
 const plain = tool('wait.start', { source: 'builds/plain' }, { keep: { wait: 'data.waiting.waitId' } });
 const woken = sent('/synthetic', 20_000);
+const startArgs: Json[] = [{}, { number: 'x' }, { number: 7, strange: 1 }, { number: 7, deep: 'yes' }, 'x', null];
+const startAnswers: Answer[] = [{ body: { ok: false, error: 'No such build' } }, { body: { ok: false } }, { body: { ok: false, error: '' } }, { body: { ok: true, strange: 1 } }, { body: { ok: true, label: '' } }, { body: { ok: true, label: 'l'.repeat(81) } }, { body: { ok: true, state: 's'.repeat(5000) } }, { body: 'not json' }, { body: [] }, { status: 500, body: {} }, { body: { ok: true } }, { body: { ok: true, label: ' spaced ' } }];
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `wait-ext-${id}`, bundled: true, clock: CLOCK, chats: [chat(), chat(T)], files, steps, watch: ['^extension-waits\\.json$'], skip: ['^guest-services/'], quiet: ['guests-changed', 'tracker-providers-changed', 'source-control\\.activity'], ...more });
 
 export const scenes: Scene[] = [
   scene('before-consent', [mine, start(), allow(), mine, { path: '/api/guests/builds/enabled', method: 'PUT', body: { enabled: false } }, mine, start()]),
-  scene('starts', [allow(), mine, ...([{}, { number: 'x' }, { number: 7, strange: 1 }, { number: 7, deep: 'yes' }, 'x', null] as Json[]).map((args) => start(args)), tool('wait.start', { source: 'builds/missing' }), tool('wait.start', { source: 'nobody/build' }), start(), start({ number: 8, name: 'x', deep: true }), plain, list, mine, tool('wait.stop', { waitId: '{{wait}}' }), wait(500), diary, list]),
-  scene('start-answers', [allow(), ...([{ body: { ok: false, error: 'No such build' } }, { body: { ok: false } }, { body: { ok: false, error: '' } }, { body: { ok: true, strange: 1 } }, { body: { ok: true, label: '' } }, { body: { ok: true, label: 'l'.repeat(81) } }, { body: { ok: true, state: 's'.repeat(5000) } }, { body: 'not json' }, { body: [] }, { status: 500, body: {} }, { body: { ok: true } }, { body: { ok: true, label: ' spaced ' } }]).flatMap((answer) => [say({ start: answer }), start()]), list, diary]),
+  scene('starts', [allow(), mine, ...startArgs.map((args) => start(args)), tool('wait.start', { source: 'builds/missing' }), tool('wait.start', { source: 'nobody/build' }), start(), start({ number: 8, name: 'x', deep: true }), plain, list, mine, tool('wait.stop', { waitId: '{{wait}}' }), wait(500), diary, list]),
+  scene('start-answers', [allow(), ...startAnswers.flatMap((answer) => [say({ start: answer }), start()]), list, diary]),
   scene('fires', [allow(), start(), plain, say({ check: { rows: [{ fired: true, summary: 'Build 7 is green' }, quietly] } }), woken, wait(500), list, end(), wait(500), list, diary]),
   scene('fires-for-two-chats', [allow(), start(), start({ number: 8 }, {}, T), say({ check: { rows: [{ fired: true, summary: ' One ' }, { fired: true, summary: 'Two' }] } }), { until: { sent: '/synthetic', times: 2 }, within: 20_000 }, wait(500), list]),
   scene('changes', [allow(), start(), say({ check: { rows: [{ fired: false, state: { n: 2 }, label: 'half done' }] } }), wait(12_000), list, mine, wait(10_000), diary]),

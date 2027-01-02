@@ -1,4 +1,3 @@
-// Calls OpenCode makes with the token the server gave it.
 import type { Json } from '../../model.ts';
 import type { Ask, Scene } from '../play.ts';
 
@@ -19,12 +18,10 @@ export const scenes: Scene[] = [
     call('agent-tool', {}, { raw: '{' }), call('agent-tool', {}, { body: undefined, raw: 'x', type: 'text/plain' }), { path: '/api/openchamber/agent-tool', headers, as: 'none' },
     { ...tool('session.list'), as: 'owner' }, { ...tool('session.list'), as: 'hub' },
   ] },
-  // A worker of a squad talks to its squad only. It reads its machine with the tools it has.
   { id: 'agent-tool-squad-worker', chats: [chat(S, { metadata: { openchamber: { kind: 'workflow-agent', poolId: 'pool_scene1', poolFence: 'fence', parentID: T } }, permissions: [{ action: 'openchamber_usage', resource: '*', effect: 'deny' }] }), chat(T)], steps: [
     tool('session.create', { prompt: 'Go' }), tool('session.send', { sessionId: T, prompt: 'Hello' }), tool('session.list'), tool('projects.list'), tool('usage.list', {}, {}, 'openchamber_usage'), tool('usage.list'),
     tool('knowledge.show', {}, {}, 'openchamber_knowledge'), tool('session.list', {}, { sessionID: 'ses_scene0009' }),
   ] },
-  // The calling chat stands in for an address that was left out.
   { id: 'agent-tool-own-chat', chats: [chat(), chat(T, { metadata: { openchamber: { kind: 'operator-child', parentID: S } } })], steps: [
     tool('session.link', { url: 'https://example.test/one', title: 'One' }), tool('session.track'), tool('session.markDone'), tool('session.list', { mine: true }), tool('session.list', { peers: true }),
   ] },
