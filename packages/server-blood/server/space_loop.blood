@@ -394,6 +394,7 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let watch = std.sync.Mutex.new(SpaceWatch {})
     defer { let _ = watch.into_inner() }
     let asks = std.sync.Channel.new<SpaceJob>(1024)
+    let seeks = std.sync.Channel.new<SpaceJob>(1024)
     let tasks = std.sync.Channel.new<SpaceTask>(256)
     // Spaces were turned on.
     let keeping = std.sync.Channel.new<u8>(1)
@@ -401,6 +402,7 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     defer keeping.release()
     defer following.release()
     defer asks.release()
+    defer seeks.release()
     defer tasks.release()
     provide { SpaceFacts(config, hub) } {
         space_start(config, hub)
@@ -422,12 +424,23 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 lanes.push_linear(fork { loop {
                     turn_over()
                     let ask = asks.recv() ?? break
-                    if !ask.machine.is_empty() {
-                        if machine_book(config) is .Some(book) { let _ = machine_sample(config,pages,book,ask.id,ask.machine,false,false,true) }
-                        pages.with_mutex { mut p => let _ = p.machine_live.sought.remove(ask.machine) }
-                        continue
-                    }
                     if SpaceIO.pending(ask.serial) == 1 { SpaceIO.resolve(ask.serial, space_grant_wire(hub, ask.id)) }
+                } })
+            }
+            // Machines have lanes of their own: one that does not answer takes up to 15 s and would hold the spaces back.
+            let seekers = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+            for _ in 0..4 {
+                seekers.push_linear(fork { loop {
+                    turn_over()
+                    let ask = seeks.recv() ?? break
+                    if space_closed(pages) { break }
+                    if machine_book(config) is .Some(book) { let _ = machine_sample(config,pages,book,ask.id,ask.machine,false,false,true) }
+                    // The pause counts from the end, or those who wait for this look would only start the next one.
+                    let done = std.sys.Clock.now()
+                    pages.with_mutex { mut p =>
+                        p.machine_live.asked.insert(ask.machine.clone(),done)
+                        let _ = p.machine_live.sought.remove(ask.machine)
+                    }
                 } })
             }
             for _ in 0..8 { lanes.push_linear(fork { loop { turn_over(); let task = tasks.recv() ?? break; space_job(hub, task) } }) }
@@ -444,7 +457,7 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 }
                 if on && !was { let _ = keeping.try_send(1); let _ = following.try_send(1) }
                 was = on
-                for ask in pages.with_mutex({ mut p => std.mem.take(mut p.space_jobs) }) { let _ = asks.send(ask.clone()) }
+                for ask in pages.with_mutex({ mut p => std.mem.take(mut p.space_jobs) }) { let _ = if ask.machine.is_empty() { asks.send(ask.clone()) } else { seeks.send(ask.clone()) } }
                 for task in hub.shared.with_mutex({ mut s => std.mem.take(mut s.jobs) }) { let _ = tasks.send(task.clone()) }
                 space_tell_windows(hub, pages, watch)
                 let news = watch.with { mut w => std.mem.take(mut w.news) }
@@ -462,6 +475,9 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
             keeping.close()
             following.close()
             asks.close()
+            seeks.close()
+            // A silent machine must not hold up the stop.
+            seekers.drain_with { move lane => std.tasks.Task.cancel(move lane) }
             tasks.close()
             lanes.drain_with { move lane => std.tasks.Task.join_ok<()>(move lane) }
         }

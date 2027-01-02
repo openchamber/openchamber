@@ -121,7 +121,7 @@ priv fn settings_awaited(meta: http.RequestMeta, req: http.Request, config: Acce
     desktop_refresh(mut scope,pages)
     let state = scope_state(pages,fields.clone(),meta.conn_id)
     let (verdict,_) = space_entry(meta,req,fields,config,scope,false,session,state)
-    if !(verdict is .Proceed) { return false }
+    if !(verdict is .Proceed) && carried_hub(req,fields,config).is_none() { return false }
     let now = std.sys.Clock.now()
     pages.with_mutex { mut p =>
         if p.admission.closed { return false }

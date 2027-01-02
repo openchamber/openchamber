@@ -487,6 +487,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move relays)
                 // A silent OpenCode must not hold up the stop.
                 std.tasks.Task.cancel(move dreams)
+                std.tasks.Task.cancel(move opened)
                 std.tasks.Task.join_ok<()>(move lead_reviews)
                 std.tasks.Task.join_ok<()>(move monitoring)
                 uploads.close()
@@ -524,7 +525,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move returns)
                 std.tasks.Task.join_ok<()>(move sleeper)
                 std.tasks.Task.join_ok<()>(move warmer)
-                std.tasks.Task.join_ok<()>(move opened)
                 std.tasks.Task.join_ok<()>(move switches)
                 std.tasks.Task.join_ok<()>(move shells)
                 std.tasks.Task.join_ok<()>(move folders)
