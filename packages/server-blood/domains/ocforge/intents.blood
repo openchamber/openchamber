@@ -198,7 +198,10 @@ pub fn standard_intent(provider: str, route: str, input: std.json.Value, context
         "/pr/reviewers" => {
             needs_number(context)?
             let rows = name_list(g(input, "reviewers"), count(g(describe(provider), "limits"), "reviewersMax"))?
-            for id in rows { if if provider == "github" { broken_line(id) } else { !all_digits(id) } { fail mutation_err("reviewers are invalid") } }
+            // An extension says itself whether its people are numbers or names.
+            let wanted = t(g(describe(provider), "limits"), "reviewerId")
+            let named_people = provider == "github" || provider.starts_with("ext-") && !wanted.contains("d{1,20}")
+            for id in rows { if if named_people { broken_line(id) } else { !all_digits(id) } { fail mutation_err("reviewers are invalid") } }
             named(kind, "reviewers", rows)
         },
         "/pr/labels" => { needs_number(context)?; named(kind, "labels", name_list(g(input, "labels"), count(g(describe(provider), "limits"), "labelsMax"))?) },

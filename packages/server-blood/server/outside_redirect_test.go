@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,5 +33,28 @@ func TestOutsideRedirectKeepsCredentialsAtHome(t *testing.T) {
 	reply, _ := outsideFetch(context.Background(), outsideRequest{URL: home.URL + "/start", Method: "GET", Follow: true, TimeoutMS: 5000, Limit: 1000, Headers: [][2]string{{"Authorization", "a"}, {"Cookie", "b"}}}, nil)
 	if reply.Error != "" || heard["home/start"] != "ab" || heard["home/here"] != "ab" || heard["away/there"] != "" || heard["home/end"] != "" {
 		t.Fatal(reply.Error, heard)
+	}
+}
+
+// fetch sends a PUT again with its body after 301 and after the 307 that follows it. Go alone would send a GET.
+func TestRedirectedPutKeepsItsBody(t *testing.T) {
+	heard := []string{}
+	var home *httptest.Server
+	home = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		heard = append(heard, r.Method+" "+string(body)+" "+r.Header.Get("Content-Type"))
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, home.URL+"/second", http.StatusMovedPermanently)
+		case "/second":
+			http.Redirect(w, r, home.URL+"/third", http.StatusTemporaryRedirect)
+		case "/third":
+			http.Redirect(w, r, home.URL+"/end", http.StatusSeeOther)
+		}
+	}))
+	defer home.Close()
+	outsideFetch(context.Background(), outsideRequest{URL: home.URL + "/start", Method: "PUT", HasBody: true, Follow: true, TimeoutMS: 5000, Limit: 1000, Headers: [][2]string{{"Content-Type", "text/x"}}}, []byte("words"))
+	if want := "[PUT words text/x PUT words text/x PUT words text/x GET  ]"; fmt.Sprint(heard) != want {
+		t.Fatal(heard)
 	}
 }

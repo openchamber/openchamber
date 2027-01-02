@@ -41,7 +41,7 @@ priv fn hub_ask(h: Hub, want: Want) -> Ask needs { Host } {
     let rows: Vec<str> = []
     for (key, value) in want.query { rows.push("$key=${if key == "q" { std.text.join([component(x) for x in value.split("+")], "+") } else { component(value) }}") }
     let url = "${hub_api(h.host)}${want.path}${if rows.is_empty() { "" } else { "?${std.text.join(rows, "&")}" }}"
-    if want.path == "/graphql" && url.ends_with("/api/v3/graphql") { url = "${cut(url, 0, url.len() - 11)}graphql" }
+    if want.path == "/graphql" && url.ends_with("/api/v3/graphql") { url = "${cut(url, 0, url.len() - 10)}graphql" }
     let headers: Vec<(str, str)> = [("accept", want.accept.clone()), ("user-agent", HUB_AGENT), ("authorization", "${if h.token.split(".").len() == 3 { "bearer" } else { "token" }} ${h.token}")]
     let body: Option<Vec<u8>> = .None
     if want.body.is_object() { body = .Some(std.bytes.of_str(dump(want.body))); headers.push(("content-type", "application/json; charset=utf-8")) }
