@@ -47,21 +47,11 @@ priv fn tree_ask(id: u32, config: Access, folder: str, body: std.json.Value, hom
         }
         let ready = pull_prepare(scope, scope.root, home, body, true, pages) { data, wish =>
             let look = http.RequestMeta { request_id: asked.request_id, conn_id: asked.conn_id, route_id: 270 }
-            owner.with { mut state => tree_queued(mut state, bound, .Commit, data, place, scope, home, look, pages, mut pin, wish) }
+            tree_queued(owner, bound, .Commit, data, place, scope, home, look, pages, mut pin, wish)
         }
         match ready { .Ok(plan) => { input = plan.body.clone(); pull = plan.pull.clone() }, .Err(answer) => return answer.clone() }
     }
-    owner.with { mut state =>
-        repo_select(mut state, scope.root)
-        if state.checkout.is_none() {
-            state.checkout = .Some(bound.clone())
-            state.queue = .Some(ocrepo.Writes.new(bound))
-        }
-        if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
-        let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
-        let q = queue.clone()
-        let result = git_apply(mut q, bound, .Commit, input, tree, scope, home, meta, pages, mut pin, false, false, pull)
-        state.queue = .Some(move q)
-        move result
-    }
+    if !repo_known(owner, scope.root, bound) { return problem(409, "Checkout changed") }
+    let q = ocrepo.Writes.new(bound)
+    git_apply(mut q, bound, .Commit, input, tree, scope, home, meta, pages, mut pin, false, false, pull)
 }

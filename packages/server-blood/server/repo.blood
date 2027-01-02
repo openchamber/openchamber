@@ -7,27 +7,61 @@ priv fn repo_route(id: u32) -> bool { (id >= 220 && id <= 229) || git_write_rout
 priv struct RepoOwner {
     root: str = ""
     checkout: Option<ocrepo.Checkout> = .None
-    queue: Option<ocrepo.Writes> = .None
-    parked: Map<str, RepoSlot> = Map.new()
+    parked: Map<str, ocrepo.Checkout> = Map.new()
+    // Writes to the index of one checkout run in the order they came. Others never wait for them.
+    turns: Map<str, RepoTurns> = Map.new()
     // Connected accounts have been given their profiles.
     filled: bool = false
 }
 
-priv struct RepoSlot {
-    checkout: Option<ocrepo.Checkout> = .None
-    queue: Option<ocrepo.Writes> = .None
-}
+@derive(Copy)
+priv struct RepoTurns { given: u64 = 0, done: u64 = 0 }
 
-// One folder at a time. The others keep their checkout and queue here.
+// One folder at a time. The others keep their checkout here.
 priv fn repo_select(mut state: RepoOwner, root: str) {
     if state.root == root { return }
     if state.checkout.is_some() {
-        state.parked.insert(state.root.clone(), RepoSlot { checkout: state.checkout.clone(), queue: state.queue.clone() })
+        if state.checkout is .Some(known) { state.parked.insert(state.root.clone(), known.clone()) }
     }
-    let slot = state.parked.remove(root) ?? RepoSlot {}
+    let known = state.parked.remove(root)
     state.root = root.clone()
-    state.checkout = slot.checkout.clone()
-    state.queue = slot.queue.clone()
+    state.checkout = known
+}
+
+// The checkout a folder had first. Holds the lock of all repositories for a moment only.
+priv fn repo_known(owner: std.sync.Mutex<RepoOwner>, root: str, bound: ocrepo.Checkout) -> bool {
+    owner.with { mut state =>
+        repo_select(mut state, root)
+        if state.checkout.is_none() { state.checkout = .Some(bound.clone()) }
+        state.checkout == .Some(bound.clone())
+    }
+}
+
+// Waits until every index write that came before `turn` has ended.
+priv fn repo_wait(owner: std.sync.Mutex<RepoOwner>, bound: ocrepo.Checkout, turn: u64, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { std.sys.Clock } {
+    while owner.with({ mut state => (state.turns.get_cloned(bound.git_dir) ?? RepoTurns {}).done < turn }) {
+        if !call_live(pages, meta) { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+    }
+    true
+}
+
+priv fn repo_turn(owner: std.sync.Mutex<RepoOwner>, bound: ocrepo.Checkout) -> u64 {
+    owner.with { mut state =>
+        let turns = state.turns.get_cloned(bound.git_dir) ?? RepoTurns {}
+        turns.given += 1
+        state.turns.insert(bound.git_dir.clone(), turns)
+        turns.given - 1
+    }
+}
+
+priv fn repo_turned(owner: std.sync.Mutex<RepoOwner>, bound: ocrepo.Checkout) {
+    owner.with { mut state =>
+        let turns = state.turns.get_cloned(bound.git_dir) ?? RepoTurns {}
+        turns.done += 1
+        state.turns.insert(bound.git_dir.clone(), turns)
+    }
 }
 
 priv fn repo_text(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
@@ -147,10 +181,8 @@ priv fn repo_set(context: ocrepo.Context, op: ocrepo.Operation, config: Access, 
     defer dir.close_quiet()
     let fd = ocdirlock.lock_target(dir) ?? return problem(409, "Checkout changed")
     defer ocdirlock.release(move fd)
-    let deadline = std.sys.Clock.now() + 2000000000
     while (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
         if !call_live(pages, meta) { return problem(401, "Authentication required") }
-        if std.sys.Clock.now() >= deadline { return problem(409, "Repository busy") }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
     if !repo_live(config, meta, pages) || repo_bind(config.root) != context.checkout {
@@ -261,10 +293,19 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         context.checkout = repo_bind(root)
         if id < 228 && context.checkout.is_none() { return problem(409, "Checkout unavailable") }
     }
+    if id == 227 {
+        let .Some(checkout) = context.checkout else { return problem(409, "Checkout unavailable") }
+        if !repo_known(owner, config.root, checkout) || !ocrepo.current(checkout) { return problem(409, "Checkout changed") }
+        if directory(home).is_empty() { return problem(503, "Git configuration unavailable") }
+        // Every change to a repository there needs the launcher's grant.
+        if (std.os.target() is .Windows) && !config.git_writes { return problem(403, "Git writes not authorized") }
+        let writes = ocrepo.Writes.new(checkout)
+        return repo_set(context, op, config, meta, pages, mut writes)
+    }
     owner.with { mut state =>
         repo_select(mut state, config.root)
         if !repo_live(config, meta, pages) { return problem(403, "Owner access required") }
-        if (id == 224 || id == 225 || id == 227) && directory(home).is_empty() {
+        if (id == 224 || id == 225) && directory(home).is_empty() {
             return problem(503, "Git configuration unavailable")
         }
         if id == 220 && !state.filled {
@@ -273,25 +314,13 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         }
         let resolved = context.clone()
         if context.checkout is .Some(checkout) {
-            if state.checkout.is_none() {
-                state.checkout = context.checkout.clone()
-                state.queue = .Some(ocrepo.Writes.new(checkout))
-            }
+            if state.checkout.is_none() { state.checkout = context.checkout.clone() }
             if state.checkout != context.checkout || !ocrepo.current(checkout) { return problem(409, "Checkout changed") }
             if id == 229 {
                 if repo_worktree(checkout, home, config) is .Some(root_path) {
                     resolved.worktree_root = root_path.clone()
                 }
                 if !repo_live(config, meta, pages) || !ocrepo.current(checkout) { return problem(409, "Checkout changed") }
-            }
-            if id == 227 {
-                // Every change to a repository there needs the launcher's grant.
-                if (std.os.target() is .Windows) && !config.git_writes { return problem(403, "Git writes not authorized") }
-                let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
-                let writes = queue.clone()
-                let result = repo_set(context, op, config, meta, pages, mut writes)
-                state.queue = .Some(move writes)
-                return move result
             }
         }
         repo_result(ocrepo.apply(resolved, op))

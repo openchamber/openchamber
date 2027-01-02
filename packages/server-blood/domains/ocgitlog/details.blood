@@ -75,10 +75,9 @@ priv fn changes_for(reader: std.ffi.MutPtr<u8>, file: str) -> Files needs { Nati
             // Counting the lines of every other file could take seconds.
             provide { std.mem.Arena } {
                 let at = Native.find(reader, cstr(file)?)
-                if at < 0 { fail .Read }
-                first = at.to_u64()
+                // The one new file may lie in a folder of that name.
+                if at < 0 { count = compare(reader, file, "", 0)? } else { first = at.to_u64(); count = first + 1 }
             }
-            count = first + 1
         }
     }
     for i in first..count {

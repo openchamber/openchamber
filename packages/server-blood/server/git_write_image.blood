@@ -23,6 +23,11 @@ priv fn tree_pin_list_valid(value: str) -> bool {
     true
 }
 
+// Only a change of the index waits for the others of its checkout, as under web.
+priv fn git_index_route(id: u32) -> bool { id >= 235 && id <= 239 }
+// Lists of stashes and conflicts and a look at a worktree that could be made change nothing and wait for nobody.
+priv fn git_look_route(id: u32) -> bool { id == 249 || id == 250 || id == 261 || id == 270 || id == 271 }
+
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
     creating: bool = false, pull: octree.Pull = octree.Pull {}) -> http.Response
@@ -38,7 +43,8 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     // A hook or a large checkout takes as long as it needs, and the next write waits for it.
     let deadline = std.u64.MAX
     let begun = git_begun(meta)
-    while (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
+    // A commit whose hook takes minutes must not stop work in the other checkouts of the repository.
+    while !git_index_route(meta.route_id) && !git_look_route(meta.route_id) && (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
         if !call_live(pages, begun) { return problem(401, "Authentication required") }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
@@ -389,42 +395,31 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
     if (meta.route_id == 270 || meta.route_id == 272) && tree is .Some(scope) && !(data.get("changeRequestSource") ?? .Null).is_null() {
         let ready = pull_prepare(config, selected, home, data, meta.route_id == 272, pages) { body, asked =>
             let look = http.RequestMeta { request_id: meta.request_id, conn_id: meta.conn_id, route_id: 270 }
-            owner.with { mut state => tree_queued(mut state, bound, op, body, scope, config, home, look, pages, mut pin, asked) }
+            tree_queued(owner, bound, op, body, scope, config, home, look, pages, mut pin, asked)
         }
         match ready { .Ok(plan) => { data = plan.body.clone(); pull = plan.pull.clone() }, .Err(answer) => return answer.clone() }
     }
-    owner.with { mut state =>
-        repo_select(mut state, config.root)
-        if state.checkout.is_none() {
-            state.checkout = .Some(bound.clone())
-            state.queue = .Some(ocrepo.Writes.new(bound))
-        }
-        if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
-        let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
-        let q = queue.clone()
-        let marked = meta.route_id == 274 || meta.route_id == 275
-        let before = if marked { std.sys.Fs.read_text("${bound.common_dir}/config") ?? "" } else { "" }
-        let result = git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating, pull)
-        if marked && (std.sys.Fs.read_text("${bound.common_dir}/config") ?? "") != before { tree_push(config, pages, config.root, 1) }
-        state.queue = .Some(move q)
-        move result
+    if !repo_known(owner, config.root, bound) { return problem(409, "Checkout changed") }
+    let q = ocrepo.Writes.new(bound)
+    if git_index_route(meta.route_id) {
+        let turn = repo_turn(owner, bound)
+        defer repo_turned(owner, bound)
+        if !repo_wait(owner, bound, turn, git_begun(meta), pages) { return problem(401, "Authentication required") }
+        return git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating, pull)
     }
+    let marked = meta.route_id == 274 || meta.route_id == 275
+    let before = if marked { std.sys.Fs.read_text("${bound.common_dir}/config") ?? "" } else { "" }
+    let result = git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating, pull)
+    if marked && (std.sys.Fs.read_text("${bound.common_dir}/config") ?? "") != before { tree_push(config, pages, config.root, 1) }
+    move result
 }
 
 // One look at a worktree that could be made, in the line of everything that changes the repository.
-priv fn tree_queued(mut state: RepoOwner, bound: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, scope: TreeScope, config: Access, home: str,
+priv fn tree_queued(owner: std.sync.Mutex<RepoOwner>, bound: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, scope: TreeScope, config: Access, home: str,
     meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, pull: octree.Pull) -> http.Response
     needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna } {
-    repo_select(mut state, bound.root)
-    if state.checkout.is_none() {
-        state.checkout = .Some(bound.clone())
-        state.queue = .Some(ocrepo.Writes.new(bound))
-    }
-    if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
-    let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
-    let q = queue.clone()
-    let result = git_apply(mut q, bound, op, body, .Some(scope.clone()), config, home, meta, pages, mut pin, false, false, pull)
-    state.queue = .Some(move q)
-    move result
+    if !repo_known(owner, bound.root, bound) { return problem(409, "Checkout changed") }
+    let q = ocrepo.Writes.new(bound)
+    git_apply(mut q, bound, op, body, .Some(scope.clone()), config, home, meta, pages, mut pin, false, false, pull)
 }
