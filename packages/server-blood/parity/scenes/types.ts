@@ -1,4 +1,3 @@
-// Format of parity scenes. See git-parity-notes/SPEC.md.
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export type Step = {
   method?: string; path?: string;

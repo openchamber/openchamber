@@ -1,5 +1,3 @@
-// The daily check of source control and trackers. Everything that is not a broken answer of a service, and
-// every twelfth of those: they go through the same few rules, and all of them take half an hour.
 import type { Scene } from '../scenes.ts';
 import activity from './scm-activity.ts';
 import hosts from './scm-ext-hosts.ts';

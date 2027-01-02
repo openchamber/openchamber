@@ -1,5 +1,4 @@
-// Gerrit: every read and write it offers, what it refuses, and what happens when it answers badly.
-import { home, account, signedIn, repository, url, context, look, tip, type Answer, type Json, type Scene, type World } from '../scm/build.ts';
+import { home, account, signedIn, repository, url, context, look, tip, type Answer, type Json, type JsonObject, type Scene, type World } from '../scm/build.ts';
 import { sweep, type Read, type Write } from '../scm/sweep.ts';
 
 const head = tip, mid = '2'.repeat(40), old = '1'.repeat(40), other = 'c'.repeat(40);
@@ -21,7 +20,6 @@ const exact = (method: string, path: string, params: Query = {}) => `${method} $
 const wild = (method: string, path: string) => `${method} ${srv}${path}?*`;
 const only = (...keys: string[]) => new RegExp(`^(?:${keys.map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`);
 
-// Gerrit answers JSON behind its XSSI line; some endpoints answer plain base64 text.
 const gerrit = (value: Json, status = 200, headers: Record<string, string> = {}): Answer => ({
   status, text: ")]}'\n" + JSON.stringify(value), headers: { 'content-type': 'application/json', ...headers },
 });
@@ -30,7 +28,7 @@ const encoded = (text: string): Answer => ({
 });
 const noContent: Answer = { status: 204, text: '' };
 
-const person = (id: number, login: string, more: Record<string, Json> = {}): Record<string, Json> => ({
+const person = (id: number, login: string, more: Record<string, Json> = {}) => ({
   _account_id: id, username: login, name: `The ${login}`, email: `${login}@example.com`, avatars: [{ url: `https://example.com/${login}.png`, height: 32 }], ...more,
 });
 const alice = person(11000, 'alice'), bob = person(11001, 'bob'), carol = person(11002, 'carol'), ann = person(11003, 'ann'), dave = person(11004, 'dave');
@@ -48,7 +46,7 @@ const verified = {
   description: '', default_value: 0, optional: true,
 };
 
-const change = (number: number, more: Record<string, Json> = {}): Record<string, Json> => ({
+const change = (number: number, more: Record<string, Json> = {}) => ({
   id: `acme%2Fwidget~${number}`, triplet_id: `acme%2Fwidget~master~${changeId}`, project: 'acme/widget', branch: 'master',
   hashtags: [], change_id: `I${'b'.repeat(40)}`, subject: `Change ${number}`, status: 'NEW',
   created: '2026-10-22 17:52:13.000000000', updated: '2026-10-22 17:52:14.000000000', submittable: false, _number: number, owner: alice,
@@ -117,9 +115,9 @@ const c57 = change(57, {
 });
 const c5 = change(5, { subject: 'Merged change', status: 'MERGED', owner: ann, change_id: `I${'c'.repeat(40)}` });
 const c6 = change(6, { subject: 'Abandoned change', status: 'ABANDONED', change_id: `I${'d'.repeat(40)}` });
-const c7: Record<string, Json> = { project: 'acme/widget', branch: 'master', _number: 7, status: 'NEW', subject: 'Bare change', change_id: `I${'e'.repeat(40)}`, current_revision: head };
+const c7 = { project: 'acme/widget', branch: 'master', _number: 7, status: 'NEW', subject: 'Bare change', change_id: `I${'e'.repeat(40)}`, current_revision: head };
 
-const comments42 = {
+const comments42: JsonObject = {
   'src/login.js': [
     { id: 'c1', author: bob, patch_set: 3, line: 2, unresolved: false, updated: '2026-10-22 17:52:14.000000000', message: 'Nit: name this field.', commit_id: head },
     { id: 'c2', author: alice, patch_set: 3, line: 2, in_reply_to: 'c1', unresolved: true, updated: '2026-10-23 09:00:00.000000000', message: 'Done.', commit_id: head },
@@ -294,7 +292,6 @@ const writes: Write[] = [
 const first = 11000;
 const out: Scene[] = sweep({ provider: 'gerrit', first, world, reads, writes });
 
-// Routes Gerrit turns off answer 501; the retired account user route answers 410.
 const base = '/api/source-control/gerrit';
 const unsupported: Scene['steps'] = [
   ...['/issues/list', '/issues/get', '/issues/comments', '/references/labels', '/references', '/references/detail', '/references/status', `/uploads/${'0'.repeat(32)}/a.png`, '/me']
