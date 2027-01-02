@@ -102,28 +102,29 @@ const measure = replay ? written : results.get('0:old-old');
 if (!measure) throw new Error('The old pair was not played');
 if (record) writeFileSync(record, [...measure].flatMap(([scene, list]) => list.map((item) => `${JSON.stringify({ scene, ...item })}\n`)).join(''));
 const text = (list: Record[]) => list.map((item) => item.step);
+const known = new Set(accepted && existsSync(accepted) ? readFileSync(accepted, 'utf8').split('\n').filter(Boolean) : []);
 let total = 0;
 const lines: string[] = [];
 for (const [pair, found] of results) {
   if (pair === '0:old-old') continue;
-  let count = 0; let steps = 0;
+  const from = lines.length; let steps = 0;
   for (const [name, old] of measure) {
     const now = found.get(name) ?? [];
     steps += old.length;
-    if (text(old).join('\n') !== text(now).join('\n')) { count += 1; lines.push(`${pair} | ${name} | other steps | ${brief(text(old).filter((item) => !text(now).includes(item)))} | ${brief(text(now).filter((item) => !text(old).includes(item)))}`); }
+    if (text(old).join('\n') !== text(now).join('\n')) { lines.push(`${pair} | ${name} | other steps | ${brief(text(old).filter((item) => !text(now).includes(item)))} | ${brief(text(now).filter((item) => !text(old).includes(item)))}`); }
     for (const item of old) {
       const other = now.find((candidate) => candidate.step === item.step);
       if (!other) continue;
       const diffs: Diff[] = [];
       differences('', item.value, other.value, diffs);
-      for (const diff of diffs) { count += 1; lines.push(`${pair} | ${name} | ${item.step}${diff.name} | ${diff.old} | ${diff.now}`); }
+      for (const diff of diffs) { lines.push(`${pair} | ${name} | ${item.step}${diff.name} | ${diff.old} | ${diff.now}`); }
     }
   }
-  total += count;
-  console.log(`${pair}: ${steps} steps, ${count} differences`);
+  const all = lines.slice(from); const fresh = all.filter((line) => !known.has(line)).length;
+  total += fresh;
+  console.log(`${pair}: ${steps} steps, ${fresh} differences${fresh < all.length ? `, ${all.length - fresh} accepted` : ''}`);
 }
 if (accepted) {
-  const known = new Set(existsSync(accepted) ? readFileSync(accepted, 'utf8').split('\n').filter(Boolean) : []);
   const news = lines.filter((line) => !known.has(line));
   // An accepted line of a scene this run left out is not gone.
   const gone = [...known].filter((line) => !lines.includes(line) && mine(line.split(' | ')[1] ?? ''));
