@@ -395,8 +395,7 @@ function mapStatus(status: Status): string {
   return statusMap[status] || ' ';
 }
 
-// The two letters `git status` prints for each unmerged state of the Git API.
-const CONFLICT_CODES: Record<number, string> = { 12: 'AU', 13: 'UA', 14: 'DU', 15: 'UD', 16: 'AA', 17: 'DD', 18: 'UU' };
+const CONFLICT_CODES = new Map<number, string>([[12, 'AU'], [13, 'UA'], [14, 'DU'], [15, 'UD'], [16, 'AA'], [17, 'DD'], [18, 'UU']]);
 
 function getRepositoryRelativePath(repo: Repository, uri: vscode.Uri): string {
   return path.relative(repo.rootUri.fsPath, uri.fsPath).split(path.sep).join('/');
@@ -445,7 +444,7 @@ export async function getGitStatus(directory: string): Promise<GitStatusResult> 
   }
 
   for (const change of state.mergeChanges) {
-    const [index, workingDir] = CONFLICT_CODES[change.status] ?? 'UU';
+    const [index, workingDir] = CONFLICT_CODES.get(change.status) ?? 'UU';
     files.push({ path: getRepositoryRelativePath(repo, change.uri), index, working_dir: workingDir });
   }
 
@@ -462,7 +461,6 @@ export async function getGitStatus(directory: string): Promise<GitStatusResult> 
   };
 }
 
-/** The folder with this checkout's merge and rebase state: a linked worktree and a subfolder have none of their own at `.git`. */
 async function readGitDir(directory: string): Promise<string> {
   const result = await execGit(['rev-parse', '--absolute-git-dir'], directory);
   return result.exitCode === 0 ? result.stdout.trim() : path.join(directory, '.git');
@@ -1042,7 +1040,6 @@ const runPostCheckoutHook = async (directory: string): Promise<void> => {
     const result = await runGitCommand(directory, ['rev-parse', '--git-path', 'hooks']);
     if (!result.success) return;
     const printed = normalizeDirectoryPath(String(result.stdout || '').trim());
-    // A relative core.hooksPath is printed as it was written, relative to the worktree.
     hookDirectory = printed && path.resolve(directory, printed);
   } catch {
     return;
@@ -2575,7 +2572,6 @@ export async function stashGitChanges(directory: string, options: { message?: st
 }
 
 
-/** Subjects of the newest commits; a repository without commits has none. */
 export async function getGitLog(directory: string, { maxCount }: { maxCount: number }): Promise<{ all: Array<{ message: string }> }> {
   if ((await execGit(['rev-parse', '--verify', '-q', 'HEAD'], directory)).exitCode !== 0
     && (await execGit(['symbolic-ref', '-q', 'HEAD'], directory)).exitCode === 0) {

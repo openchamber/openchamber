@@ -11,6 +11,7 @@ import { patchSessionMetadata } from '@/sync/session-actions';
 import { useI18n } from '@/lib/i18n';
 import { beginReplySend, endReplySend, useReplySends } from './replySends';
 import { useChatQuoteHighlightApi, type ChatQuoteMark } from './hooks/chatQuoteHighlightStore';
+import type { JsonValue, Metadata } from '@/lib/opencode/model';
 
 interface SessionReplyOptionsProps {
   isMobile: boolean;
@@ -22,8 +23,8 @@ interface SessionReplyOptionsProps {
 
 const NO_MARKS: ChatQuoteMark[] = [];
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isRecord = (value: JsonValue | undefined): value is Metadata =>
+  value !== null && value !== undefined && !Array.isArray(value) && Object(value) === value;
 
 export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.memo(({ sessionId, directory, hidden, onSend, isMobile }) => {
   const { assist, replies, question } = useSessionAssistState(sessionId ?? '', directory);

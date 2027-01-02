@@ -8,13 +8,13 @@ export const DiffView = preloadableComponent(() => import('@/components/views/Di
 export const FilesView = preloadableComponent(() => import('@/components/views/FilesView'), (m) => m.FilesView);
 export const GuestPanelContent = preloadableComponent(() => import('./GuestPanelContent'), (m) => m.GuestPanelContent);
 
-const SURFACES: Partial<Record<ContextPanelMode, { preload: () => void }>> = {
-  git: GitView,
-  walkthrough: WalkthroughView,
-  diff: DiffView,
-  file: FilesView,
-};
+const SURFACES = new Map<ContextPanelMode, { preload: () => void }>([
+  ['git', GitView],
+  ['walkthrough', WalkthroughView],
+  ['diff', DiffView],
+  ['file', FilesView],
+]);
 
 export const preloadContextSurface = (mode: ContextPanelMode): void => {
-  (isPluginContextPanelMode(mode) ? GuestPanelContent : SURFACES[mode])?.preload();
+  (isPluginContextPanelMode(mode) ? GuestPanelContent : SURFACES.get(mode))?.preload();
 };

@@ -7,8 +7,6 @@ import { createServer } from 'node:https';
 import { networkInterfaces } from 'node:os';
 import { createInterface } from 'node:readline';
 
-// Run only through transfer.sh. Neither an ambient credential nor an external
-// Git or LFS server should be available to any of these processes.
 assert(Object.values(networkInterfaces()).flat().every(address => address.internal));
 const base = process.cwd();
 assert.equal(base, '/tmp/opencode');
@@ -103,7 +101,6 @@ function seed(name, directory) {
   }
   git(directory, 'add', '.gitattributes', 'asset.bin');
   git(directory, 'commit', '-qm', 'seed');
-  // Metadata written by a preceding authenticated git-lfs fetch.
   git(directory, 'config', 'lfs.repositoryformatversion', '0');
   git(directory, 'config', `lfs.${endpoint(name)}/info/lfs/.access`, 'basic');
 }

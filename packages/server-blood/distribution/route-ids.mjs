@@ -58,7 +58,6 @@ for (const file of readdirSync(directory, { withFileTypes: true })) {
 }
 
 function visit({ file, source, line }) {
-  // Addresses of one kind may answer under one ID when the router says so.
   for (const [, id] of source.matchAll(/^\s*b\.share_id\((\d+)\)$/gm)) shared.add(Number(id));
   for (const call of source.matchAll(calls)) {
     const location = `${file}:${line + source.slice(0, call.index).split('\n').length - 1}`;

@@ -1,6 +1,3 @@
-// Preload for the old backend: write down every route it registers with Express.
-//   OLD_ROUTES=/tmp/old-routes.tsv node stand.mjs web <checkout>
-// Routes behind a switch that is off in the stand are not registered and stay in the source list only.
 import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 

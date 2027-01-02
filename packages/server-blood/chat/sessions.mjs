@@ -236,7 +236,6 @@ export async function exerciseSessions(client) {
         frame.payload.data.sessionID === session)?.socket;
       assert.ok(current && !current.isClosed());
       await delay(Math.max(0, socketReadyAt() + 2100 - Date.now()));
-      // Heap enumeration can take longer than the reconnect deadline under CPU pressure.
       const lookup = performance.now();
       const { result } = await control.send('Runtime.evaluate', { expression: 'WebSocket.prototype' });
       const { objects } = await control.send('Runtime.queryObjects', { prototypeObjectId: result.objectId });

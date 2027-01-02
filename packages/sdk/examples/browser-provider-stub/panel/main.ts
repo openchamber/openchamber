@@ -16,7 +16,6 @@ host.onReady((context) => {
   root.append(strip);
 
   let url = '';
-  // What the page showed last. Comparing with it, not with the typed text, keeps an address the user is still typing.
   let reported = 'about:blank';
   const address = document.createElement('div');
   address.style.flex = '1';

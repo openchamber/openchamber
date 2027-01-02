@@ -1,5 +1,3 @@
-// A lead's files must survive a killed server and a package upgrade in either direction.
-// Usage: check-lead-stored.mjs <server that writes> [server that reads after the kill]
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -16,7 +14,6 @@ if (mode !== '--phase') {
   const root = mkdtempSync(join(tmpdir(), 'lead-stored-'));
   const store = join(root, 'metadata.json');
   writeFileSync(store, JSON.stringify({ openchamber: { lead: { at: 1 } } }));
-  // The upstream holds history and an admitted answer, as OpenCode does across our restart.
   const step = { id: 'msg_step', type: 'assistant', agent: 'build', model: { id: 'model', providerID: 'local' }, time: { created: 2 }, content: [] };
   const turn = { id: 'msg_turn', type: 'synthetic', time: { created: 1 }, text: 'Report', metadata: { source: 'openchamber-session' } };
   let answered;
@@ -51,7 +48,6 @@ if (mode !== '--phase') {
     assert.deepEqual(after.published, ['Saved while offline', 'Shown']);
     assert.deepEqual(after.refused, before.refused);
     assert.equal(sent, 0);
-    // Generated ids and clocks differ between runs, but equal values must stay equal.
     const ids = new Map();
     const text = JSON.stringify([before, after]).replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/g, id => ids.get(id) ?? (ids.set(id, `id${ids.size}`), ids.get(id)))
       .replace(/\b1[789]\d{11}\b/g, 'time').replaceAll(root, 'root');

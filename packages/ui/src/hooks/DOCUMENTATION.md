@@ -354,3 +354,7 @@ An empty list reads as "nothing available" and leaves a restored walkthrough pic
 Independent timers drew a frame per indicator. One clock groups updates in the same frame. Its two intervals divide evenly, so a counter beside a spinner updates on every fourth beat. The compositor plays the activity glyphs and the browser plays the shimmer mask, both without this clock (`components/ui/DOCUMENTATION.md`).
 
 `document.visibilityState` is unreliable in a WKWebView and desktop windows run with background throttling off. A surface kept mounted while hidden pauses through `PauseClock`. The chat column includes document visibility in that signal. A voice conversation keeps the live parts running while the clock pauses.
+
+### Hook notes
+
+A longer file keeps the colors of its patch until its hidden lines are expanded; a patch with three lines of context can start inside a docstring or comment, so the highlighter may take a closing marker for an opening one until the whole file backs the same diff. `useInitializationRetry` repeats a failed app initialization while wanted, and a new epoch restarts the attempts; the gap between attempts stays short because each attempt already waits for OpenCode on the server via a held health probe. When a server the phone already reached stops answering, `useUnreachableRouteRecheck` looks for it on its other saved routes now and once a minute because a restarted desktop listens on a new port and another server answering at the address in use starts the same search.

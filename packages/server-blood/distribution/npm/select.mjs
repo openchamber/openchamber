@@ -28,7 +28,6 @@ function repair(root, version) {
   return `Install it again:\n  npm install ${local ? '' : '-g --allow-scripts=@openchamber/web '}--include=optional --prefix ${prefix} ${spec}`;
 }
 
-// npm reports success after dropping a damaged optional dependency. Every entry point asks here first.
 export function platformComponent() {
   const require = createRequire(import.meta.url);
   const manifest = require.resolve('@openchamber/web/package.json');
@@ -61,8 +60,6 @@ function link(root, { name, root: native, pkg }) {
   symlinkSync(windows ? target : relative(dirname(path), target), path, windows ? 'junction' : undefined);
 }
 
-// npm deletes a rejected component only after every script has run, so its files can still look
-// complete here. It never links the command of such a component, and that is the only visible sign.
 function assertAccepted({ name, root, pkg }) {
   const { npm_config_user_agent: agent, npm_config_bin_links: links = 'true', npm_config_global: global } = process.env;
   const modules = dirname(dirname(root));

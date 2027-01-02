@@ -145,3 +145,7 @@ OpenChamber gives a service none of the host's environment. `TEAPOT_USAGE_URL` i
 ### Why the fake forge writes one hunk per modified file and mirrors Gitea's comment addresses
 
 The fake forge only modifies files, so each changed file is the whole file in one hunk, which is enough for the service's per-file split. Gitea answers a pull request comment with `pull_request_url` and an empty `issue_url`, and an issue comment the other way round; the fake copies that so `itemCommentPath` is exercised against the same field the real forge sends.
+
+### Panel state notes
+
+The browser provider stub compares against the last page shown rather than the typed text so an address the user is still typing stays in place; when the service is asleep the next action wakes it. The tasks demo board keeps edits, deletions and new tasks in storage above the built-in tasks.

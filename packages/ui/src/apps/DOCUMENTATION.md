@@ -292,3 +292,7 @@ The desktop moves a row at once and reconciles later (`useWorkingChangeActions`)
 ### Why the phone's repository rows do not fold and the clean ones open in place
 
 A 44px row with a fold chevron and a name is two targets in one finger's height, so a tap on a repository's row does one thing: it makes that repository active. The Staged and Changes headings under it still fold. The row of clean repositories opens in the list, as on the desktop, and scrolls its names into view: they are rows of the same list the user is scrolling, where a sheet would cover the files a repository is being picked next to.
+
+### Mobile connection notes
+
+The identity check decides for itself when saved headers may go out.

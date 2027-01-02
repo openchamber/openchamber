@@ -42,3 +42,7 @@ The report puts every JS path in one group:
 Tests with timers can fail once on a busy machine. Repeat the file before looking for a cause. Tests that start Bun need `OC_TEST_PATH` with its directory.
 
 The scripts ran on 31 December 2026 from a fresh clone of the public repository with the working tree on top. `pair.sh` ran with an older server archive, not yet with one from the current sources. `setup.sh` was not part of that run, its tools were already on the machine.
+
+### Layout and report notes
+
+`layout.mjs` places test files and helpers that no build contains beside a built server, accepts either a reference or installed `packages/web` directory, and keeps test paths relative to `server/` one level deeper in a build. Types-only dependencies ship in the package and would hide the real ones from tests. `report.mjs` maps each test file to the longest module path its name starts with or its first import, and classifies tests as gone or changed in main, passing with their version of the test, or failing on main itself.

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@/lib/opencode/model';
 import { applyNodeMarks, machineProjectOfSession, nodeProjectsOn, parseNodeMarks, useNodesStore } from './nodes-store';
 import { isDirectoryListIncomplete, isDirectoryOffline } from './liveness';
 
 const ID = 'a1b2c3d4e5f6';
 const OTHER = '0f0f0f0f0f0f';
 
-const wire = (overrides: Record<string, unknown> = {}) => ({
+const wire = (overrides: Record<string, JsonValue> = {}) => ({
   id: ID,
   name: 'island',
   state: 'complete',
@@ -21,7 +22,7 @@ afterEach(() => useNodesStore.getState().resetForRuntimeSwitch());
 
 describe('the nodes mark of the global session list', () => {
   test('keeps an offline icon only for the same server and accepts icon-only changes', () => {
-    const update = (changes: Record<string, unknown>) => {
+    const update = (changes: Record<string, JsonValue>) => {
       applyNodeMarks(parseNodeMarks([wire({ serverId: 'one', ...changes })]));
       return useNodesStore.getState().nodes.get(ID)?.icon;
     };

@@ -402,3 +402,13 @@ Memory). On the packaged arm64 build with a window open, 60 s idle, the app as
 a whole read 478 MiB with the server in main and 482 MiB with the service in one
 run, 525 against 471 in another, the GPU helper alone moving by 47 MiB between
 them: main fell from about 120 to 73 MiB and the service read 84 MiB.
+
+### Service lifecycle and environment notes
+
+The control server must let the app read why a server stops; on Windows a destroyed pipe drops what was just written. The notifier tolerates `spawn` failing when the machine is out of file handles because the next notification still gets its turn. The previous service closes its channel before ending, so its exit can arrive a moment later.
+
+A signed-in browser's URL key opens sockets from the packaged app's origin as it did on the Node server; a key nobody issued opens nothing. The server accepts requests before its OpenCode is up. Windows process listings are read in one PowerShell call because a question per process restarts PowerShell every time and busy Windows is slow at each start. The idle check uses a disposable home and private loopback like `blood-check.mjs`, and controls Core answers while exercising the real Blood work reader.
+
+`blood.mjs` names the launch-decided variables so values inherited from another OpenChamber terminal cannot reach the server; Windows environment names are case-insensitive, and two spellings of one name would reach the server. It mirrors `stripAppImageLauncherEnv` from host-shared because the packaged smoke check runs this file unbundled and cannot import it. The user environment combines the app environment with login-shell knowledge and both path folders because the app alone leaves out the shell path when its own already looks like the user's.
+
+Only one watcher is kept because the app service and Electron already watch the server. Background `openchamber serve` servers of versions that cannot share the profile, including the Node one, are taken over all-or-nothing on the same port and password; if one stays, as in a terminal or under a service manager, neither they nor this app could start. Windows cannot replace a program running from the app folder, and an AppImage's folder ends with the app. A server that starts right now signs its place a moment later. The failure reason must fit inside the app's 60 second wait for its service; a busy server on a cold disk answers the window late, and the update answer waits long enough to reach the browser that asked for it.

@@ -311,7 +311,6 @@ const toTimestamp = (value: unknown): number | null => {
     return value < 1_000_000_000_000 ? value * 1000 : value;
   }
   if (typeof value === 'string') {
-    // Cursor sends its billing dates as epoch milliseconds in a string.
     const parsed = /^\d{13}$/.test(value) ? Number(value) : Date.parse(value);
     return Number.isNaN(parsed) ? null : parsed;
   }
@@ -1713,6 +1712,8 @@ const cursorTeamMemberSpend = (teamSpend: unknown, userId: unknown): Record<stri
   return (members as Array<Record<string, unknown>>).find((member) => toNumber(member?.userId) === id) ?? null;
 };
 
+type CursorPlanUsage = { totalPercentUsed?: unknown };
+
 const cursorCreditsWindow = (credits: Record<string, unknown> | null): UsageWindow | null => {
   const balance = toNumber(credits?.balanceCents ?? credits?.totalBalanceCents ?? credits?.amountCents);
   return balance === null ? null : toUsageWindow({ usedPercent: null, windowSeconds: null, resetAt: null, valueLabel: `$${formatMoney(balance / 100)}` });
@@ -1769,7 +1770,8 @@ const fetchCursorQuota = async (): Promise<ProviderResult> => {
       const planName = (plan?.planInfo as Record<string, unknown> | undefined)?.planName;
       return buildResult({ providerId: 'cursor', providerName: planName ? `Cursor ${String(planName)}` : 'Cursor', ok: true, configured: true, usage: { windows } });
     }
-    const planUsage = usage.planUsage as Record<string, unknown>;
+    // SAFETY: the truthy check above guarantees usage.planUsage is present, and only totalPercentUsed is read through toNumber, which accepts any value.
+    const planUsage = usage.planUsage as CursorPlanUsage;
     const usedPercent = toNumber(planUsage.totalPercentUsed);
     return buildResult({ providerId: 'cursor', providerName: 'Cursor', ok: true, configured: true, usage: { windows: { billing_cycle: toUsageWindow({ usedPercent, windowSeconds: null, resetAt: toTimestamp(usage.billingCycleEnd) }) } } });
   } catch (error) { return buildResult({ providerId: 'cursor', providerName: 'Cursor', ok: false, configured: true, error: error instanceof Error ? error.message : 'Request failed' }); }
@@ -2215,6 +2217,7 @@ const fetchZhipuaiCodingPlanQuota = async (): Promise<ProviderResult> => {
       });
     }
 
+    // SAFETY: every ZaiPayload field is optional and read through nullable checks or coercion, so any JSON body follows the same failure path.
     const payload = await response.json() as ZaiPayload;
 
     const failure = zhipuaiEnvelopeError(payload);

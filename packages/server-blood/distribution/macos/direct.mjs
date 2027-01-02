@@ -60,7 +60,6 @@ if (action !== 'inputs') {
     assert.equal(readBinaryArchitecture(file, 'darwin'), arch, file);
     execFileSync('/usr/bin/codesign', ['--verify', '--strict', ...dryRun ? [] : ['-R', requirement], file]);
     const deps = execFileSync('/usr/bin/otool', ['-L', file], { encoding: 'utf8' }).trimEnd().split('\n').slice(1);
-    // otool -L lists a dylib's own LC_ID_DYLIB before its dependencies.
     if (file.startsWith(`${core}/`)) {
       const id = execFileSync('/usr/bin/otool', ['-D', file], { encoding: 'utf8' }).trimEnd().split('\n')[1];
       if (id && deps[0]?.trim().split(' (compatibility version')[0] === id) deps.shift();

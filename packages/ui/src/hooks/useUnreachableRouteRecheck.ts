@@ -8,12 +8,6 @@ import { afterDelay } from '@/lib/timing/afterDelay';
 
 const RECHECK_INTERVAL_MS = 60_000;
 
-/**
- * While a server the phone has already reached stops answering, looks for it on
- * its other saved routes, now and once a minute. A restarted desktop listens on
- * a new port, so the address in use can stay dead with the server back up.
- * Another server answering at the address in use starts the same search.
- */
 export const useUnreachableRouteRecheck = (recheck: (() => Promise<void>) | null): void => {
   const reached = useReachedCurrentServer();
   const unanswered = useServerAvailabilityStore((state) => state.unavailable === 'server');

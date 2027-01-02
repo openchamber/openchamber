@@ -1,5 +1,3 @@
-// node check-mac.mjs <holos-uk-v1|qwen3-tts-0.6b> <models dir> [expected backend]
-// Run from the folder where @openchamber/web is installed. Downloads the model when it is missing.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -21,7 +19,11 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 const engines = () => execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n')
   .map(line => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/)).filter(row => row && Number(row[2]) === process.pid && row[3].includes('python3.11'));
 const text = id === 'holos-uk-v1' ? 'Добрий день. Сьогодні гарна погода, і ми перевіряємо голос.' : 'Good afternoon. The weather is lovely today, and we are testing the voice.';
-const request = extra => ({ text, model: id, speakerId: 0, ...(id === 'holos-uk-v1' ? {} : { languageSample: text }), ...extra });
+const request = extra => {
+  const payload = { text, model: id, speakerId: 0, ...extra };
+  if (id !== 'holos-uk-v1') payload.languageSample = text;
+  return payload;
+};
 try {
   console.log(id, expected, Math.round(speechDownloadBytes(id) / 1e6), 'MB');
   await service.requestModelDownload(id);

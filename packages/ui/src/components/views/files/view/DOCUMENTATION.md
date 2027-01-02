@@ -203,3 +203,7 @@ original closure's evaluation time without moving the registration.
 Lazy component identities are created once per module load. Keeping them out
 of the preview hook preserves their lifetime and React Fast Refresh's
 component-only module boundary.
+
+### File view props notes
+
+A folder-bound view follows the chat on screen when no folder is set. A view waiting hidden for its chat to return takes no keys and writes nothing by itself.

@@ -35,8 +35,6 @@ for (const [dir, name] of [[path, id], [zip, 'archive-panel'], [git, 'git-panel'
 mkdirSync(`${checkout}/.git/refs/heads`, { recursive: true });
 writeFileSync(`${checkout}/.git/HEAD`, 'ref: refs/heads/main\n');
 writeFileSync(`${checkout}/.git/refs/heads/main`, `${'b'.repeat(40)}\n`);
-// Sparse fields written by web's writeExtensionStoreUnlocked. No web
-// grant, folder or notification setting authorizes the new snapshot.
 const legacy = {
   paths: [`${project}/missing`, mismatch, path, zip, git, old, ...duplicates, checkout],
   installedIds: { [path]: id, [zip]: 'archive-panel', [git]: 'git-panel', [mismatch]: 'other', [`${project}/missing`]: 'missing' },

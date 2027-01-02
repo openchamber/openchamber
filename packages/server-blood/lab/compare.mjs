@@ -1,5 +1,3 @@
-// Compare two probe results: status, content type and the shape of JSON answers.
-//   node compare.mjs <web.jsonl> <blood.jsonl> [table.tsv]
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const load = (file) => new Map(readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line))

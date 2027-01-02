@@ -176,7 +176,6 @@ function createAccount(account: Account, origin: string, channels: Map<string, B
         flow.approved = true;
         return new Response('Device authorized');
       }
-      // The visitor is always signed in here. The service sends a browser only to an address the machine advertised.
       if (path === '/v1/auth/instance-login') {
         const machine = machineOf(searchParams.get('instance'));
         const redirect = searchParams.get('redirect_uri') ?? '', challenge = searchParams.get('code_challenge') ?? '';
@@ -232,8 +231,10 @@ function createAccount(account: Account, origin: string, channels: Map<string, B
         if (!entry) return missing();
         const own = entry.deviceId === device, member = wraps.has(device);
         if (action ? action === 'reveal' ? !own : action === 'fail' ? !own && !member : !member : !own) return denied();
-        if (req.method === 'GET' && !action) return json({ status: state(entry), challenge: entry.challenge ?? null, reveal: entry.reveal ?? null,
-          ...state(entry) === 'approved' ? { wrap: wraps.get(device) } : {} });
+        if (req.method === 'GET' && !action) {
+          const answer = { status: state(entry), challenge: entry.challenge ?? null, reveal: entry.reveal ?? null };
+          return json(state(entry) === 'approved' ? { ...answer, wrap: wraps.get(device) } : answer);
+        }
         if (state(entry) !== 'pending') return json({ error: 'enrolment_not_pending', status: state(entry) }, { status: 409 });
         if (req.method === 'DELETE' && !action) {
           entry.status = 'cancelled';
@@ -418,11 +419,8 @@ function createAccount(account: Account, origin: string, channels: Map<string, B
     get incarnation() { return incarnation; },
     get interrupted() { return interrupted; },
     interruptNext(device: string) { interrupt = device; },
-    // Every request answers 503 while the service is down.
     set down(value: boolean) { down = value; },
-    // The owner's access changed: the next heartbeat ends earlier sessions.
     bumpEpoch() { bump++; },
-    // Who signs in at instance-login. Undefined means the owner.
     set visitor(value: Visitor | undefined) { visitor = value; },
     allowCallback(url: string) { allowed.add(url); },
     setOnline(device: string, online: boolean) { if (online) offline.delete(device); else offline.add(device); },
@@ -430,7 +428,6 @@ function createAccount(account: Account, origin: string, channels: Map<string, B
       devices: devices.map(d => ({ id: d, ...info.get(d), live: live().includes(d), keys: wraps.has(d), channel: channels.has(d), beat: beats.get(d) ?? null })),
       enrolments: [...enrolments.values()].map(e => ({ id: e.id, deviceId: e.deviceId, status: state(e), challenged: !!e.challenge, revealed: !!e.reveal })) }),
     release() { resume?.(); },
-    // A browser device never opens a channel.
     revoke(device: string, connected = true) {
       assert.ok(live().includes(device));
       assert.ok(!connected || channels.has(device), 'Revoked device must have an active notification channel');

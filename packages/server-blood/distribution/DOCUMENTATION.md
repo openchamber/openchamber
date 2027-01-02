@@ -541,3 +541,7 @@ One build can use a cache at a time. Parallel builds need separate directories.
 Compilers, the pinned dependency list and system headers and libraries select the
 store, so changing any of them starts from an empty one.
 
+
+### Distribution check notes
+
+Every extension page receives the guest page whether or not a release ships its own extensions. The command needs libsodium, which the server no longer links and a clean system lacks. OpenCode starts after the server already takes requests; only the package has a given binary so the system cannot stand in for it. The address belongs to the launch, not the shell that restarts it; people put addresses in shell profiles or services and the server must start with all of them, while a disposable profile never listens on the network and starts in a home of its own. Addresses of one kind may answer under one ID when the router says so.

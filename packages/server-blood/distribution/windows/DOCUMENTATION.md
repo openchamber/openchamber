@@ -274,3 +274,7 @@ downloads and remote model metadata. Verify all three in the linked server.
 Windows still excludes the supervised Account owner, project grants and
 Docker transport. Local clone and the guest release mirror still need
 Windows implementations.
+
+### Windows check notes
+
+OpenCode starts after the server already takes requests. Node's asynchronous remover handles Windows read-only files and reports the failing leaf. The extension check covers the key the previous server kept for the extension's profile, the key the plugin inside OpenCode received, and native paths written by the previous server; Git's smart protocol over HTTP is reached through a name the server lets extensions come from. `WINE_POWERSHELL` names a folder whose `powershell.exe` does DPAPI because Wine has none; Linux runs need a private Wine prefix and loopback-only network namespace. Folders created under `C:\` are writable by every account, and a commit from somebody else arrives on a branch of its own.

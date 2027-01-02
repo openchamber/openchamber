@@ -239,7 +239,6 @@ export const ContextSurfacePanes: React.FC = () => {
     ...fileEditors.keptSlots.filter((slot) => (
       contextPanelByDirectory[slot.directoryKey]?.tabs.some((tab) => tab.mode === 'file' && tab.targetPath)
     )),
-    // A frame that changes its place in the document reloads, so the order never follows the selection.
   ].sort((a, b) => a.id - b.id);
 
   const handleCloseEditorFile = React.useCallback((filePath: string) => {

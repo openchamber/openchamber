@@ -810,3 +810,7 @@ the first paint: the interface language is a `profile` setting (`locale`), so
 once the settings load, a language the person picked in any OpenChamber client
 replaces it. VS Code's display language stays in effect only while no client
 has saved one.
+
+### Git and quota provider notes
+
+Cursor sends its billing dates as epoch milliseconds in a string, and gift resets are optional metadata whose failures are ignored. `gitService` prints a relative `core.hooksPath` as written relative to the worktree, and keeps the two letters `git status` prints for each unmerged state of the Git API. The folder holding a checkout's merge and rebase state is not at `.git` for a linked worktree or subfolder. Subjects of the newest commits are absent in a repository without commits, and a failed status check is ignored.

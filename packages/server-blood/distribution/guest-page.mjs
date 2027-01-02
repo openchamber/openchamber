@@ -1,4 +1,3 @@
-// What every page of an extension gets from the server, whether or not a release carries extensions of its own.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GUEST_SCROLLBAR_CSS, GUEST_SCROLLBAR_SCRIPT } from '../../sdk/src/scrollbar-style.ts';

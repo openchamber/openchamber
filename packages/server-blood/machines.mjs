@@ -152,13 +152,15 @@ const core = moveLive ? { PATH: '/usr/bin:/bin', OPENCHAMBER_LOCAL_OPENCODE_BINA
   PATH: '', OPENCHAMBER_LOCAL_DISPOSABLE_OPENCODE: '1', OPENCHAMBER_LOCAL_OPENCODE_PORT: String(upstream.address().port),
   OPENCHAMBER_LOCAL_OPENCODE_AUTHORIZATION: auth,
 };
-const start = (peer, args = []) => spawn(process.argv[2], args, { cwd: moveLive ? peer.root : undefined, env: {
-  ...core, HOME: `${peer.profile}/home`, OPENCHAMBER_LOCAL_DIRECTORY: peer.root, OPENCHAMBER_LOCAL_PROFILE: peer.profile,
-  ...(oauth && peer === remote ? { OPENCHAMBER_LOCAL_OPENCODE_AUTHORIZATION: remoteAuth } : {}),
-  OPENCHAMBER_LOCAL_TOKEN: peer.token, OPENCHAMBER_LOCAL_OPENCODE_HOME: `${peer.profile}/home`,
-  OPENCHAMBER_LOCAL_SERVER_ID: peer.serverId,
-  ...peer.gitGrant,
-} });
+const start = (peer, args = []) => {
+  const env = { ...core, HOME: `${peer.profile}/home`, OPENCHAMBER_LOCAL_DIRECTORY: peer.root, OPENCHAMBER_LOCAL_PROFILE: peer.profile };
+  if (oauth && peer === remote) env.OPENCHAMBER_LOCAL_OPENCODE_AUTHORIZATION = remoteAuth;
+  env.OPENCHAMBER_LOCAL_TOKEN = peer.token;
+  env.OPENCHAMBER_LOCAL_OPENCODE_HOME = `${peer.profile}/home`;
+  env.OPENCHAMBER_LOCAL_SERVER_ID = peer.serverId;
+  Object.assign(env, peer.gitGrant);
+  return spawn(process.argv[2], args, { cwd: moveLive ? peer.root : undefined, env });
+};
 let child = start(local);
 let exit = once(child, 'exit');
 try {

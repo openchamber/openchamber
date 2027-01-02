@@ -107,7 +107,6 @@ const specifiers = {
 
 const TYPESCRIPT_EXTENSIONS = new Set(['.ts', '.mts']);
 
-// Asked with the first TypeScript plugin: loading Node's TypeScript parser takes a tenth of a second of every start.
 let typescriptMode;
 const readTypescriptMode = () => {
   if (typescriptMode) return typescriptMode;

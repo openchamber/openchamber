@@ -498,7 +498,6 @@ export async function exerciseActions(client, sessions) {
     assert.equal(squad.workerDenied, true);
     assert.equal(squad.results.find(result => result.action === 'squad.status').data.squadId, squad.id);
     assert.equal((await squadAlerts(squad.other)).length, 0);
-    // A lead wakes for each decision and once per finished request, never per member.
     const alerts = await squadAlerts(squad.owner);
     assert.equal(alerts.length, 2, JSON.stringify(alerts));
     assert.ok(alerts.every(row => row.text.startsWith('Squad needs a decision.\n')), JSON.stringify(alerts));
