@@ -25,8 +25,12 @@ priv fn tree_pin_list_valid(value: str) -> bool {
 
 // Only a change of the index waits for the others of its checkout, as under web.
 priv fn git_index_route(id: u32) -> bool { id >= 235 && id <= 239 }
-// Lists of stashes and conflicts and a look at a worktree that could be made change nothing and wait for nobody.
-priv fn git_look_route(id: u32) -> bool { id == 249 || id == 250 || id == 261 || id == 270 || id == 271 }
+// Only work on the list of worktrees has the repository to itself. Under web a branch or a merge waits for nobody.
+priv fn git_alone_route(id: u32) -> bool { (tree_route(id) && id != 270 && id != 271) || git_move_route(id) }
+
+// Running, ending and going on with an integration share one checkout and one journal. Web keeps them apart with this file.
+priv const INTEGRATE_LOCK: str = "openchamber-integrate.lock"
+priv fn integrate_alone(id: u32) -> bool { id >= 266 && id <= 268 }
 
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
@@ -43,11 +47,20 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     // A hook or a large checkout takes as long as it needs, and the next write waits for it.
     let deadline = std.u64.MAX
     let begun = git_begun(meta)
-    // A commit whose hook takes minutes must not stop work in the other checkouts of the repository.
-    while !git_index_route(meta.route_id) && !git_look_route(meta.route_id) && (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
+    while git_alone_route(meta.route_id) && (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
         if !call_live(pages, begun) { return problem(401, "Authentication required") }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
+    let integrating: Option<Profile> = .None
+    if meta.route_id == 266 && ocgitrefs.run_settled(body) is .Some(reply) { return repo_result(move reply) }
+    if integrate_alone(meta.route_id) {
+        integrating = source_lock_take(dir, INTEGRATE_LOCK, SOURCE_LOCK_WAIT_MS)
+        if integrating.is_none() {
+            if !repo_missing("${checkout.common_dir}/$INTEGRATE_LOCK") { return json(200, r#"{"kind":"busy"}"#) }
+            return problem(500, "Source control lock $INTEGRATE_LOCK failed. Retry in a moment.")
+        }
+    }
+    defer { if integrating is .Some(held) { source_lock_release(dir, held) } }
     if !repo_live(config, begun, pages) || repo_bind(config.root) != .Some(checkout.clone()) ||
         directory(home).is_empty() { return problem(409, "Checkout changed") }
     let .Run(bound) = q.begin(ticket, config.root) else { return problem(409, "Checkout changed") }
@@ -56,7 +69,18 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     if tree is .Some(scope) {
         result = tree_apply(scope, body, config, home, meta, pages, deadline, mut pin, naming, creating, pull)
     } else if meta.route_id >= 240 {
-        result = refs_apply(bound, body, config, home, begun, pages, deadline)
+        let lock = "${checkout.common_dir}/$INTEGRATE_LOCK"
+        let looks = meta.route_id == 262 || meta.route_id == 263
+        let busy = looks && !repo_missing(lock)
+        result = refs_apply(bound, body, config, home, begun, pages, deadline, "", busy)
+        // A look beside a running integration can meet its files half written. Web reads only whole records.
+        for _ in 0..50 {
+            let now = looks && !repo_missing(lock)
+            if busy == now && (!now || result.status == 200 || (result.status != 409 && meta.route_id == 262)) { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+            busy = now
+            result = refs_apply(bound, body, config, home, begun, pages, deadline, "", busy)
+        }
     } else {
         provide { std.mem.Arena } {
             if (try std.ffi.CStr.from_str(home)) is .Ok(value) {

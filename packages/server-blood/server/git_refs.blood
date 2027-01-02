@@ -54,8 +54,8 @@ priv struct RefTicket {
     ticket: u64
 }
 
-// Additional queues are scoped to this transaction. The common flock
-// excludes all other runtimes until each checkout has been reconciled.
+// Additional queues are scoped to this transaction. An integration holds its
+// own lock file until each checkout has been reconciled.
 priv fn refs_begin(mut tickets: Vec<RefTicket>, co: ocrepo.Checkout) -> bool needs { ocrepo.Native } {
     for item in tickets { if item.co.git_dir == co.git_dir { return item.co == co } }
     let queue = ocrepo.Writes.new(co)
@@ -161,6 +161,12 @@ priv fn refs_journals(parent: str, key: str) -> Vec<str> needs { std.sys.Fs } {
     found
 }
 
+// True once the integration stopped at a conflict for a person.
+priv fn refs_waits(file: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let record = std.json.Value.parse(repo_text(file) ?? "") ?? return false
+    !field_text(record.get("state") ?? .Null, "currentCommit").is_empty()
+}
+
 // The journal a request means: the same pair of branches for a run, the same temporary checkout for the rest.
 priv fn refs_journal(op: ocgitrefs.Operation, body: std.json.Value, parent: str, key: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let ask = body.get(if op is .Run { "plan" } else { "state" }) ?? .Null
@@ -177,7 +183,7 @@ priv fn refs_journal(op: ocgitrefs.Operation, body: std.json.Value, parent: str,
 }
 
 priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, chosen: str = "") -> http.Response
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, chosen: str = "", running: bool = false) -> http.Response
     needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env } {
     if meta.route_id == 391 {
         let remote = refs_js_string(body.get("remote") ?? .Null).trim()
@@ -214,6 +220,7 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
         if files.len() > 1 {
             let rows: Vec<str> = []
             for file in files {
+                if running && !refs_waits(file) { continue }
                 let one = refs_apply(bound, body, config, home, meta, pages, deadline, file)
                 let text = std.text.from_utf8_lossy(one.body.as_bytes())
                 if one.status != 200 { return one }
@@ -221,6 +228,12 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
             }
             return json(200, "[${std.text.join(rows, ",")}]")
         }
+    }
+    // What a running integration picks is not a conflict yet, and a plan needs no journal.
+    if running && op is .Conflicts && chosen.is_empty() {
+        let files = refs_journals(temp_parent, key)
+        if files.len() == 0 || !refs_waits(files[0]) { return json(200, "[]") }
+        return refs_apply(bound, body, config, home, meta, pages, deadline, files[0])
     }
     let journal = if !chosen.is_empty() { chosen.clone() } else if op is .Conflicts { refs_journals(temp_parent, key).get_cloned(0) ?? "$temp_parent/openchamber-integrate-$key.json" }
         else { refs_journal(op, body, temp_parent, key) }

@@ -29,7 +29,7 @@ priv fn browser_work(config: Access) -> bool {
 // The lane calls this when it takes the request, so waiting for a worker counts
 // too. The ticket ends with the request, a sign-out, a revoked key or a stop.
 priv fn archive_keep(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) {
-    if meta.route_id != 307 { return }
+    if !outlives_client(meta.route_id) { return }
     pages.with_mutex { mut p =>
         let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return }
         if ticket.id == meta.request_id { p.archiving.insert(meta.conn_id.raw(), ticket) }
@@ -37,12 +37,14 @@ priv fn archive_keep(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.R
 }
 
 priv fn archive_done(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) {
-    if meta.route_id != 307 { return }
+    if !outlives_client(meta.route_id) { return }
     pages.with_mutex { mut p => let _ = p.archiving.remove(meta.conn_id.raw()) }
 }
 
-// As on web, an archive goes on after its browser went away. Any other request
-// ends with its connection.
+// As on web, an archive goes on after its browser went away, and so does a change
+// of an index that waits for an earlier one. Any other request ends with its connection.
+priv fn outlives_client(id: u32) -> bool { id == 307 || git_index_route(id) }
+
 priv fn archive_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool needs { std.sys.Clock } {
     pages.with_mutex { mut p =>
         if p.admission.closed { return false }
