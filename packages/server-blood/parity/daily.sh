@@ -6,9 +6,24 @@
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
+group=${1:-settings}
+[[ ${1:-} != --accept ]] || group=${2:-settings}
+# Every stand and player sees one stable day, away from midnight.
+if [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
+  eval "$(env -u LD_PRELOAD -u PARITY_CLOCK bun clock.ts env)"
+fi
+# Each stand (and each share of source control) gets its own loopback, so one stand's
+# dev-server discovery cannot knock on another stand's ports.
+if [[ -z ${PARITY_NET_ISOLATED:-} ]]; then
+  isolate=
+  case $group in
+    quota|speech|opencode|extensions) isolate=1 ;;
+    scm) [[ -n ${PARITY_RECORD:-} || -n ${PARITY_PART:-} ]] && isolate=1 ;;
+  esac
+  if [[ -n $isolate ]]; then exec env PARITY_NET_ISOLATED=1 unshare -rn sh -c 'ip link set lo up; exec bash "$@"' sh "$0" "$@"; fi
+fi
 accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
-group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
 if [[ $group == sessions || $group == knowledge || $group == workflows || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -s cases/$group.json.gz || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
@@ -183,7 +198,7 @@ if [[ $group == files ]]; then
   target=server/parity_files_tests.blood
   own=$(mktemp -d "$kept/.files.XXXXXX"); at=$(cd .. && pwd -P)
   run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
-    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
+    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --ro-bind "$PARITY_CLOCK_DIR" /parity-clock --setenv LD_PRELOAD /parity-clock/clock.so --setenv PARITY_CLOCK /parity-clock/clock --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
 elif [[ $group == git ]]; then
   target=server/parity_git_tests.blood
   # Git scenes mostly wait for small programs, so several shares of them run at once.
@@ -194,6 +209,7 @@ elif [[ $group == git ]]; then
   chmod 755 "$gitwrap/git"
   boxed() { bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc \
     --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp \
+    --ro-bind "$PARITY_CLOCK_DIR" /parity-clock --setenv LD_PRELOAD /parity-clock/clock.so --setenv PARITY_CLOCK /parity-clock/clock \
     --bind "$HOME" "$HOME" --bind "$own/$1" /p --dir /p/project --chdir /p/project --setenv OC_PARITY_SERVER "$server" --setenv PARITY_GIT_ROOT /p --setenv OC_PARITY_PART "$1/$parts" "${@:2}"; }
 fi
 source ../nosync.sh

@@ -28,9 +28,11 @@ export async function openWorld(count: number) {
   run(['openssl', 'x509', '-req', '-in', file('leaf.csr'), '-CA', file('ca.pem'), '-CAkey', file('ca.key'), '-CAcreateserial', '-days', '30', '-extfile', file('leaf.cnf'), '-out', file('leaf.pem')]);
   writeFileSync(file('roots.pem'), `${readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8')}\n${readFileSync(file('ca.pem'), 'utf8')}`);
   const addresses: string[] = [];
+  // Inside a private network namespace this process is root already, and sudo cannot enter there.
+  const ip = process.geteuid() === 0 ? ['ip'] : ['sudo', '-n', 'ip'];
   for (let i = 0; i < count; i += 1) {
     const address = `11.77.${process.pid % 250}.${(Math.floor(process.pid / 250) % 30) * 8 + i + 1}`;
-    run(['sudo', '-n', 'ip', 'addr', 'add', `${address}/32`, 'dev', 'lo']);
+    run([...ip, 'addr', 'add', `${address}/32`, 'dev', 'lo']);
     addresses.push(address);
     writeFileSync(file(`hosts-${i}`), `127.0.0.1 localhost\n${hosts.map((host) => `${address} ${host}`).join('\n')}\n`);
   }
@@ -48,7 +50,7 @@ export async function openWorld(count: number) {
       '--ro-bind', file(`hosts-${number}`), '/etc/hosts'],
     stop() {
       child.kill('SIGKILL');
-      for (const address of addresses) spawnSync(['sudo', '-n', 'ip', 'addr', 'del', `${address}/32`, 'dev', 'lo']);
+      for (const address of addresses) spawnSync([...ip, 'addr', 'del', `${address}/32`, 'dev', 'lo']);
       rmSync(dir, { recursive: true, force: true });
     },
   };
