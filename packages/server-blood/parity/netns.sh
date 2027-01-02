@@ -9,6 +9,8 @@ before=0
 [[ -f $log ]] && before=$(wc -c < "$log")
 exec env PARITY_NET_ISOLATED=1 PARITY_NETGUARD="$here/netguard.mjs" PARITY_DENY_FROM=$before unshare -rn bash -c '
   ip link set lo up
+  # The server listens for previews on this port. Without this the system could lend it to a connection of a neighbour.
+  echo 49642 > /proc/sys/net/ipv4/ip_local_reserved_ports
   /usr/bin/node "$PARITY_NETGUARD" "$PARITY_DENY_LOG" 127.53.0.1 &
   ng=$!
   cleanup() { kill "$ng" 2>/dev/null || true; }

@@ -35,6 +35,10 @@ priv fn settings_reader(config: Access) -> std.sync.Mutex<ocsettings.Reader> {
     std.sync.Mutex.new(ocsettings.Reader.new(config.profile.path))
 }
 
+// A computer or a device may end its own key, also by signing this server out of the account that let it in.
+// Then the key is gone before the answer leaves, and the caller has to hear that it worked.
+priv fn ends_own_key(route: u32, path: str) -> bool { route == 44 || (route == 634 && path.ends_with("/sign-out")) }
+
 // A worker can sit in the queue or wait on upstream across a logout. Check
 // both boundaries, including for handlers that do not paginate or retry.
 priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access): http.WorkerHandler
@@ -56,8 +60,12 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         if node_wait(req) && !remote_wait && paired_wait_ended(req,config,pages) { return .Reply(problem(401,"Authentication required")) }
         let result = http.WorkerHandler.handle(meta, mut req, body)
         // The change stands even when the client left before its answer.
-        if result is .Reply(reply) { request_notices(req, config, pages, reply) }
-        if meta.route_id != 404 && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        let parted = false
+        if result is .Reply(reply) {
+            request_notices(req, config, pages, reply)
+            parted = reply.status == 200 && ends_own_key(meta.route_id, std.text.from_utf8_slice(req.path()) ?? "")
+        }
+        if meta.route_id != 404 && !parted && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         archive_done(pages, meta)
         move result
     }
