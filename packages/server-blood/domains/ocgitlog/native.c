@@ -31,6 +31,8 @@ typedef struct {
     char *head_name;
     size_t added, removed;
     git_time_t ref_time;
+    git_oid *shallow;
+    size_t shallows;
 } Reader;
 
 // Blood rejects a NULL extern pointer before control returns to the caller.
@@ -51,6 +53,7 @@ void oclog_close(Reader *r) {
     git_buf_dispose(&r->text);
     git_commit_free(r->commit);
     free(r->head_name);
+    free(r->shallow);
     git_reference_free(r->head);
     git_reference_free(r->ref);
     if (r->worktrees) closedir(r->worktrees);
@@ -60,6 +63,8 @@ void oclog_close(Reader *r) {
     free(r);
     git_libgit2_shutdown();
 }
+
+static void read_shallow(Reader *r);
 
 Reader *oclog_open(const char *root, int topo) {
     if (!(git_libgit2_features() & GIT_FEATURE_THREADS)) return &unavailable;
@@ -81,6 +86,7 @@ Reader *oclog_open(const char *root, int topo) {
             git_reference_free(sym);
         }
     } else if (status) goto error;
+    read_shallow(r);
     return r;
 error:
     oclog_close(r);
@@ -89,6 +95,38 @@ error:
 
 static void set_oid(Reader *r, const git_oid *id) {
     git_oid_tostr(r->oid, sizeof(r->oid), id);
+}
+
+// The commits where a shallow clone stops, as Git keeps them.
+static void read_shallow(Reader *r) {
+    int common = open(git_repository_commondir(r->repo), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (common < 0) return;
+    int fd = openat(common, "shallow", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    close(common);
+    if (fd < 0) return;
+    char line[GIT_OID_HEXSZ + 1];
+    size_t have = 0, room = 0;
+    ssize_t n;
+    while ((n = read(fd, line + have, sizeof(line) - have)) > 0 || (n < 0 && errno == EINTR)) {
+        if (n > 0) have += (size_t)n;
+        if (have < sizeof(line)) continue;
+        have = 0;
+        if (r->shallows == room) {
+            room = room ? room * 2 : 16;
+            git_oid *more = realloc(r->shallow, room * sizeof(*more));
+            if (!more) break;
+            r->shallow = more;
+        }
+        if (git_oid_fromstrn(&r->shallow[r->shallows], line, GIT_OID_HEXSZ)) break;
+        r->shallows++;
+    }
+    close(fd);
+}
+
+int oclog_grafted(Reader *r) {
+    for (size_t i = 0; i < r->shallows; i++)
+        if (git_oid_equal(&r->shallow[i], git_commit_id(r->commit))) return 1;
+    return 0;
 }
 
 int oclog_ref(Reader *r) {
@@ -178,7 +216,8 @@ int oclog_push(Reader *r, const char *revision, int hide) {
     return rc ? -1 : 1;
 }
 
-int oclog_next(Reader *r, int iso) {
+int oclog_next(Reader *r, int format) {
+    int iso = format == 1;
     git_oid id;
     int rc = git_revwalk_next(&id, r->walk);
     if (rc == GIT_ITEROVER) return 0;
@@ -196,7 +235,9 @@ int oclog_next(Reader *r, int iso) {
     // All branches are read with --date=iso, one branch with %aI.
     size_t len = strftime(r->date, sizeof(r->date), iso ? "%Y-%m-%d %H:%M:%S " : "%Y-%m-%dT%H:%M:%S", &tm);
     if (!len) return -1;
-    snprintf(r->date + len, sizeof(r->date) - len, iso ? "%c%02d%02d" : "%c%02d:%02d",
+    // Git 2.45 and later write UTC as Z there.
+    if (format == 2 && !when.offset) snprintf(r->date + len, sizeof(r->date) - len, "Z");
+    else snprintf(r->date + len, sizeof(r->date) - len, iso ? "%c%02d%02d" : "%c%02d:%02d",
         when.offset < 0 ? '-' : '+', abs(when.offset) / 60, abs(when.offset) % 60);
     return 1;
 }
@@ -217,6 +258,76 @@ static int tree(Reader *r, int parent, git_tree **result) {
     return rc;
 }
 
+typedef struct { char **items; size_t count, room; } Paths;
+
+static void drop_paths(Paths *list) {
+    for (size_t i = 0; i < list->count; i++) free(list->items[i]);
+    free(list->items);
+}
+
+static int keep_path(Paths *list, const char *folder, const git_tree_entry *entry) {
+    if (list->count == list->room) {
+        size_t room = list->room ? list->room * 2 : 16;
+        char **items = realloc(list->items, room * sizeof(*items));
+        if (!items) return -1;
+        list->items = items;
+        list->room = room;
+    }
+    size_t size = strlen(folder) + strlen(git_tree_entry_name(entry)) + 1;
+    char *path = malloc(size);
+    if (!path) return -1;
+    snprintf(path, size, "%s%s", folder, git_tree_entry_name(entry));
+    list->items[list->count++] = path;
+    return 0;
+}
+
+// libgit2 walks every entry of both trees, also below folders with the same
+// id. Name the files that differ, so a commit costs its own changes and not
+// the size of the repository. Never name a folder: the library looks it up
+// next to its files and misses it when a sibling like "git-a" sorts between.
+static int changed_paths(Reader *r, const git_tree *before, const git_tree *after, const char *folder, Paths *list) {
+    size_t i = 0, j = 0, olds = before ? git_tree_entrycount(before) : 0, news = after ? git_tree_entrycount(after) : 0;
+    while (i < olds || j < news) {
+        const git_tree_entry *a = i < olds ? git_tree_entry_byindex(before, i) : NULL;
+        const git_tree_entry *b = j < news ? git_tree_entry_byindex(after, j) : NULL;
+        int order = !a ? 1 : !b ? -1 : git_tree_entry_cmp(a, b);
+        if (order <= 0) i++;
+        else a = NULL;
+        if (order >= 0) j++;
+        else b = NULL;
+        if (a && b && git_oid_equal(git_tree_entry_id(a), git_tree_entry_id(b)) &&
+            git_tree_entry_filemode_raw(a) == git_tree_entry_filemode_raw(b)) continue;
+        int was = a && git_tree_entry_type(a) == GIT_OBJECT_TREE, is = b && git_tree_entry_type(b) == GIT_OBJECT_TREE;
+        if (((a && !was) || (b && !is)) && keep_path(list, folder, a && !was ? a : b)) return -1;
+        if (!was && !is) continue;
+        git_tree *from = NULL, *to = NULL;
+        const char *name = git_tree_entry_name(was ? a : b);
+        size_t size = strlen(folder) + strlen(name) + 2;
+        char *inside = malloc(size);
+        int rc = !inside || (was && git_tree_lookup(&from, r->repo, git_tree_entry_id(a))) ||
+            (is && git_tree_lookup(&to, r->repo, git_tree_entry_id(b)));
+        if (!rc) {
+            snprintf(inside, size, "%s%s/", folder, name);
+            rc = changed_paths(r, from, to, inside, list);
+        }
+        free(inside);
+        git_tree_free(from);
+        git_tree_free(to);
+        if (rc) return -1;
+    }
+    return 0;
+}
+
+static int same_entry(const git_tree *before, const git_tree *after, const char *path) {
+    git_tree_entry *a = NULL, *b = NULL;
+    int old = git_tree_entry_bypath(&a, before, path), new = git_tree_entry_bypath(&b, after, path);
+    int same = !old && !new ? git_oid_equal(git_tree_entry_id(a), git_tree_entry_id(b)) &&
+        git_tree_entry_filemode_raw(a) == git_tree_entry_filemode_raw(b) : old == GIT_ENOTFOUND && new == GIT_ENOTFOUND;
+    git_tree_entry_free(a);
+    git_tree_entry_free(b);
+    return same;
+}
+
 int64_t oclog_diff(Reader *r, const char *path, const char *old, uint64_t context) {
     git_tree *before = NULL, *after = NULL;
     git_diff_options opts = GIT_DIFF_OPTIONS_INIT;
@@ -228,13 +339,30 @@ int64_t oclog_diff(Reader *r, const char *path, const char *old, uint64_t contex
     opts.pathspec.strings = paths;
     opts.pathspec.count = !*path ? 0 : *old ? 2 : 1;
     find.flags = GIT_DIFF_FIND_RENAMES;
-    int rc = tree(r, 1, &before) || tree(r, 0, &after) ||
-        git_diff_tree_to_tree(&r->diff, r->repo, before, after, &opts) ||
-        git_diff_find_similar(r->diff, &find);
+    Paths changed = {0};
+    int rc = tree(r, 1, &before) || tree(r, 0, &after);
+    int narrow = !rc && before && !*path;
+    if (narrow) {
+        rc = changed_paths(r, before, after, "", &changed);
+        opts.pathspec.strings = changed.items;
+        opts.pathspec.count = changed.count;
+    }
+    // No paths would mean all of them. A commit without changes has no diff.
+    int same = narrow ? !changed.count : !rc && before && !*old && same_entry(before, after, path);
+    if (!rc && !same)
+        rc = git_diff_tree_to_tree(&r->diff, r->repo, before, after, &opts) ||
+            git_diff_find_similar(r->diff, &find);
+    drop_paths(&changed);
     git_tree_free(before);
     git_tree_free(after);
     if (rc) return -1;
-    return (int64_t)git_diff_num_deltas(r->diff);
+    return r->diff ? (int64_t)git_diff_num_deltas(r->diff) : 0;
+}
+
+int64_t oclog_find(Reader *r, const char *path) {
+    size_t count = r->diff ? git_diff_num_deltas(r->diff) : 0;
+    for (size_t i = 0; i < count; i++) if (!strcmp(git_diff_get_delta(r->diff, i)->new_file.path, path)) return (int64_t)i;
+    return -1;
 }
 
 int oclog_delta(Reader *r, uint64_t index) {
@@ -248,6 +376,7 @@ int oclog_delta(Reader *r, uint64_t index) {
 uint64_t oclog_lines(Reader *r, int added) { return added ? r->added : r->removed; }
 
 int oclog_patch(Reader *r) {
+    if (!r->diff) return 0;
     return git_diff_to_buf(&r->text, r->diff, GIT_DIFF_FORMAT_PATCH);
 }
 

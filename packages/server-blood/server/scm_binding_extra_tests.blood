@@ -11,6 +11,14 @@ test "SSH discovery verifies encrypted snapshots through stdin and rechecks the 
         assert sb_command(root,"/usr/bin/ssh-keygen",["-q","-t","ed25519","-N",phrase.clone(),"-f",key.clone()]).is_some()
         let candidates = Map.new<str,SbCandidate>()
         assert (sb_discover(root,mut candidates,"wrong") ?? "").contains("encrypted-or-unverifiable")
+        if !(std.os.target() is .Windows) {
+            for (mode, reason) in [("644","insecure-permissions"),("600","encrypted-or-unverifiable")] {
+                let cmd = std.sys.command("/bin/chmod")
+                cmd.args = [mode.clone(), key.clone()]
+                let _ = std.sys.Process.run_status(cmd)?
+                assert (sb_discover(root,mut candidates,"wrong") ?? "").contains(reason)
+            }
+        }
         assert candidates.is_empty()
         let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, profile: private_directory(root),
             git_live: GitGrant { home: root.clone() } }

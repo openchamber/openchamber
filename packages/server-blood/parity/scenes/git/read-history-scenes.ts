@@ -80,6 +80,14 @@ export const readHistoryScenes: Scene[] = [
     steps: [get('/api/git/log')],
   },
   {
+    id: 'read_log_folder_beside_files',
+    repo: 'plain',
+    steps: [sh('mkdir kit && echo 1 > kit/a.txt && echo 1 > kit/b.txt && echo 1 > kit-a.txt && echo 1 > kit.txt && git add . && git commit -qm folder && git commit -q --allow-empty -m empty && git rm -rq kit && echo 2 > kit && echo 2 > kit-a.txt && git add . && git commit -qm "file for folder"'),
+      get('/api/git/log', { maxCount: '3' }, { keep: { sha: 'latest.hash', beside: 'all.2.hash' } }),
+      get('/api/git/commit-files', { hash: '{{sha}}' }), get('/api/git/commit-files', { hash: '{{beside}}' }),
+      get('/api/git/commit-diff', { hash: '{{beside}}' })],
+  },
+  {
     id: 'read_commit_details',
     repo: 'plain',
     steps: [get('/api/git/log', { maxCount: '1' }, { keep: { sha: 'latest.hash' } }),

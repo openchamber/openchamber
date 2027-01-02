@@ -62,10 +62,8 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
             }
         }
     }
-    // No status cache. Read HEAD, index and working tree after reaping,
-    // including failed hooks and interrupted operations. Fail closed if lost.
-    if repo_bind(config.root) != .Some(bound.clone()) || (!ocrepo.bare(bound) && ocgit.status(config.root, false).code != 200) ||
-        !q.finish(ticket) { return problem(500, "Git index state unavailable") }
+    // A hook or an interrupted operation may have replaced the checkout.
+    if repo_bind(config.root) != .Some(bound.clone()) || !q.finish(ticket) { return problem(500, "Git index state unavailable") }
     move result
 }
 
