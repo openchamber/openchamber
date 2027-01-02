@@ -46,7 +46,7 @@ priv fn git_part(id: u32) -> Option<GitPart> {
     if quota_slow(id) || quota_credential_slow(id) || id == 1872 { return .Some(.Usage) }
     if id != 394 && git_net_route(id) || sb_route(id) { return .Some(.Network) }
     // A write may wait for a hook for minutes. Status must not wait behind it.
-    if (id >= 235 && id <= 268) || id == 270 || id == 272 || id == 288 || id == 280 || id == 282 || (id >= 284 && id <= 286) { return .Some(.Worktree) }
+    if (id >= 235 && id <= 268) || id == 270 || id == 272 || id == 274 || id == 275 || id == 288 || id == 280 || id == 282 || (id >= 284 && id <= 286) { return .Some(.Worktree) }
     if id == 4 || id == 394 || id == 1709 || repo_route(id) {
         return .Some(.Repository)
     }

@@ -21,7 +21,12 @@ priv struct WaitItem {
     body: http.CompletedBody,
     bytes: u64,
     until: u64,
+    turn: WaitFolder,
 }
+
+// Changes of the index of one folder run one after another, and a status may ask
+// to come after them. `holds` is set for the changes.
+priv struct WaitFolder { folder: str = "", holds: bool = false }
 
 @derive(Copy)
 priv struct WaitBody { request: u64, bytes: u64, until: u64 }
@@ -43,13 +48,21 @@ priv const WAIT_FORWARD: u64 = 8
 priv const WAIT_CONTROL: u64 = 9
 priv const WAIT_WORKTREE: u64 = 10
 priv const WAIT_EXTENSION: u64 = 11
-priv const WAIT_GROUPS: u64 = 12
+// Behind a change of the same folder, whose hook may take minutes. They keep no
+// worker and have no time limit, as under web.
+priv const WAIT_TURN: u64 = 12
+priv const WAIT_TURNS: u64 = 4096
+priv const WAIT_GROUPS: u64 = 13
 
 priv struct WaitLine {
     groups: Vec<std.VecDeque<WaitItem>> = [],
     arriving: Map<u32, WaitBody> = Map.new(),
     running: Map<u64, WaitJob> = Map.new(),
     held: u64 = 0,
+    // The folder each started change of an index holds, by connection.
+    folders: Map<u64, str> = Map.new(),
+    // A folder became free since the line was last looked through.
+    freed: bool = false,
     // Time from which nothing waiting may start. Zero while serving.
     stop: u64 = 0,
     // A new server is not ready either. Only one that has been ready can drain.
@@ -83,6 +96,45 @@ priv fn wait_group(line: WaitLine, meta: http.RequestMeta, req: http.Request) ->
         .Repository => WAIT_REPOSITORY,
         .Worktree => WAIT_WORKTREE,
         .Cancel => if !line.transfer.is_empty() && req.param(0) == .Some(line.transfer.clone()) { WAIT_INTERRUPT } else { WAIT_CANCEL },
+    }
+}
+
+priv fn wait_turn(meta: http.RequestMeta, req: http.Request) -> WaitFolder {
+    let holds = git_index_route(meta.route_id)
+    if !holds && (meta.route_id != 4 || voice_query(req, "afterIndexWrites") != "1") { return WaitFolder {} }
+    WaitFolder { folder: voice_query(req, "directory").trim(), holds }
+}
+
+priv fn wait_folder_busy(line: WaitLine, folder: str) -> bool {
+    for held in line.folders.values_view() { if held == folder { return true } }
+    false
+}
+
+// True when the request has to let an earlier change of its folder end first.
+priv fn wait_behind(line: WaitLine, turn: WaitFolder) -> bool { !turn.folder.is_empty() && wait_folder_busy(line, turn.folder) }
+
+priv fn wait_hold(mut line: WaitLine, conn: http.ConnId, turn: WaitFolder) {
+    if turn.holds && !turn.folder.is_empty() { line.folders.insert(conn.raw(), turn.folder.clone()) }
+}
+
+priv fn wait_yield(mut line: WaitLine, conn: http.ConnId) {
+    if line.folders.remove(conn.raw()).is_some() { line.freed = true }
+}
+
+// Sends everybody whose folder is free to the line of their pool, in order of arrival.
+priv fn wait_turns(mut line: WaitLine, now: u64) {
+    if !line.freed { return }
+    line.freed = false
+    for _ in 0..line.groups[WAIT_TURN].len() {
+        let .Some(item) = line.groups[WAIT_TURN].pop_front() else { break }
+        if wait_behind(line, item.turn) {
+            line.groups[WAIT_TURN].push_back(move item)
+            continue
+        }
+        wait_hold(mut line, item.conn, item.turn)
+        let group = wait_group(line, item.meta, item.req)
+        item.until = now + WAIT_NS
+        line.groups[group].push_back(move item)
     }
 }
 
@@ -183,7 +235,7 @@ priv fn wait_drop(move item: WaitItem) {
 
 // The first request of the group, if it may no longer start.
 priv fn wait_late(mut line: WaitLine, group: u64, stopped: bool, now: u64) -> Option<WaitItem> {
-    let due = if line.groups[group].front() is .Some(item) { stopped || now >= item.until } else { false }
+    let due = if line.groups[group].front() is .Some(item) { stopped || (group != WAIT_TURN && now >= item.until) } else { false }
     if due { wait_take(mut line, group) } else { .None }
 }
 
@@ -192,7 +244,7 @@ priv fn wait_next(line: WaitLine, full: Vec<bool>) -> Option<u64> {
     let found: Option<u64> = .None
     let first: u64 = 0
     for group in 0..WAIT_GROUPS {
-        if full[group] || !wait_free(line, group) { continue }
+        if group == WAIT_TURN || full[group] || !wait_free(line, group) { continue }
         if line.groups[group].front() is .Some(item) && (found.is_none() || item.until < first) {
             first = item.until
             found = .Some(group)
@@ -203,7 +255,8 @@ priv fn wait_next(line: WaitLine, full: Vec<bool>) -> Option<u64> {
 
 // The client left. A waiting request is given up here, a submitted one is
 // marked so that a worker does not start it. A waiting archive (307) keeps its
-// place: `archive_live` decides whether it may still run.
+// place: `archive_live` decides whether it may still run. A change of an index
+// keeps its place too: web runs it although nobody waits for the answer.
 priv fn wait_left(mut line: WaitLine, meta: http.RequestMeta) -> Option<WaitItem> {
     wait_arrived(mut line, meta)
     let raw = meta.conn_id.raw()
@@ -211,7 +264,7 @@ priv fn wait_left(mut line: WaitLine, meta: http.RequestMeta) -> Option<WaitItem
         line.running.insert(raw, WaitJob { bytes: job.bytes, group: job.group, gone: true })
         return .None
     }
-    if meta.route_id == 307 { return .None }
+    if outlives_client(meta.route_id) { return .None }
     let found: Option<WaitItem> = .None
     for group in 0..WAIT_GROUPS {
         for _ in 0..line.groups[group].len() {
@@ -315,11 +368,17 @@ priv layer WaitLane(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: htt
         let bytes = wait_charge(kept.rx.len())
         let operation = wait_operation(meta, kept)
         let group = line.with_mutex { mut l => wait_group(l, meta, kept) }
+        let turn = wait_turn(meta, kept)
         // Whoever already waits goes first.
         let first = line.with_mutex { mut l =>
             wait_arrived(mut l, meta)
+            if wait_behind(l, turn) {
+                group = WAIT_TURN
+                return false
+            }
             if !l.groups[group].is_empty() || !wait_free(l, group) || l.stop != 0 { return false }
             wait_begin(mut l, conn, bytes, group)
+            wait_hold(mut l, conn, turn)
             true
         }
         if first {
@@ -335,12 +394,14 @@ priv layer WaitLane(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: htt
                 },
             }
         }
-        if http.WorkerLane.is_closed() || line.with_mutex({ mut l => l.stop != 0 || l.groups[group].len() >= WAIT_REQUESTS }) {
+        if http.WorkerLane.is_closed() || line.with_mutex({ mut l => l.stop != 0 || l.groups[group].len() >= (if group == WAIT_TURN { WAIT_TURNS } else { WAIT_REQUESTS }) }) {
+            line.with_mutex { mut l => wait_yield(mut l, conn) }
             return .Err((refusal, move kept))
         }
-        let item = WaitItem { conn, meta, req: move kept, body: move body, bytes, until: std.sys.Clock.now() + WAIT_NS }
+        let item = WaitItem { conn, meta, req: move kept, body: move body, bytes, until: std.sys.Clock.now() + WAIT_NS, turn }
         line.with_mutex { mut l =>
             l.held += bytes
+            if group != WAIT_TURN { wait_hold(mut l, conn, item.turn) }
             l.groups[group].push_back(move item)
         }
         .Ok(())
@@ -354,6 +415,7 @@ priv layer WaitLane(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: htt
         let ready = server.is_ready()
         let stopped = line.with_mutex { mut l =>
             for i in before..out.len() {
+                wait_yield(mut l, out[i].conn)
                 if wait_end(mut l, out[i].conn) is .Some(group) { wait_finished(mut l, group) }
             }
             if !ready && l.stop == 0 { l.stop = now + WAIT_STOP_NS }
@@ -365,20 +427,22 @@ priv layer WaitLane(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: htt
             while line.with_mutex({ mut l => wait_late(mut l, group, stopped, now) }) is .Some(item) {
                 out.push(http.OffloadResult { conn: item.conn, value: .Reply(wait_refusal(if stopped { "Server stopping" } else { "Server busy" })) })
                 count += 1
+                line.with_mutex { mut l => wait_yield(mut l, item.conn) }
                 wait_drop(move item)
             }
         }
+        line.with_mutex { mut l => wait_turns(mut l, now) }
         let full: Vec<bool> = []
         for _ in 0..WAIT_GROUPS { full.push(false) }
         while line.with_mutex({ mut l => wait_next(l, full) }) is .Some(group) {
             let .Some(item) = line.with_mutex({ mut l => wait_take(mut l, group) }) else { break }
             let operation = wait_operation(item.meta, item.req)
-            let WaitItem { conn, meta, req, body, bytes, until } = move item
+            let WaitItem { conn, meta, req, body, bytes, until, turn } = move item
             line.with_mutex { mut l => wait_begin(mut l, conn, bytes, group) }
             match http.WorkerLane.try_submit(id,conn,meta,move req,body.clone()) {
                 .Ok(_) => line.with_mutex { mut l => wait_started(mut l, group, operation) },
                 .Err((_, back)) => {
-                    let again = WaitItem { conn, meta, req: move back, body: move body, bytes, until }
+                    let again = WaitItem { conn, meta, req: move back, body: move body, bytes, until, turn }
                     line.with_mutex { mut l =>
                         let _ = wait_end(mut l, conn)
                         l.held += bytes
