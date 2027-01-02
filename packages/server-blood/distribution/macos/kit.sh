@@ -83,7 +83,7 @@ prepare() {
   chmod 700 "$out/stub/cc"
   (cd "$repo/packages/electron" && PATH="$out/stub:$PATH" OPENCHAMBER_OPENCODE_SERVER_PLATFORM=darwin OPENCHAMBER_TARGET_ARCH="$arch" \
     OC_KIT_CORE="$kit/core" bun -e 'import { prepareOpenCodeServer } from "./scripts/prepare-opencode-server.mjs";
-      await prepareOpenCodeServer({ outputDir: process.env.OC_KIT_CORE });')
+      await prepareOpenCodeServer({ outputDir: process.env.OC_KIT_CORE, arch: process.env.OPENCHAMBER_TARGET_ARCH });')
   cp "$node" "$kit/core/node"
   for file in "$kit/bun" "$kit/core/node" "$kit/core/assets/ripgrep/rg"; do
     file "$file" | grep -q "Mach-O 64-bit.*$([[ $arch == x64 ]] && echo x86_64 || echo arm64)" || fail "Wrong processor: $file"
