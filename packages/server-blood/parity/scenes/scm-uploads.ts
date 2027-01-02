@@ -15,10 +15,11 @@ const big: Answer = { text: 'x'.repeat(1_500_000), headers: typed };
 const cases: [name: string, answer: Answer, step?: Partial<Step>][] = [
   ['whole', { base64: png, headers: { ...sized, etag: '"one"', 'last-modified': 'Thu, 01 Jan 2026 00:00:00 GMT', 'accept-ranges': 'bytes' } }], ['without a size', { base64: png, headers: typed }], ['a part', part, { headers: { range: 'bytes=0-99' } }],
   ['only the head', { base64: png, headers: sized }, { method: 'HEAD' }], ['empty', { text: '', headers: typed }], ['broken off', { base64: png, headers: { ...typed, 'content-length': '900000' }, part: true }],
-  ['of no known kind', { base64: png, headers: { 'content-type': 'application/octet-stream' } }], ['a page', { text: '<p>no</p>', headers: { 'content-type': 'text/html' } }], ['large', big]];
+  ['of no known kind', { base64: png, headers: { 'content-type': 'application/octet-stream' } }], ['a page', { text: '<p>no</p>', headers: { 'content-type': 'text/html' } }], ['large', big],
+  ['twenty-two seconds long', { base64: png, headers: typed, slow: 22_000 }]];
 const made = (from: Scene[], name: string, service: string, turn: (target: string) => string, world: (answer: Answer) => World): Scene[] => {
   const one = from.find((item) => item.name === name)!;
-  return cases.filter(([what]) => what !== 'large' || service === 'gitlab').map(([what, answer, step]) => ({ ...one, name: `${service} attachment: ${what}`, world: { ...one.world, ...world(answer) },
+  return cases.filter(([what]) => what === 'large' ? service === 'gitlab' : !what.startsWith('twenty') || service === 'github').map(([what, answer, step]) => ({ ...one, name: `${service} attachment: ${what}`, world: { ...one.world, ...world(answer) },
     steps: [one.steps[0]!, { ...one.steps[1]!, target: turn(one.steps[1]!.target), ...step }] }));
 };
 const to = (url: string) => (target: string) => target.replace(/uploads\/[^?]*/, `uploads/${code(url)}/a.png`);

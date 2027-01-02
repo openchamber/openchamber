@@ -1639,7 +1639,7 @@ var forgePorts = func() map[string]bool {
 	return out
 }()
 
-func forgeFetch(q forgeRequest) forgeReply {
+func forgeFetch(q forgeRequest, gone <-chan struct{}) (out forgeReply) {
 	failed := forgeReply{Error: "network"}
 	u, err := url.Parse(q.URL)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" {
@@ -1653,7 +1653,37 @@ func forgeFetch(q forgeRequest) forgeReply {
 		return failed
 	}
 	ctx, cancel := context.WithCancel(modelsLife)
-	if q.MS > 0 {
+	if q.Stream {
+		// The time is for the answer and its first bytes. The rest may take as long as it takes.
+		late := false
+		timer := time.NewTimer(time.Duration(q.MS) * time.Millisecond)
+		if q.MS == 0 {
+			timer.Stop()
+		}
+		began, watched := make(chan struct{}), make(chan struct{})
+		end := cancel
+		go func() {
+			defer close(watched)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+				late = true
+				end()
+			case <-gone:
+				end()
+			case <-began:
+			}
+		}()
+		defer func() {
+			close(began)
+			<-watched
+			// It ran out just as the first bytes came.
+			if late && out.Stream != 0 {
+				ocfetch_stream_close(C.uint64_t(out.Stream))
+				out = forgeReply{Error: "timeout"}
+			}
+		}()
+	} else if q.MS > 0 {
 		cancel()
 		ctx, cancel = context.WithTimeout(modelsLife, time.Duration(q.MS)*time.Millisecond)
 	}
@@ -1734,7 +1764,7 @@ func forgeFetch(q forgeRequest) forgeReply {
 			res.Body.Close()
 		}
 	}()
-	out := forgeReply{Status: res.StatusCode, URL: res.Request.URL.String()}
+	out = forgeReply{Status: res.StatusCode, URL: res.Request.URL.String()}
 	for name, values := range res.Header {
 		out.Headers = append(out.Headers, [2]string{strings.ToLower(name), strings.Join(values, ", ")})
 	}
@@ -1772,13 +1802,24 @@ func forgeFetch(q forgeRequest) forgeReply {
 	return out
 }
 
+// Nobody waits for these requests any more. Their end is still asked for and read.
+// Only files that pass through stop early.
+//
+//export ocfetch_forge_leave
+func ocfetch_forge_leave(id C.uint64_t) {
+	if job := cgo.Handle(id).Value().(*modelsJob); job.cancel != nil {
+		job.cancel()
+	}
+}
+
 // Starts the requests and returns at once. Ask ocfetch_models_state for the end
 // and take the replies, a JSON list, with ocfetch_models_read.
 //
 //export ocfetch_forge
 func ocfetch_forge(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
 	var asks []forgeRequest
-	job := &modelsJob{done: make(chan struct{})}
+	gone := make(chan struct{})
+	job := &modelsJob{done: make(chan struct{}), cancel: sync.OnceFunc(func() { close(gone) })}
 	if input == nil || json.Unmarshal(unsafe.Slice((*byte)(input), int(n)), &asks) != nil {
 		job.code = -1
 		close(job.done)
@@ -1792,7 +1833,7 @@ func ocfetch_forge(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
 			wait.Add(1)
 			go func(i int) {
 				defer wait.Done()
-				replies[i] = forgeFetch(asks[i])
+				replies[i] = forgeFetch(asks[i], gone)
 			}(i)
 		}
 		wait.Wait()
