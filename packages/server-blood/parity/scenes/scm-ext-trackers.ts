@@ -20,7 +20,7 @@ const rules: Record<string, Rule> = {
   'filters.list': { data: { filters: [{ id: 'mine', name: 'Mine' }] } },
   'comments.create': { verb: 'POST', data: { comment: { id: 'm-1' } } },
 };
-const offer = (more: Record<string, Json> = {}): Record<string, Json> => ({ tracker: { wire: 1, label: 'Acme Track', instances: { kind: 'user', label: 'Server', placeholder: site },
+export const offer = (more: Record<string, Json> = {}): Record<string, Json> => ({ tracker: { wire: 1, label: 'Acme Track', instances: { kind: 'user', label: 'Server', placeholder: site },
   auth: { token: { header: 'authorization', scheme: 'bearer', scopes: ['read'], createPath: '/tokens' }, oauth: { authorizeUrl: '/hub/auth', tokenUrl: '/hub/token', scopes: ['all'] } },
   capabilities: { multipleAccounts: true, stateUpdate: true, labels: true, priority: true, fields: true, comments: true, children: true, projectMapping: true, sessionComments: true, filters: { people: true, priority: true, saved: true } },
   stateFilters: ['open', 'all', 'done'], identifier: 'key-number', urls: { item: ['/issue/{id}', '/issue/{id}/{segment}'] }, ...more } });

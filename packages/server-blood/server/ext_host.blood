@@ -128,6 +128,18 @@ priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) 
     ext_surface_end(pages, id, 0, "extension-unavailable")
 }
 
+// Windows hear which lists an extension joined or left before they hear that extensions changed.
+priv fn ext_activated_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str)
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let _ = ext_list(config, pages)
+    ext_activated(pages, id)
+}
+priv fn ext_deactivated_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str)
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let _ = ext_list(config, pages)
+    ext_deactivated(pages, id)
+}
+
 // ---- Git
 
 // A stopped Git gets three seconds to remove its own lock files.

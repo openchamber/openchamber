@@ -43,7 +43,7 @@ Callers: the owner, a paired device, another machine, nobody, a wrong key, a wro
 | `PUT /api/quota/credentials/{}` | same |  |
 | `POST /api/quota/credentials/{}/import` | same |  |
 | `POST /api/quota/credentials/{}/validate` | same |  |
-| `GET /api/quota/extensions` | same | no extension with limits on the stand |
+| `GET /api/quota/extensions` | same | `scenes/extusage.ts`: an extension that reports usage, turned off, removed, refused, odd answers, and the event for windows |
 | `GET /api/quota/providers` | same |  |
 | `GET /api/session-activity` | same |  |
 | `POST /api/sessions/{}/message-sent` | same |  |

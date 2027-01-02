@@ -126,7 +126,8 @@ priv struct FarNews {
 
 // Returns what windows hear about the chat of this event.
 priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.Value, at: u64) -> Vec<str> {
-    for session in event_ids(keyed) { if node_session_foreign(p,id,session,Set.new()) { return [] } }
+    // The stream of a space has checked its chats already, and those count as chats of this computer.
+    if binding != "space" { for session in event_ids(keyed) { if node_session_foreign(p,id,session,Set.new()) { return [] } } }
     let remote = node_remote(mut p,id,binding)
     let stream = remote.activity.stream()
     let before = remote.activity.live(field_text(keyed.get("data") ?? .Null,"sessionID"),at)
