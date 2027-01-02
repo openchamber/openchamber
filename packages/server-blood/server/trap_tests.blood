@@ -8,7 +8,7 @@ test "forwarded protocol parsing keeps multi-byte values" {
 }
 
 test "content type charset with multi-byte text is ignored, not sliced" {
-    assert web_charset("application/json; 🔥🔥🔥") == ""
+    assert web_charset("application/json; a🔥🔥") == ""
     assert web_charset("text/plain; charset=UTF-8") == "utf-8"
 }
 

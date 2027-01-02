@@ -395,5 +395,5 @@ priv fn page_deadline(start: u64, hours: Option<f64>) -> u64 needs { std.sys.Clo
 }
 
 priv fn page_zone(ms: u64) -> i64 needs { std.sys.Clock } {
-    (std.sys.Clock.zone_offset(std.time.Timestamp { ns: ms.to_i64() * 1000000 }) ?? 0) * 1000
+    (std.sys.Clock.zone_offset(std.time.Timestamp { ns: std.num.min(ms, 9223372036854u64).to_i64() * 1000000 }) ?? 0) * 1000
 }

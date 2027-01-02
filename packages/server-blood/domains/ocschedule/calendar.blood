@@ -12,7 +12,7 @@ priv fn calendar_changes(zone: str, at: u64) -> Option<Vec<ZoneChange>> {
     }
     let ids = calendar_blocks(std.text.ascii_lower_str(zone))
     if ids.is_empty() { return .None }
-    let date = std.time.format_rfc3339(std.time.Timestamp { ns:at.to_i64() * 1000000 })
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns:std.num.min(at, 9223372036854u64).to_i64() * 1000000 })
     let year = std.num.parse_u64(date[0..4]) ?? return .None
     let index = (year - 1970) / 10
     let changes: Vec<ZoneChange> = []
@@ -97,12 +97,12 @@ priv fn cron_next(expr: str, now: u64) -> Option<u64> {
     let month = field(aliases(fields[i+3],["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"],1),1,12)?
     let weekday = field(aliases(fields[i+4],["sun","mon","tue","wed","thu","fri","sat"],0),0,7)?
     for d in 0..2923 {
-        let base = (now / 86400000 + d) * 86400000
-        let date = std.time.format_rfc3339(std.time.Timestamp { ns: base.to_i64() * 1000000 })
+        let base = std.u64.saturating_mul(std.u64.saturating_add(now / 86400000, d), 86400000)
+        let date = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(base, 9223372036854u64).to_i64() * 1000000 })
         if !month.contains(std.num.parse_u64(date[5..7]) ?? 0) { continue }
         let wd = (base / 86400000 + 4) % 7
         let a = if last {
-            let tomorrow = std.time.format_rfc3339(std.time.Timestamp { ns: (base + 86400000).to_i64() * 1000000 })
+            let tomorrow = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(std.u64.saturating_add(base, 86400000), 9223372036854u64).to_i64() * 1000000 })
             tomorrow[8..10] == "01"
         } else { day.contains(std.num.parse_u64(date[8..10]) ?? 0) }
         let b = weekday.contains(wd) || (wd == 0 && weekday.contains(7))
@@ -207,7 +207,8 @@ test "one-shot expiry and cron weekdays" {
 /// The date and minute on the clock of `zone`, such as "2026-03-09 18:05".
 pub fn stamp(zone: str, at: u64) -> str {
     let shift: i64 = if calendar_changes(zone, at) is .Some(changes) { offset_at(changes, at.to_i64()) } else { 0 }
-    let text = std.time.format_rfc3339(std.time.Timestamp { ns: (at.to_i64() + shift) * 1000000 })
+    let seconds = std.i64.saturating_add(std.num.min(at, 9223372036854u64).to_i64(), shift)
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: seconds * 1000000 })
     "${text[0..10]} ${text[11..16]}"
 }
 

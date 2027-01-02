@@ -27,6 +27,8 @@ priv fn trap_with_config(prefix: str, body: (Access) -> () fails E)
     body(config)?
 }
 
+priv fn trap_pause() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: 50000000 }) }
+
 priv fn trap_write_script(dir: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "${dir}/${name}"
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.Truncate, 493)?
@@ -74,7 +76,7 @@ test "notice pause timestamp additions saturate" {
                     http.StubRoute.text(.Get, .Exact { path: "/api/session/active" }, 200, r#"{"data":{}}"#),
                     http.StubRoute.text(.Get, .Target { target: "/api/experimental/job?sessionID=ses_a&descendants=true&status=running" }, 200, jobs),
                 ] }
-                let paused = provide { http.Client.Stub(move stub) } { notice_paused(config.clone(), "ses_a") }
+                let paused = provide { http.Client.Stub(move stub) } { notice_paused(config, "ses_a") }
                 assert paused
             }
         }?
@@ -160,7 +162,7 @@ test "task lock timestamp addition saturates" {
         scope {
             let path = lock.clone()
             let running = fork {
-                std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+                trap_pause()
                 std.sys.Fs.remove(path) ?? ()
             }
             let turn = task_lock(file) ?? ""
@@ -180,7 +182,7 @@ test "trigger claim expiry addition saturates" {
         let slot = "slot-one"
         let old = "$folder/${trigger_cut(slot)}-old"
         std.sys.write_text(old, "18446744073709551615")?
-        assert (trigger_claim(config, slot.clone(), "new".clone()) ?? false)
+        assert (trigger_claim(config, slot.clone(), "new") ?? false)
         assert (std.sys.Fs.exists(old) ?? false)
     }
 }

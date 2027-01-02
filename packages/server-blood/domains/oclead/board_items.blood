@@ -43,7 +43,7 @@ priv fn minutes_between(from: u64, to: u64) -> u64 { if to > from { (to-from)/60
 priv fn last_row(v: std.json.Value) -> std.json.Value { if v.len() == 0 { .Null } else { v.at(v.len()-1) ?? .Null } }
 
 priv fn iso(ms: u64) -> str {
-    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(ms, 9223372036854u64).to_i64() * 1000000 })
     let part = "${1000 + ms % 1000}"
     "${full[0..19]}.${part[1..4]}Z"
 }

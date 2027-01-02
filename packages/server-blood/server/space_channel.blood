@@ -86,7 +86,7 @@ priv fn space_ask(docker: SpaceDocker, id: str, ask: SpaceAsk, raw: bool = false
     space_http_parse(result.out, ask.gate)?
 }
 
-priv fn space_sleep(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * 1000000).to_i64() }) }
+priv fn space_sleep(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(ms, 9223372036854u64).to_i64() * 1000000 }) }
 
 priv fn space_wait_ready(docker: SpaceDocker, id: str, gate: bool) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
     let started = std.sys.Clock.now()

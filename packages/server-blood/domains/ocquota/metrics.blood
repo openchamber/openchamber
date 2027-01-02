@@ -230,7 +230,7 @@ priv fn reset_text(ms: f64, at: At) -> Option<str> {
     let clock = "${face}:${two(wall / 60000 % 60)} ${half}"
     let day = wall / 86400000
     if now >= 0 && now / 86400000 == day { return .Some(clock) }
-    let date = std.time.format_rfc3339(std.time.Timestamp { ns: wall * 1000000 })
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: std.i64.saturating_mul(wall, 1000000) })
     let month = std.num.parse_u64(date[5..7]) ?? return .None
     let dom = std.num.parse_u64(date[8..10]) ?? return .None
     if month < 1 || month > 12 { return .None }

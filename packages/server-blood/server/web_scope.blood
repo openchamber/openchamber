@@ -300,7 +300,8 @@ priv fn sc_cookie(name: str, value: str, max_age: u64, secure: bool, same_site: 
     if max_age == 0 {
         out.push("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
     } else {
-        let line = http.date_header(std.time.Timestamp { ns: (wall_seconds + max_age).to_i64() * 1000000000 })
+        let expires = std.num.min(std.u64.saturating_add(wall_seconds, max_age), 9223372036u64)
+        let line = http.date_header(std.time.Timestamp { ns: expires.to_i64() * 1000000000 })
         out.push("Expires=${std.text.from_utf8_slice(line[6..35]) ?? ""}")
     }
     if secure { out.push("; Secure") }
