@@ -56,8 +56,10 @@ serve that program alone.
 
 Use one pinned checkout and a private offline Linux environment. The x64
 producer uses Go 1.27.5 including its vendored `x/sys/windows`, MinGW-w64
-GCC 13.2 POSIX, Clang and LLVM 18 and GNU coreutils. ARM64 uses Zig's
-Windows GNU target. Put the cross compiler and `llvm-readobj-18` in `PATH`.
+GCC 13.2 POSIX, Clang and LLVM 18 and GNU coreutils. ARM64 uses the Zig
+Windows GNU target. The Zig linker rejects `--no-insert-timestamp`, so for
+ARM64 `build-transport.sh` clears the COFF TimeDateStamp after linking.
+Put the cross compiler and `llvm-readobj-18` in `PATH`.
 Provide the target `KIT` with `include/git2.h`, `include/git2/`, `lib/git2.lib`,
 `bin/git2.dll`, `include/sqlite3.h`, `lib/sqlite3.lib`, `bin/sqlite3.dll`,
 `mingw/` and `rust-lld.path` pointing to the same `rust-lld` used to seal the SDK.
@@ -99,6 +101,21 @@ Use the private SDK only on authorized builders.
 .\collect-sdk.ps1 -Arch $Arch -WindowsVersion $WindowsVersion -ToolsVersion $ToolsVersion -Native $Native -ManifestSHA256 $Digest -Output windows
 ```
 
+On Linux x86_64 the same raw SDK directory for either architecture can be
+assembled from pinned official sources without a Windows machine:
+
+```sh
+bash "$win/native-sdk.sh" arm64 "$WORK/windows" "$WORK/native" "$CACHE"
+```
+
+It downloads the official Windows SDK/CRT through xwin, MinGW-w64 headers,
+OpenSSL, libgit2, libsodium, SQLite and the sherpa-onnx Windows package, builds
+`oc_kokoro.dll` and `ocgittransport.dll` with the recipes below, and writes
+`um`, `ucrt`, `vc`, `dll`, `include`, `mingw`, `versions.txt` and
+`native.sha256`. `VOICE_SOURCE` and `RUST_LLD` are required; `ICU_INCLUDE`
+defaults to `/usr/include/unicode` (ICU 74.2). The ARM64 transport is built
+twice and compared before the directory is returned.
+
 The Linux builder takes the following additional inputs inside the approved
 SDK archive, whose SHA-256 CI checks **before** extraction:
 
@@ -121,7 +138,7 @@ SDK archive, whose SHA-256 CI checks **before** extraction:
   on the build host or in the SDK. Put `bin/` on `PATH` and `lib/` on
   `LD_LIBRARY_PATH` before running the SDK checks.
 
-`oc_kokoro.dll` for Windows x64 is built from the current `integration/kokoro-ffi`
+`oc_kokoro.dll` for Windows x64 or arm64 is built from the current `integration/kokoro-ffi`
 sources and the pinned eSpeak/Piper voice source by `kokoro.sh`, using the
 pinned Zig 0.17.1 archive that `awslc.sh` downloads. It exports every
 `oc_kokoro_*` function declared in `server/sherpa_native.blood` and accepts the
@@ -129,11 +146,15 @@ same `VOICE-SOURCE` tree as `prepare-voice.sh`. Put its DLL and import library
 into the KIT, then rebuild `checks.zip` from the KIT DLLs before linking:
 
 ```sh
-bash "$win/kokoro.sh" "$KIT" "$VOICE_SOURCE" "$WORK/kokoro" \
+bash "$win/kokoro.sh" x64 "$KIT" "$VOICE_SOURCE" "$WORK/kokoro" \
   "$HOME/.cache/openchamber/awslc/zig-0.17.1.tar.xz"
 cp "$WORK/kokoro/oc_kokoro.dll" "$KIT/bin/"
 cp "$WORK/kokoro/oc_kokoro.lib" "$KIT/lib/"
 ```
+
+The architecture argument is optional for compatibility and defaults to x64;
+use arm64 for the ARM64 DLL. The ARM64 import libraries are made with the
+kit's `rust-lld` because MinGW dlltool is x64-only.
 
 The script verifies the pinned eSpeak and Piper manifests and Zig archive. The
 Windows build replaces the ICU C++ calls of `frontend.hpp` with the unversioned
@@ -166,6 +187,26 @@ server PE imports for moves, skill repositories and model downloads.
 For a manual link, record the absolute `rust-lld` path in
 `$WORK/link/rust-lld.path`, use `$WORK/link` as `KIT`, `$WORK/checks.zip`
 as `CHECKS` and export the independently approved digest for the target.
+
+## Assemble a release kit
+
+`kit.sh` runs on Linux x86_64 from a clean checkout of the final commit. It
+writes `win32-x64.tar.gz` or `win32-arm64.tar.gz` and its `.json` beside the
+given staging path, and prints the `OPENCHAMBER_DESKTOP_SDK` entry on stdout:
+
+```sh
+bash "$win/kit.sh" arm64 "$OUT/win32-arm64"
+```
+
+The kit contains host tools (`bin/blood`, `bin/bun`, `bin/node`, `bin/npm`,
+`bin/rust-lld`), `go/`, `gomod/`, `lib/`, `blood/pkgs`, `blood/std` and the
+target `core/` with `SHA256SUMS`. x64 also carries the frozen `link/` and
+`checks.zip`; arm64 carries the raw `windows/` SDK and `reference.zip`, and the
+JSON includes the `checks_sha256` that `sdk.sh` produces from them. Set
+`REFERENCE_ZIP`, `BLOOD_PKGS`, `VOICE_SOURCE` and `NPM_ROOT` (or `NPM_BIN`)
+when they are not in the default host locations. `PREVIOUS_TGZ` is copied to
+`previous.tgz` when supplied. The archive contains Microsoft CRT/SDK files
+and belongs only on private release storage, never a public GitHub release.
 
 ## Prepare Core for the SDK
 

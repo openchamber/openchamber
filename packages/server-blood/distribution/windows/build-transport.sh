@@ -24,12 +24,23 @@ bash "$here/transport-source.sh" module
 mkdir native
 # Expose only libgit2 and SQLite. A bootstrap kit can contain an older transport.
 ln -s "$kit/include/git2" "$kit/include/git2.h" "$kit/include/sqlite3.h" module/
+ldflags='-s -w -buildid='
+if [[ $1 == x64 ]]; then
+  ldflags+=' -extldflags=-Wl,--no-insert-timestamp'
+fi
 GOOS=windows GOARCH=$arch CGO_ENABLED=1 CC="$compiler" \
   CGO_LDFLAGS="\"$kit/lib/git2.lib\" \"$kit/lib/sqlite3.lib\"" \
   go -C module build -mod=readonly -trimpath -tags netgo -buildvcs=false -buildmode=c-shared \
-    -ldflags='-s -w -buildid= -extldflags=-Wl,--no-insert-timestamp' -o ../native/ocgittransport.dll .
+    -ldflags="$ldflags" -o ../native/ocgittransport.dll .
 cd native
 mv ocgittransport.h libocgittransport.h
+if [[ $1 == arm64 ]]; then
+  # Zig's Windows GNU linker does not accept --no-insert-timestamp; clear the
+  # COFF TimeDateStamp instead so two passes produce the same bytes.
+  le=$(od -An -tu4 -j 60 -N 4 ocgittransport.dll | tr -d ' \n')
+  [[ -n $le ]]
+  printf '\0\0\0\0' | dd of=ocgittransport.dll bs=1 seek=$((le + 8)) conv=notrunc status=none
+fi
 llvm-readobj-18 --file-headers --coff-exports ocgittransport.dll > ../exports
 grep -Fxq "Format: $machine" ../exports
 sed -nE 's/^  Name: ([a-zA-Z_][a-zA-Z_0-9]*)$/  \1/p' ../exports > ../symbols
