@@ -47,7 +47,7 @@ const freePort = () => new Promise<number>((done) => {
 });
 type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; synthetic?: number[]; chatty?: boolean; hush?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean; answers?: Record<string, unknown> };
 type Life = { name: string; files?: Record<string, string | { text: string; mode?: number }>; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
-type Row = { secrets?: unknown; name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
+type Row = { secrets?: unknown; name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; passwords?: (string | null)[]; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
   chats: () => unknown; leftovers: () => string[];  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
   put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
@@ -254,6 +254,17 @@ const ends = (name: 'TERM' | 'KILL' | 'INT') => async (run: Run) => {
   await Bun.sleep(6000);
   run.note('runs at the end', run.alive());
 };
+// The password the person chose, in the first OpenCode, after a restart and under the next server.
+const chosen = async (run: Run) => {
+  const look = async (label: string) => { run.note(label, [await run.until(run.up), await run.health(), run.started().at(-1)?.passwords, run.alive()]); };
+  await look('password');
+  run.note('reload', (await run.post('/api/config/reload'))[0]);
+  await look('password after a restart');
+  await run.signal('KILL');
+  await Bun.sleep(6000);
+  await run.again();
+  await look('password under the next server');
+};
 const failed = async (run: Run) => {
   await run.until(async () => Boolean((await run.health() as Record<string, unknown>).lastOpenCodeError));
   run.note('health', await run.health());
@@ -443,6 +454,9 @@ const lives: Life[] = [
   { name: 'server stops with a deaf program', keeper: true, plan: { helper: true, deaf: true }, steps: ends('TERM') },
   { name: 'server dies', keeper: true, plan: { helper: true }, steps: ends('KILL') },
   { name: 'server dies with a deaf program', keeper: true, plan: { helper: true, deaf: true }, steps: ends('KILL') },
+  { name: 'password is set', keeper: true, env: { OPENCODE_SERVER_PASSWORD: ' chosen word ' }, steps: chosen },
+  { name: 'both passwords are set', keeper: true, env: { OPENCODE_PASSWORD: 'first', OPENCODE_SERVER_PASSWORD: 'second', OPENCODE_PORT: '45638' }, steps: chosen },
+  { name: 'password is set and a host is named', keeper: true, env: { OPENCODE_SERVER_PASSWORD: 'word', OPENCODE_HOST: 'http://127.0.0.1:45639' }, steps: chosen },
   { name: 'plugins of a chosen program', ...mine, plan: { load: true }, steps: loaded },
   { name: 'plugins of the bundled program', ...mine, plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: loaded },
   { name: 'plugins wait for minutes', ...mine, plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: patient },

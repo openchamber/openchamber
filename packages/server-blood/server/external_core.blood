@@ -116,7 +116,10 @@ priv fn external_why(config: Access) -> str needs { http.Client } {
     if version_supported(version) { "" } else { version_refusal(version) }
 }
 
-priv fn external_open(mut config: Access) -> bool needs { ExternalCore, http.Client, std.sys.Env, std.sys.Random, std.sys.Stdio } {
+priv fn external_open(mut config: Access) -> bool needs { occrypt.Crypto, ocprocess.Native, std.sys.Fs, std.os.Libc, ExternalCore, http.Client, std.sys.Env, std.sys.Random, std.sys.Stdio } {
+    let password = occonfig.js_trim(std.sys.Env.var("OPENCODE_PASSWORD") ?? "")
+    if password.is_empty() { password = occonfig.js_trim(std.sys.Env.var("OPENCODE_SERVER_PASSWORD") ?? "") }
+    config.opencode_password = password.clone()
     if !(config.cli_ui || config.desktop_embedded) || config.durable.home.is_empty() { return true }
     let origin = external_origin()
     if origin.is_empty() && config.opencode_port == 0 {
@@ -124,10 +127,12 @@ priv fn external_open(mut config: Access) -> bool needs { ExternalCore, http.Cli
         return true
     }
     config.external_named = true
+    config.opencode_host_named = !origin.is_empty()
     if config.upstream != 0 { return origin.is_empty() && !config.skip_opencode_start }
     if origin.is_empty() { origin = "http://127.0.0.1:${config.opencode_port}" }
-    let password = (std.sys.Env.var("OPENCODE_PASSWORD") ?? "").trim()
-    if password.is_empty() { password = (std.sys.Env.var("OPENCODE_SERVER_PASSWORD") ?? "").trim() }
+    // Our own one of an earlier server knows the password too, and it is no external one.
+    let asked = (std.num.parse_u64(origin[(origin.rfind(":") ?? 0) + 1..origin.len()]) ?? 0).to_u16()
+    if !config.skip_opencode_start && asked != 0 && ocprocess.left_listens(own_path(config,"opencode"), asked) { return true }
     let random = std.sys.Random.bytes(32) ?? return false
     let auth = "Basic ${std.enc.base64_str(random,.Standard)}"
     let port = ExternalCore.connect(std.bytes.of_str(origin),std.bytes.of_str(auth),std.bytes.of_str(password))

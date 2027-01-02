@@ -144,6 +144,9 @@ priv struct Access {
     // The external OpenCode is on another machine.
     external_remote: bool = false,
     pub external_password: bool = false,
+    // The password the environment names for OpenCode, ours too.
+    opencode_password: str = "",
+    opencode_host_named: bool = false,
     opencode_public_port: u16 = 0,
     // The port the environment asks a managed OpenCode to listen on.
     opencode_port: u16 = 0,

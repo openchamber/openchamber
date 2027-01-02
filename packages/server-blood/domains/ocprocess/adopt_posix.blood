@@ -3,8 +3,9 @@ namespace ocprocess
 // A server that was killed leaves its OpenCode running. The next server finds it here.
 //
 // Neither a process number nor a port proves anything, both are given out again. The proof is the password:
-// 32 random bytes that only this one launch got. Its hash is written beside the profile's lock before the
-// process starts, and the process itself carries the password in the environment it was started with.
+// 32 random bytes that only this one launch got. A password the person chose may be in any of their programs, so
+// then the 32 bytes come in a variable of their own. Their hash is written beside the profile's lock before the
+// process starts, and the process itself carries them in the environment it was started with.
 //
 // A pidfd names one process for good. Everything is read after it is opened. Signals go by number, right after
 // the pidfd said that the process still lives, so the number is still its own.
@@ -221,9 +222,17 @@ priv fn proc_recorded(pid: u64, profile: str, owner: Owner) -> bool needs { occr
 }
 
 priv fn proc_secret(env: Vec<(str, str)>, owner: Owner) -> bool needs { occrypt.Crypto } {
+    let proof = proc_proof(env)
+    !proof.is_empty() && occrypt.same(std.enc.hex_32(occrypt.sha256(proof)), owner.secret)
+}
+
+// The 32 random bytes of the launch in `env`, or nothing.
+priv fn proc_proof(env: Vec<(str, str)>) -> str {
     let secret = proc_value(env, "OPENCODE_PASSWORD")
-    secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD") &&
-        occrypt.same(std.enc.hex_32(occrypt.sha256(secret)), owner.secret)
+    if secret.is_empty() || secret != proc_value(env, "OPENCODE_SERVER_PASSWORD") { return "" }
+    let proof = proc_value(env, PROOF)
+    if proof.is_empty() { proof = move secret }
+    if proof.len() == 64 { proof } else { "" }
 }
 
 // Node gives OpenCode the title "OpenCode" and overwrites the arguments in /proc with that one word.
@@ -243,9 +252,7 @@ priv fn proc_ours(pid: u64, profile: str, started: u64) -> bool needs { Native, 
     }
     let words = proc_words(pid, "cmdline")
     if proc_titled(words.clone()) {
-        let env = proc_env(pid)
-        let secret = proc_value(env, "OPENCODE_PASSWORD")
-        return secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD")
+        return !proc_proof(proc_env(pid)).is_empty()
     }
     if words.len() < 6 { return false }
     let tail = serve_args(false, words[words.len() - 3], words[words.len() - 1])
@@ -329,6 +336,14 @@ priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs 
     seen
 }
 
+/// Whether an OpenCode of a killed server has this port. Then `claim` decides about it.
+pub fn left_listens(profile: str, port: u16) -> bool needs { occrypt.Crypto, Native, std.sys.Fs, std.os.Libc } {
+    if !(std.os.target() is .Linux) && !(std.os.target() is .MacOs) { return false }
+    let .Some(owner) = owner_read(profile) else { return false }
+    for pid in proc_all() { if proc_recorded(pid, profile, owner) && proc_ports(pid).contains(port.to_u64()) { return true } }
+    false
+}
+
 /// Takes over the OpenCode that a killed server left on this profile. The caller compares `launch` and asks the
 /// process itself before it works with it, and ends it with `stop` otherwise. `home` says that the profile holds
 /// the history, so anybody who has it open counts. On Windows a job ends OpenCode with its server.
@@ -356,6 +371,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
             // Read again now that the number cannot change hands.
             left.env = proc_env(pid)
             left.leads = proc_group(pid)
+            let left_env = left.env.clone()
             let secret = proc_value(left.env, "OPENCODE_PASSWORD")
             let .Some(o) = owner else { left_close(left); continue }
             if !proc_recorded(pid, profile, o) || left_ended(left, 0) {
@@ -367,7 +383,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
             // OpenCode may listen for a sign-in as well. Without a written port only a single one is certain.
             let port = if ports.contains(o.port) { o.port } else if o.port == 0 && ports.len() == 1 { ports[0] } else { 0 }
             return .Some(Child { process: Vec.new_linear<std.sys.IoChild>(), left, launch: o.launch.clone(), lock: move lock,
-                bound: port.to_u16(), secret, home: profile.clone(), output: std.bytes.Bytes.new(), offset: 0 })
+                bound: port.to_u16(), secret, proof: proc_proof(left_env), home: profile.clone(), output: std.bytes.Bytes.new(), offset: 0 })
         }
     }
     fail Unowned { pid }

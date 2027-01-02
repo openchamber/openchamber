@@ -160,7 +160,7 @@ func (s *stand) servers() []int { return s.programs("server") }
 
 // Only the server gives this variable, and only to OpenCode, whose commands inherit it.
 func (s *stand) opencodes() []int {
-	all, known, top := s.processes(func(p process) bool { return p.variable("OPENCODE_SERVER_PASSWORD") != "" }), map[int]bool{}, []int{}
+	all, known, top := s.processes(func(p process) bool { return p.variable("OPENCODE_PASSWORD") != "" }), map[int]bool{}, []int{}
 	for _, pid := range all {
 		known[pid] = true
 	}
@@ -421,7 +421,15 @@ esac
 		"OPENCHAMBER_UI_PASSWORD=" + password, "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "DO_NOT_TRACK=1",
 		"npm_config_registry=" + registry.URL, "OPENCHAMBER_UPDATE_API_URL=" + registry.URL + "/v1", "OPENCHAMBER_PACKAGE_MANAGER=npm"}
 	if binary != "" {
-		s.env = append(s.env, "OPENCODE_BINARY="+binary)
+		// Played with a password and a port of the person. Their own variable has the other of the two names, so
+		// only OpenCode and its commands have OPENCODE_PASSWORD.
+		probe, e := net.Listen("tcp", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		asked := probe.Addr().(*net.TCPAddr).Port
+		_ = probe.Close()
+		s.env = append(s.env, "OPENCODE_BINARY="+binary, "OPENCODE_SERVER_PASSWORD=chosen", "OPENCODE_PORT="+strconv.Itoa(asked))
 	}
 	if runtime.GOOS == "darwin" && binary == "" {
 		// A login shell finds programs of the person outside HOME. The package has a Node of its own here.
@@ -435,6 +443,9 @@ esac
 	s.ready("first start")
 	before := s.one("first start")
 	for _, p := range table() {
+		if p.pid == before && binary != "" && p.variable("OPENCODE_PASSWORD") != "chosen" {
+			t.Fatal("OpenCode did not get the password of the person")
+		}
 		if p.pid != before || binary != "" {
 			continue
 		}

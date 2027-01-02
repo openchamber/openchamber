@@ -37,6 +37,8 @@ pub linear struct Child {
     priv hostname: str = "127.0.0.1",
     priv local_port: u16 = 0,
     priv secret: str,
+    // What only this launch has, see `proc_proof`.
+    priv proof: str,
     priv home: str,
     priv output: std.bytes.Bytes,
     priv offset: u64,
@@ -137,9 +139,10 @@ priv fn error_stream(windows: bool, launch: str, home: str) -> std.sys.Stream {
     if windows && !launch.is_empty() { .File { path: "$home/$ERRORS" } } else { .Null }
 }
 
-priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Held>, launch: str = "", folder: str = "") -> Child
+priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Held>, launch: str = "", folder: str = "", proof: str = "") -> Child
     needs { occrypt.Crypto, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error } {
     errdefer release(move lock)
+    let own = if proof.is_empty() { secret.clone() } else { proof.clone() }
     let options = std.sys.SpawnOptions.piped()
     // Windows has no SIGTERM. `serve --stdio` exits when this pipe closes,
     // including when the host dies.
@@ -148,7 +151,7 @@ priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Hel
     protect_descriptors()?
     validate(lock, cmd.cwd)?
     // Written before the process exists, so a server killed at any moment leaves none without a proof.
-    if !launch.is_empty() { owner_save(lock, cmd.cwd, secret, launch, 0)? }
+    if !launch.is_empty() { owner_save(lock, cmd.cwd, own, launch, 0)? }
     // POSIX spawn changes directory before CLOEXEC takes effect. Use the
     // pinned directory for chdir, retaining the canonical path for HOME.
     let prepared = cmd.clone()
@@ -163,10 +166,10 @@ priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Hel
     }
     let process = std.sys.spawn_io(prepared, options) catch { std.sys.IoError { kind, .. } => { fail .Refused { kind } } }
     errdefer std.sys.IoChild.abort(move process)
-    if !launch.is_empty() { owner_save(lock, cmd.cwd, secret, launch, 0, process.pid().to_u64())? }
+    if !launch.is_empty() { owner_save(lock, cmd.cwd, own, launch, 0, process.pid().to_u64())? }
     let group = Vec.new_linear<std.sys.IoChild>()
     group.push_linear(move process)
-    Child { process: move group, left: Left {}, launch: launch.clone(), lock: move lock, bound: 0, secret: secret.clone(),
+    Child { process: move group, left: Left {}, launch: launch.clone(), lock: move lock, bound: 0, secret: secret.clone(), proof: move own,
         home: cmd.cwd.clone(), output: std.bytes.Bytes.new(), offset: 0 }
 }
 
@@ -319,7 +322,8 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
         if !ocdirlock.absolute(binary) || !ocdirlock.absolute(profile) { fail .Invalid }
     } else if !binary.starts_with("/") || !profile.starts_with("/") { fail .Invalid }
     let random = std.sys.Random.bytes(32) ?? fail .Entropy
-    let secret = std.enc.hex_str(random)
+    let proof = std.enc.hex_str(random)
+    let secret = if plugin.password.is_empty() { proof.clone() } else { plugin.password.clone() }
     let mac = std.os.target() is .MacOs
     // Keep the supervised PID identical to the named pipe client. The
     // ordinary Windows spawn already owns the job and stdin lease.
@@ -347,8 +351,9 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
             preload_option(mut env, PRELOAD_LOADER)
         }
         if node || electron_launch(binary) { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
+        if !plugin.password.is_empty() && !launch.is_empty() { env.push("$PROOF=$proof") }
         cmd.env = .Some(move env)
-        let child = spawn(cmd, secret, .Some(move held), launch, plugin.folder)?
+        let child = spawn(cmd, secret, .Some(move held), launch, plugin.folder, proof)?
         child.hostname = plugin.hostname.clone()
         return move child
     }

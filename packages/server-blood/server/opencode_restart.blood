@@ -23,6 +23,8 @@ priv struct OpencodeLink {
     again: bool = false,
     // A password was made for a managed OpenCode.
     secured: bool = false,
+    // An earlier server started it.
+    adopted: bool = false,
     last_process: str = "",
     programs: Vec<str> = [],
     shortage: std.json.Value = .Null,
@@ -356,6 +358,7 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if !duplex_prepare(mut next) { return .Err(OpencodeFault { why: "OpenCode launch failed: the channel for agent tools could not be opened" }) }
         let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
         next.config = text
+        next.password = config.opencode_password.clone()
         let begun = try ocprocess.begin(binary, own_path(config,"opencode"), next, file, program_variables(config, binary), mark)
         let ready: Option<ocprocess.Child> = match move begun {
             .Ok(child) => .Some(move child),
@@ -558,6 +561,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
         p.opencode.error = ""
         p.opencode.again = true
         p.opencode.secured = true
+        p.opencode.adopted = false
         p.diagnostics.record(diagnostic_clock(), if p.opencode.starts == 1 && p.opencode.last_process.is_empty() { "managed ready" } else { "managed restart ready" }, 0, "")
     }
     bridge_sync(config, pages)

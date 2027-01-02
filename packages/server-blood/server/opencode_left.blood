@@ -47,7 +47,9 @@ priv fn opencode_recover(mut config: Access, mark: str) -> Result<Vec<ocprocess.
         let probe = config.clone()
         probe.upstream = child.port()
         probe.upstream_auth = opencode_auth(child)
-        if !mark.is_empty() && child.launch() == mark && probe.upstream != 0 && ready(probe) && opencode_keys(mut config, child) &&
+        // One with another password than the environment names now is replaced.
+        let known = config.opencode_password.is_empty() || child.password() == config.opencode_password
+        if known && !mark.is_empty() && child.launch() == mark && probe.upstream != 0 && ready(probe) && opencode_keys(mut config, child) &&
             duplex_resume(own_path(config,"opencode"), child.pid().to_u64()) {
             std.sys.Stdio.eprintln("Going on with the OpenCode of an earlier server: process ${child.pid()}")
             let group = Vec.new_linear<ocprocess.Child>()

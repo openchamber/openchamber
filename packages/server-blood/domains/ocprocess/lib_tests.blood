@@ -366,6 +366,33 @@ test "only the proven process is taken over" {
     }
 }
 
+test "a password of the person is given to OpenCode and does not prove whose it is" {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, Native } {
+        if !(std.os.target() is .Linux) { return }
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let tool = "${tmp.path()}/tool"
+        tool_at(tool, "#!/bin/sh\necho server listening on http://127.0.0.1:1234\nwhile :; do /bin/sleep 0.2; done\n")
+        let profile = "${tmp.path()}/p"
+        let first = start(tool, profile, 5000, RetryPlugin { password: "x" }, "", [(PROOF, "forged")], "mark") catch { _ => { assert false; return } }
+        let pid = first.pid().to_u64()
+        let env = proc_env(pid)
+        assert first.password() == "x" && proc_value(env, "OPENCODE_PASSWORD") == "x" && proc_value(env, "OPENCODE_SERVER_PASSWORD") == "x"
+        let owner: Owner = std.json.decode(std.sys.Fs.read_text("$profile/$OWNER") ?? "") ?? Owner { secret: "", launch: "" }
+        // Any other program of the person may have the same password.
+        let others: Vec<(str, str)> = [("OPENCODE_PASSWORD", "x"), ("OPENCODE_SERVER_PASSWORD", "x")]
+        assert proc_secret(env, owner) && !proc_secret(others, owner)
+        assert owner.secret != std.enc.hex_32(occrypt.sha256("x"))
+        let kept = abandon(move first)
+        defer kept.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let taken: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
+        let .Some(child) = move taken else { assert false; return }
+        assert child.pid().to_u64() == pid && child.password() == "x"
+        retire(move child)
+        assert identity(pid).is_empty()
+    }
+}
+
 test "a titled OpenCode without arguments keeps its launch and port" {
     provide { occrypt.Crypto, std.sys.Host, std.os.Libc, Native } {
         if !(std.os.target() is .Linux) { return }

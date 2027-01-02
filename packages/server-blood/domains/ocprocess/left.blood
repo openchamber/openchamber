@@ -21,6 +21,9 @@ priv struct Left {
 @derive(Copy)
 pub struct Unowned { pub pid: u64 }
 
+// The random value of a launch whose password the person chose.
+priv const PROOF: str = "OPENCHAMBER_OPENCODE_LAUNCH"
+
 priv fn proc_value(env: Vec<(str, str)>, name: str) -> str {
     for (key, value) in env { if key == name { return value.clone() } }
     ""
