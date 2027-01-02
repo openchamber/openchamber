@@ -9,13 +9,17 @@ GitHub, GitLab, Gitea, Forgejo, Gerrit, Git hosts and trackers of extensions, Li
 | Gitea and Forgejo, every scene | 1724 scenes | 0 |
 | Gerrit, every scene | 467 scenes | 0 |
 | Linear, shared addresses | 299 and 199 scenes | 0 |
-| Git hosts and trackers of extensions | 50 and 34 scenes | 0 |
-| Followed merges, worktrees of pull requests, watches | 17, 32 and 15 scenes | 0 |
+| Git hosts and trackers of extensions | 51 and 40 scenes | 0 |
+| GitHub Enterprise: sign-in, lists, a comment, a merge | 10 scenes | 0 |
+| A start with a saved watch and with accounts that have no Git profile | 2 scenes | 0 |
+| Followed merges, worktrees of pull requests, watches | 17, 32 and 26 scenes | 0 |
 | `daily.sh scm` on the merged branch | 6843 requests in 1613 scenes, 4 servers side by side, 6 minutes on a busy machine | 0, no accepted differences |
 
 Compared for every scene: status, headers and body, files on disk with their modes, requests to the service with their headers and bodies, calls to OpenCode and, where the scene says so, notifications. Roles: the owner's session, a phone, another machine and nobody.
 
 When a service breaks in the middle of reads sent at the same time, how many of the other reads still go out is a race on both servers. Only such reads are let through, never a write.
+
+Watches cover pull requests that leave the merge queue and merge requests of GitLab. A workflow that waits on a pull request goes through the same watch; `chat/scenes/workflows/runs.ts` plays it.
 
 Three things the scenes hid at first, and what was behind them:
 
@@ -23,18 +27,18 @@ Three things the scenes hid at first, and what was behind them:
 - The log of requests was emptied when a scene changed the answers of the service, so a broken write was compared by its answer only. All scenes of the five services were played again with the whole log. That found a PUT which became a GET after a redirect.
 - The stand ran with a closed mask. With the usual one the records of Git work turned out to be readable for other users of the machine. They are closed now.
 
+GitHub Enterprise was compared last. Every question to GraphQL went to `/apigraphql` there, so its merges were refused and lists came without their details. It is `/api/graphql` now.
+
 The full runs of the five services, Linear and the shared addresses were repeated after the last fixes of the server. The runs of followed merges, worktrees and watches are older; the daily check plays recorded scenes of each again.
 
 Deliberate faults (`mutants.tsv`, all in one build): a refused account that stays in use, a closed pull request nobody is told about, an extension that may write during a read, a file of tokens others can read, a wrong kind of authorization for Gitea and a wrong ending of a watch. The daily check catches all six.
 
 ## Not compared
 
-- Starting a watch from a workflow, which still reads the pull request with a query of its own.
-- Watches of GitLab merge requests, removal from the merge queue while watched, a restart with a saved `pr-watch.json`, thirty minutes without an answer and the delay before the worktree of a merged pull request is put away.
-- `GET /api/integration/{}/connect/oauth/capabilities` is a mistake of the list: the source line serves `/api/source-control/<service>/capabilities`, which is compared.
-- GitHub Enterprise, and a pull request worktree picked up again after a failure.
+- While watching: thirty minutes without an answer, and the delay before the worktree of a merged pull request is put away.
+- A pull request worktree picked up again after a failure.
 - `readChangeRequestHead`, `resolveChangeRequestSource` and `liveSummaries` of a Git host from an extension.
-- Session states shown in a tracker of an extension are not sent, and old records of projects are not completed for Git hosts of extensions.
+- `GET /api/integration/{}/connect/oauth/capabilities` is a mistake of the list: the source line serves `/api/source-control/<service>/capabilities`, which is compared.
 
 ## Known differences
 
@@ -42,7 +46,7 @@ Deliberate faults (`mutants.tsv`, all in one build): a refused account that stay
 - A pull request number that is not a number asks the service for `pulls/0`, the old server for `pulls/x`. Both answers are errors.
 - `expectedHeadSha: null` is a 409 instead of the text of a crash.
 - A broken `tracker-accounts.json.v1.json` is emptied, not removed.
-- An upload is read into memory whole.
+- A file attached in GitLab is read into memory whole, 256 MB at most. The old server passed it on without a limit.
 
 ## Addresses
 
