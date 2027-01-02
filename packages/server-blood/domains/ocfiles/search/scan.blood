@@ -106,6 +106,7 @@ priv fn start_scan(root: str, path: str, options: Options, content: bool, cancel
     Scan { base, queue, rules }
 }
 
+// The walk of the searches by name. Content search reads its folders in `collect`.
 priv fn next_file(mut scan: Scan, root: str, options: Options, cancel: Cancel) -> Option<str>
     needs { std.os.Libc, std.sys.Clock } fails { Error }
 {
@@ -117,10 +118,7 @@ priv fn next_file(mut scan: Scan, root: str, options: Options, cancel: Cancel) -
         let items = listing(root, current.dir) catch {
             Error.File(reason) => {
                 if current.prefix.is_empty() || reason is .OutsideRoot { fail .File(reason) }
-                // Never blame the requested folder for an unreadable one inside it.
-                if !scan.rules.content { fail .Failed }
-                scan.skipped = true
-                continue
+                fail .Failed
             },
             _ => ?,
         }
@@ -133,8 +131,8 @@ priv fn next_file(mut scan: Scan, root: str, options: Options, cancel: Cancel) -
         for item in items.entries {
             check_cancel(cancel)?
             if item.isSymbolicLink { continue }
-            if item.isDirectory || scan.rules.content {
-                let name = if scan.rules.content { item.name.clone() } else { std.text.lower(item.name) }
+            if item.isDirectory {
+                let name = std.text.lower(item.name)
                 if name == ".git" || name == "node_modules" { continue }
             }
             let hidden = !options.include_hidden && item.name.starts_with(".")

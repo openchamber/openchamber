@@ -270,6 +270,50 @@ pub fn open_regular(root: str, path: str) -> std.os.Fd needs { std.os.Libc } fai
     }
 }
 
+// A folder by its real path, for a walk that opens many of its names. Going
+// through every parent again for each file costs more than reading the files.
+pub fn open_folder(root: str, path: str) -> std.os.DirFd needs { std.os.Libc } fails { Error } {
+    directory(request(root, path)?) catch {
+        std.os.Errno { code } => { fail os_error(code) },
+        _ => ?,
+    }
+}
+
+// A folder below an opened one. `rel` holds real names, "" for the same folder.
+pub fn open_below(top: std.os.DirFd, rel: str) -> std.os.DirFd needs { std.os.Libc } fails { Error } {
+    try {
+        let dir = ocdirlock.enter(top, ".")?
+        errdefer std.os.DirFd.close_quiet(move dir)
+        for name in rel.split("/") {
+            if name.is_empty() { continue }
+            std.os.DirFd.close_quiet(std.mem.replace(mut dir, ocdirlock.enter(dir, name)?))
+        }
+        dir
+    } catch { std.os.Errno { code } => { fail os_error(code) } }
+}
+
+/// Names of an opened folder, sorted. Links are not followed.
+pub fn folder_names(dir: std.os.DirFd) -> Vec<std.sys.DirEntry> needs { std.os.Libc } fails { Error } {
+    try {
+        let folder = dir.open_dir_at_nofollow(".")?
+        defer std.os.DirFd.close_quiet(move folder)
+        let entries = folder.list_dir()?
+        entries.sort_by { a, b => a.name.cmp(b.name) }
+        entries
+    } catch { std.os.Errno { code } => { fail os_error(code) } }
+}
+
+// `folder` is the real path `dir` was opened by.
+pub fn open_named(dir: std.os.DirFd, folder: str, name: str) -> std.os.Fd needs { std.os.Libc } fails { Error } {
+    try {
+        let fd = dir.open_at_bytes(std.bytes.of_str(name), std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+        errdefer std.os.close_quiet(move fd)
+        if !(std.sys.stat_meta(fd.fstat()?).kind is .File) { fail .NotFile }
+        if (std.os.target() is .Windows) && !ocdirlock.named(fd.borrow(), std.path.join(folder, name)) { fail .Missing }
+        fd
+    } catch { std.os.Errno { code } => { fail os_error(code) }, _ => ? }
+}
+
 priv fn bytes_at(root: str, full: str, max_bytes: u64) -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno, Error } {
     let fd = open_at(root, full)?
     defer std.os.close_quiet(move fd)

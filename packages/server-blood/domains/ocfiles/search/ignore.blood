@@ -145,6 +145,60 @@ priv fn enter(mut rules: Rules, root: str, dir: str, parent: u64) -> u64 needs {
     rules.layers.len()
 }
 
+// What one folder of a content search holds, read without touching the rules
+// of its neighbours, so several folders can be read at once.
+priv struct Ruled {
+    names: Vec<std.sys.DirEntry> = [],
+    layer: Option<Layer> = .None,
+    repository: Option<Repository> = .None,
+    fault: Option<ocfiles.Error> = .None,
+}
+
+priv fn named_rules(dir: std.os.DirFd, folder: str, names: [std.sys.DirEntry], name: str) -> walk.Ignore needs { std.os.Libc } {
+    let rules = walk.Ignore.empty()
+    for entry in names {
+        if entry.name != name || !(entry.kind is .File) { continue }
+        let fd = ocfiles.open_named(dir, folder, name) ?? return rules
+        defer std.os.close_quiet(move fd)
+        let data = (try ocfiles.read_descriptor(fd, 1048576)).ok() ?? []
+        rules.add_bytes_tiered("", .UnderRoot, data, .Gitignore)
+    }
+    rules
+}
+
+priv fn open_ruled(rules: Rules, top: std.os.DirFd, root: str, at: Pending, respect_gitignore: bool) -> Ruled needs { std.os.Libc } {
+    let found = Ruled {}
+    let dir = ocfiles.open_below(top, at.prefix) catch { error => { found.fault = .Some(error); return found } }
+    defer std.os.DirFd.close_quiet(move dir)
+    found.names = ocfiles.folder_names(dir) catch { error => { found.fault = .Some(error); return found } }
+    if !respect_gitignore { return found }
+    for entry in found.names {
+        if entry.name == ".git" && ((entry.kind is .Dir) || (entry.kind is .File)) {
+            found.repository = .Some(repository(root, at.dir, true))
+        }
+    }
+    let inside = found.repository.is_some() || at.parent != 0 && rules.layers[at.parent - 1].repo != 0
+    found.layer = .Some(Layer { dir: at.dir.clone(), parent: at.parent, repo: 0,
+        git_rules: if inside { named_rules(dir, at.dir, found.names, ".gitignore") } else { walk.Ignore.empty() },
+        ignore: named_rules(dir, at.dir, found.names, ".ignore"),
+        rg: named_rules(dir, at.dir, found.names, ".rgignore"), excluded_parent: false })
+    found
+}
+
+// The layer of a folder that was read, 0 when it could not be.
+priv fn admit(mut rules: Rules, move found: Ruled) -> u64 {
+    let Ruled { layer, repository, .. } = move found
+    let .Some(next) = layer else { return 0 }
+    if repository is .Some(own) {
+        rules.repos.push(move own)
+        next.repo = rules.repos.len()
+    } else if next.parent != 0 {
+        next.repo = rules.layers[next.parent - 1].repo
+    }
+    rules.layers.push(move next)
+    rules.layers.len()
+}
+
 priv fn owned(path: str) -> bool needs { std.os.Libc } {
     let info = std.os.lstat(path) ?? return false
     std.os.current_euid() == .Some(std.sys.stat_uid(info))
