@@ -21,5 +21,6 @@
 - `memory-dreaming-busy` removes a session an earlier server left behind, and starts nothing while somebody works.
 - `memory-dreaming-off` is switched off, and not due a day after the last pass.
 - `memory-dreaming-both`, `memory-dreaming-failed`, `memory-dreaming-refused` wait for only the record because a pass that changed nothing tells nobody.
+- `pages-walkthrough-enterprise-pinned` names a relay on a closed local port: the publication must fail to connect, and each one is sealed with a random key, so the stand world could not compare it.
 - `walk-progress-and-cancel` has a model that never answers, so only the cancel ends its generation.
 - `walk-store-folder-gone` clears what is kept for folders that are gone on its first request.
