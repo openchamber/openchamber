@@ -110,11 +110,11 @@ scenes.push(
     { opencode: { do: 'answer', match: '^GET .*/experimental/job', status: 200, body: { data: [] } } }, { opencode: { do: 'answer', match: '^GET .*/api/shell/', status: 404, body: { _tag: 'ShellNotFoundError', message: 'No such shell' } } },
     hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: far }, mine), { sleep: 500 },
     { method: 'PATCH', path: '/api/session/{{id}}', body: { metadata: { openchamber: { parentID: null, kind: 'operator-child', remoteOwner: { hub: 'parity-hub-server-01', hubLabel: 'parity-hub', sessionId: 'ses_remote01', chosenByAuto: true }, report: { state: 'waiting', summary: 'Started the build', waitingFor: 'the build', minutes: 5, at: 4102444800000, afterIdleId: '', ...(kind === 'ended' && { waitingOn: [{ kind: 'shell', id: 'job_lost', label: 'bun run  build', file: '/tmp/out.log', directory: '/p/project' }] }) } } } } },
-    { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Waiting' } }, { sleep: 100000 }, hub('session.status', { sessionId: '{{id}}', remoteOwner: far }),
-    { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Nothing came' } }, { sleep: 20000 },
+    { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Waiting' }, aside: true }, { sleep: 100000 }, hub('session.status', { sessionId: '{{id}}', remoteOwner: far }),
+    { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Nothing came' }, aside: true }, { sleep: 20000 },
   ])),
   ...[true, false].map((follows) => scene(`hub-loses-a-chat${follows ? '' : '-it-asked-once'}`, [
-    hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, ...(!follows && { ownWork: false }) } }, mine), { sleep: 500 }, { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } }, { sleep: 3000 },
+    hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, ...(!follows && { ownWork: false }) } }, mine), { sleep: 500 }, { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' }, aside: true }, { sleep: 3000 },
     { method: 'POST', path: '/api/openchamber/sessions/{{id}}/metadata', body: { patch: { openchamber: { remoteOwner: null, kind: null } } } }, { sleep: 20000 }, hub('session.status', { sessionId: '{{id}}', remoteOwner: far }),
   ])),
   scene('hub-loses-a-chat-nobody-follows', [

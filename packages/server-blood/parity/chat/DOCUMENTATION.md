@@ -128,6 +128,7 @@ For leads also:
 
 - `hub-turned-off-by-the-owner`: the owner of this computer closed it to agents of the other one.
 - `hub-child-waits-for-a-lost-command` and `hub-child-waits-for-nothing`: the child said it waits, what it waits for is gone without a word, and it is asked about that once.
+- `hub-child-waits-for-*` and `hub-loses-a-chat*` do not look at the files right after a turn: both servers write `dispatch-outbox.json` half a second after its end, so on a busy machine that look comes before or after the write by chance. The next step sees the file.
 - `hub-loses-a-chat` and `hub-loses-a-chat-it-asked-once`: the user of this computer takes the chat over, and the other computer hears of it whether it follows the chat or not.
 
 ### `scenes/workflows/guests.ts`
