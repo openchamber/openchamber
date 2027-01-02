@@ -71,7 +71,12 @@ func linked(native *zip.Reader, scratch, path string) []byte {
 		}
 	}
 	must(os.WriteFile(scratch+"/server.exe", image, 0600))
-	for dll, symbols := range imports(scratch + "/server.exe") {
+	imported := imports(scratch + "/server.exe")
+	// Windows lists running dev servers with the system IP Helper API.
+	if imported["iphlpapi.dll"] != nil && previous["iphlpapi.dll"] == nil {
+		previous["iphlpapi.dll"] = []string{}
+	}
+	for dll, symbols := range imported {
 		require(previous[dll] != nil && filepath.Base(dll) == dll, "unexpected Windows dependency: "+dll)
 		if _, err := fs.Stat(native, "server/"+dll); os.IsNotExist(err) {
 			continue
