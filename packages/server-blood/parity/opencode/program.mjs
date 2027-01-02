@@ -17,7 +17,7 @@ appendFileSync('/p/program.log', `${JSON.stringify({ name, pid: process.pid, arg
   env: Object.fromEntries(keys.map((key) => [key, process.env[key] ?? null])), secret: Boolean(process.env.OPENCODE_SERVER_PASSWORD), path: process.env.PATH, content: process.env.OPENCODE_CONFIG_CONTENT,
   secrets: { folder: process.env.OPENCHAMBER_PLUGIN_SECRETS_DIR ?? null, key: process.env.OPENCHAMBER_PLUGIN_KEY_FILE ?? null },
   cwd: process.cwd(), asked: args[args.indexOf('--port') + 1] === process.env.ASKED_PORT,
-  all: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('OPENCHAMBER_') && key !== '_' && key !== 'PWD' && key !== 'SHLVL' && key !== 'OPENCODE_CONFIG' && key !== 'OPENCODE_CONFIG_CONTENT').map(([key, value]) => [key, /PASSWORD|TOKEN/.test(key) ? '<set>' : value]).sort()) })}\n`);
+  all: Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key !== 'PARITY_CLOCK' && !(key === 'LD_PRELOAD' && value === '/parity-clock/clock.so') && !key.startsWith('OPENCHAMBER_') && key !== '_' && key !== 'PWD' && key !== 'SHLVL' && key !== 'OPENCODE_CONFIG' && key !== 'OPENCODE_CONFIG_CONTENT').map(([key, value]) => [key, /PASSWORD|TOKEN/.test(key) ? '<set>' : value]).sort()) })}\n`);
 if (args[0] === 'upgrade') process.exit(plan.upgrade ?? 0);
 if (plan.exit !== undefined) { console.error('broken program'); process.exit(plan.exit); }
 const password = service && !process.env.STUB_PORT ? randomBytes(16).toString('hex') : process.env.OPENCODE_SERVER_PASSWORD;

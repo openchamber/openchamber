@@ -2,7 +2,7 @@
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings|files|quota|speech
 #   daily.sh account|machines|opencode|devices
-#   daily.sh sessions|knowledge|workflows|load [options of chat/run.ts]
+#   daily.sh sessions|knowledge|workflows|fields|load [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -10,8 +10,9 @@ group=${1:-settings}
 [[ ${1:-} != --accept ]] || group=${2:-settings}
 # Every stand and player sees one stable day, away from midnight. Files keep the real time: the disk
 # stamps a new folder with it, and the server compares that with its own clock. So does the account:
-# its Go part asks the system for the time past the library, and the rest of the server checks that time.
-if [[ $group == files || $group == account ]]; then unset LD_PRELOAD PARITY_CLOCK PARITY_CLOCK_DIR PARITY_CLOCK_SHIFT_MS
+# its Go part asks the system for the time past the library, and the rest of the server checks that time. The
+# OpenCode check lists the environment it hands to OpenCode, so the stand's clock variables stay out of it.
+if [[ $group == files || $group == account || $group == opencode ]]; then unset LD_PRELOAD PARITY_CLOCK PARITY_CLOCK_DIR PARITY_CLOCK_SHIFT_MS
 elif [[ -z ${PARITY_CLOCK_DIR:-} ]]; then
   eval "$(env -u LD_PRELOAD -u PARITY_CLOCK bun clock.ts env)"
 fi
@@ -28,7 +29,7 @@ fi
 accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 # This group keeps connections and time of its own, so it runs the built server.
-if [[ $group == sessions || $group == knowledge || $group == workflows || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
+if [[ $group == sessions || $group == knowledge || $group == workflows || $group == fields || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -s cases/$group.json.gz || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 if [[ $group == quota || $group == scm || $group == speech ]]; then
   # These groups are about what the server asks others, so they need real connections: one Blood server, a

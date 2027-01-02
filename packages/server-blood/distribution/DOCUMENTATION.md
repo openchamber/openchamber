@@ -171,7 +171,7 @@ are required to validate this target.
 ### Assemble the arm64 runner kit on Ubuntu 24.04 x64
 
 Use Ubuntu Clang and Clang++ 18.1.3, `dpkg-deb`, `readelf`, `curl`,
-`unzip` and GNU tar. Pass the verified v3 offline inputs below. The builder
+`unzip` and GNU tar. Pass the verified v4 offline inputs below. The builder
 uses only `blood/pkgs` with receipts and the architecture-independent voice
 sources and data. It checks their manifests and downloads the toolchains,
 Sherpa and Ubuntu packages in `arm64-kit.lock`. The cross compiler uses

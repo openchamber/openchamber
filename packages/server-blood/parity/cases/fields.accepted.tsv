@@ -1,0 +1,9 @@
+# Accepted differences from the old server: scene, place and values.
+# field-all: one request with every field. The old server reads the settings again after that save, and a read fills in missing templates.
+# In Blood the next read does it. The answer, every later read and the files after it are the same.
+field-all	1 PUT /api/config/settings file settings.json.notificationTemplates.error: {"message":"","title":""} -> nothing
+field-all	1 PUT /api/config/settings file settings.json.notificationTemplates.question: {"message":"","title":""} -> nothing
+field-all	1 PUT /api/config/settings file settings.json.notificationTemplates.subtask: {"message":"","title":""} -> nothing
+field-all	1 PUT /api/config/settings file settings.json.notificationTemplates.waitingOnYou: {"message":"","title":""} -> nothing
+field-all	1 PUT /api/config/settings file settings.json.notificationTemplates.workDone: {"message":"","title":""} -> nothing
+field-all	1 PUT /api/config/settings file settings.json.notificationTemplates.more: nothing -> 1

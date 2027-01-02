@@ -99,7 +99,8 @@ priv fn document(data: Map<str, str>) -> str {
 
 priv fn stamped(previous: str, raw: str, now: u64) -> str fails { Refused } {
     let row = members(previous)?
-    if row.lookup("value") == .Some(raw.clone()) { return previous.clone() }
+    // The file is indented, a request is not.
+    if row.lookup("value") is .Some(value) && (std.json.Value.parse(value) ?? fail Refused {}).encode() == raw { return previous.clone() }
     row.insert("value", raw.clone())
     row.insert("updatedAt", "$now")
     document(row)
@@ -169,7 +170,7 @@ priv fn project_shape(update: std.json.Value) -> bool {
 
 priv fn edit_project(raw: str, entry: std.json.Value, id: str, path: str, fresh: bool) -> str fails { Refused } {
     let item = project_record(entry, id, path, [], 0)
-    if raw.is_empty() { return item.encode() }
+    if raw.is_empty() { return project_ordered(members(item.encode())?) }
     let old = std.json.Value.parse(raw) ?? fail Refused {}
     let result = members(raw)?
     // Replace editable metadata, keeping unknown server fields byte-for-byte.
@@ -186,7 +187,47 @@ priv fn edit_project(raw: str, entry: std.json.Value, id: str, path: str, fresh:
         if item.get_view(key) is .Some(value) { result.insert(key.clone(), value.encode()) }
         else { let _ = result.remove(key) }
     }
-    document(result)
+    project_ordered(result)
+}
+
+// The order every reader of the list writes. Another one would make the next
+// start write the file again.
+priv fn project_ordered(row: Map<str, str>) -> str {
+    let out = Map.new<str, str>()
+    for key in ["id", "path", "label", "icon", "iconBackground", "color", "defaultAgent", "defaultModel", "defaultVariant",
+        "addedAt", "lastOpenedAt", "labelSource", "iconImage", "sidebarCollapsed"] {
+        // A removed background is written after the image.
+        if key == "iconBackground" && row.lookup(key) == .Some("null") { continue }
+        if key == "sidebarCollapsed" && row.lookup("iconBackground") == .Some("null") { out.insert("iconBackground", "null") }
+        if row.lookup(key) is .Some(value) { out.insert(key.clone(), value) }
+    }
+    for key in row.keys_view() { if !out.contains(key) { out.insert(key.clone(), row.get(key) ?? "null") } }
+    document(out)
+}
+
+// A list that names no builtin section keeps it where it stood.
+priv fn keep_builtin_sections(stored: std.json.Value, incoming: std.json.Value) -> std.json.Value {
+    let .Some(before) = records("sidebarSections", stored) else { return incoming.clone() }
+    let ids: Vec<str> = []
+    let rows: Vec<std.json.Value> = []
+    for i in 0..incoming.len() {
+        let row = incoming.at(i) ?? .Null
+        ids.push(text(row, "id"))
+        rows.push(row)
+    }
+    for i in 0..before.len() {
+        let row = before.at(i) ?? .Null
+        let id = text(row, "id")
+        if text(row, "kind") != "builtin" || ids.contains(id) { continue }
+        let at: u64 = 0
+        for back in 0..i {
+            let previous = text(before.at(i - 1 - back) ?? .Null, "id")
+            if (try ids.index_of(previous)) is .Ok(found) { at = found + 1; break }
+        }
+        ids.insert(at, id) ?? ()
+        rows.insert(at, row) ?? ()
+    }
+    migrate_list(rows)
 }
 
 priv fn mark_removed(mut versions: Map<str, str>, mut revision: u64, id: str) fails { Refused } {
@@ -454,6 +495,21 @@ priv fn normalized(update: std.json.Value, options: Options, registered: str -> 
     clean
 }
 
+/// The fields a save of this request changes, as web names them in its news.
+pub fn saved_keys(update: std.json.Value, registered: str -> bool) -> Vec<str> {
+    let usable = usable_update(update, registered)
+    let keys: Vec<str> = []
+    for key in ["projects", "activeProjectId"] { if usable.get_view(key).is_some() { keys.push(key.clone()) } }
+    for name in ["projectRemovals", "removedProjectIds"] {
+        if field(usable, name).len() > 0 && !keys.contains("projects") { keys.push("projects") }
+    }
+    let rest = std.json.object()
+    for key in keys_of(usable) { if !project_key(key) { rest.push(key, field(usable, key)) } }
+    let clean = normalized(rest.finish(), Options {}, registered) ?? Map.new()
+    for key in clean.keys_view() { keys.push(key.clone()) }
+    keys
+}
+
 pub fn accepts_update(update: std.json.Value, options: Options, registered: str -> bool) -> bool {
     (try normalized(update, options, registered)).is_ok()
 }
@@ -480,6 +536,10 @@ priv fn merge_settings(old: str, prefs: str, update: std.json.Value, options: Op
     let surface = trim(options.surface)
     for key in clean.keys_view() {
         let value = clean.get(key) ?? fail Refused {}
+        if key == "sidebarSections" {
+            let saved = field(std.json.Value.parse(fields.get(key) ?? "") ?? .Null, "value")
+            value = keep_builtin_sections(if saved.is_null() { std.json.Value.parse(instance.get(key) ?? "") ?? .Null } else { saved }, value)
+        }
         let raw = value.encode()
         if !registered(key) {
             if clears_selection(key, value) { let _ = instance.remove(key) }
@@ -590,8 +650,7 @@ priv fn publish_settings(reader: Reader, dev: u64, inode: u64, update: std.json.
         break
     }
     let lock = settings_lock(dir)?
-    defer std.os.close_quiet(move lock)
-    defer unlink_owned(dir, SETTINGS_LOCK, lock)
+    defer ocdirlock.owner_release(dir, SETTINGS_LOCK, move lock)
     let old = current_data(dir, SETTINGS)?
     if seed_icon && !old.is_empty() {
         let current = std.json.Value.parse(old) ?? fail Refused {}
@@ -605,6 +664,10 @@ priv fn publish_settings(reader: Reader, dev: u64, inode: u64, update: std.json.
         if !allowed || !project_live() { fail Refused {} }
     }
     let (next, payload) = merge_settings(old, prefs, update, options, now, registered)?
+    // Written the way web writes them, so a save that changes nothing leaves both files as they are.
+    next = std.json.format_pretty(next) ?? fail Refused {}
+    payload = std.json.format_pretty(payload) ?? fail Refused {}
+    if next.len() > SETTINGS_LIMIT || payload.len() > SETTINGS_LIMIT { fail Refused {} }
     if next == old && payload == prefs { return }
     let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
     let a = ".settings.$pid.$nonce.new"

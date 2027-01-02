@@ -366,7 +366,7 @@ const keys: Chain = {
     const code = /[?&#]c(?:ode)?=([^&]+)/.exec(link)?.[1] ?? link.split(/[^0-9A-Z-]/i).find((part: string) => /^[0-9A-Z]{4}-?[0-9A-Z]{4}-?[0-9A-Z]{4}$/.test(part)) ?? '';
     const phone = await play.core.phone(play.service);
     await phone.runtime.startEnrolment('acc_first', decodeURIComponent(code)).catch((error: Error) => play.note('the phone refused', error.message));
-    await play.until('joined', play.a, '/keys', (body) => Boolean(mine(body)?.joined), 15);
+    await play.until('joined', play.a, '/keys', (body) => Boolean(mine(body)?.joined) && mine(body)?.pendingEnrolments.length === 0, 15);
     await phone.runtime.refresh();
     play.note('the phone', phone.state().keys);
     await play.told('after', play.a, /account-keys/);
@@ -419,10 +419,14 @@ const keys: Chain = {
     play.passed('after', (item) => item.path.startsWith('/v1/keys'));
   },
   'joined again': async (play) => {
+    // What stays after the sign-out depends on how far sync had come before the keys went.
+    await synced(play, play.b);
     await play.ask('rejoin', play.b, 'POST', `${ACCOUNT}/keys/rejoin`);
     await play.ask('keys', play.b, 'GET', '/keys');
     store(play, 'after', play.b);
     await play.ask('sign out', play.b, 'POST', `${ACCOUNT}/sign-out`);
+    const kept = path.join(play.b.server.dir, 'data/account-sync');
+    await play.wait(() => !readdirSync(kept, { recursive: true }).some((name) => String(name).endsWith('state.json')));
     await settle();
     store(play, 'signed out', play.b);
     play.files('signed out', play.b, 'account-sync');
@@ -668,9 +672,13 @@ const sync: Chain = {
     const code = (await extra.runtime.startEnrolment('acc_first')).code;
     const shown = (await play.until('', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15)).body;
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${mine(shown)?.pendingEnrolments[0]?.id}/approve`, { body: { code } });
+    const changed = play.service.log.length;
     play.service.remove(extra.id);
     await play.wait(() => play.service.keysOf('acc_first').generation > before, 25);
-    await settle(3000);
+    // The next pass writes everything anew with the new keys, once the computer has read them. No server
+    // starts that pass by itself, and a text changed before it would travel in the same write.
+    const anew = () => play.service.log.slice(changed).some((item) => item.method === 'PUT' && item.path.startsWith('/v1/sync/snippets') && item.status === 200);
+    for (let i = 0; i < 20 && !anew(); i++) { await play.send(play.a, 'POST', '/sync/now'); if (!anew()) await settle(500); }
     seed(play.a, { 'snippet/hello.md': 'After the change of keys\n' });
     await play.ask('now', play.a, 'POST', '/sync/now');
     await play.ask('now there', play.b, 'POST', '/sync/now');

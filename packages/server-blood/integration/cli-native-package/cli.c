@@ -319,7 +319,7 @@ static int launch(int port, const char *host, bool api_only, const LocalEnv *env
 }
 
 // web's record of a foreground server. The next command clears it once the process is gone.
-static void record_foreground(int port, const char *host, const Password *password, const char *file, bool api_only) {
+static void record_foreground(int port, const char *host, const Password *password, const char *file, bool api_only, const char *mode) {
     char *text = NULL, pid[16], name[64];
     size_t size;
     LocalEnv env = {0};
@@ -328,7 +328,7 @@ static void record_foreground(int port, const char *host, const Password *passwo
     if (!out) fail("Cannot prepare launch settings");
     fprintf(out, "{\"port\":%d,\"host\":", port);
     oc_quote_to(out, host, strlen(host));
-    fputs(",\"launchMode\":\"foreground\",", out);
+    fprintf(out, ",\"launchMode\":\"%s\",", mode);
     if (password->value && !file) {
         fputs("\"uiPassword\":", out);
         oc_quote_to(out, password->value, strlen(password->value));
@@ -772,10 +772,14 @@ int main(int argc, char **argv) {
                 if (*generated) printf("Generated UI password: %s\nSave this password — it is not shown again.\n", generated);
                 fflush(stdout);
             }
-            // The entry of the npm package is web's server itself: the command that runs it keeps the record.
-            if (getenv("OPENCHAMBER_SERVER_ENTRY")) unsetenv("OPENCHAMBER_SERVER_ENTRY");
-            else {
-                record_foreground(port, bind_host, &selected, file, api_only);
+            // The entry of the npm package is web's server itself: the command that runs it keeps the record. After a
+            // wait for an older server that record can be gone.
+            const char *entry = getenv("OPENCHAMBER_SERVER_ENTRY");
+            if (entry) {
+                if (!strcmp(entry, "waited")) record_foreground(port, bind_host, &selected, file, api_only, "daemon");
+                unsetenv("OPENCHAMBER_SERVER_ENTRY");
+            } else {
+                record_foreground(port, bind_host, &selected, file, api_only, "foreground");
                 setenv("OPENCHAMBER_CLI_FOREGROUND", "1", 1);
             }
             if (oc.quiet) quiet_foreground(port, bind_host, generated);

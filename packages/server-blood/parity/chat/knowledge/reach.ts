@@ -16,8 +16,7 @@ const roles: Role[] = ['none', 'wrong cookie', 'foreign origin', 'no origin', 'd
 const two = { projects: [row('/p/project'), row('/p/other')], activeProjectId: P };
 const gone = { projects: [row('/p/project'), row('/p/gone')], activeProjectId: P };
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({
-  // The news of saved settings belongs to another stream.
-  id: `reach-${id}`, steps, settings: two, quiet: ['^openchamber:settings-changed$'], watch: ['^environment\\.json$'], files: { 'fresh/a.txt': 'a', 'later/a.txt': 'a' }, ...more,
+  id: `reach-${id}`, steps, settings: two, watch: ['^environment\\.json$'], files: { 'fresh/a.txt': 'a', 'later/a.txt': 'a' }, ...more,
 });
 const filled: Json = { variables: { ONE: '1', TWO: 'two words' }, command: 'echo FROM=command', agents: false };
 const add = (...rows: Json[]): Json => ({ projects: rows });

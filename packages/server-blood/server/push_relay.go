@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -134,6 +135,10 @@ func relaySigningKey(dir int, in relayFrame) (*ecdsa.PrivateKey, error) {
 		return nil, err
 	}
 	defer lock.Close()
+	// Whoever finds the file of a killed server sees that nobody holds it, see domains/ocdirlock/owner.blood.
+	if plat.TryLock(int(lock.Fd())) == nil {
+		fmt.Fprintf(lock, "{\"pid\":%d,\"held\":true}\n", os.Getpid())
+	}
 	defer func() {
 		a, e := lock.Stat()
 		b, f := root.Lstat(lockName)

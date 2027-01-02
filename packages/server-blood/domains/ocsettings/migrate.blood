@@ -1321,8 +1321,7 @@ priv fn migrate_publish(reader: Reader, dev: u64, inode: u64, old: str, prefs_ol
         break
     }
     let lock = settings_lock(dir) catch { _ => return false }
-    defer std.os.close_quiet(move lock)
-    defer unlink_owned(dir, SETTINGS_LOCK, lock)
+    defer ocdirlock.owner_release(dir, SETTINGS_LOCK, move lock)
     let current_old = current_data(dir, SETTINGS) catch { _ => return false }
     let current_prefs = current_data(dir, PREFS) catch { _ => return false }
     if current_old != old || current_prefs != prefs_old { return false }
@@ -1438,6 +1437,7 @@ pub fn Reader.migrate_old_values(mut reader: Reader, dev: u64, inode: u64, optio
     if project_changed { changed = true }
     if migrate_document(mut merged) { changed = true }
 
+    reader.migrated = true
     let next_fields = migrate_build_prefs(prefs_fields, merged, now, registered)
     let next_settings_value = migrate_legacy_settings(merged, next_fields, registered)
     let next_settings = std.json.format_pretty(next_settings_value.encode()) ?? return false

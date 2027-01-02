@@ -77,6 +77,8 @@ export type Scene = { id: string; steps: Step[];
   // projects are compared too, and no name of the internet resolves. `true` keeps the clock of this
   // computer until `pass` moves it.
   clock?: string | true;
+  // Answers that are objects are written down as what changed since the last answer of the same kind.
+  brief?: true;
   // Files of the profile this scene is not about.
   skip?: string[];
   // Files another group writes and this one owns: patterns over names in the profile.
@@ -322,6 +324,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       const payload = (value.payload ?? value) as Record<string, Json>;
       const type = String(payload?.type ?? value.type ?? '');
       if (/heartbeat|^server\.(connected|heartbeat)$|^openchamber:(node|machine)/.test(type) || (scene.quiet ?? []).some((item) => new RegExp(item).test(type))) return;
+      // Which fields a save changed is a set. Nobody reads its order.
+      const saved = (payload?.properties as Record<string, Json> | undefined)?.changedKeys;
+      if (Array.isArray(saved)) saved.sort();
       const { eventId: _e, id: _i, cursor: _c, ...rest } = value as Record<string, Json>;
       if (rest.payload && typeof rest.payload === 'object' && !Array.isArray(rest.payload) && /^(oc-|evt_)/.test(String(rest.payload.id ?? ''))) { const { id: _p, ...left } = rest.payload; rest.payload = left; }
       into(JSON.stringify(rest));
@@ -476,6 +481,17 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       return took;
     } catch (error) { return { at: show(step), status: 0, body: String((error as Error).name) }; }
   };
+  const whole = new Map<string, Json>();
+  const changed = ({ body, files }: Took): Partial<Took> => {
+    const news = (name: string, now: Json | undefined): Json | undefined => {
+      const before = whole.get(name);
+      if (now !== undefined) whole.set(name, now);
+      if (!now || !before || typeof now !== 'object' || typeof before !== 'object' || Array.isArray(now) || Array.isArray(before)) return now;
+      const gone = Object.keys(before).filter((key) => !(key in now));
+      return { ...Object.fromEntries(Object.entries(now).filter(([key, value]) => !Bun.deepEquals(value, before[key]))), ...(gone.length > 0 ? { '<gone>': gone } : {}) };
+    };
+    return { ...(body === undefined ? {} : { body: news('answer', body) as Json }), ...(files ? { files: Object.fromEntries(Object.entries(files).map(([name, value]) => [name, news(name, value) as Json])) } : {}) };
+  };
   const reads: string[] = [];
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
@@ -506,7 +522,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         if (step.later) { const later = step.later; waiting.set(later, ask(step).finally(() => answered.add(later))); await Bun.sleep(60); continue; }
         const one = await ask(step);
         await settle();
-        if (!step.aside) took.push({ ...one, files: filesNow(false) });
+        if (!step.aside) { const now = { ...one, files: filesNow(false) }; took.push(scene.brief ? { ...now, ...changed(now) } : now); }
       } else if ('opencode' in step) {
         // The old server needs a moment to put the chat in work, and a real turn is never this short.
         if (step.opencode.do === 'end') await Bun.sleep(200);
@@ -596,7 +612,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();
         await settle();
-        hushed ||= !!scene.deaf; took.push({ at: `restart (${step.restart})`, files: filesNow(false) });
+        hushed ||= !!scene.deaf; const now = { at: `restart (${step.restart})`, files: filesNow(false) }; took.push(scene.brief ? { ...now, ...changed(now) } : now);
       } else if ('clock' in step && !('restart' in step)) { timeline?.set(step.clock); took.push({ at: `it is ${step.clock}` }); }
       else if ('put' in step) { if (step.text === null) rmSync(path.join(root, step.put), { force: true }); else put(step.put, step.text); }
       else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');

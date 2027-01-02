@@ -80,12 +80,7 @@ priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     defer dir.close_quiet()
     if !writer_dir(config, dir) { return bad }
     let lock = icon_settings_lock(dir) ?? return bad
-    defer std.os.close_quiet(move lock)
-    defer {
-        if (try lock.fstat()) is .Ok(st) && agent_owned(dir, "settings.json.lock", std.sys.stat_ino(st)) {
-            dir.unlink_at("settings.json.lock", 0) ?? ()
-        }
-    }
+    defer ocdirlock.owner_release(dir, "settings.json.lock", move lock)
     let .Some(files) = choice_files(config, icons) else { return bad }
     let before = files.values.clone()
     let dropped = false

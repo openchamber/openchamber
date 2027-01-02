@@ -21,7 +21,7 @@ Both commands ran on the same machine under Wine 9 with separate profiles, compa
 | the old command updates to the new one | works | `update` of 2.12.1 replaces its package, starts `openchamber.exe` from the new one and reports success. Then 401 without the password, 200 with the old one, the address stays 0.0.0.0. `restart` and the next `update` of the new command keep all three |
 | a startup task of the old command after the update | works | the saved command line `node build/bin/cli.js serve --foreground …` starts the new server with the saved password. `stop` ends it and leaves no process |
 | a server its launcher started again after a crash | works | `status`, `restart` and `stop` follow the new PID. The stand gave the launcher a restart loop, the shipped one has none yet |
-| the old command beside a running native server | difference | the launcher keeps its own record of a server and its password stays in memory, so there is no `run/openchamber-PORT.json`. The old command does not list, stop or restart such a server, and the server stays protected |
+| the old command beside a server the new one started | same | `run/openchamber-PORT.json` and `.pid` as the old command wrote them, with the password, or only the path when it came from a file. Under Wine the old command lists such a server, stops it and restarts it: 401 without the password, 200 with it, also on 0.0.0.0. It lists and stops a foreground one. The `.pid` names the launcher, which ends its server with it |
 
 ## Not checked
 
