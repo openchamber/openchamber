@@ -29,7 +29,13 @@ func (r *acctRuntime) settingsLocked(run func()) {
 			panic(err)
 		}
 	}
-	lock := acctMust(os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600))
+	// Writers of a single setting take only the lock file, for the moment of a save.
+	lock, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	for until := time.Now().Add(2 * time.Second); os.IsExist(err) && time.Now().Before(until); {
+		time.Sleep(10 * time.Millisecond)
+		lock, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	}
+	acctMust(lock, err)
 	defer os.Remove(name)
 	defer lock.Close()
 	run()

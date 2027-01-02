@@ -229,7 +229,7 @@ priv layer SpaceFacts(config: Access, hub: SpaceHub): SpaceSide
     fn log(text: str) -> () { std.sys.Stdio.eprintln(text) }
 }
 
-priv fn space_setting_save(config: Access, key: str, value: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { SpaceFault } {
+priv fn space_setting_save(config: Access, key: str, value: std.json.Value) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { SpaceFault } {
     let pin = config.profile
     let reader = ocsettings.Reader.new(pin.path)
     for _ in 0..5 {
