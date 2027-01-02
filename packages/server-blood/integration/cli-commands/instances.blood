@@ -28,6 +28,8 @@ pub struct Instance {
     pub has_ui_password: bool
     pub ui_password: Option<str>
     pub launch_env: std.json.Value
+    // From keep_launch: how to start the server again once it is stopped.
+    pub kept: Vec<str> = []
 }
 
 pub struct TargetOptions {
@@ -66,14 +68,16 @@ priv fn parent_dir(path: str) -> str {
     }
 }
 
-pub fn native_program() -> str needs { std.sys.Process } {
+pub fn native_program() -> str needs { std.sys.Process, std.sys.Env } {
+    let started_by = std.sys.Env.var("OPENCHAMBER_CLI_PROGRAM") ?? ""
+    if started_by.starts_with("/") { return started_by }
     let exe = std.sys.Process.self_path() ?? ""
     if exe.is_empty() { return "openchamber" }
     let parent = parent_dir(exe)
     std.path.normalize(std.path.join(parent, "../bin/openchamber"))
 }
 
-pub fn run_native(args: Vec<str>, env: Option<Vec<str>> = .None) -> NativeResult needs { std.sys.Process } {
+pub fn run_native(args: Vec<str>, env: Option<Vec<str>> = .None) -> NativeResult needs { std.sys.Process, std.sys.Env } {
     let program = native_program()
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
@@ -368,6 +372,33 @@ pub fn native_serve(options: ServeNativeOptions) -> NativeResult needs { std.sys
     run_native(args, .Some(env))
 }
 
+// Asked while the server still runs: its password and settings are gone with it.
+pub fn keep_launch(instance: Instance) -> Instance needs { std.sys.Process, std.sys.Env } fails { CliError } {
+    let asked = run_native(["--launch-settings", "${instance.port}"])
+    if asked.code == .Some(3) || (asked.code != .Some(0) && instance.has_ui_password) {
+        fail CliError { message: "Could not read the password of the server on port ${instance.port}. Stop it, update, then start it with --ui-password <password>.", exit_code: 1 }
+    }
+    let out = instance.clone()
+    if asked.code == .Some(0) { for item in asked.stdout.split("\0") { if !item.is_empty() { out.kept.push(item.clone()) } } }
+    out
+}
+
+pub fn native_serve_kept(instance: Instance) -> NativeResult needs { std.sys.Process, std.sys.Env } {
+    let api_only = instance.api_only
+    let set: Vec<str> = []
+    let names: Vec<str> = []
+    for item in instance.kept {
+        if item == "api-only" { api_only = true; continue }
+        if item.starts_with("-") { names.push(item[1..item.len()].clone()); continue }
+        names.push(item[0..item.find("=") ?? item.len()].clone())
+        set.push(item.clone())
+    }
+    for (name, value) in std.sys.Env.vars() { if !names.contains(name) { set.push("$name=$value") } }
+    run_native(build_native_serve_args(ServeNativeOptions {
+        port: instance.port, host: instance.host.clone(), api_only, quiet: true,
+    }), .Some(set))
+}
+
 pub fn build_native_serve_args(options: ServeNativeOptions) -> Vec<str> {
     let args: Vec<str> = ["serve"]
     if options.explicit_port { args.push("--port=${options.port}") }
@@ -383,7 +414,7 @@ pub fn build_native_serve_args(options: ServeNativeOptions) -> Vec<str> {
     args
 }
 
-pub fn native_stop(port: u64, explicit_port: bool, json: bool, quiet: bool, plain: bool) -> NativeResult needs { std.sys.Process } {
+pub fn native_stop(port: u64, explicit_port: bool, json: bool, quiet: bool, plain: bool) -> NativeResult needs { std.sys.Process, std.sys.Env } {
     let args: Vec<str> = ["stop"]
     if explicit_port { args.push("--port=${port}") }
     if json { args.push("--json") }

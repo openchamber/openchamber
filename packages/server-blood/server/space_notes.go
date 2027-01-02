@@ -218,7 +218,7 @@ func (f *spaceFollower) status() {
 func (f *spaceFollower) read(kind, path string, limit int64) string {
 	ctx, cancel := context.WithTimeout(f.ctx, followReading)
 	defer cancel()
-	at := parityNow().UnixMilli()
+	at := time.Now().UnixMilli()
 	res, err := f.get(ctx, path, "application/json")
 	if err != nil {
 		return spaceFaultOf(err).code

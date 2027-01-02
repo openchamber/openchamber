@@ -281,7 +281,7 @@ func (r *acctRuntime) machines(account string) []acctListed {
 	if first != "ok" || second != "ok" {
 		acctUnavailable("unreachable")
 	}
-	now := float64(parityNow().Unix())
+	now := float64(time.Now().Unix())
 	byDevice := map[string]acctInstance{}
 	for _, item := range instances {
 		byDevice[item.device] = item

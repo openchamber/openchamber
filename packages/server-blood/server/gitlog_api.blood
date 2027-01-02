@@ -149,7 +149,7 @@ priv fn gitlog_failure(root: str, route: u32, hash: str, options: ocgitlog.Optio
     problem(500, message)
 }
 
-priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { std.sys.Fs, ocgitlog.Native } {
+priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { std.sys.Fs, ocgitlog.Native, std.sys.Stdio } {
     let route = req.route_id
     if route < 90 || route > 93 || (req.method() != http.Method.Get && req.method() != http.Method.Head) {
         return .Reply(problem(404, "Not found"))
@@ -215,7 +215,11 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
             let _ = ocgitlog.log(config.root, probe) catch {
                 ocgitlog.Error.RevisionNotFound(_) => return .Reply(problem(500, "fatal: Needed a single revision\n")),
                 ocgitlog.Error.InvalidHash | ocgitlog.Error.InvalidPath | ocgitlog.Error.PathNotFound(_) |
-                ocgitlog.Error.Read | ocgitlog.Error.Limit => return .Reply(gitlog_failure(config.root, route, hash, options, diff)),
+                ocgitlog.Error.Read | ocgitlog.Error.Limit => {
+            let answer = gitlog_failure(config.root, route, hash, options, diff)
+            if route == 90 { git_log_failure("Failed to get log:", answer) }
+            return .Reply(answer)
+        },
             }
             return .Reply(problem(500, "error: --unified expects a numerical value\n"))
         }
@@ -233,7 +237,11 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
         ocgitlog.Error.InvalidHash => return .Reply(problem(500, "A commit hash is required")),
         ocgitlog.Error.InvalidPath => return .Reply(gitlog_lost(diff.path)),
         ocgitlog.Error.PathNotFound(path) => return .Reply(problem(500, "Path not found in working tree, index, or HEAD: $path")),
-        ocgitlog.Error.Read | ocgitlog.Error.Limit => return .Reply(gitlog_failure(config.root, route, hash, options, diff)),
+        ocgitlog.Error.Read | ocgitlog.Error.Limit => {
+            let answer = gitlog_failure(config.root, route, hash, options, diff)
+            if route == 90 { git_log_failure("Failed to get log:", answer) }
+            return .Reply(answer)
+        },
     }
     .Reply(json(200, move body))
 }

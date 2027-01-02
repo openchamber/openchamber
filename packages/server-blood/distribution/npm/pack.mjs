@@ -158,6 +158,9 @@ try {
   copyFileSync(join(import.meta.dirname, 'legacy-bin.cjs'), join(web, 'bin/cli.js'));
   mkdirSync(join(web, 'build/bin'), { recursive: true });
   copyFileSync(join(import.meta.dirname, 'legacy-cli.js'), join(web, 'build/bin/cli.js'));
+  mkdirSync(join(web, 'build/opencode-server/assets'), { recursive: true });
+  copyFileSync(join(import.meta.dirname, 'legacy-opencode.mjs'), join(web, 'build/opencode-server/serve.mjs'));
+  writeFileSync(join(web, 'build/opencode-server/assets/manifest.json'), '{}\n');
   pack(web, {
     name: '@openchamber/web', version, type: 'module', exports,
     description: 'Self-hosted workspace for AI coding agents. Work with one agent or coordinate dozens from your browser or phone.',

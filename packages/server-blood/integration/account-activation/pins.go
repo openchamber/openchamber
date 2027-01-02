@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"ocplace/plat"
 	"os"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
+
+	"ocplace/plat"
 )
 
 var contactLock sync.Mutex
@@ -161,7 +163,7 @@ func (a *activation) pinContact(lease accountLease, pins []pageRecipientPin, lab
 			if email != "" {
 				name = email
 			}
-			row = pinnedContact{Account: account, Label: name, Emails: []string{}, Root: chain[0], Incarnation: pin.incarnation, First: parityNow().UnixMilli()}
+			row = pinnedContact{Account: account, Label: name, Emails: []string{}, Root: chain[0], Incarnation: pin.incarnation, First: time.Now().UnixMilli()}
 		} else if row.Root != chain[0] || row.Incarnation != pin.incarnation || row.Head.Seq > uint64(len(chain)) || chain[row.Head.Seq-1] != row.Head.Digest {
 			return false
 		}

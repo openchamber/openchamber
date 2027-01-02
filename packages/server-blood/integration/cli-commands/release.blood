@@ -200,14 +200,18 @@ priv fn release_lock_remove_stale(lock_path: str, content: str) needs { std.sys.
     std.sys.Fs.remove(stale) catch { std.sys.IoError { .. } => {} }
 }
 
-pub fn release_lock_acquire(mut lock: ReleaseLock) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Random } {
+priv fn release_lock_error(path: str, kind: std.sys.IoKind) -> CliError {
+    CliError { message: "Could not take the update lock $path: ${kind.message()}", exit_code: 1 }
+}
+
+pub fn release_lock_acquire(mut lock: ReleaseLock) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { CliError } {
     let pid = std.sys.Process.pid().to_i64()
     let process_start = release_read_process_start(pid)
     let id = release_uuid()
     let content = "{\"pid\":${pid},\"processStart\":${json_quote(process_start)},\"unitArgs\":null,\"id\":${json_quote(id)}}"
     let candidate = "${lock.path}-${release_uuid()}"
     oc_write_file(candidate.clone(), content.clone(), 0o666) catch {
-        std.sys.IoError { .. } => return false,
+        std.sys.IoError { kind, .. } => return fail release_lock_error(lock.path, kind),
     }
     let mut_done = false
     let acquired = false
@@ -220,19 +224,22 @@ pub fn release_lock_acquire(mut lock: ReleaseLock) -> bool needs { std.sys.Fs, s
                 mut_done = true
             }
             .Err(error) => {
-                if error.kind != .Exists {
-                    mut_done = true
-                } else {
-                    match release_lock_read(lock.path.clone()) {
-                        .Some(current) => {
-                            if release_lock_is_held(current.clone()) {
-                                mut_done = true
-                            } else {
-                                release_lock_remove_stale(lock.path.clone(), current)
-                            }
+                let refused: Option<std.sys.IoKind> = .None
+                if error.kind != .Exists { refused = .Some(error.kind) } else {
+                    let read = try std.sys.Fs.read(lock.path.clone())
+                    match read {
+                        .Ok(bytes) => {
+                            let current = std.text.from_utf8_lossy(bytes.view_of())
+                            if release_lock_is_held(current) { mut_done = true }
+                            else { release_lock_remove_stale(lock.path.clone(), current) }
                         }
-                        .None => {}
+                        // Gone in the meantime: another turn.
+                        .Err(problem) => if problem.kind != .NotFound { refused = .Some(problem.kind) },
                     }
+                }
+                if refused is .Some(kind) {
+                    std.sys.Fs.remove(candidate) ?? ()
+                    fail release_lock_error(lock.path, kind)
                 }
             }
         }

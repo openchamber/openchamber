@@ -43,6 +43,9 @@ static _Noreturn void oc_companion(char **argv) {
     char *self = cli_path();
     if (!self || snprintf(path, sizeof path, "%.*s/../libexec/oc-cli-commands", (int)(strrchr(self, '/') - self), self) >= PATH_MAX)
         fail("Cannot locate native CLI");
+    // npm moves the package aside while `update` runs, and the program could not find this one again.
+    if (setenv("OPENCHAMBER_CLI_PROGRAM", self, 1)) fail("Cannot start the command program");
+    umask(own_umask);
     execv(path, argv);
     fail("Cannot start the command program");
 }

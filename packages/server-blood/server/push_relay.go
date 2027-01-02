@@ -359,7 +359,7 @@ func relayCall(dir int, in relayFrame) ([]byte, error) {
 		return publicationRelay(in)
 	}
 	if in.Op == "host-wake" {
-		relayNeeded(parityNow())
+		relayNeeded(time.Now())
 	}
 	if in.Op == "host-wake" || in.Op == "host-awake" {
 		return json.Marshal(map[string]bool{"awake": relayAwake()})

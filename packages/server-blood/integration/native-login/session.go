@@ -63,7 +63,7 @@ func (s *loginSession) inWindow(now int64) bool {
 	return s.ctx.Err() == nil && now >= s.confirmed && now-s.confirmed <= loginWindowMS
 }
 func (s *loginSession) Current() bool {
-	if !s.inWindow(parityNow().UnixMilli()) || !s.snapshot.current() {
+	if !s.inWindow(time.Now().UnixMilli()) || !s.snapshot.current() {
 		s.Lock()
 		return false
 	}

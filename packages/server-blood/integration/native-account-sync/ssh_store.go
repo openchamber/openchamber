@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -88,7 +89,7 @@ func (s managedSSHStore) locked(ctx context.Context, run func(*sshAccess) error)
 	if err != nil || !a.live() {
 		return sshUnavailable
 	}
-	body, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": parityNow().UnixMilli(), "nonce": sshRandom()})
+	body, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UnixMilli(), "nonce": sshRandom()})
 	lock := sshIndex + ".lock"
 	if !a.acquireSSHLock(lock, host, body) {
 		return sshUnavailable

@@ -131,7 +131,7 @@ func browserSettle(account string, seq uint64, digest string, live map[string]bo
 		return
 	}
 	h.settled[account] = browserSettled{seq, old.revision + 1, digest, live}
-	now := parityNow().UnixMilli()
+	now := time.Now().UnixMilli()
 	for key, verdict := range h.verdicts {
 		device, ok := strings.CutPrefix(key, account+"\n")
 		if ok && verdict.live && !live[device] {
@@ -147,7 +147,7 @@ func browserVouched(account, device string) {
 	defer browserMu.Unlock()
 	h := &browserHost
 	if h.settled[account].live[device] && h.verdicts != nil {
-		h.verdicts[browserKey(account, device)] = browserVerdict{live: true, at: parityNow().UnixMilli()}
+		h.verdicts[browserKey(account, device)] = browserVerdict{live: true, at: time.Now().UnixMilli()}
 	}
 }
 
@@ -171,7 +171,7 @@ func browserForget(o *loginOwner, account string) {
 func browserLeaseNow() *browserLease {
 	browserMu.Lock()
 	defer browserMu.Unlock()
-	if l := browserHost.lease; l.current(parityNow().UnixMilli()) {
+	if l := browserHost.lease; l.current(time.Now().UnixMilli()) {
 		return l
 	}
 	return nil
@@ -307,7 +307,7 @@ func (l *browserLease) check(device string) {
 		if browserHost.lease == nil || browserHost.lease.token != l.token {
 			return
 		}
-		now := parityNow().UnixMilli()
+		now := time.Now().UnixMilli()
 		if result.Reason == "unknown" {
 			// The last answer stands while the service cannot be asked.
 			verdict := browserHost.verdicts[key]
@@ -353,7 +353,7 @@ func browserState(account, device string, epoch uint64) C.int {
 	if !h.known {
 		return browserPending
 	}
-	now := parityNow().UnixMilli()
+	now := time.Now().UnixMilli()
 	l := h.lease
 	if !l.current(now) || l.account != account || epoch < l.epoch || device == "" {
 		return browserEnded
@@ -548,7 +548,7 @@ func browserExchange(q browserCall) any {
 		if q.Device == "" || found && latest.revision != q.Since && !latest.live[q.Device] {
 			return false
 		}
-		browserHost.verdicts[browserKey(l.account, q.Device)] = browserVerdict{live: true, at: parityNow().UnixMilli()}
+		browserHost.verdicts[browserKey(l.account, q.Device)] = browserVerdict{live: true, at: time.Now().UnixMilli()}
 		return true
 	case "find":
 		browserFileMu.Lock()
