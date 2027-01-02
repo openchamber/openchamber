@@ -36,6 +36,11 @@ function headersFor(req, state) {
   delete headers['x-openchamber-embedded-network'];
   if (!localAddress(req.socket.remoteAddress)) headers['x-openchamber-embedded-network'] = '1';
   delete headers['proxy-connection'];
+  // The bridge is the edge. A caller cannot choose the address its attempts count under.
+  for (const name of ['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']) delete headers[name];
+  const peer = req.socket.remoteAddress?.replace(/^::ffff:(?=\d+\.)/, '');
+  if (peer) headers['x-forwarded-for'] = peer;
+  else delete headers['x-forwarded-for'];
   const auth = headers.authorization;
   if (auth?.startsWith('Bearer ') && isDesktopLocalClientRequest(auth.slice(7), req)) {
     headers.authorization = `Bearer ${state.token}`;
@@ -54,6 +59,18 @@ function headersFor(req, state) {
 
 function localAddress(ip) {
   return ip === '::1' || (isIP(ip) === 4 && ip.startsWith('127.')) || ip?.startsWith('::ffff:127.');
+}
+
+// The page route of the old server answered any GET that was not an API or asset path.
+const SPA_PAGE = /^(?!\/api|\/linear|.*\.(?:js|css|svg|png|jpg|jpeg|gif|ico|woff|woff2|ttf|eot|map)).*$/;
+const BAD_PERCENT = /%(?![0-9a-fA-F]{2})/;
+
+function oldMissingPage(res, method, path) {
+  const escaped = path.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const body = `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot ${method} ${escaped}</pre>\n</body>\n</html>\n`;
+  res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(body),
+    'content-security-policy': "default-src 'none'", 'x-content-type-options': 'nosniff' });
+  res.end(body);
 }
 
 function admitted(state, req) {
@@ -80,7 +97,17 @@ function forward(state, req, res, head) {
     else res.writeHead(400).end();
     return;
   }
-  const upstream = request({ socketPath: state.socketPath, path: req.url, method: req.method,
+  let target = req.url;
+  if (BAD_PERCENT.test(target)) {
+    const path = target.slice(0, target.includes('?') ? target.indexOf('?') : undefined);
+    if (!(req.method === 'GET' || req.method === 'HEAD') || !SPA_PAGE.test(path)) {
+      if (head) res.destroy();
+      else oldMissingPage(res, req.method, path);
+      return;
+    }
+    target = '/';
+  }
+  const upstream = request({ socketPath: state.socketPath, path: target, method: req.method,
     agent: false, headers: headersFor(req, state) });
   upstream.on('error', fail);
   res.on('close', () => upstream.destroy());

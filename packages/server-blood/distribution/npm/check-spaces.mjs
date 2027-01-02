@@ -48,7 +48,7 @@ async function gatekeeper(file) {
 const worker = 'spaces/gatekeeper-program.cjs';
 if (previous) assert.equal((await gatekeeper(resolve(previous)))[0], 400);
 assert.deepEqual(await gatekeeper(oracle(worker)), [200, 200, 200, 400]);
-assert.deepEqual(await gatekeeper(installed(worker)), [200, 200, 400, 400]);
+assert.deepEqual(await gatekeeper(installed(worker)), [200, 200, 200, 400]);
 console.log('Gatekeeper: split UTF-8 intact, 1 MiB accepted, 1 extra byte refused');
 
 async function consume(root) {

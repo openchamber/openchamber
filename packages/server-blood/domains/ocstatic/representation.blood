@@ -73,7 +73,7 @@ priv fn quality(header: str, name: str) -> f64 {
     wildcard
 }
 
-priv fn encoding(root: str, path: str, meta: ocfiles.Metadata, accept: str) -> str needs { std.os.Libc } fails { ocfiles.Error } {
+priv fn encoding(root: str, path: str, meta: ocfiles.Metadata, accept: str, follow: bool) -> str needs { std.os.Libc, std.sys.Fs } fails { ocfiles.Error } {
     let header = lower(accept)
     let br = quality(header, "br")
     let gzip = quality(header, "gzip")
@@ -83,7 +83,7 @@ priv fn encoding(root: str, path: str, meta: ocfiles.Metadata, accept: str) -> s
         let q = if name == "br" { br } else { gzip }
         if q <= 0.0 || q < identity { break }
         let suffix = if name == "br" { "br" } else { "gz" }
-        if optional_stat(root, "$path.$suffix")? is .Some(sidecar) {
+        if optional_stat(root, "$path.$suffix", follow)? is .Some(sidecar) {
             if sidecar.mtimeMs >= meta.mtimeMs && sidecar.size > 0 { return name.clone() }
         }
     }
@@ -117,12 +117,12 @@ priv fn fresh(request: Request, tag: str, modified: Option<i64>) -> bool {
     date >= last
 }
 
-priv fn serve(root: str, path: str, meta: ocfiles.Metadata, request: Request) -> Decision needs { std.os.Libc } fails { ocfiles.Error } {
+priv fn serve(root: str, path: str, meta: ocfiles.Metadata, request: Request) -> Decision needs { std.os.Libc, std.sys.Fs } fails { ocfiles.Error } {
     let document = !path.contains("/") && lower(path).ends_with(".html")
     let kind = mime(path)
     let vary = !request.desktop && !request.event_stream && compressible(kind)
     let coding = if vary && request.method != "HEAD" && meta.size >= 1024 {
-        encoding(root, path, meta, request.accept_encoding)?
+        encoding(root, path, meta, request.accept_encoding, request.follow)?
     } else { "" }
     let selected = match coding {
         "br" => "$path.br",
@@ -133,7 +133,7 @@ priv fn serve(root: str, path: str, meta: ocfiles.Metadata, request: Request) ->
     let modified: Option<i64> = .None
     let tag = ""
     if document {
-        body = ocfiles.read(root, path, request.max_bytes)?
+        body = if request.follow { ocfiles.read_follow(root, path, request.max_bytes)? } else { ocfiles.read(root, path, request.max_bytes)? }
         let digest = std.crypto.sha1(body.view_of())
         let hash = std.enc.base64_str(digest, .Standard)
         tag = "W/\"${hex(body.len())}-${hash[0..27]}\""
@@ -150,7 +150,7 @@ priv fn serve(root: str, path: str, meta: ocfiles.Metadata, request: Request) ->
         length = 0
     } else {
         if request.method != "HEAD" && (!document || !coding.is_empty()) {
-            body = ocfiles.read(root, selected, request.max_bytes)?
+            body = if request.follow { ocfiles.read_follow(root, selected, request.max_bytes)? } else { ocfiles.read(root, selected, request.max_bytes)? }
         }
         if document || request.method != "HEAD" { length = body.len() }
         if request.method == "HEAD" { body = [] }

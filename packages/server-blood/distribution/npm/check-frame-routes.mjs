@@ -101,6 +101,8 @@ seen.settings = (() => { try { return Object.keys(JSON.parse(readFileSync(join(d
 upstream.closeAllConnections();
 upstream.close();
 rmSync(root, { recursive: true, force: true });
-assert(seen.full.routes.length > 300);
+// The packaged server routes inside Blood, so the Express stack is empty there. Judge the answers.
+assert(seen.full.results['/'].status === 200 && seen.full.results['/'].text.includes('<title>index</title>'));
+assert(seen.apiOnly.results && Object.keys(seen.apiOnly.results).length > 0);
 process.stdout.write(`${steadyText(JSON.stringify(seen, null, 1))}\n`);
 process.exit(0);

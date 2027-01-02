@@ -19,7 +19,7 @@ test "registry installs use the server channel and enforce the Core floor" {
     let query = std.json.Value.parse(r#"{"version":"9.9.9","currentVersion":"9.9.9","channel":"stable"}"#) ?? .Null
     let host = UpdateRuntime { version:"2.11.2", manager:"npm", channel:"canary", cli:"2.2.3" }
     provide { RegistryPin } {
-        assert(update_dispatch(host,feed,801,.Null).body.contains("npm install -g @openchamber/web@canary"))
+        assert(update_dispatch(host,feed,801,.Null).body.contains("\"updateCommand\":\"openchamber update\""))
         assert(update_dispatch(host,feed,803,query).status == 409)
         host.cli = "2.2.4"
         assert(update_dispatch(host,feed,803,query).status == 200)
@@ -38,6 +38,11 @@ test "only the selected native release reaches the installer" {
         assert(update_dispatch(host,feed,803,query).status == 409)
         host.manager = "foreground"
         assert(update_dispatch(host,feed,803,query).status == 409)
+        host.manager = "contained"
+        assert(update_dispatch(host,feed,803,query).body.contains("CONTAINER_UPDATE_MANUAL"))
+        host.manager = "npm"
+        host.busy = "UPDATE_SHELL_BUSY"
+        assert(update_dispatch(host,feed,803,query).body.contains("UPDATE_SHELL_BUSY"))
     }
 }
 
@@ -239,4 +244,12 @@ test "zen models keeps the old server's compatibility empty list" {
     assert reply.status == 200
     assert (std.text.from_utf8_slice(reply.body.as_bytes()) ?? "") == "{\"models\":[]}"
     assert reply.headers.contains("Cache-Control: public, max-age=300")
+}
+
+test "the package manager of an install is read from the place of its command" {
+    let tail = "node_modules/@openchamber/web-linux-x64/bin/openchamber"
+    assert(update_package_manager("/usr/lib/node_modules/@openchamber/web/$tail") == "npm")
+    assert(update_package_manager("/home/a/.local/share/pnpm/store/v11/links/@openchamber/web-linux-x64/2.13.0/0e/$tail") == "pnpm")
+    assert(update_package_manager("/home/a/.config/yarn/global/$tail") == "yarn")
+    assert(update_package_manager("/home/a/.bun/install/global/$tail") == "bun")
 }

@@ -159,7 +159,7 @@ priv fn remote_connect(req: http.Request, meta: http.RequestMeta, fields: http.C
     needs { occrypt.Crypto, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
     let peer = route_peer(pages, meta.conn_id)
-    let key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "connect-rate-limit:no-ip")
+    let key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "connect-rate-limit:no-ip", !config.embedded_dir.is_empty())
     let decision = pages.with_mutex { mut p => sc_connect_check(mut p.connect_rates, key.clone(), now) }
     if !decision.allowed {
         let retry = if decision.retry == 0 { 60 } else { decision.retry }

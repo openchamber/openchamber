@@ -89,11 +89,10 @@ the newer generation); single-package scripts were run on both old and new
 builds and their outputs/exit codes compared. The three scripts that needed
 Docker or a full platform component were later run on the installed package:
 `check-isolated-engine.mjs` and `check-isolated-place.mjs` passed (container
-cleaned up), and `check-frame-routes.mjs` failed at
-`assert(seen.full.routes.length > 300)` because the packaged Blood server
-routes requests inside Blood while the wrapper's `expressApp` is empty. Its
-own documentation says it runs on 2.12.1 and on an overlaid copy, not on this
-package; the old package gets 1201/1198 routes, the new package 0.
+cleaned up), and `check-frame-routes.mjs` now verifies the served page instead
+of the Express route count: it passes on the old package (1202/1199 routes) and
+on the new package (0 routes, since Blood routes requests), while their JSON
+answers stay available for comparison.
 
 | Group | Paths | How proved |
 |---|---:|---|
@@ -268,13 +267,16 @@ new package (the old server served the named dist; new Blood used the
 component dist). This audit took that fix in `server/access.blood`: Blood now
 honours a non-empty `OPENCHAMBER_DIST_DIR` ahead of its local dist, resolving
 it relative to the working folder as the old package did, and an explicit
-override bypasses the installed-dist path rule. Proof: the same temporary dist
-folder containing `index.html`, `other.html`, `sw.js` and `assets/a.js` was
-served by old and rebuilt Blood through the package API with
-`OPENCHAMBER_DIST_DIR` set; all four returned the same 200 status, content-type
-and body on both (before the fix new returned the root page for `/other.html`
-and 404 for the other two). `dev.sh test server/startup_env_tests.blood`
-passes 5/5, including the new override/whitespace/fallback test.
+override bypasses the installed-dist path rule. A review then showed the
+override was still stricter than old for a missing or symlinked dist folder
+and for symlinked pages/assets; those now follow links and allow a missing
+folder only for the explicit variable, while the built-in pages keep their
+rule. Proof: the same temporary dist folder containing `index.html`,
+`other.html`, `sw.js` and `assets/a.js` was served by old and rebuilt Blood
+through the package API with `OPENCHAMBER_DIST_DIR` set; all four returned the
+same 200 status, content-type and body on both. A missing folder starts and
+answers 404 pages with a working API; a symlinked dist folder and symlinked
+`index.html`/`assets/a.js` serve the linked files on both.
 
 #### Explicit reason: 1 path
 
@@ -284,21 +286,29 @@ passes 5/5, including the new override/whitespace/fallback test.
 
 ### Other check findings
 
-- `check-spaces.mjs` expects installed gatekeeper results `[200,200,400,400]`
-  while its own old oracle expects `[200,200,200,400]`; new
-  `lib/spaces/gatekeeper-program.cjs` is byte-identical to old and returns
-  `[200,200,200,400]` on both old and new. The script encodes a stricter
-  expectation than the old package; it is left as a check-expectation
-  decision rather than reverting parity to be stricter.
-- `check-frame-routes.mjs` HTTP comparison on the new packaged server outside
-  the path audit also saw: new rejects `/%zz` with 400 where old serves the
-  root page (200); login rate-limit remaining headers are `3`/`2` on new vs
-  `10`/`9` on old after the same wrong/right attempts; and old API-only second
-  start in one process answered no request for 8 s. These are Blood route/auth
-  behavior, not JS module identity; they need a separate server-frame/Blood
-  decision if they are not already accepted.
+- `check-spaces.mjs` expected installed gatekeeper results
+  `[200,200,400,400]` while its own old oracle expects `[200,200,200,400]`;
+  new `lib/spaces/gatekeeper-program.cjs` is byte-identical to old and returns
+  `[200,200,200,400]` on both. The expectation now matches parity and the
+  script passes on the installed package.
+- `check-frame-routes.mjs` no longer asserts an Express route count. It now
+  verifies the served page and passes on old and new packages; old reports
+  1202/1199 routes, new reports 0 because Blood routes requests.
+- The embedded npm bridge lost the client address, so login attempts counted
+  under the no-IP bucket: new allowed three wrong passwords and locked on the
+  fourth, old allowed ten and locked on the eleventh. The bridge now sends the
+  accepted socket address and Blood counts it as old did; both servers now
+  allow ten wrong attempts, answer 429 on the eleventh and re-admit after
+  `Retry-After: 900` seconds.
+- Static edge paths now answer as old: `/.hidden.html`, `/%zz`,
+  `/..%2Fprivate`, `/a%00` and `/.env` serve the SPA page (200); a malformed
+  asset path such as `/missing%zz.js` gets the old Express 404 page. The npm
+  bridge rewrites a malformed percent target before Blood's stricter parser,
+  and `ocstatic` follows links only for an explicit `OPENCHAMBER_DIST_DIR`.
+- The two credential-helper wrappers keep the new 64 KiB broker bound. A normal
+  Git push cannot reach it: the credential protocol carries a username and a
+  provider token of at most a few hundred bytes, not a 64 KiB body. Old
+  truncated an oversized broker answer and exited 0; new exits 1.
 - `check-isolated-engine.mjs` exit 0: `{"available":true,"version":"29.1.3","os":"linux","arch":"amd64","hostIsolation":true}`,
   offline command produced `offline`; container removed.
 - `check-isolated-place.mjs` exit 0, including its Docker section.
-- `check-frame-routes.mjs` on new: exit 1 at line 104 (0 routes); old: exit 0
-  (1201 and 1198 routes).

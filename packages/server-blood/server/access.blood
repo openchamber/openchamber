@@ -143,8 +143,8 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
     let root = directory(path_env("OPENCHAMBER_LOCAL_DIRECTORY") ?? "")
     let kept = !durable.profile.path.is_empty()
     let temporary = if durable_requested() { durable.profile.clone() } else { profile(path_env("OPENCHAMBER_LOCAL_PROFILE") ?? "", root) }
-    let dist = directory(configured_dist())
     let explicit_dist = !(std.sys.Env.var("OPENCHAMBER_DIST_DIR") ?? "").trim().is_empty()
+    let dist = if explicit_dist { configured_dist() } else { directory(configured_dist()) }
     let classifier = std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_LOCAL_CLASSIFIER_PORT") ?? "") ?? 0
     let binary = path_env("OPENCHAMBER_LOCAL_OPENCODE_BINARY") ?? ""
     let discover = binary.is_empty() && raw.is_empty() && std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_DISCOVER") == .Some("1")
@@ -224,6 +224,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         server_id: std.sys.Env.var("OPENCHAMBER_LOCAL_SERVER_ID") ?? "",
         port,
         options,
+        explicit_dist,
         // An installation inside the project, as npx makes it, serves its own pages too.
         // An explicit OPENCHAMBER_DIST_DIR is the old package's override and names a folder directly.
         dist: if !dist.is_empty() && (if explicit_dist { true } else {

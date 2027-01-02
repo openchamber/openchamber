@@ -554,6 +554,61 @@ static void drop_injected(void) {
     free(copy);
 }
 
+// True in the process a service manager watches, not in a shell somebody opened under it.
+static bool under_service(void) {
+#ifdef __APPLE__
+    const char *name = getenv("XPC_SERVICE_NAME");
+    return getppid() == 1 && name && !strcmp(name, "dev.openchamber.web");
+#else
+    const char *pid = getenv("SYSTEMD_EXEC_PID"), *journal = getenv("JOURNAL_STREAM");
+    unsigned long long dev, ino;
+    struct stat s;
+    return (pid && atoi(pid) == getpid()) || (journal && sscanf(journal, "%llu:%llu", &dev, &ino) == 2 &&
+        !fstat(2, &s) && s.st_dev == dev && s.st_ino == ino);
+#endif
+}
+
+static int run_quietly(const char *const args[]) {
+    fflush(NULL);
+    pid_t pid = fork();
+    if (!pid) {
+        execvp(args[0], (char **)args);
+        _exit(127);
+    }
+    int status = -1;
+    while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return pid > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : 127;
+}
+
+// With pnpm 11 and newer `openchamber update` of 2.12.1 starts its background servers again from the old version, which
+// stays in the store beside the new one. The service cannot share the data with them, so it moves them to this version.
+// One restart moves them all: the first of them starts only when the last old one is gone.
+static void renew_older(void) {
+    char *self = cli_path();
+    if (!self) fail("Cannot look for older servers");
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0) fail("Cannot look for older servers");
+    if (!pid) {
+        // These belong to the service. Its password is not the one of the other servers.
+        const char *own[] = {"INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "XPC_SERVICE_NAME", "OPENCHAMBER_UI_PASSWORD",
+                             "OPENCHAMBER_UI_PASSWORD_FILE", "OPENCHAMBER_HOST", "OPENCHAMBER_API_ONLY"};
+        bool user = getenv("MANAGERPID"), unit = getenv("INVOCATION_ID");
+        for (size_t i = 0; i < sizeof own / sizeof *own; ++i) unsetenv(own[i]);
+        unsetenv("MANAGERPID");
+        if (run_quietly((const char *[]){self, "--older-background", NULL})) _exit(0);
+        puts("Moving the other OpenChamber servers to this version");
+        if (setenv("OPENCHAMBER_RESTART_OLDER", "1", 1)) _exit(1);
+        // A scope of their own, so that they do not end with the service.
+        const char *manager = user ? "--user" : "--system";
+        if (unit && !run_quietly((const char *[]){"systemd-run", manager, "--scope", "--collect", "--quiet", "--", "true", NULL}))
+            _exit(run_quietly((const char *[]){"systemd-run", manager, "--scope", "--collect", "--quiet", "--", self, "restart", "--quiet", NULL}));
+        _exit(run_quietly((const char *[]){self, "restart", "--quiet", NULL}));
+    }
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+    free(self);
+}
+
 int main(int argc, char **argv) {
     own_umask = umask(077);
     drop_injected();
@@ -612,14 +667,21 @@ int main(int argc, char **argv) {
         return 0;
     }
     // The entry of the npm package waits for these when an old `openchamber update` starts it beside them.
-    if (argc == 2 && !strcmp(argv[1], "--older-servers")) {
+    // Exit 0: every older server runs in the background, and there is one.
+    bool background = argc == 2 && !strcmp(argv[1], "--older-background");
+    if (background || (argc == 2 && !strcmp(argv[1], "--older-servers"))) {
         resolve_data_dir();
         home_folder();
         paths();
         Running *live = NULL;
-        size_t count = discover(&live, -1);
-        for (size_t i = 0; i < count; ++i)
-            if (!signs_place(live[i].record.pid)) printf("%d\n", live[i].record.pid);
+        size_t count = discover(&live, -1), older = 0;
+        for (size_t i = 0; i < count; ++i) {
+            if (signs_place(live[i].record.pid)) continue;
+            if (background && live[i].foreground) return 1;
+            if (!background) printf("%d\n", live[i].record.pid);
+            ++older;
+        }
+        if (background && !older) return 1;
         return 0;
     }
     // The password a running server was started with, for the program of the other commands to sign in.
@@ -694,6 +756,7 @@ int main(int argc, char **argv) {
     if (!start && !restart && !show_logs && strcmp(cmd, "stop") && strcmp(cmd, "status"))
         oc_unknown(cmd, NULL);
     if (!show_logs && (all || !follow || lines != 200)) oc_error(2, "Expected logs command");
+    if (start && foreground && under_service()) renew_older();
     resolve_data_dir();
     home_folder();
     paths();
@@ -717,6 +780,13 @@ int main(int argc, char **argv) {
     }
     Running *instances = NULL;
     size_t n = discover(&instances, show_logs || start ? -1 : target);
+    if (restart && getenv("OPENCHAMBER_RESTART_OLDER")) {
+        size_t left = 0;
+        for (size_t i = 0; i < n; ++i)
+            if (!signs_place(instances[i].record.pid)) instances[left++] = instances[i];
+        n = left;
+        unsetenv("OPENCHAMBER_RESTART_OLDER");
+    }
     if (n > 1) qsort(instances, n, sizeof *instances, show_logs && !all ? compare_started : compare_ports);
     if (start) {
         Password selected = prepare_password(file, password, fallback, NULL, generated);

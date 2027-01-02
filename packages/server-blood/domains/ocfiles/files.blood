@@ -294,3 +294,21 @@ pub fn read(root: str, path: str, max_bytes: u64) -> Vec<u8> needs { std.os.Libc
         _ => ?,
     }
 }
+
+// The old static server followed links below an explicitly named dist folder. These two follow
+// a link without confining it to the dist root; the caller opts in for that folder alone.
+pub fn stat_follow(root: str, path: str) -> Metadata needs { std.os.Libc, std.sys.Fs } fails { Error } {
+    let full = request(root, path)?
+    let info = std.os.stat_bytes(std.bytes.of_str(full)) catch { std.os.Errno { .. } => fail .Missing }
+    let meta = std.sys.stat_meta(info)
+    if !(meta.kind is .File) { fail .NotFile }
+    let time = std.sys.stat_mtime(info)
+    Metadata { path: full, size: meta.len, mtimeMs: time.sec.to_f64() * 1000.0 + time.nsec.to_f64() / 1000000.0 }
+}
+
+pub fn read_follow(root: str, path: str, max_bytes: u64) -> Vec<u8> needs { std.os.Libc, std.sys.Fs } fails { Error } {
+    let full = request(root, path)?
+    let bytes = std.sys.Fs.read(full) catch { std.sys.IoError { .. } => fail .Missing }
+    if bytes.len() > max_bytes { fail .TooLarge }
+    bytes
+}

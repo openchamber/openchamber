@@ -12,6 +12,7 @@ pub struct Request {
     pub if_none_match: str = "",
     pub if_modified_since: Option<i64> = .None,
     pub no_cache: bool = false,
+    pub follow: bool = false,
 }
 
 pub enum Decision { Serve(Response), Next, Manifest, ApiOnly, MissingDist, Redirect, Rejected }
@@ -58,19 +59,36 @@ priv fn decode(raw: str) -> Option<str> {
 
 // The web route uses an unanchored, case-sensitive negative lookahead.
 // In particular, .json matches .js and .wasm is eligible for the SPA.
-priv fn fallback(raw: str) -> bool {
+pub fn fallback(raw: str) -> bool {
     for token in [".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".ttf", ".eot", ".map"] {
         if raw.contains(token) { return false }
     }
     true
 }
 
-pub fn resolve(site: Site, request: Request) -> Decision needs { std.os.Libc } fails { ocfiles.Error } {
+pub fn resolve(site: Site, request: Request) -> Decision needs { std.os.Libc, std.sys.Fs } fails { ocfiles.Error } {
     if request.method != "GET" && request.method != "HEAD" { return .Next }
     let end = request.path.find("?") ?? request.path.len()
     let raw = request.path[0..end]
     if !raw.starts_with("/") { return .Rejected }
-    let .Some(path) = decode(raw) else { return .Rejected }
+    let decoded = decode(raw)
+    if decoded is .None && site is .Missing {
+        if fallback(raw) { return .MissingDist }
+        return .Next
+    }
+    if decoded is .None && site is .ApiOnly {
+        if fallback(raw) { return .ApiOnly }
+        return .Next
+    }
+    let .Some(path) = decoded else {
+        // A page route that cannot be decoded is the SPA page, as Express's fallback route answered it.
+        let .Dist(root) = site else { return .Rejected }
+        if fallback(raw) {
+            let .Some(index) = optional_stat(root, "index.html", request.follow)? else { return .Next }
+            return serve(root, "index.html", index, request)?
+        }
+        return .Rejected
+    }
     if path.starts_with("api") || path.starts_with("linear") { return .Next }
     if site is .ApiOnly {
         if path.starts_with("auth") || path.starts_with("health") || !fallback(raw) { return .Next }
@@ -84,11 +102,11 @@ pub fn resolve(site: Site, request: Request) -> Decision needs { std.os.Libc } f
     if path.ends_with("/") {
         let name = path[0..path.len() - 1]
         if !name.contains("/") && lower(name).ends_with(".html") {
-            if optional_stat(root, name)? is .Some(meta) { return serve(root, name, meta, request)? }
+            if optional_stat(root, name, request.follow)? is .Some(meta) { return serve(root, name, meta, request)? }
         }
     }
     if !path.is_empty() && !path.ends_with("/") {
-        let found = try ocfiles.stat(root, path)
+        let found = if request.follow { try ocfiles.stat_follow(root, path) } else { try ocfiles.stat(root, path) }
         match found {
             .Ok(meta) => { return serve(root, path, meta, request)? },
             .Err(.NotFile) => { return .Redirect },
@@ -99,7 +117,7 @@ pub fn resolve(site: Site, request: Request) -> Decision needs { std.os.Libc } f
     let route = lower(raw)
     if route == "/manifest.webmanifest" || route == "/manifest.webmanifest/" { return .Manifest }
     if !fallback(raw) { return .Next }
-    let .Some(index) = optional_stat(root, "index.html")? else { return .Next }
+    let .Some(index) = optional_stat(root, "index.html", request.follow)? else { return .Next }
     serve(root, "index.html", index, request)?
 }
 
@@ -107,8 +125,8 @@ priv fn missing(error: ocfiles.Error) -> bool {
     error is .Missing || error is .NotDirectory || error is .NameTooLong
 }
 
-priv fn optional_stat(root: str, path: str) -> Option<ocfiles.Metadata> needs { std.os.Libc } fails { ocfiles.Error } {
-    let found = try ocfiles.stat(root, path)
+priv fn optional_stat(root: str, path: str, follow: bool = false) -> Option<ocfiles.Metadata> needs { std.os.Libc, std.sys.Fs } fails { ocfiles.Error } {
+    let found = if follow { try ocfiles.stat_follow(root, path) } else { try ocfiles.stat(root, path) }
     match found {
         .Ok(meta) => .Some(meta),
         .Err(error) => {

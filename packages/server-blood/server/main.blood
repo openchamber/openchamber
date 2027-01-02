@@ -767,6 +767,11 @@ priv fn launch(login_path: str, signals: std.sys.SignalWatcher) -> u8 needs { Se
                     }
                 }
             }
+            if config.update_manager == "npm" || config.update_manager == "manual" {
+                provide { LaunchImage } {
+                    if !update_program().is_empty() { config.update_manager = match LaunchImage.update_watched() { 2 => "foreground", 3 => "contained", _ => "npm" } }
+                }
+            }
             let requested_profile = path_env("OPENCHAMBER_LOCAL_PROFILE") ?? ""
             let data = path_env("OPENCHAMBER_DATA_DIR") ?? ""
             if std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_CHANNEL").is_some() {

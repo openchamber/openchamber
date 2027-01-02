@@ -28,6 +28,8 @@ After every step: who listens and where, answers without a password, with it and
 | the record of the server is lost | update, restart, stop | 4 | same |
 | the same with a password of spaces only in the shell | restart, update, stop | 4 | same |
 | installed by pnpm 10, pnpm 12, Yarn 1 or Bun, password on `0.0.0.0` | serve, restart, update, restart, update, stop | same | same |
+| the same four managers, startup service with a password and two background servers with their own | update, status, update, restart, `kill -9` of the service | 7 | 7 |
+| the Update button of the app, installed by npm, pnpm 10, pnpm 12, Yarn 1 or Bun | press, press, stop | same | same |
 | the server dies of SIGSEGV | look, restart, update, again, stop | 6 | 6 |
 | plain `npm install` over a running server, then restart | look, restart, stop | same | 5 |
 
@@ -47,6 +49,10 @@ And back: the **new** command starts a server, the old version is installed agai
 4. The old command opens the server to everybody. The new one stops nothing and says: `Could not read the password of the server on port N. Stop it, update, then start it with --ui-password <password>.` Chosen: a server with a password never comes back without it.
 5. Between `npm install` and the restart the running server has no page, `/` answers 404. The folder of the page differs between the versions. Everything else answers, the restart brings the page.
 6. The old server stays down. The new one is back on its port and address with its password within seconds, and `status`, `restart`, `update` and `stop` know it. After `kill -9` and after every ordinary stop it stays down like the old one, apart from the startup service, which systemd starts again in both.
+7. With pnpm 10 the file of the service names the folder of one version. The old `update` ends with `The startup service is not running N` and leaves the service on the old version, and so does the step from the old command to the new one. From then on `update` points the service at the new version itself. With pnpm 12 the old command starts the background servers again from the old version, and the new service moves them to its own version when it starts.
+   The button of the old server does the same with pnpm 10 and 12: the new package is there, the old server runs on with its password, in old against old as well. `openchamber restart` then starts the new one.
+8. `startup enable` without a password over a service that has one: the old command opened the server to everybody, and its own advice after an update led there. The new one keeps the password. `--ui-password ""` or `startup disable` takes it away.
+9. The Update button under somebody else's systemd unit or Supervisor: the old server could hand the update to that manager, the new one answers 409 and says to update there. In a container both answer 409.
 
 `openchamber status` of the new command also lists a server started directly as `node build/server/index.js`.
 
@@ -65,5 +71,5 @@ No file or folder the old server had is more open than before. An existing folde
 ## Not checked
 
 - macOS and Windows.
-- The same update with the startup service on through pnpm, Yarn and Bun.
+- The Update button while the startup service runs a command, and a failing install after the button.
 - The size limit of a registry: the archive of `web-linux-x64` has about 260 MB.

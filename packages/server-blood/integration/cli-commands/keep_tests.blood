@@ -284,3 +284,23 @@ test "a start leaves the settings of a server that is stopped for an update" {
         assert std.sys.Fs.read_text(waiting)? == settings
     }
 }
+
+test "the password of a startup service is read back as it was written" {
+    let password = "a\"b\\c d'e<&>$$"
+    let env = "PATH=\"/bin\"\nOPENCHAMBER_UI_PASSWORD=${systemd_env_quote(password)}\n"
+    assert(service_password(env, false) == .Some(("OPENCHAMBER_UI_PASSWORD", password.clone())))
+    let plist = render_launchd_plist("/w", "/h", "/l", [("OPENCHAMBER_UI_PASSWORD", password.clone())])
+    assert(service_password(plist, true) == .Some(("OPENCHAMBER_UI_PASSWORD", password)))
+    assert(service_password("OPENCHAMBER_UI_PASSWORD_FILE=\"/p\"\n", false) == .Some(("OPENCHAMBER_UI_PASSWORD_FILE", "/p")))
+    assert(systemd_path_plain("-${systemd_escape_arg("/h/50% \"a\"\\b/startup.env")}") == "/h/50% \"a\"\\b/startup.env")
+    assert(service_password("PATH=\"/bin\"\n", false) == .None)
+}
+
+test "a service of pnpm 10 is pointed only at an install that is there" {
+    let missing = "ExecStart=\"/nowhere/.pnpm/@openchamber+web@1.0.0/node_modules/x\" \"serve\""
+    provide { std.sys.Host } {
+        assert(service_text_for(missing, "2.0.0") == missing)
+        assert(service_text_for("ExecStart=\"/usr/bin/openchamber\"", "2.0.0") == "ExecStart=\"/usr/bin/openchamber\"")
+    }
+    assert(pnpm_version_of("/a/.pnpm/@openchamber+web-linux-x64@2.13.0/node_modules/b") == "2.13.0")
+}

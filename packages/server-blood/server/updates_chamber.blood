@@ -1,6 +1,11 @@
 namespace server
 
+priv const UPDATE_CONTAINED: str = "OpenChamber can't confirm that this container's server would start again after an update, so nothing was installed. Update it from the computer that runs the container: pull or build an image with the new version and recreate the container. If OpenChamber was installed inside the container with a package manager, install the new version with that package manager through docker exec, then run docker restart."
+
 priv fn update_install(host: UpdateRuntime, version: str, required: str, feed: std.json.Value) -> UpdateReply needs { UpdateInstaller } {
+    if host.manager == "contained" {
+        return update_answer(409,"{\"code\":\"CONTAINER_UPDATE_MANUAL\",\"error\":${std.json.encode(UPDATE_CONTAINED)}}")
+    }
     if !required.is_empty() {
         let error = "OpenChamber $version needs OpenCode $required. This server has ${host.cli}. Update OpenCode first."
         return update_answer(409,"{\"code\":\"OPENCODE_TOO_OLD\",\"error\":${std.json.encode(error)},\"requiredOpenCodeVersion\":\"$required\",\"openCodeVersion\":${std.json.encode(host.cli)}}")
@@ -14,6 +19,7 @@ priv fn update_install(host: UpdateRuntime, version: str, required: str, feed: s
     if host.manager == "foreground" {
         return update_answer(409,r#"{"error":"Foreground servers must be updated by their service manager. Set OPENCHAMBER_SYSTEMD_UNIT when running under systemd, or run openchamber update and restart the service."}"#)
     }
+    if !host.busy.is_empty() { return update_answer(409,"{\"code\":\"${host.busy}\",\"error\":${std.json.encode(host.busy_message)}}") }
     let target = update_target(version)
     if target.is_empty() {
         let message = "Invalid target version for update: $version"
@@ -156,10 +162,7 @@ priv fn update_check(host: UpdateRuntime, feed: std.json.Value, route: u32, quer
     if unknown { out.push("error",.Str("Unable to determine versions")) }
     if channel || !unknown {
         out.push("packageManager",.Str(host.pm.clone()))
-        let tag = if canary { "canary" } else { "latest" }
-        out.push("updateCommand",.Str(if host.manager == "npm" {
-            "openchamber stop && npm install -g @openchamber/web@$tag"
-        } else { "openchamber update" }))
+        out.push("updateCommand",.Str("openchamber update"))
     }
     if !unknown && !target.is_empty() {
         out.push("version",.Str(target.clone()))
@@ -174,7 +177,8 @@ priv fn update_check(host: UpdateRuntime, feed: std.json.Value, route: u32, quer
         out.push("releaseUrl",.Str(url))
     }
     if available && web {
-        if !required.is_empty() {
+        if host.manager == "contained" { out.push("installBlocked",.Str("container")) }
+        else if !required.is_empty() {
             out.push("installBlocked",.Str("opencode-version"))
             out.push("requiredOpenCodeVersion",.Str(required))
             out.push("openCodeVersion",.Str(host.cli.clone()))

@@ -1572,6 +1572,7 @@ priv fn finish_update(options: Options, out: Output, current_version: str, info:
             start_cli_instances(cli_instances.clone())?
         }
         .Some(service) => {
+            let unit_before: Option<str> = .None
             let activated = false
             let attempt: Result<(), CliError> = try {
                 require_idle_service(service.clone(), options.clone())?
@@ -1588,6 +1589,7 @@ priv fn finish_update(options: Options, out: Output, current_version: str, info:
                 if cli_instances.len() > 0 {
                     require_idle_service(service.clone(), options.clone())?
                 }
+                unit_before = repoint_startup_service(info.version.clone())?
                 let _ = restart_startup_service(service.clone())?
             }
             match attempt {
@@ -1611,6 +1613,7 @@ priv fn finish_update(options: Options, out: Output, current_version: str, info:
                                 .Some(release) => { let _ = release_deactivate(release, target_version.clone()) }
                                 .None => {}
                             }
+                            if unit_before is .Some(text) { let _ = try write_startup_program_file(text) }
                         }
                         let _ = start_cli_instances_again(cli_instances.clone())
                     }
@@ -1643,6 +1646,53 @@ priv fn finish_update(options: Options, out: Output, current_version: str, info:
         write_out("updated ${latest}\n")
     }
     0
+}
+
+// A startup service that still runs the version before this command cannot share the data with the servers this command
+// starts again. It comes first, and it moves the others to this version itself. With pnpm 10 its file names a version.
+priv fn renew_older_service(running: [Instance], options: Options, show_output: bool, out: Output) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+    let service = find_startup_service_instance(running.clone())? ?? return running.to_vec()
+    if running.len() < 2 || platform_name() != "linux" || !older_servers().contains(service.pid ?? 0) { return running.to_vec() }
+    let shells = read_service_shells(service.clone(), true, options)?
+    if shell_update_error(shells.state) is .Some(message) {
+        outro_failed(show_output, out)
+        fail CliError { message, exit_code: 1 }
+    }
+    let _ = repoint_startup_service(pnpm_version_of(native_program()))?
+    restart_startup_service(service.clone())?
+    for _ in 0..60 {
+        std.time.sleep(std.time.millis(500))
+        let now = discover_running_instances(.None, false)
+        let found = false
+        for instance in now { if instance.port == service.port { found = true } }
+        let older = older_servers()
+        if found && now.len() >= running.len() && older.len() == 0 {
+            let kept: Vec<Instance> = []
+            for instance in now { kept.push(keep_launch(instance)?) }
+            // The update asks the service about running commands next, and its OpenCode has only just started.
+            for instance in now {
+                if instance.port != service.port { continue }
+                for _ in 0..60 {
+                    if read_service_shells(instance.clone(), true, options)?.state != "unknown" { break }
+                    std.time.sleep(std.time.millis(500))
+                }
+            }
+            return kept
+        }
+    }
+    outro_failed(show_output, out)
+    fail CliError { message: "The startup service still runs an older version. Run `openchamber startup enable` to point it at the new install, then update again.", exit_code: 1 }
+}
+
+priv fn older_servers() -> Vec<i64> needs { std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.command(native_program())
+    cmd.args = ["--older-servers"]
+    let output = std.sys.Process.run_status(cmd) ?? return []
+    let pids: Vec<i64> = []
+    for line in output.stdout.split("\n") {
+        if parse_pid_text(line) is .Some(pid) { pids.push(pid) }
+    }
+    pids
 }
 
 pub fn update_command(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { CliError } {
@@ -1697,6 +1747,7 @@ pub fn update_command(options: Options, out: Output) -> u8 needs { http.Client, 
         })
     }
     running = kept
+    running = renew_older_service(running, options.clone(), show_output, out)?
     let prepared = prepare_update_release(running.clone(), pm.clone(), options.clone(), target_version) catch {
         CliError { message, exit_code } => {
             outro_failed(show_output, out)
