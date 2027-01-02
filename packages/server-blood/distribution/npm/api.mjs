@@ -185,7 +185,9 @@ async function environment(root, state, options) {
     HOME: homedir(), OPENCHAMBER_LOCAL_PERSISTENT: '1',
     OPENCHAMBER_LOCAL_DIRECTORY: await workspace(root), OPENCHAMBER_LOCAL_TOKEN: state.token,
     OPENCHAMBER_LOCAL_UI_PASSWORD: await resolveUiPassword({
-      uiPassword: options.uiPassword ?? process.env.OPENCHAMBER_UI_PASSWORD,
+      uiPassword: options.uiPassword === undefined || options.uiPassword === null
+        ? (process.env.OPENCHAMBER_UI_PASSWORD || process.env.OPENCODE_UI_PASSWORD)
+        : options.uiPassword,
       uiPasswordFile: options.uiPasswordFile ?? process.env.OPENCHAMBER_UI_PASSWORD_FILE,
     }),
     OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DIST: join(root, 'dist'),

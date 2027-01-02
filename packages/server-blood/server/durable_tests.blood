@@ -50,7 +50,7 @@ test "an address of an OpenCode may carry a login, and a broken one is ignored" 
     }
 }
 
-test "a profile opens in folders the old server opened" {
+test "a profile keeps the modes the old server left and new files stay private" {
     if std.os.target() is .Windows { return }
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("oc-profile-parents")?
@@ -69,9 +69,10 @@ test "a profile opens in folders the old server opened" {
         std.os.fchmod(dir.raw_fd(), 0o755)?
         let pin = durable_pin(real, true)
         assert pin.path == real
-        assert (std.sys.stat_mode(dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?) & 0o7777) == 0o700
+        // The old server accepted an existing profile without changing its mode.
+        assert (std.sys.stat_mode(dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?) & 0o7777) == 0o755
         assert durable_pin(real) == pin
-        // A copy that lost its modes: the server's files are for this user again, other files keep their bits.
+        // Existing files keep the bits they had, and a newly created one is private.
         std.sys.Fs.make_dir_all("$real/projects/one")?
         std.sys.Fs.make_dir_all("$real/extensions/one")?
         let files: Vec<str> = ["$real/jwt-secret", "$real/projects/one/key", "$real/notes.sh", "$real/extensions/one/run"]
@@ -81,12 +82,13 @@ test "a profile opens in folders the old server opened" {
             defer std.os.close_quiet(move fd)
             std.os.fchmod(fd.borrow().raw_fd(), 0o755)?
         }
-        let modes: Vec<i64> = [0o600, 0o755, 0o755, 0o755]
-        durable_close(real, false)
+        let modes: Vec<i64> = [0o755, 0o755, 0o755, 0o755]
         for i in 0..4 { assert (std.sys.stat_mode(std.os.lstat(files[i])?) & 0o777).to_i64() == modes[i] }
-        modes = [0o600, 0o600, 0o700, 0o755]
-        durable_close(real, true)
-        for i in 0..4 { assert (std.sys.stat_mode(std.os.lstat(files[i])?) & 0o777).to_i64() == modes[i] }
+        let fresh = std.os.DirFd.open_dir(real)?
+        defer fresh.close_quiet()
+        ocdirlock.make_private(fresh, "new-private")?
+        let made = fresh.fstatat("new-private", std.os.AT_SYMLINK_NOFOLLOW)?
+        assert (std.sys.stat_mode(made) & 0o7777) == 0o700
         assert durable_real("$base/missing", false) == ""
     }
 }

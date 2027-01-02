@@ -87,19 +87,12 @@ static void make_tree(const char *path, const char *error) {
     if (!make_folders(path)) fail(error);
 }
 
-// The profile holds secrets, so one that is ours gets the mode of a new one.
+// The profile itself keeps its mode: web did not change an existing profile.
 static void own_profile(void) {
     char real[PATH_MAX];
-    struct stat s;
     make_tree(data_dir, "Cannot create the data directory");
     if (!realpath(data_dir, real)) fail("Cannot resolve the data directory");
     strcpy(data_dir, real);
-    // A data folder around the home is more than a profile.
-    const char *home = getenv("HOME");
-    char own[PATH_MAX];
-    size_t n = strlen(data_dir);
-    if (home && realpath(home, own) && !strncmp(own, data_dir, n) && (!own[n] || own[n] == '/')) return;
-    if (!stat(data_dir, &s) && s.st_uid == geteuid() && (s.st_mode & 07777) != 0700) chmod(data_dir, 0700);
 }
 
 static char *cli_path(void) {
@@ -345,7 +338,6 @@ static int log_file(int port, bool create) {
                     (create ? O_CREAT|O_APPEND|O_RDWR : O_RDONLY), 0600);
     // Web left its logs with the mode of the shell it was started from.
     if (fd < 0 || fstat(fd, &s) || !S_ISREG(s.st_mode)) fail("Invalid log file");
-    if (create && s.st_uid == geteuid() && (s.st_mode & 077)) fchmod(fd, 0600);
     return fd;
 }
 
