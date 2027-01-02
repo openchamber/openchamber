@@ -13,12 +13,14 @@ import { count, fields, parsedFile, text } from './fields.ts';
 
 process.umask(0o077);
 const here = path.dirname(import.meta.dir);
-export const freePort = () => new Promise<number>((done) => {
-  const probe = net.createServer().listen(0, '127.0.0.1', () => {
-    const address = fields(probe.address());
-    probe.close(() => done(count(address.port)));
+// Below the ports a system hands out by itself, or a connection of the stand takes the port before its server does.
+export const freePort = async (): Promise<number> => {
+  const port = 20000 + Math.floor(Math.random() * 12000);
+  const free = await new Promise<boolean>((done) => {
+    const probe = net.createServer().once('error', () => done(false)).listen(port, '127.0.0.1', () => probe.close(() => done(true)));
   });
-});
+  return free ? port : freePort();
+};
 
 type Jwk = { kty: string; crv: string; x: string; y: string; d?: string };
 type Identity = { signingKey: { privateJwk: Jwk; publicJwk: Jwk }; encryptionKey: { privateJwk: Jwk; publicJwk: Jwk } };

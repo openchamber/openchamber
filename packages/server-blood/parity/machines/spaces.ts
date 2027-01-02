@@ -121,6 +121,8 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): SpaceScenes => ({
     docker.stop();
   },
   'the life of a space': async (play) => {
+    // Scenes before this one leave it so. A share of the scenes may start here.
+    for (const [name, body] of [['switch', { enabled: true }], ['idle-stop', { enabled: false, hours: 24 }], ['switch', { enabled: false }]] as const) await play.send(play.hub, 'PUT', `${SPACES}/${name}`, { body });
     const made = await make(play, toolsOf(play), { setupCommands: ['sleep 3; echo set up'], network: { mode: 'allowlist', domains: ['example.com'] } });
     const { docker, id } = made;
     const at = `${SPACES}/${id}`;
@@ -138,7 +140,10 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): SpaceScenes => ({
     await change('model', 'POST', `${at}/grants`, { kind: 'model', provider: 'anthropic', secret: { kind: 'typed', value: 'invented-key' } });
     await change('grant domain', 'POST', `${at}/grants`, { kind: 'domain', upstream: 'https://api.example.com' });
     await change('unknown login', 'POST', `${at}/grants`, { kind: 'login', provider: 'openai' });
+    let start = () => {};
+    docker.setup.first = new Promise<void>((done) => { start = done; });
     const again = await play.send(play.hub, 'POST', `${at}/setup`, { body: { commands: ['sleep 1; echo again', 'exit 3'] } });
+    start();
     play.note('setup', { status: again.status, state: again.body?.setup?.state ?? null, count: again.body?.setup?.count ?? null });
     await play.until('setup: after', play.hub, SPACES, (body) => settled(id)(body) && body.spaces.find((one: any) => one.id === id).setup?.state !== 'running', 30);
     told(play, docker, 'setup');

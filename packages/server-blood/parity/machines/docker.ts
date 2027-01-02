@@ -109,7 +109,7 @@ export async function startDocker(): Promise<Docker> {
     if (argv.join(' ').includes('.openchamber-space/token')) return {};
     const binds = own.Mounts.flatMap((mount) => { const folder = path.join(dir, 'volumes', mount.Name); mkdirSync(folder, { recursive: true }); return [mount.RW ? '--bind' : '--ro-bind', `/p/volumes/${mount.Name}`, mount.Destination]; });
     // The first setup command starts when the scene lets it, so its answer never races a busy machine.
-    if (argv.at(-1)?.startsWith('sleep 2;')) await setup.first;
+    if (/^sleep (2;|1; echo again)/.test(argv.at(-1) ?? '')) await setup.first;
     return { run: ['--unshare-user', '--uid', '1000', '--gid', '1000', '--ro-bind', '/usr', '/usr', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]),
       '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', ...binds, '--clearenv', '--setenv', 'HOME', '/home/space', '--setenv', 'PATH', '/usr/local/bin:/usr/bin:/bin', ...argv] };
   };
