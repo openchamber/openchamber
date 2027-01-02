@@ -55,20 +55,20 @@ func imports(path string) map[string][]string {
 	return result
 }
 
+// The parts of the UCRT in every Windows 10, so also in 1803, the oldest one the server runs on.
+var ucrt = []string{"conio", "convert", "environment", "filesystem", "heap", "locale", "math", "multibyte",
+	"private", "process", "runtime", "stdio", "string", "time", "utility"}
+
 func linked(native *zip.Reader, scratch, path string) []byte {
 	image := read(os.ReadFile(path))
 	require(bytes.Contains(image, []byte(">UTF-8</activeCodePage>")), "missing UTF-8 manifest")
 	ref := scratch + "/reference.exe"
 	must(os.WriteFile(ref, entry(native, "server/server.exe"), 0600))
 	previous := imports(ref)
-	// Both targets share the approved system imports. The ARM64 SDK uses
-	// Microsoft's CRT and OpenSSL's architecture-specific library name.
+	// Both targets share the approved system imports. OpenSSL's library has the architecture in its name.
 	if _, err := fs.Stat(native, "server/libcrypto-3-arm64.dll"); err == nil {
 		previous["libcrypto-3-arm64.dll"] = previous["libcrypto-3-x64.dll"]
 		delete(previous, "libcrypto-3-x64.dll")
-		for _, name := range []string{"vcruntime140.dll", "api-ms-win-crt-locale-l1-1-0.dll", "api-ms-win-crt-filesystem-l1-1-0.dll"} {
-			previous[name] = []string{}
-		}
 	}
 	must(os.WriteFile(scratch+"/server.exe", image, 0600))
 	imported := imports(scratch + "/server.exe")
@@ -77,6 +77,9 @@ func linked(native *zip.Reader, scratch, path string) []byte {
 		previous["iphlpapi.dll"] = []string{}
 	}
 	for dll, symbols := range imported {
+		if part, ok := strings.CutPrefix(dll, "api-ms-win-crt-"); ok && slices.Contains(ucrt, strings.TrimSuffix(part, "-l1-1-0.dll")) {
+			continue
+		}
 		require(previous[dll] != nil && filepath.Base(dll) == dll, "unexpected Windows dependency: "+dll)
 		if _, err := fs.Stat(native, "server/"+dll); os.IsNotExist(err) {
 			continue

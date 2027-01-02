@@ -36,6 +36,13 @@ for name in MSVCRT OLDNAMES; do
   lower=${name,,}
   [[ -e $kit/lib/$name.lib ]] || ln -s "$kit/lib/$lower.lib" "$tmp/lib/$name.lib"
 done
+# The UCRT is a part of Windows, VCRUNTIME140.dll is not. So each program gets the static form of everything but
+# the UCRT. Blood names the shared ones itself, and this directory comes first.
+if [[ -e $kit/lib/libvcruntime.lib ]]; then
+  for pair in msvcrt:libcmt MSVCRT:libcmt vcruntime:libvcruntime libucrt:ucrt; do
+    ln -sfn "$kit/lib/${pair#*:}.lib" "$tmp/lib/${pair%:*}.lib"
+  done
+fi
 export OC_LINK_FLAGS="-Wl,-libpath:$tmp/lib -Wl,-nodefaultlib:msvcprt.lib"
 # C built with the MinGW headers probes its stack through this name. Microsoft's probe takes the same size in
 # the same register and keeps the others too.
@@ -78,7 +85,7 @@ if [[ " $* " == *".c "* ]]; then
     -I"$OC_LINK_TEMP" -I"$OC_STAGE_INCLUDE" "${args[@]}" \
     -isystem "$OC_LINK_ROOT/include" -isystem "$OC_LINK_ROOT/mingw" "${files[@]}"
 fi
-exec clang-18 "-B$OC_LINK_TEMP" "-Wl,-libpath:$OC_LINK_ROOT/lib" $OC_LINK_FLAGS "$@"
+exec clang-18 "-B$OC_LINK_TEMP" $OC_LINK_FLAGS "-Wl,-libpath:$OC_LINK_ROOT/lib" "$@"
 CC
   else
     cat <<'CC'
@@ -107,5 +114,10 @@ grep -aq '>UTF-8</activeCodePage>' "$tmp/bin/server.exe"
 node "$here/../npm/build-native.mjs" "$tmp/bin/openchamber.node" --target "win32-$3" --std "$stage/std"
 for file in "$tmp"/bin/*.{exe,node}; do
   llvm-readobj-18 --file-headers "$file" | grep -Fx "Format: $machine"
+  llvm-readobj-18 --coff-imports "$file" > "$tmp/imports"
+  if grep -Ei '^  Name: (vcruntime|msvcp)[0-9_]+\.dll$' "$tmp/imports"; then
+    echo "$file needs a library that Windows does not have" >&2
+    exit 1
+  fi
 done
 mv -T "$tmp/bin" "$out"
