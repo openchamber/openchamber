@@ -84,6 +84,320 @@ A `~` marks a line that was reached, with a branch on it that was not.
 - `GET /api/openchamber/settings/catalog/provider`: opencode/machine-catalog-view.ts:21~,28~
 - `GET /api/openchamber/settings/catalog/provider/{provider}`: opencode/machine-catalog-view.ts:21~,28~
 
+## Every field of a save
+
+`chat/settings/fields.ts` names all 295 fields `PUT /api/config/settings` takes. Each is saved as the interface sends it, with other right values, with 16 wrong ones, with `null` and an empty text, and for one kind of client, then read back, also after a restart. The answer, `settings.json`, `preferences.json` and the news of the save are compared. Recorded at ee5b826bb2 in `cases/fields.jsonl`, checked by `daily.sh fields`.
+
+Names the old server does not take (computed answers, state of one window, what the desktop app writes itself, old names, unknown names) are sent in `field-foreign`. Both servers ignore them.
+
+`activeProjectId` was once lost and no check saw it. The search did send it. Its world has one project, so both servers answered any other ID with that one, and the recorded cases keep only requests that reach new code of the old server. Here the worlds have two projects and every field has a case of its own.
+
+One difference stays in `cases/fields.accepted.tsv`:
+
+- One request with every field at once: the old server reads the settings again after that save and fills in empty notification templates in the file. In Blood the next read does it. The answer and every later file are the same.
+
+`useGlobalOpenCodeService` is compared as a value. Joining a shared OpenCode after a restart depends on what runs on the machine and belongs to the OpenCode process.
+
+A folder on a drive that no longer answers was not tried. The old server gives such a folder half a second, Blood waits for the system, in a save as in a read.
+
+| Field | File | Old server and Blood |
+|---|---|---|
+| `accountSwitchProviders` | preferences | same |
+| `activeProjectId` | settings | same, was lost before `bba0dabf20` |
+| `activityRenderMode` | preferences | same |
+| `agentActionsToolEnabled` | settings | same |
+| `agentBrowserSharesLogins` | preferences | same |
+| `agentControlToolEnabled` | settings | same |
+| `agentImageModel` | settings | same |
+| `agentImageToolEnabled` | settings | same |
+| `agentKnowledgeToolEnabled` | settings | same |
+| `agentMemoryDreamingEnabled` | settings | same |
+| `agentMemoryDreamingModel` | settings | same |
+| `agentMemoryDreamingVariant` | settings | same |
+| `agentMemoryToolEnabled` | settings | same |
+| `agentNotifyToolEnabled` | settings | same |
+| `agentRenderToolEnabled` | settings | same |
+| `agentScheduleToolEnabled` | settings | same |
+| `agentSecretToolEnabled` | settings | same |
+| `agentTerminalToolEnabled` | settings | same |
+| `agentUsageToolEnabled` | settings | same |
+| `agentWebToolEnabled` | settings | same |
+| `agentWorkflowAutoApprove` | settings | same |
+| `agentWorkflowAutoApproveLeads` | settings | same |
+| `agentWorkflowToolEnabled` | settings | same |
+| `allowPromptingSubagentSessions` | preferences | same |
+| `attachmentSaveMode` | preferences | same, now a wrong mode also hides the old switch |
+| `autoCreateWorktree` | preferences | same |
+| `autoDeleteAfterDays` | settings | same |
+| `autoDeleteEnabled` | settings | same |
+| `autoIncludesLocal` | settings | same |
+| `autoSaveEnabled` | preferences | same |
+| `browserProvider` | settings | same |
+| `chatFontSize` | preferences | same |
+| `chatLineHeight` | preferences | same |
+| `chatRenderMode` | preferences | same |
+| `chatsDefaultAgent` | preferences | same |
+| `chatsDefaultModel` | preferences | same |
+| `chatsDefaultVariant` | preferences | same |
+| `chatWidth` | preferences | same |
+| `codeBlockLineWrap` | preferences | same |
+| `collapsedModelProviders` | preferences | same |
+| `collapsibleThinkingBlocks` | preferences | same |
+| `collapsibleUserMessages` | preferences | same |
+| `confirmFileTreeMove` | preferences | same |
+| `copyMessagesAsPlainText` | preferences | same |
+| `cornerRadius` | preferences | same |
+| `customMonoFont` | preferences | same |
+| `customProviderIcons` | preferences | same |
+| `customProviderLogos` | preferences | same |
+| `customUiFont` | preferences | same |
+| `darkThemeId` | preferences | same |
+| `defaultAgent` | preferences | same |
+| `defaultFileViewerPreview` | preferences | same |
+| `defaultGitIdentityId` | settings | same |
+| `defaultModel` | preferences | same |
+| `defaultVariant` | preferences | same |
+| `desktopKeepAwakeEnabled` | settings | same |
+| `desktopLanAccessEnabled` | settings | same |
+| `desktopLinuxNativeFrame` | settings | same |
+| `desktopMacMenuBarEnabled` | settings | same |
+| `desktopMinimizeToTrayEnabled` | settings | same |
+| `desktopUiPassword` | settings | same |
+| `desktopUpdateChannel` | settings | same |
+| `desktopWindowControlsPosition` | not saved | same |
+| `desktopWindowControlsStyle` | not saved | same |
+| `dictationAutoSend` | preferences | same |
+| `dictationEnabled` | preferences | same |
+| `diffHideWhitespace` | preferences | same |
+| `diffLayoutPreference` | preferences | same |
+| `diffWrapLines` | preferences | same |
+| `directoryShowHidden` | preferences | same |
+| `documentAttachBehavior` | preferences | same |
+| `draftStarters` | preferences | same |
+| `draftStartersCraftGoalAdded` | preferences | same |
+| `draftStartersScheduleTaskAdded` | preferences | same |
+| `draftStartersVisible` | preferences | same |
+| `editorFontSize` | preferences | same |
+| `enterToSend` | preferences | same |
+| `enterToSendConfigured` | preferences | same |
+| `expandAllSteps` | preferences | same |
+| `expandReasoningWhileStreaming` | preferences | same |
+| `fallbackModel` | preferences | same |
+| `fallbackVariant` | preferences | same |
+| `favoriteAgents` | preferences | same |
+| `favoriteModels` | preferences | same |
+| `fileEditorKeymap` | preferences | same |
+| `fileEditorLineBlame` | preferences | same |
+| `fileEditorVimMappings` | preferences | same |
+| `fileEditorWrapLines` | preferences | same |
+| `filesViewShowGitignored` | preferences | same |
+| `fileTreeSide` | preferences | same |
+| `followUpBehavior` | preferences | same |
+| `fontSize` | preferences | same |
+| `gitChangesViewMode` | preferences | same |
+| `gitChangesViewModeExplicit` | preferences | same |
+| `githubClientId` | settings | same |
+| `githubScopes` | settings | same |
+| `gitlabClientId` | settings | same |
+| `gitmojiEnabled` | preferences | same |
+| `globalBehaviorPrompt` | preferences | same |
+| `hiddenModels` | preferences | same |
+| `homeDirectory` | settings | same, now without the slash at the end |
+| `imageExportTarget` | preferences | same |
+| `inputBarOffset` | not saved | same |
+| `inputHistoryLimit` | preferences | same |
+| `inputHistoryScope` | preferences | same |
+| `inputSpellcheckEnabled` | preferences | same |
+| `isolatedSpacesEnabled` | settings | same |
+| `isolatedSpacesIdleStop` | settings | same |
+| `isolatedSpacesSshHost` | settings | same |
+| `keepEarlierReplies` | preferences | same |
+| `keepModelOnAgentSwitch` | preferences | same |
+| `keepStepNotes` | preferences | same |
+| `largeTextPasteBehavior` | preferences | same |
+| `lastDirectory` | settings | same, now without the slash at the end |
+| `lastSelectedModel` | preferences | same |
+| `lastUsedEfforts` | preferences | same |
+| `layoutAnimations` | preferences | same |
+| `leadModelApprovalEnabled` | preferences | same |
+| `leadsAutoCompact` | settings | same |
+| `lightThemeId` | preferences | same |
+| `liveBrowserTabLimit` | preferences | same |
+| `locale` | preferences | same |
+| `machinePreviewDomain` | settings | same |
+| `managedLocalTunnelConfigPath` | settings | same |
+| `managedRemoteTunnelHostname` | settings | same |
+| `managedRemoteTunnelPresets` | settings | same |
+| `managedRemoteTunnelPresetTokens` | settings | same |
+| `managedRemoteTunnelSelectedPresetId` | settings | same |
+| `managedRemoteTunnelToken` | settings | same |
+| `maxLastMessageLength` | preferences | same |
+| `mcpSwitchRuntimeOnly` | preferences | same |
+| `mergedWorktreeCleanupEnabled` | settings | same |
+| `mermaidRenderingMode` | preferences | same |
+| `messageSearchEnabled` | settings | same |
+| `messageStreamTransport` | preferences | same |
+| `mobileKeyboardMode` | not saved | same |
+| `mobileReturnKeySends` | preferences | same |
+| `monoFont` | preferences | same |
+| `nativeNotificationsEnabled` | preferences | same |
+| `nodeIcon` | settings | same |
+| `nodeProjectsRoot` | settings | same |
+| `notificationMode` | preferences | same |
+| `notificationTemplates` | preferences | same, now filled in by a read and not by the next save |
+| `notifyOnCompletion` | preferences | same |
+| `notifyOnError` | preferences | same |
+| `notifyOnPullRequests` | preferences | same |
+| `notifyOnQuestion` | preferences | same |
+| `notifyOnSubagentErrors` | preferences | same |
+| `notifyOnSubtasks` | preferences | same |
+| `notifyOnWaitingOnYou` | preferences | same |
+| `notifyOnWorkDone` | preferences | same |
+| `opencodeBinary` | settings | same |
+| `openCodeUpdateToastDismissedVersion` | settings | same |
+| `openInAppId` | settings | same |
+| `openLinksInBrowserPanel` | preferences | same |
+| `openTrackerLinksOnBoard` | preferences | same |
+| `outboundProxyUrl` | settings | same |
+| `padding` | preferences | same |
+| `permissionAutoAccept` | settings | same, now an old switch is rewritten at the start |
+| `permissionDefaultMode` | settings | same |
+| `pinnedDirectories` | settings | same, now without repeated folders |
+| `projects` | settings | same, now a start leaves the file alone |
+| `promptNavigatorEnabled` | preferences | same |
+| `providerOrder` | preferences | same |
+| `pwaAppName` | settings | same |
+| `pwaOrientation` | settings | same |
+| `queueModeEnabled` | not saved | same |
+| `recentAgents` | preferences | same |
+| `recentEfforts` | preferences | same |
+| `recentModels` | preferences | same |
+| `referencePreviewCollapseDescription` | preferences | same |
+| `referencePreviewNewestFirst` | preferences | same |
+| `reportUsage` | preferences | same |
+| `responseStyleCustomInstructions` | preferences | same |
+| `responseStyleEnabled` | preferences | same |
+| `responseStylePreset` | preferences | same |
+| `saveAllAttachmentsAsFiles` | not saved | same |
+| `savePastedImagesAsFiles` | preferences | same, now ignored beside a wrong mode |
+| `securityScopedBookmarks` | settings | same |
+| `selectionApprovalText` | preferences | same |
+| `selectionQuickReplies` | preferences | same |
+| `serverUpdateChannel` | settings | same |
+| `sessionCostAlertsEnabled` | preferences | same |
+| `sessionCostCriticalThreshold` | preferences | same |
+| `sessionCostWarnThreshold` | preferences | same |
+| `sessionDoneHintEnabled` | preferences | same |
+| `sessionGoalAuditTimeout` | preferences | same |
+| `sessionGoalAuditTimeoutSeconds` | preferences | same |
+| `sessionGoalChecker` | preferences | same |
+| `sessionGoalDefaultBudget` | preferences | same |
+| `sessionGoalDefaultBudgetEnabled` | preferences | same |
+| `sessionGoalEnabled` | preferences | same |
+| `sessionGoalMaxAutoTurns` | preferences | same |
+| `sessionRecapEnabled` | preferences | same |
+| `sessionRetentionAction` | settings | same |
+| `sessionRetentionIncludeInWork` | settings | same |
+| `sessionRetentionOnlyArchived` | settings | same |
+| `sessionReviewOfferEnabled` | preferences | same |
+| `sessionSuggestionEnabled` | preferences | same |
+| `sessionTabsEnabled` | preferences | same |
+| `sessionTabsPerWorkspace` | preferences | same |
+| `sessionWorkAutoDoneDays` | preferences | same |
+| `sessionWorkEnabled` | preferences | same |
+| `sessionWorkIncludesPinned` | preferences | same |
+| `shortcutOverrides` | preferences | same |
+| `showDeletionDialog` | preferences | same |
+| `showOpenCodeUpdateNotifications` | preferences | same |
+| `showReasoningTraces` | preferences | same |
+| `showSplitAssistantMessageActions` | preferences | same |
+| `showTextJustificationActivity` | preferences | same |
+| `showToolFileIcons` | preferences | same |
+| `showTurnChangedFiles` | preferences | same |
+| `sidebarDetailedZoneRows` | preferences | same |
+| `sidebarEdgePeekEnabled` | preferences | same |
+| `sidebarGrouping` | preferences | same |
+| `sidebarGroupWorktreeSessions` | preferences | same |
+| `sidebarHiddenPages` | preferences | same |
+| `sidebarHiddenSections` | preferences | same |
+| `sidebarKeepPinnedInPlace` | preferences | same |
+| `sidebarKeepWorkInPlace` | preferences | same |
+| `sidebarListSessionGrouping` | preferences | same |
+| `sidebarPageOrder` | preferences | same |
+| `sidebarPinLists` | preferences | same |
+| `sidebarProjectDisplayMode` | preferences | same |
+| `sidebarProjectSortOrder` | preferences | same |
+| `sidebarSections` | preferences | same, now keeps builtin sections a request leaves out |
+| `sidebarSessionBatchSize` | preferences | same |
+| `sidebarShowChatsSection` | preferences | same |
+| `sidebarShowOtherMachines` | preferences | same |
+| `sidebarShowPinnedSection` | preferences | same |
+| `sidebarShowSubagentSessions` | preferences | same |
+| `sidebarShowWorkSection` | preferences | same |
+| `sidebarSplitByComputer` | preferences | same |
+| `sidebarViewMode` | preferences | same |
+| `sidebarWorktreeNameByBranch` | preferences | same |
+| `skillCatalogs` | settings | same |
+| `smallModelOverride` | preferences | same |
+| `smallModelUseDefault` | preferences | same |
+| `smallModelVariant` | preferences | same |
+| `snippetPickerEnabled` | preferences | same |
+| `stickyUserHeader` | preferences | same |
+| `sttCorrectTranscript` | preferences | same |
+| `sttEndpointPath` | settings | same |
+| `sttKeyProvider` | settings | same |
+| `sttLanguage` | preferences | same |
+| `sttLocalModel` | settings | same |
+| `sttModel` | settings | same |
+| `sttOpencodeModel` | settings | same |
+| `sttPrompt` | preferences | same |
+| `sttProvider` | settings | same |
+| `sttServerUrl` | settings | same |
+| `summarizeLastMessage` | preferences | same |
+| `summaryLength` | preferences | same |
+| `summaryThreshold` | preferences | same |
+| `suppressMobilePushWhileDesktopActive` | settings | same |
+| `tableCellWrap` | preferences | same |
+| `terminalCloseOnExit` | preferences | same |
+| `terminalFontSize` | preferences | same |
+| `terminalLoginShells` | settings | same |
+| `terminalOpenOnProjectAction` | preferences | same |
+| `terminalShell` | settings | same |
+| `themeId` | preferences | same |
+| `themeVariant` | preferences | same |
+| `timeFormatPreference` | preferences | same |
+| `titleModelOverride` | preferences | same |
+| `titleModelVariant` | preferences | same |
+| `toolJsonViewMode` | preferences | same |
+| `tunnelBootstrapTtlMs` | settings | same |
+| `tunnelHttpsPort` | settings | same |
+| `tunnelMode` | settings | same |
+| `tunnelProvider` | settings | same |
+| `tunnelSessionTtlMs` | settings | same |
+| `uiFont` | preferences | same |
+| `uiFontWeight` | preferences | same |
+| `usageCollapsedFamilies` | preferences | same |
+| `usageDisplayMode` | preferences | same |
+| `usageDropdownProviders` | preferences | same |
+| `usageExpandedFamilies` | preferences | same |
+| `usageModelGroups` | preferences | same |
+| `usageResetDisplay` | preferences | same |
+| `usageSelectedModels` | preferences | same |
+| `useGlobalOpenCodeService` | settings | same value |
+| `userMessageRenderingMode` | preferences | same |
+| `useSystemTheme` | preferences | same |
+| `walkthroughModelOverride` | preferences | same |
+| `walkthroughModelVariant` | preferences | same |
+| `weekStartPreference` | preferences | same |
+| `wideChatLayoutEnabled` | preferences | same |
+| `workStatusHiddenSections` | preferences | same |
+| `workStatusHiddenSectionsExplicit` | preferences | same |
+| `workStatusPanelEnabled` | preferences | same |
+| `workStatusSectionOrder` | preferences | same |
+| `workStatusSectionOrderExplicit` | preferences | same |
+| `worktreeArchiveOnDoneEnabled` | settings | same |
+| `zenModel` | preferences | same |
+
 ## Deliberate differences
 
 - A JSON body with `null` (or broken JSON) and no valid sign-in: the old server answers 400 with its error page, Blood answers 401. Blood does not parse a stranger's body before refusing the request. Accepted requests: `PUT /api/config/settings null` as none and with a wrong cookie.

@@ -19,6 +19,22 @@ mkdir "$KIT/blood"
 cp -R "$BLOOD_PACKAGES" "$KIT/blood/pkgs"
 ```
 
+`kit.sh` assembles the whole release kit, the archive that an entry of
+`OPENCHAMBER_DESKTOP_SDK` names. Everything that needs no Apple tool happens on
+Ubuntu x64, for both targets. Downloads are pinned in `kit.lock`.
+
+```sh
+# Ubuntu x64, clean checkout of the release commit with its dependencies installed:
+bash "$mac/kit.sh" prepare x64 "$HOME/.local/share/openchamber-build/linux-x64-v4" "$OUT/x64"
+# Apple silicon Mac, same commit, with the copied directory and the libraries of the target:
+bash "$mac/kit.sh" finish "$IN/x64" "$LIBS"
+```
+
+`finish` prints the JSON entry with every digest. Only `url` is left to fill in.
+Core carries the fingerprint of its sources, so make the kits from the commit
+that is released. The Intel target uses the baseline Bun, which needs no AVX2.
+`finish` needs `mac-deps libraries --libs` and has not run on a Mac yet.
+
 Use the corresponding offline Blood package receipts. The native receipt
 covers the target Bun, headers and complete dylib closure. Stage the matching
 standalone Electron `prepare:opencode-server` output in `CORE_DIR` and add a

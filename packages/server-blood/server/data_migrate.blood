@@ -110,6 +110,12 @@ priv fn startup_data_migrate(config: Access)
     let home = if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }
     let options = ocsettings.Options { home, cwd: config.root.clone(), chats_root: chats_root(config) }
     let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
+    // Modes of chats that older versions saved as a switch.
+    if mode_stored(config).pending() is .Some(text) {
+        if (try std.json.Value.parse(text)) is .Ok(modes) {
+            let _ = reader.save(config.profile.dev, config.profile.inode, modes, options, now, occomposer.profile_key, false, { => false })
+        }
+    }
     let chats = chats_root(config)
     if !chats.is_empty() {
         std.sys.Fs.make_dir_all(chats) catch {

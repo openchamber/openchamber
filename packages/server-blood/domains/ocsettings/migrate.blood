@@ -1437,6 +1437,7 @@ pub fn Reader.migrate_old_values(mut reader: Reader, dev: u64, inode: u64, optio
     if project_changed { changed = true }
     if migrate_document(mut merged) { changed = true }
 
+    reader.migrated = true
     let next_fields = migrate_build_prefs(prefs_fields, merged, now, registered)
     let next_settings_value = migrate_legacy_settings(merged, next_fields, registered)
     let next_settings = std.json.format_pretty(next_settings_value.encode()) ?? return false

@@ -33,6 +33,11 @@ priv fn commit_git_config(config: Access, path: str, raw: str, next: str, removi
     if !ocdirlock.numbered(ours) { return .None }
     if repo_file("$path/config") != .Some(raw.clone()) { return .None }
     std.os.write_all(output,next) ?? return .None
+    // Git keeps the mode of the file it replaces. A disk without modes refuses this.
+    if !(std.os.target() is .Windows) {
+        let before = dir.fstatat("config",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+        let _ = try std.os.fchmod(output.borrow().raw_fd(),(std.sys.stat_mode(before) & 0o777).to_u32())
+    }
     std.os.sync(output) ?? return .None
     let lock = dir.fstatat("config.lock",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
     let original = dir.fstatat("config",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
