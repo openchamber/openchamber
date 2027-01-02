@@ -75,7 +75,7 @@ try {
   await checkWindowsFiles(root, arch, native, ['bin', 'lib', 'libexec']);
   await checkWindowsFiles(data, arch, voice, ['espeak-ng-data']);
   checkBloodReleasePair(root, undefined, 'win32');
-  if (arch === 'x64') execFileSync('bash', [join(here, 'floor.sh'), root], { stdio: 'inherit' });
+  if (arch === 'x64') execFileSync('bash', [join(here, 'floor.sh'), root, binaries], { stdio: 'inherit' });
   const tar = join(tmp, 'direct.tar.gz');
   execFileSync('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--mode=u+rwX,go+rX,go-w',
     '-czf', tar, '-C', root, '.']);
