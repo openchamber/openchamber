@@ -28,7 +28,8 @@ if (isMainThread) {
   // Core works in the folder of the user, and the server looks in its own.
   const saved = normalize((typeof channelFolder === 'string' ? channelFolder : process.cwd()) + sep + file)
   try {
-    const { pid } = process, name = String(channel).slice(-64)
+    // On macOS the channel is a file, oc-<name>/tool.
+    const { pid } = process, name = String(channel).match(/[0-9a-f]{64}/)?.[0] ?? ''
     disk.writeFileSync(saved + '.tmp', JSON.stringify({ pid, name, key: secret }), { mode: 0o600 })
     disk.renameSync(saved + '.tmp', saved)
   } catch {}

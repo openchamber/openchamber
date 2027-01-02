@@ -320,6 +320,11 @@ priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs 
             seen.strange.push(pid)
         } else if search && proc_holds(pid, database) { seen.strange.push(pid) }
     }
+    if std.os.target() is .MacOs {
+        // The system hides the environment of its own programs, such as the shell of a launcher script.
+        let parents = seen.ours.map { pid => proc_parent(pid) }
+        seen.strange = seen.strange.filter { pid => !parents.contains(pid) || !proc_env(pid).is_empty() }
+    }
     if seen.ours.is_empty() { for pid in orphans { seen.strange.push(pid) } }
     seen
 }
