@@ -17,6 +17,8 @@ The projects here are not the top of an ordinary checkout: a folder inside one, 
 
 The fixtures give fixed commit and stash hashes, so the scenes name them.
 
+`git -c user.name=Parity` in a submodule or another new checkout keeps commit hashes the same for every user and machine.
+
 Two integrations would be listed in the order of their random folder names, so a scene never lists both and removes one before it continues the other.
 
 ## Network

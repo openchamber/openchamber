@@ -12,7 +12,7 @@ export const worktreesModuleScenes: Scene[] = [
       get('/api/git/worktrees/submodule-work', { directory: '{{root}}/missing-sub' }),
       sh('cd "{{root}}/wt-sub/libs/sub" && printf "local\\n" >> lib.txt && printf "extra\\n" > extra.txt'),
       get('/api/git/worktrees/submodule-work', { directory: '{{root}}/wt-sub' }),
-      sh('cd "{{root}}/wt-sub/libs/sub" && git add lib.txt && git commit -q -m "local sub commit"'),
+      sh('cd "{{root}}/wt-sub/libs/sub" && git add lib.txt && git -c user.name=Parity -c user.email=parity@example.invalid commit -q -m "local sub commit"'),
       get('/api/git/worktrees/submodule-work', { directory: '{{root}}/wt-sub' }),
       sh('rm "{{root}}/wt-sub/libs/sub/extra.txt" && printf "root only\\n" > "{{root}}/wt-sub/root.txt"'),
       get('/api/git/worktrees/submodule-work', { directory: '{{root}}/wt-sub' }),
@@ -22,7 +22,7 @@ export const worktreesModuleScenes: Scene[] = [
     id: 'wt_submodule_archive',
     repo: 'wt_sub',
     steps: [
-      sh('cd "{{root}}/wt-sub" && printf "root change\\n" > root.txt && cd libs/sub && printf "lib change\\n" > lib.txt && git add lib.txt && git commit -q -m "sub work" && printf "extra\\n" > extra.txt'),
+      sh('cd "{{root}}/wt-sub" && printf "root change\\n" > root.txt && cd libs/sub && printf "lib change\\n" > lib.txt && git add lib.txt && git -c user.name=Parity -c user.email=parity@example.invalid commit -q -m "sub work" && printf "extra\\n" > extra.txt'),
       get('/api/git/worktrees/submodule-work', { directory: '{{root}}/wt-sub' }),
       post('/api/git/worktrees/archives', { directory: '{{root}}/wt-sub', id: 'subarch' }),
       get('/api/git/worktrees/archives'),
@@ -36,7 +36,7 @@ export const worktreesModuleScenes: Scene[] = [
     id: 'wt_submodule_archive_refuse',
     repo: 'wt_sub',
     steps: [
-      sh('cd "{{root}}/wt-sub/libs/sub" && printf "orphan\\n" > orphan.txt && git add orphan.txt && git commit -q -m orphan && git update-ref refs/notes/keep HEAD && git reset -q --hard HEAD~1'),
+      sh('cd "{{root}}/wt-sub/libs/sub" && printf "orphan\\n" > orphan.txt && git add orphan.txt && git -c user.name=Parity -c user.email=parity@example.invalid commit -q -m orphan && git update-ref refs/notes/keep HEAD && git reset -q --hard HEAD~1'),
       post('/api/git/worktrees/archives', { directory: '{{root}}/wt-sub', id: 'sub-refuse' }),
       get('/api/git/worktrees/archives'),
       get('/api/git/worktrees'),
