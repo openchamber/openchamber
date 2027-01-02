@@ -1,0 +1,25 @@
+namespace occli
+
+// std.path.join and normalize follow POSIX on every system. These follow the one this program runs on.
+
+pub fn on_windows() -> bool { std.os.target() is .Windows }
+
+pub fn path_join(base: str, child: str) -> str { std.path.join_in(std.path.host_flavor(), base, child) }
+
+pub fn path_clean(path: str) -> str { std.path.normalize_in(std.path.host_flavor(), path) }
+
+pub fn path_abs(path: str) -> bool {
+    if on_windows() { return std.path.is_fully_qualified_win(path) }
+    path.starts_with("/")
+}
+
+// dirname of Node: a root is its own folder, a bare name is in ".".
+pub fn path_dir(path: str) -> str {
+    let flavor = std.path.host_flavor()
+    if std.path.is_root_in(flavor, path) { return path.clone() }
+    let parent = std.path.parent_in(flavor, path) ?? "."
+    if parent.is_empty() { "." } else { parent }
+}
+
+// A program of this package: on Windows its file name ends in .exe.
+pub fn program_file(name: str) -> str { if on_windows() { "$name.exe" } else { name.clone() } }

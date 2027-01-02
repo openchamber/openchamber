@@ -102,7 +102,7 @@ pub fn open_retained_release(package_path: str, package_manager: str) -> Retaine
     let tree = release_tree(package_path, package_manager)
     let parent = oc_dirname(tree.clone())
     let base = release_basename(tree.clone())
-    let prefix = std.path.join(parent, ".${base}.openchamber-")
+    let prefix = path_join(parent, ".${base}.openchamber-")
     RetainedRelease {
         lock: release_lock_new("${prefix}lock"),
         tree,
@@ -348,7 +348,7 @@ pub fn release_is_ready(release: RetainedRelease, version: str) -> bool needs { 
     }
     if tree_stat.modified.ns.to_f64() / 1_000_000.0 > ready_at { return false }
     for entry in entries {
-        let child = std.path.join(release.tree.clone(), entry.name.clone())
+        let child = path_join(release.tree.clone(), entry.name.clone())
         let child_result = try std.sys.Fs.lstat(child)
         let child_stat = match child_result {
             .Ok(value) => value,

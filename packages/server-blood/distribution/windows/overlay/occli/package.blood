@@ -1,0 +1,12 @@
+Package {
+    name: "occli"
+    entry: "occli.main"
+    deps: [
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["occli_write", "occli_wait_key", "occli_raw", "occli_columns", "occli_route_address"]
+        windows: Link { c_sources: ["nt.c", "windows.c"], libs: ["ntdll"] }
+    }
+}

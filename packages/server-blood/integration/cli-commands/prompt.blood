@@ -544,6 +544,7 @@ priv fn utf8_index_at(value: str, byte_index: u64) -> u64 {
 priv struct RawSession {
     device: str
     saved: str
+    mode: Option<i64> = .None
     style: PromptStyle
 }
 
@@ -578,7 +579,16 @@ priv fn stty_restore(device: str, saved: str) needs { std.sys.Process } {
     let _ = stty_capture(device, [saved.clone()])
 }
 
+priv fn leave_terminal(session: RawSession) needs { std.sys.Process } {
+    if session.mode is .Some(mode) {
+        let _ = native_raw(mode)
+        return
+    }
+    stty_restore(session.device, session.saved)
+}
+
 priv fn terminal_columns_for(device: str) -> u64 needs { std.sys.Process } {
+    if on_windows() { return native_columns().to_u64() }
     match stty_capture(device, ["size"]) {
         .Some(text) => {
             let parts = text.split(" ")
@@ -606,17 +616,22 @@ priv fn prompt_style(columns: u64) -> PromptStyle needs { std.sys.Env, std.sys.S
                 .Some(value) => !value.is_empty(),
                 .None => false,
             }
-            tty && !term.is_empty() && term != "dumb" && !no_color_off
+            tty && (on_windows() || !term.is_empty()) && term != "dumb" && !no_color_off
         }
     }
     PromptStyle {
         color,
-        unicode: term != "linux",
+        unicode: draws_unicode(term),
         columns: if columns > 0 { columns } else { 80 },
     }
 }
 
 priv fn enter_terminal() -> Option<RawSession> needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    if on_windows() {
+        let mode = native_raw(-1)
+        if mode < 0 { return .None }
+        return .Some(RawSession { device: "", saved: "", mode: .Some(mode), style: prompt_style(terminal_columns_for("")) })
+    }
     let device = tty_device()
     let saved = match stty_capture(device.clone(), ["-g"]) {
         .Some(value) => value,
@@ -648,6 +663,7 @@ priv fn line_count(text: str) -> u64 {
 }
 
 priv fn poll_stdin(timeout_ms: i32) -> bool needs { std.os.Libc } {
+    if std.os.target() is .Windows { return windows_wait_key(timeout_ms) }
     loop {
         let batch = std.os.poll_batch(0, std.os.POLLIN)
         let ready = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), timeout_ms) catch {
@@ -738,7 +754,7 @@ priv fn key_source_next(mut source: KeySource) -> PromptKey needs { std.sys.Stdi
 pub fn select(message: str, options: [SelectOption]) -> Option<str> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
     if options.len() == 0 { return Option.None }
     let session = enter_terminal() ?? return Option.None
-    defer stty_restore(session.device.clone(), session.saved.clone())
+    defer leave_terminal(session)
     let sty = session.style
     let state = select_state(.None, options)
     let source = key_source_new()
@@ -777,7 +793,7 @@ pub fn text(
     validate: str -> Option<str>,
 ) -> Option<str> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
     let session = enter_terminal() ?? return Option.None
-    defer stty_restore(session.device.clone(), session.saved.clone())
+    defer leave_terminal(session)
     let sty = session.style
     let state = text_state(initial_value)
     let source = key_source_new()
@@ -836,7 +852,7 @@ pub fn text(
 
 pub fn password(message: str) -> Option<str> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
     let session = enter_terminal() ?? return Option.None
-    defer stty_restore(session.device.clone(), session.saved.clone())
+    defer leave_terminal(session)
     let sty = session.style
     let state = text_state(.None)
     let source = key_source_new()
@@ -883,7 +899,7 @@ pub fn password(message: str) -> Option<str> needs { std.sys.Env, std.sys.Stdio,
 
 pub fn confirm(message: str, initial_value: bool = true) -> Option<bool> needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc } {
     let session = enter_terminal() ?? return Option.None
-    defer stty_restore(session.device.clone(), session.saved.clone())
+    defer leave_terminal(session)
     let sty = session.style
     let state = confirm_state(initial_value)
     let source = key_source_new()

@@ -289,7 +289,7 @@ priv fn create_pairing_session(label: str, uses_relay: bool, hub: bool) -> Creat
 }
 
 priv fn create_pairing_with_kinds(label: str, uses_relay: bool, allowed: Vec<str>) -> CreatedPairing needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { CliError } {
-    let store_path = std.path.join(openchamber_data_dir(), "client-pairing-sessions.json")
+    let store_path = path_join(openchamber_data_dir(), "client-pairing-sessions.json")
     let now = oc_now_ms()
     let existing = read_pairing_store(store_path.clone())?
     let kept = sweep_pairing_sessions(existing, now)
@@ -328,7 +328,7 @@ priv fn create_pairing_with_kinds(label: str, uses_relay: bool, allowed: Vec<str
 // Relay identity and settings.
 
 priv fn relay_identity_path() -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.join(openchamber_data_dir(), "relay-identity.json")
+    path_join(openchamber_data_dir(), "relay-identity.json")
 }
 
 priv fn read_settings_migrated() -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
@@ -729,6 +729,7 @@ priv fn parse_ip_route_src(output: str) -> Option<str> {
 }
 
 priv fn detect_lan_ipv4() -> Option<str> needs { std.sys.Net, std.sys.Process } {
+    if on_windows() { if windows_route_address() is .Some(address) { return .Some(address) } }
     for tool in ["/bin/ip", "/usr/bin/ip", "/sbin/ip", "/usr/sbin/ip"] {
         let cmd = std.sys.command(tool)
         cmd.args = ["-4", "route", "get", "8.8.8.8"]
@@ -766,17 +767,8 @@ priv fn resolve_connect_server_url(options: Options) -> ResolvedConnectServerUrl
     }
     let chosen_host = host_override
     if chosen_host.is_none() && host_from_user.is_none() {
-        match read_instance_record(options.port) {
-            .Some(record) => {
-                match record.get_view("host") {
-                    .Some(field) => {
-                        let text = field.as_str() ?? ""
-                        let trimmed = text.trim()
-                        if !trimmed.is_empty() { chosen_host = .Some(trimmed.clone()) }
-                    }
-                    .None => {}
-                }
-            }
+        match stored_bind_host(options.port) {
+            .Some(host) => if !host.trim().is_empty() { chosen_host = .Some(host.trim().clone()) },
             .None => {}
         }
     }
@@ -801,7 +793,8 @@ priv fn resolve_connect_server_url(options: Options) -> ResolvedConnectServerUrl
     }
 }
 
-priv fn os_hostname() -> str needs { std.sys.Fs, std.sys.Process } {
+priv fn os_hostname() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if on_windows() { return std.sys.Env.hostname() ?? "localhost" }
     let name = (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "").trim()
     if !name.is_empty() { return name.clone() }
     let cmd = std.sys.command("hostname")
