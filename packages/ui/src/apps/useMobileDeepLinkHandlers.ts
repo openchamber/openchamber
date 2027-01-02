@@ -2,7 +2,7 @@ import React from 'react';
 
 import type { MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigation';
 import { closeAllBackLayers } from '@/lib/mobileBackLayers';
-import type { MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import type { MobileUncover, MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
 import { useUIStore } from '@/stores/useUIStore';
 
 import { clearSidebarFocus, focusSidebarSection } from '@/components/session/sidebar/sections/sectionActions';
@@ -33,14 +33,15 @@ export function useMobileDeepLinkHandlers({
   isTabletLayout, workspaceAsPanel, setSidebarOpen, setSessionsSheetOpen, setWorkspaceTab, setWorkspaceOpen, setOpenReceivedPage,
   openSurface, openFilesSurface, openChangesSurface, openSettingsSurface, closeSurface, closeGuestPage, closeWorkspace,
 }: MobileShell): () => void {
-  const uncover = React.useCallback((target: 'page' | 'workspace') => {
+  const uncover = React.useCallback<MobileUncover>((target) => {
     closeAllBackLayers();
     setOpenReceivedPage(null);
     closeSurface();
-    if (target === 'page') closeWorkspace();
+    if (target === 'page' || (target === 'chat' && !workspaceAsPanel)) closeWorkspace();
+    if (target === 'chat') closeGuestPage();
     setSessionsSheetOpen(false);
     useUIStore.getState().setRunOverviewKey(null);
-  }, [closeSurface, closeWorkspace, setOpenReceivedPage, setSessionsSheetOpen]);
+  }, [closeGuestPage, closeSurface, closeWorkspace, setOpenReceivedPage, setSessionsSheetOpen, workspaceAsPanel]);
   const handlers = React.useMemo(
     () => ({
       uncover,
