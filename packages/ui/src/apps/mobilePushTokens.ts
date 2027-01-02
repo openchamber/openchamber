@@ -30,6 +30,17 @@ const inPushRequestOrder = <T,>(run: () => Promise<T>): Promise<T> => {
 };
 
 const MOBILE_PUSH_TOKEN_STORAGE_KEY = 'native-push-token';
+const PUSH_SIGN_OFF_PENDING_KEY = 'openchamber.pushSignOffPending';
+let pushSignOffPending: boolean | null = null;
+export const markPushSignOffPending = (pending: boolean): void => {
+  pushSignOffPending = pending;
+  try {
+    if (pending) window.localStorage.setItem(PUSH_SIGN_OFF_PENDING_KEY, '1');
+    else window.localStorage.removeItem(PUSH_SIGN_OFF_PENDING_KEY);
+  } catch {
+    return;
+  }
+};
 const storedPushTokenSchema = z.object({
   token: z.string().min(1),
   platform: z.string().optional(),
@@ -138,6 +149,7 @@ export const syncPushTokenToSavedConnections = async (
 ): Promise<boolean> => {
   if (action === 'register') {
     lastPushTokenForSavedConnections = payload.token;
+    markPushSignOffPending(false);
     if (isCapacitorApp()) await writeSecureToken(MOBILE_PUSH_TOKEN_STORAGE_KEY, JSON.stringify(payload));
   } else if (lastPushTokenForSavedConnections === payload.token) {
     lastPushTokenForSavedConnections = null;
@@ -148,11 +160,25 @@ export const syncPushTokenToSavedConnections = async (
     const runtimeKey = getRuntimeKey();
     const results = await Promise.all(connections.map((connection) =>
       sendPushTokenToSavedConnection(connection, action, payload).catch(() => false)));
-    if (action === 'unregister' && isCapacitorApp() && results.every(Boolean)) {
-      await deleteSecureToken(MOBILE_PUSH_TOKEN_STORAGE_KEY);
+    if (action === 'unregister' && results.every(Boolean)) {
+      markPushSignOffPending(false);
+      if (isCapacitorApp()) await deleteSecureToken(MOBILE_PUSH_TOKEN_STORAGE_KEY);
     }
     return connections.some((connection, index) => results[index] && secureTokenKeyOf(connection) === runtimeKey);
   });
+};
+
+export const resetPushSignOffPendingForTests = (): void => {
+  pushSignOffPending = null;
+};
+
+export const isPushSignOffPending = (): boolean => {
+  if (pushSignOffPending !== null) return pushSignOffPending;
+  try {
+    return window.localStorage.getItem(PUSH_SIGN_OFF_PENDING_KEY) !== null;
+  } catch {
+    return false;
+  }
 };
 
 export const nativePushHasTarget = (activeDelivery: { localOnly: boolean } | null | undefined): boolean => {
