@@ -143,8 +143,9 @@ pub fn local_usage(known: Vec<Adapter>, id: str, discovery: Discovery, now: u64,
     }
     let body = "{\"providers\":[${std.text.join(rows, ",")}]"
     if id.is_empty() {
-        if discovery is .Failed(_) {
-            body.push(",\"listError\":\"Could not read which providers are configured (Failed to list quota providers), so every provider was asked\"")
+        if discovery is .Failed(said) {
+            let why = if said.is_empty() { "Failed to list quota providers" } else { said }
+            body.push(",\"listError\":${std.json.encode("Could not read which providers are configured ($why), so every provider was asked")}")
         } else { body.push(",\"notConfigured\":${std.json.encode(missing)}") }
     }
     body.push("}")
@@ -293,11 +294,14 @@ pub fn Registry.abandon(mut r: Registry, ticket: u64) {
 pub fn Registry.alone(r: Registry, ticket: u64) -> bool { !r.waiting.contains(ticket) }
 
 /// The reply for a joined request whose own time ran out before the read ended.
-pub fn Registry.late(r: Registry, id: str, selection: str, now: u64) -> Reply {
+pub fn Registry.late(r: Registry, id: str, selection: str, now: u64) -> Reply { r.stopped(id, selection, "Request timed out", now) }
+
+/// The answer of a provider that could not be read, for this reason.
+pub fn Registry.stopped(r: Registry, id: str, selection: str, why: str, now: u64) -> Reply {
     for a in r.adapters {
-        if a.id == id { return result(a, now, selection, true, "Request timed out", .None) }
+        if a.id == id { return result(a, now, selection, true, why, .None) }
     }
-    error_reply(504, "Request timed out")
+    error_reply(504, why)
 }
 
 /// Gives up on a joined read.

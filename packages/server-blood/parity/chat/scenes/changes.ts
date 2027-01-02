@@ -3,6 +3,7 @@
 // either lost for some windows or heard twice by others. reports/events.md lists the events.
 import type { Json } from '../../model.ts';
 import { dropped, granted, installed } from '../../scm/guest.ts';
+import { credentials } from '../../scenes/providers.ts';
 import { offer as hostOffer } from '../../scenes/scm-ext-hosts.ts';
 import { offer as trackerOffer } from '../../scenes/scm-ext-trackers.ts';
 import type { Ask, Scene, Step } from '../play.ts';
@@ -32,6 +33,10 @@ const say = (text: string): Step[] => [ask('POST', `/api/session/${S}/prompt`, {
 const memory = (id: string): Json => ({ id, type: 'fact', title: 'A fact', body: 'Of use', createdAt: 1700000000000, updatedAt: 1700000000000 });
 const memories = { 'data/memory.json': { version: 1, entries: [memory('mem_1'), memory('mem_2')] } };
 const acme = { id: 'acme', name: 'Acme', provides: ['quota'], contributes: { quota: { providers: ['acme'] } }, rules: {} } as unknown as Parameters<typeof granted>[0];
+const logins: Step[] = Object.entries(credentials([{ id: 'cred_acme', integrationID: 'acme', label: 'Work', active: true, value: { type: 'key', key: 'invented-key' } }] as never)).map(([match, body]) => ({ opencode: { do: 'answer' as const, match, status: 200, times: 99, body: body.json as never } }));
+const refused: Step = { opencode: { do: 'answer', match: 'GET /api/credential', times: 99 } };
+const readUsage = (providerId: string | undefined): Step => ask('POST', '/api/openchamber/agent-tool', { tool: 'openchamber_usage', input: { action: 'usage.read', ...(providerId ? { providerId } : {}) }, sessionID: S, contextDirectory: '/p/project', callID: 'call_scene1' }, { as: 'none', headers: { authorization: 'Bearer {{agentToken}}' } });
+const metered = { ...acme, rules: { 'usage.read': { still: true, data: { ok: true, configured: true, usage: { windows: { weekly: { usedPercent: 40, windowSeconds: 604800, valueLabel: '40 of 100' } } } } } } } as unknown as Parameters<typeof granted>[0];
 const serves = (id: string, provides: string, contributes: Record<string, Json>) => ({ id, name: 'Acme', provides: [provides], contributes, rules: {} }) as unknown as Parameters<typeof granted>[0];
 const track = serves('acmetrack', 'tracker', trackerOffer()), forge = serves('acmegit', 'source-control', hostOffer());
 const over = (step: { method?: string; target?: string; body?: Json }): Step => ask(step.method ?? 'GET', step.target ?? '/', step.body);
@@ -52,6 +57,9 @@ export const scenes: Scene[] = [
   scene('usage-login', [ask('PUT', '/api/environment', { variables: { CLAUDE_CONFIG_DIR: '/p/home/claude-work' } }), ask('PUT', '/api/environment', { variables: { CLAUDE_CONFIG_DIR: '/p/home/claude-work' } }), ask('PUT', '/api/environment', { variables: { CLAUDE_CONFIG_DIR: null } })]),
   ...[acme, track, forge].map((one) => scene(one === acme ? 'extension' : `extension-${one.provides[0]}`, [over(granted(one)), { sleep: 1500 }, over(dropped(one)), { sleep: 1500 }, over({ method: 'PUT', target: `/api/guests/${one.id}/enabled`, body: { enabled: true } }), { sleep: 1500 }, over(dropped(one)), { sleep: 1500 }],
     { files: Object.fromEntries(Object.entries(installed(one)).filter(([, content]) => content !== null)) as Record<string, Json>, skip: ['^guest-services/'] })),
+  ...[true, false].map((fine) => scene(fine ? 'agent-reads-extension-usage' : 'agent-reads-usage-without-logins',
+    [over(granted(metered)), { sleep: 1500 }, ...(fine ? logins : [refused]), ...(fine ? ['ext-acme', undefined, 'ext-none'] : ['ext-acme', 'zai-coding-plan', 'claude', 'cursor', undefined]).map(readUsage), ask('GET', '/api/quota/ext-acme')],
+    { files: Object.fromEntries(Object.entries(installed(metered)).filter(([, content]) => content !== null)) as Record<string, Json>, skip: ['^guest-services/'], settings: { agentUsageToolEnabled: true } })),
   scene('chat-in-a-worktree', [ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'Empty' }), { sleep: 1500 }, ask('POST', '/api/openchamber/sessions', { directory: '/p/project', title: 'In a tree', worktree: { name: 'task-one' } }), { sleep: 3000 }, ask('POST', '/api/git/worktrees?directory=/p/project', { name: 'task-two', branchName: 'task/two', startRef: 'main' }, { keep: { tree: 'path' } }), { sleep: 3000 }, ask('DELETE', '/api/git/worktrees?directory=/p/project', { directory: '{{tree}}', deleteLocalBranch: true }), { sleep: 2000 }], { repo: [] }),
   scene('todos-and-terminal', [ask('PUT', `/api/session/${S}/todos`, { todos: [{ content: 'One', status: 'pending' }] }), ask('POST', '/api/terminal/create', { cwd: '/p/project', cols: 80, rows: 24 }, { keep: { shell: 'sessionId' } }), ask('DELETE', '/api/terminal/{{shell}}')]),
   scene('context-and-goal', [ask('POST', `/api/openchamber/sessions/${S}/metadata`, { patch: { openchamber: { pinned: true } } }), { opencode: { do: 'start', id: S } }, { opencode: { do: 'end', id: S, text: 'Done.' } }, { sleep: 2200 }]),

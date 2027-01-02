@@ -209,6 +209,7 @@ priv fn run() -> u8 needs { Linux, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             if decision == 2 { return 1 }
             o.port = launch(o,o.prefix,o.version)
             if o.port == 0 {
+                if Linux.live() != 1 { return 0 }
                 std.sys.Stdio.eprintln("OpenChamber server could not restart")
                 return 1
             }

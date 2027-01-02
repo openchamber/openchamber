@@ -49,6 +49,7 @@ export class Place {
     writeFileSync(path.join(this.project, 'a.txt'), 'one\n');
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid', ...args], { cwd: this.project, env: { PATH: '/usr/bin:/bin', HOME: this.home, GIT_CONFIG_NOSYSTEM: '1' } });
     git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'first');
+    // Both servers run the same bundled OpenCode 2.7.0 (node serve.mjs), which renames its process.
     writeFileSync(path.join(this.data, 'settings.json'), JSON.stringify({ projects: [{ id: this.projectId, path: this.project, label: 'Lab', addedAt: 1700000000000 }], activeProjectId: this.projectId, lastDirectory: this.project }));
     this.openModel();
   }
@@ -84,6 +85,7 @@ export class Place {
   async start(options: { port?: number; env?: Record<string, string>; patience?: number } = {}): Promise<Twin> {
     const port = options.port ?? await freePort();
     const env = { ...this.env(), ...options.env };
+    if (this.kind === 'blood' && checkout !== '-') env.OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR = path.join(realpathSync(checkout), 'packages/web/build/opencode-server');
     let command: string[];
     const packaged = this.kind === 'blood' && statSync(blood).isDirectory();
     if (this.kind === 'old') {
