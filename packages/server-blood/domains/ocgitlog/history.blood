@@ -161,11 +161,11 @@ pub fn log(root: str, options: Options) -> Log needs { Native } fails { Error } 
         if row.parents.len() < 2 {
             let changes = changes_for(reader, file)?
             for change in changes.files {
-                if !file.is_empty() && change.path != file { continue }
+                if !file.is_empty() && change.path != file && !change.path.starts_with("$file/") { continue }
                 row.filesChanged += 1
                 row.insertions += change.insertions
                 row.deletions += change.deletions
-                if !file.is_empty() && change.previousPath is .Some(previous) {
+                if change.path == file && change.previousPath is .Some(previous) {
                     file = previous.clone()
                     break
                 }

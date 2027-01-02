@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -89,6 +90,52 @@ operation *ocindex_new(const char *home) {
     return op;
 #endif
 }
+
+// A program that a hook left behind may still print. Web keeps reading what it
+// writes, so the program never meets a closed pipe. Nobody needs the text.
+#ifdef _WIN32
+static DWORD WINAPI drain(void *stream) {
+    char chunk[4096];
+    DWORD n;
+    while (ReadFile((HANDLE)stream, chunk, sizeof chunk, &n, NULL)) {}
+    CloseHandle((HANDLE)stream);
+    return 0;
+}
+
+static void leave_stream(HANDLE stream) {
+    HANDLE thread = CreateThread(NULL, 65536, drain, stream, 0, NULL);
+    if (thread) CloseHandle(thread);
+    else CloseHandle(stream);
+}
+#else
+static void *drain(void *stream) {
+    char chunk[4096];
+    int fd = (int)(intptr_t)stream;
+    ssize_t n;
+    while ((n = read(fd, chunk, sizeof chunk)) > 0 || (n < 0 && errno == EINTR)) {}
+    close(fd);
+    return NULL;
+}
+
+static void leave_stream(int fd) {
+    pthread_t thread;
+    pthread_attr_t small;
+    sigset_t all, before;
+    int flags = fcntl(fd, F_GETFL);
+    sigfillset(&all);
+    // Signals of the server belong to its own threads.
+    pthread_sigmask(SIG_SETMASK, &all, &before);
+    int ok = flags >= 0 && !fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) && !pthread_attr_init(&small);
+    if (ok) {
+        pthread_attr_setdetachstate(&small, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&small, 65536);
+        ok = !pthread_create(&thread, &small, drain, (void *)(intptr_t)fd);
+        pthread_attr_destroy(&small);
+    }
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+    if (!ok) close(fd);
+}
+#endif
 
 static void finish(operation *op) {
     if (op->native) tree_git->stop(op->native);
@@ -281,8 +328,12 @@ static void supervise(int input, int out, int err, int control, const char *root
         if (ready > 0) stopped = 1;
         if (ready > 0 || (ready < 0 && errno != EINTR)) break;
     }
-    // What a hook left running in the background goes on, as under web.
-    if (code != 255 && !stopped) _exit(code);
+    // What a hook left running in the background goes on, as under web. Git is
+    // reaped here: a server that is PID 1 reaps nobody it does not know.
+    if (code != 255 && !stopped) {
+        while (waitpid(git, NULL, 0) < 0 && errno == EINTR) {}
+        _exit(code);
+    }
     // Git removes its lock files on SIGTERM. SIGKILL would leave index.lock
     // behind and block every later write.
     if (stopped && !kill(-git, SIGTERM)) {
@@ -320,7 +371,8 @@ static void supervise(int input, int out, int err, int control, const char *root
 #else
     kill(-git, SIGKILL);
     kill(git, SIGKILL);
-    while (waitpid(-1, NULL, 0) > 0 || errno == EINTR) {}
+    // A program that left the group is not Git's any more. Do not wait for it.
+    while (waitpid(git, NULL, 0) < 0 && errno == EINTR) {}
 #endif
 #ifdef __APPLE__
     // launchd, not this supervisor, reaps orphaned group members. Never
@@ -531,14 +583,15 @@ static int step(operation *op) {
 #ifdef _WIN32
     if (!op->pid) return -1;
     // A program that a hook left behind may hold the output open. Once Git has
-    // ended, one more read takes everything it wrote.
+    // ended, the pipe already has everything it wrote, at most a few buffers.
     if (!op->ended && win_child_exit(&op->child, &op->code)) op->ended = 1;
-    int moved = 0;
-    for (int i = 0; i < 2; i++) {
+    int moved = 0, eof[2] = {0};
+    for (int i = 0; i < 2; i++) for (int more = op->ended ? 16 : 1; more; more--) {
         char chunk[65536];
         int64_t n = win_child_read(op->streams[i], chunk, sizeof chunk);
         if (n < -1) return -1;
-        if (n <= 0) continue;
+        eof[i] = n < 0;
+        if (n <= 0) break;
         moved = 1;
         size_t next = op->size[i]+n;
         if (next > OUTPUT_LIMIT) return -1;
@@ -554,18 +607,20 @@ static int step(operation *op) {
     }
     // As under web, that program goes on.
     win_child_leave(&op->child);
-    finish(op);
+    for (int i = 0; i < 2; i++) if (eof[i]) CloseHandle(op->streams[i]); else leave_stream(op->streams[i]);
+    op->pid = 0;
     return op->code < 255 ? (int)op->code : -1;
 #else
     struct pollfd p[2] = {{op->streams[0], POLLIN, 0}, {op->streams[1], POLLIN, 0}};
     if (poll(p, 2, 10) < 0 && errno != EINTR) return -1;
-    int eof = 0;
-    for (int i = 0; i < 2; i++) {
+    int eof[2] = {0};
+    // A pipe holds 1 MB at most, 16 of these reads.
+    for (int i = 0; i < 2; i++) for (int more = op->ended ? 16 : 1; more; more--) {
         char chunk[65536];
         ssize_t n = read(op->streams[i], chunk, sizeof chunk);
         if (n < 0 && errno != EAGAIN && errno != EINTR) return -1;
-        if (!n) eof++;
-        if (n <= 0) continue;
+        eof[i] = !n;
+        if (n <= 0) break;
         size_t next = op->size[i]+n;
         if (next > OUTPUT_LIMIT) return -1;
         char *buf = realloc(op->data[i], next);
@@ -574,9 +629,9 @@ static int step(operation *op) {
         op->data[i] = buf;
         op->size[i] = next;
     }
-    if (eof != 2 && !op->ended) {
+    if (!(eof[0] && eof[1]) && !op->ended) {
         // A program that a hook left behind may hold the output open. Once Git
-        // has ended, one more read takes everything it wrote.
+        // has ended, the pipe already has everything it wrote.
         siginfo_t info = {0};
         if (waitid(P_PID, op->pid, &info, WEXITED | WNOHANG | WNOWAIT) < 0)
             return errno == EINTR ? -2 : -1;
@@ -587,8 +642,7 @@ static int step(operation *op) {
     pid_t ended = waitpid(op->pid, &status, WNOHANG);
     if (!ended || (ended < 0 && errno == EINTR)) return -2;
     close(op->stop);
-    close(op->streams[0]);
-    close(op->streams[1]);
+    for (int i = 0; i < 2; i++) if (eof[i]) close(op->streams[i]); else leave_stream(op->streams[i]);
     op->pid = 0;
 #if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
     if (ended > 0 && WIFEXITED(status) && WEXITSTATUS(status) != 255) return WEXITSTATUS(status);

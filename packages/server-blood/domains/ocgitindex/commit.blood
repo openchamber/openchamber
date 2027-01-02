@@ -74,9 +74,9 @@ priv fn select(status: str, requested: Vec<str>, explicit: bool, stage_files: Ve
     result
 }
 
-// A staged removal may be one half of a rename that only the whole status shows.
+// A removal may be one half of a rename that only the whole status shows.
 priv fn moved(status: str) -> bool {
-    for row in status.split("\0") { if row.starts_with("D") || row.starts_with("R") || row.starts_with("C") { return true } }
+    for row in status.split("\0") { if row.len() > 2 && (row.byte(0) == 68 || row.byte(1) == 68 || row.byte(0) == 82 || row.byte(0) == 67) { return true } }
     false
 }
 

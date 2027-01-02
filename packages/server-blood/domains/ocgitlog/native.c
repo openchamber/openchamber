@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <git2.h>
 #ifdef _WIN32
 #include <winfs.h>
@@ -258,7 +259,7 @@ static int tree(Reader *r, int parent, git_tree **result) {
     return rc;
 }
 
-typedef struct { char **items; size_t count, room; } Paths;
+typedef struct { char **items; size_t count, room; int whole; } Paths;
 
 static void drop_paths(Paths *list) {
     for (size_t i = 0; i < list->count; i++) free(list->items[i]);
@@ -285,7 +286,9 @@ static int keep_path(Paths *list, const char *folder, const git_tree_entry *entr
 // id. Name the files that differ, so a commit costs its own changes and not
 // the size of the repository. Never name a folder: the library looks it up
 // next to its files and misses it when a sibling like "git-a" sorts between.
-static int changed_paths(Reader *r, const git_tree *before, const git_tree *after, const char *folder, Paths *list) {
+static int changed_paths(Reader *r, const git_tree *before, const git_tree *after, const char *folder, Paths *list, int depth) {
+    // As deep as Git itself goes.
+    if (depth > 2048) return -1;
     size_t i = 0, j = 0, olds = before ? git_tree_entrycount(before) : 0, news = after ? git_tree_entrycount(after) : 0;
     while (i < olds || j < news) {
         const git_tree_entry *a = i < olds ? git_tree_entry_byindex(before, i) : NULL;
@@ -298,6 +301,10 @@ static int changed_paths(Reader *r, const git_tree *before, const git_tree *afte
         if (a && b && git_oid_equal(git_tree_entry_id(a), git_tree_entry_id(b)) &&
             git_tree_entry_filemode_raw(a) == git_tree_entry_filemode_raw(b)) continue;
         int was = a && git_tree_entry_type(a) == GIT_OBJECT_TREE, is = b && git_tree_entry_type(b) == GIT_OBJECT_TREE;
+        // The library misses a submodule named like this among the paths.
+        const char *module = b && git_tree_entry_type(b) == GIT_OBJECT_COMMIT ? git_tree_entry_name(b) :
+            a && git_tree_entry_type(a) == GIT_OBJECT_COMMIT ? git_tree_entry_name(a) : NULL;
+        if (module && (*folder == '#' || (!*folder && *module == '#') || isspace((unsigned char)module[strlen(module) - 1]))) list->whole = 1;
         if (((a && !was) || (b && !is)) && keep_path(list, folder, a && !was ? a : b)) return -1;
         if (!was && !is) continue;
         git_tree *from = NULL, *to = NULL;
@@ -308,7 +315,7 @@ static int changed_paths(Reader *r, const git_tree *before, const git_tree *afte
             (is && git_tree_lookup(&to, r->repo, git_tree_entry_id(b)));
         if (!rc) {
             snprintf(inside, size, "%s%s/", folder, name);
-            rc = changed_paths(r, from, to, inside, list);
+            rc = changed_paths(r, from, to, inside, list, depth + 1);
         }
         free(inside);
         git_tree_free(from);
@@ -343,9 +350,9 @@ int64_t oclog_diff(Reader *r, const char *path, const char *old, uint64_t contex
     int rc = tree(r, 1, &before) || tree(r, 0, &after);
     int narrow = !rc && before && !*path;
     if (narrow) {
-        rc = changed_paths(r, before, after, "", &changed);
+        rc = changed_paths(r, before, after, "", &changed, 0);
         opts.pathspec.strings = changed.items;
-        opts.pathspec.count = changed.count;
+        opts.pathspec.count = changed.whole ? 0 : changed.count;
     }
     // No paths would mean all of them. A commit without changes has no diff.
     int same = narrow ? !changed.count : !rc && before && !*old && same_entry(before, after, path);

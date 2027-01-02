@@ -375,9 +375,12 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
             provide { std.sys.Env.Fixed(move env) } {
                 if meta.route_id == 270 || meta.route_id == 272 {
-                    return network.with { mut owner =>
-                        http.Outcome.Reply(git_write_pinned(req, meta, config, home, pages, repo, mut owner.config_pin))
-                    }
+                    // A checkout may take minutes, and transfers of other projects need this lock.
+                    let was = network.with { mut owner => owner.config_pin.clone() }
+                    let pin = was.clone()
+                    let reply = git_write_pinned(req, meta, config, home, pages, repo, mut pin)
+                    network.with { mut owner => if pin != was && owner.config_pin == was { owner.config_pin = pin.clone() } }
+                    return .Reply(move reply)
                 }
                 return .Reply(git_write(req, meta, config, home, pages, repo))
             }
@@ -703,12 +706,9 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
                 return output.with_mutex { mut state => git_send(mut state, meta, head_only, move result) }
             }
             if meta.route_id == 4 && config.git_writes {
-                return repo.with { mut state =>
-                    repo_select(mut state, config.root)
-                    if state.queue is .Some(q) && !q.visible(q.barrier()) {
-                        return http.Outcome.Reply(problem(409, "Git index state unavailable"))
-                    }
-                    http.Outcome.Reply(git_status(req, config, meta, pages))
+                if voice_query(req, "afterIndexWrites") == "1" && repo_bind(config.root) is .Some(bound) {
+                    let turn = repo.with { mut state => (state.turns.get_cloned(bound.git_dir) ?? RepoTurns {}).given }
+                    if !repo_wait(repo, bound, turn, meta, pages) { return .Reply(problem(401, "Authentication required")) }
                 }
             }
             http.Outcome.Reply(git_status(req, config, meta, pages))
