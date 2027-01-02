@@ -34,8 +34,8 @@ func acctFileLock(file string, run func()) {
 		panic(err)
 	}
 	host, _ := os.Hostname()
-	body := append(acctJSON(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UnixMilli(), "nonce": acctUUID()}), '\n')
-	until, tried := time.Now().Add(2*time.Second), false
+	body := append(acctJSON(map[string]any{"pid": os.Getpid(), "host": host, "at": parityNow().UnixMilli(), "nonce": acctUUID()}), '\n')
+	until, tried := parityNow().Add(2*time.Second), false
 	for {
 		out, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
@@ -55,7 +55,7 @@ func acctFileLock(file string, run func()) {
 				continue
 			}
 		}
-		if time.Now().After(until) {
+		if parityNow().After(until) {
 			panic(err)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -86,7 +86,7 @@ func acctReclaim(lock, host string, until time.Time) bool {
 		if stat, err := os.Lstat(guard); err != nil || time.Since(stat.ModTime()) > 10*time.Second && os.Remove(guard) == nil {
 			continue
 		}
-		if time.Now().After(until) {
+		if parityNow().After(until) {
 			return false
 		}
 		time.Sleep(2 * time.Millisecond)

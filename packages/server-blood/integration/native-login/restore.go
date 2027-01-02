@@ -53,7 +53,7 @@ type loginRecovery struct {
 
 func (o *loginOwner) recoveryCurrent() bool {
 	return o.index >= 0 && o.row.Account == o.beat.Owner.AccountID && o.beat.Owner.AccessEpoch > 0 &&
-		slices.Contains(o.beat.LiveDeviceIDs, o.row.Device) && o.next > time.Now().UnixMilli() && o.files.current()
+		slices.Contains(o.beat.LiveDeviceIDs, o.row.Device) && o.next > parityNow().UnixMilli() && o.files.current()
 }
 
 // Only known error codes cross the native boundary. Never relay service
@@ -220,7 +220,7 @@ func (o *loginOwner) restoreFromKit(secret []byte) string {
 		next := h
 		next.Seq++
 		next.Prev = &head.Digest
-		next.At = uint64(time.Now().UnixMilli())
+		next.At = uint64(parityNow().UnixMilli())
 		next.Signer.Type, next.Signer.ID = "recovery", ""
 		next.Devices = append(slices.Clone(h.Devices), pageMember{device, "server", keys.Enc.Public, keys.Sign.Public, next.Seq, nil})
 		data := pageJSON(next)
@@ -242,7 +242,7 @@ func (o *loginOwner) restoreFromKit(secret []byte) string {
 	if o.session != nil || o.revoke != nil {
 		o.lock()
 		o.state = 0
-		if code := o.heartbeat(time.Now().UnixMilli()); code != 200 {
+		if code := o.heartbeat(parityNow().UnixMilli()); code != 200 {
 			if code == 401 {
 				return "unauthorized"
 			}
@@ -304,7 +304,7 @@ func (o *loginOwner) restore(text string) string {
 	if !o.recoveryCurrent() {
 		o.lock()
 		o.state = 0
-		code := o.heartbeat(time.Now().UnixMilli())
+		code := o.heartbeat(parityNow().UnixMilli())
 		if code == 401 {
 			return "unauthorized"
 		}
