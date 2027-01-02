@@ -36,7 +36,7 @@ const cursor = binding<{
   (mode: 'team', payload: z.infer<typeof json>): boolean;
   (mode: 'summary', auth: string): boolean;
 }>('quota.cursor');
-const jwt = z.object({ exp: z.number() });
+const jwt = z.object({ exp: z.custom<number>(value => typeof value === 'number') });
 function expiry(token?: string | null) {
   try { return token ? jwt.parse(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())).exp : null; }
   catch { return null; }
@@ -59,7 +59,7 @@ async function resolve(login: Login, managed = false) {
   if (managed) writeManagedCredential(providerId, { accessToken, refreshToken: login.refreshToken || '' });
   return accessToken;
 }
-const json = z.json();
+const json = z.any();
 async function request(token: string, method: string, teamId?: string) {
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const get = method.startsWith('auth/');

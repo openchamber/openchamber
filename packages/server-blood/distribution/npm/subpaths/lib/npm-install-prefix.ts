@@ -3,7 +3,16 @@ import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { getCommandOutput } from './package-manager-probe.js';
 import { binding } from '../native.js';
 
-const excluded = binding<(path: string) => boolean>('other.nonNpmInstall');
+const excludedMarkers = ['/.pnpm/', '/pnpm/', '/pnpm-store/', '/.yarn/', '/.bun/', '/bun/install/', '/.volta/', '/tools/image/packages/'];
+let excludedCheck: ((file: string) => boolean) | undefined;
+function excluded(file: string) {
+  if (!excludedCheck) {
+    try { excludedCheck = binding<(path: string) => boolean>('other.nonNpmInstall'); }
+    catch { excludedCheck = (path: string) => excludedMarkers.some(marker => path.includes(marker)); }
+  }
+  try { return excludedCheck(file); }
+  catch { return excludedMarkers.some(marker => file.includes(marker)); }
+}
 export function normalizePathForComparison(file: string) {
   if (!file) return null;
   const full = normalize(resolve(file));
