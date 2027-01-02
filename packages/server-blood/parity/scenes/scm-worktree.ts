@@ -11,6 +11,7 @@ const served = (host: string, project: string, refs: Record<string, string>): Wo
 };
 const branches = { 'refs/heads/change': sha, 'refs/heads/main': sha };
 let n = 8000;
+const ready = (folder: string): [string, string] => [`/api/git/worktrees/bootstrap-status?directory=${encodeURIComponent(`/p/home/.local/share/opencode/worktree/7fb6971cccab398e39dfcf1876a9d25c446d5900/${folder}`)}`, '"pending"'];
 const trees = '/api/git/worktrees', here = '?directory=%2Fp%2Fproject';
 const add = (provider: Provider, name: string, said: World, more: { steps?: (source: Record<string, Json>, one: Account) => Step[]; remotes?: Record<string, string>; project?: Record<string, Json>; source?: Record<string, Json>; mode?: string; wish?: Record<string, Json>; kept?: string; old?: string } = {}) => {
   const one = account(provider, n += 1);
@@ -21,7 +22,7 @@ const add = (provider: Provider, name: string, said: World, more: { steps?: (sou
   const files: NonNullable<Scene['files']> = { ...repository({ origin: url(provider), ...more.remotes }), ...signedIn([[provider, one]]) };
   if (more.kept) files[`project/.git/refs/heads/try-${n}`] = `${more.kept}\n`;
   if (more.old) files[`project/.git/refs/heads/try-${n}-backup-${more.kept?.slice(0, 7)}`] = `${more.old}\n`;
-  out.push(scene(`worktree from a ${provider} request: ${name}`, [look, ...(more.steps?.(source, one) ?? [make('/validate', wish), { ...make('', wish), settle: 1500 }, { target: `/api/git/branches${here}` }, { target: `/api/git/remotes${here}` }])],
+  out.push(scene(`worktree from a ${provider} request: ${name}`, [look, ...(more.steps?.(source, one) ?? [make('/validate', wish), { ...make('', wish), settle: 1500, while: ready(String(wish.worktreeName).replaceAll(' ', '-')) }, { target: `/api/git/branches${here}` }, { target: `/api/git/remotes${here}` }])],
     { world: said, files, look: ['project/.git/config'], skip: 'worktree-bootstrap|lock|^GET /api/session/' }));
 };
 const own = { [`GET ${at}/pulls/3`]: ok(pull(3, { head: { ref: 'change', sha, label: 'acme:change', repo: main } })) };
@@ -49,7 +50,7 @@ for (const [who, said] of Object.entries({ project: own, fork: theirs })) {
   add('github', `${who}, without a name`, all, { wish: { branchName: '', worktreeName: `bare-${who}` } });
   add('github', `${who}, a branch of this name is here`, all, { kept: tip });
   add('github', `${who}, its name was kept for other commits`, all, { kept: tip, old: sha });
-  add('github', `${who}, made twice`, all, { steps: (source) => { const wish = { mode: 'existing', branchName: `try-${n}`, worktreeName: `try-${n}`, changeRequestSource: source }; const step: Step = { method: 'POST', target: `${trees}${here}`, body: wish, settle: 1500 }; return [step, step]; } });
+  add('github', `${who}, made twice`, all, { steps: (source) => { const wish = { mode: 'existing', branchName: `try-${n}`, worktreeName: `try-${n}`, changeRequestSource: source }; const step: Step = { method: 'POST', target: `${trees}${here}`, body: wish, settle: 1500, while: ready(wish.worktreeName) }; return [step, step]; } });
   add('github', `${who}, with what only the server may say`, all, { wish: { contributorFork: true } });
 }
 const lab = { ...served('gitlab.com', 'acme/widget', branches), ...served('gitlab.com', 'worker/widget', branches) };

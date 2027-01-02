@@ -13,6 +13,7 @@
 #ifndef __APPLE__
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <linux-floor.h>
 #endif
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -199,7 +200,7 @@ static void supervise(int input, int out, int err, int control, const char *root
     if (fcntl(3, F_SETFL, O_NONBLOCK) < 0) _exit(255);
 #else
     (void)limit;
-    if (close_range(4, ~0U, 0) < 0 ||
+    if (oc_close_range(4, 0) < 0 ||
         prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)) _exit(255);
 #endif
     if (chdir(root)) _exit(255);

@@ -17,10 +17,13 @@ export OC_MAC_ARCH=$1 LC_ALL=C COPYFILE_DISABLE=1
 export GOENV=off GOWORK=off GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOTELEMETRY=off
 export BLOOD_STD_SNAPSHOT=0
 unset BLOOD_DB BLOOD_CC BLOOD_PKG_CACHE OC_DEV OC_NATIVE_PREFIX OC_OPENSSL_INCLUDE OC_OPENSSL_LIB oc_native_key
+unset OC_MAC_CC OC_MAC_FLOOR
 if [[ -n ${OC_NIX_MAC_CC:-} ]]; then
   [[ -n ${NIX_BUILD_TOP:-} && ${OC_MAC_DRY_RUN:-0} == 1 ]]
-  export BLOOD_CC="$OC_NIX_MAC_CC"
+  export OC_MAC_CC="$OC_NIX_MAC_CC"
 fi
+# Rosetta of macOS 13 and 14 has no AVX. Every Apple silicon runs the arm64 default.
+if [[ $1 == x64 ]]; then export BLOOD_CPU=generic; fi
 kit=$(realpath -e "$2")
 core=$(realpath -e "$4")
 ui=$(realpath -e "$6")
@@ -29,6 +32,7 @@ out=$(realpath -m "$7")
 cd "$(dirname "$0")/../.."
 server=$(pwd -P)
 mac=$server/distribution/macos
+export BLOOD_CC="$mac/cc/clang"
 platform=$mac/overlay/integration
 source "$platform/mac-package/limits.sh"
 oc_blood "${BLOOD:-blood}"
@@ -58,7 +62,7 @@ deps=$scratch/mac-deps
 go -C "$platform/mac-deps" build -o "$deps" .
 cd "$work"
 MACOSX_DEPLOYMENT_TARGET=$("$deps" accept "$kit/native" "$kit/native.json" "$3")
-export MACOSX_DEPLOYMENT_TARGET
+export MACOSX_DEPLOYMENT_TARGET OC_MAC_FLOOR=$MACOSX_DEPLOYMENT_TARGET
 cp -R "$kit/native/lib" lib
 cp -R "$kit/native/include/." include/
 GOARCH=$goarch CGO_ENABLED=1 CC=clang CGO_CFLAGS="-arch $arch" CGO_LDFLAGS="-arch $arch" \
@@ -107,7 +111,7 @@ else
   cp "$server/../extensions/registry.json" "$root/server/built-in-extensions/"
 fi
 account=
-source "$server/distribution/clang.sh"
+PATH="$mac/cc:$PATH" source "$server/distribution/clang.sh"
 "${BLOOD:-blood}" check
 "${BLOOD:-blood}" lint server
 "${BLOOD:-blood}" build server.main --release --target "$triple" -o "$root/libexec/server"
@@ -150,6 +154,7 @@ while IFS= read -r -d '' file; do
       else sign "$file"; fi ;;
   esac
 done < <(find libexec/opencode-server -type f -print0)
+if [[ -z ${OC_NIX_MAC_CC:-} ]]; then "$deps" floor "$root"; fi
 sha256sum libexec/server > ui-server.sha256
 cat "$ui/ui-dist.sha256" >> ui-server.sha256
 node "$mac/direct.mjs" seal

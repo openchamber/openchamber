@@ -13,6 +13,7 @@
 - `scm-start.ts` shows what a server does with what the one before it left. It needs `--managed --seed=scenes/scm-start.ts`, and its scenes follow from each other.
 - `pulls.ts` needs `--seed=scenes/pulls.ts`, because a server looks for the repository only when it starts. Both servers then name the same repository and the requests carry a fixed `repositoryId`. It compares the notices. How a merge is asked for is compared in `scm-follow.ts`.
 - `scm-activity.ts` uses a fixed moment long ago, so that a recording and a later run name the same time. The announcement comes three seconds after the turn.
+- A worktree is filled after its answer, so those scenes wait until its state is no longer `pending`. A fixed wait fell short on a busy machine.
 
 ## Habits of the old server that shape a scene
 

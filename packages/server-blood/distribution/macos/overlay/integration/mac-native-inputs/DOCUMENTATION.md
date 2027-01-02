@@ -48,8 +48,8 @@ The separate trusted UTF-8 JSON release receipt has two objects:
   adapter build ID. The other fields are the exact `LC_ID_DYLIB` versions
   printed by `otool -l`. They need not equal the product version.
 
-An optional `macos` string raises the deployment floor above 15.0 to match the
-kit. The SDK and the running macOS must be at least that new. Set
+The `macos` string is the oldest macOS the libraries start on and must be 13.0,
+the limit of the app. The SDK and the running macOS must be at least that new. Set
 `MACOSX_DEPLOYMENT_TARGET` to the same value for the server and Go builds.
 
 Obtain the receipt digest independently from the approved release record.

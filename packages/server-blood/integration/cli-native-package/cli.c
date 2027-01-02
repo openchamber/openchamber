@@ -292,7 +292,7 @@ static int launch(int port, const char *host, bool api_only, const LocalEnv *env
     close(output);
     rec.pid = pid;
     rec.ticks = start_ticks(pid);
-    int fd = oc_exit_watch(pid);
+    int fd = oc_process_open(pid);
     if (!rec.ticks || fd < 0) fail("Cannot identify new process");
     journal(&rec);
     if (write(gate[1], "Y", 1) != 1) fail("Cannot release launch gate");
@@ -387,7 +387,7 @@ static bool stop(Running *item) {
     close(fd);
 #else
     if (!matches(&item->record) ||
-        (pidfd_send_signal(item->fd, SIGTERM, NULL, 0) && errno != ESRCH)) return false;
+        (oc_process_signal(item->fd, SIGTERM) && errno != ESRCH)) return false;
 #endif
     for (int i = 0; i < 1650; ++i) {
         oc_tick();

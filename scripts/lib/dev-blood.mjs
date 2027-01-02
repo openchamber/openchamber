@@ -62,7 +62,7 @@ async function endSession(leader) {
 export function canBuildServer(env = process.env) {
   if (process.platform !== 'linux') return false;
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  return existsSync(env.OC_BLOOD_KIT || path.join(os.homedir(), `.local/share/openchamber-build/linux-${arch}-v4`));
+  return existsSync(env.OC_BLOOD_KIT || path.join(os.homedir(), `.local/share/openchamber-build/linux-${arch}-${arch === 'arm64' ? 'v5' : 'v4'}`));
 }
 
 /**
