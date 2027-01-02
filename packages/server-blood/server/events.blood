@@ -344,7 +344,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             let heard = observe_event(pages, busy)
             if turns_kept(config) {
                 let at = if accepted.directory == "global" { if placement.is_empty() { config.root.clone() } else { placement.clone() } } else { accepted.directory.clone() }
-                queue.with_mutex { mut owner => turn_event(mut owner.turns, busy, at, machine_time()) }
+                queue.with_mutex { mut owner => turn_event(mut owner.turns, busy, at, machine_time(), accepted.directory != "global") }
             }
             show_notices(mut e, lead_clock_event(config, pages, queue, busy))
             live_event(mut e, delivery, busy, now)
@@ -364,7 +364,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     let home = if accepted.directory != "global" { accepted.directory.clone() } else { placement.clone() }
     if turns_kept(config) {
         let at = if home.is_empty() { config.root.clone() } else { home.clone() }
-        queue.with_mutex { mut owner => turn_event(mut owner.turns, payload, at, machine_time()) }
+        queue.with_mutex { mut owner => turn_event(mut owner.turns, payload, at, machine_time(), accepted.directory != "global") }
         pages.with_mutex { mut p => mode_event(mut p, payload, at) }
     }
     if !config.inside.permission.is_empty() { pages.with_mutex { mut p => space_chat_seen(mut p,payload) } }
