@@ -35,6 +35,8 @@ const NEEDS: { [name: string]: string[] } = {
   'a machine asks for a third one': ['status of this computer'],
   'files and work of another computer': ['status of this computer', 'a machine asks for a third one', 'pair through the relay only'],
   'events of another computer': ['add with a password'],
+  'sessions of another computer': ['add with a password', 'events of another computer'],
+  'a project for another computer': ['add with a password', 'events of another computer'],
 };
 const chosen = Object.keys(scenes).filter((name) => only.test(name));
 const mine = (name: string) => (chosen.includes(name) || chosen.some((one) => NEEDS[one]?.includes(name))) && (shares === 1 || SECOND.has(name) === (share === 2));

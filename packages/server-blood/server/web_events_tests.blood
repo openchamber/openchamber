@@ -9,6 +9,8 @@ priv layer SharedStateWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
             return .Reply(checked_settings(req,meta,config,pages,reader,false,Selection {},false) { => false })
         }
         if meta.route_id == 55 || meta.route_id == 56 { return .Reply(local_state(req,config)) }
+        // The loop ends the calls of a key as soon as it hears that the key is gone.
+        if meta.route_id == 44 || meta.route_id == 1805 { pages.with_mutex { mut p => let _ = p.calls.remove(meta.conn_id.slot) } }
         .Reply(json(200,"{}"))
     }
 }
@@ -21,6 +23,8 @@ priv layer SharedStateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         b.add_with_plan(http.Method.Put,"/api/config/settings",851,write)?
         b.add_with_plan(http.Method.Put,"/api/session-drafts/{id}",55,write)?
         b.add_with_plan(http.Method.Delete,"/api/session-drafts/{id}",56,.Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(http.Method.Delete,"/api/client-auth/clients/{id}",44,.Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(http.Method.Get,"/api/client-auth/clients",1805,.Worker { max_bytes: .Some(0) })?
     }
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         let verdict = admission(req,config,BrowserSession {})
@@ -84,6 +88,12 @@ test "a saved change reaches every live window once and a refused client announc
             // Nothing was left to delete.
             let again = app.call(http.TestReq.delete("/api/session-drafts/one").host("localhost:4321").bearer("owner"))
             assert again.status == 200
+            // A caller that ended its own key hears that it worked. Any other answer still needs a live key.
+            let own = app.call(http.TestReq.delete("/api/client-auth/clients/one").host("localhost:4321").bearer("owner"))
+            let list = app.call(http.TestReq.get("/api/client-auth/clients").host("localhost:4321").bearer("owner"))
+            assert own.status == 200 && list.status == 401
+            let account = "/api/openchamber-account/accounts/one"
+            assert ends_own_key(634,"$account/sign-out") && !ends_own_key(634,"$account/name") && !ends_own_key(1805,"/sign-out")
         }
         pages.with_mutex { mut p =>
             // A window, a paired device, an expired sign-in and a replaced connection.
