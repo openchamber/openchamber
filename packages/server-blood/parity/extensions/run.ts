@@ -168,7 +168,7 @@ const describe = (entry?: Entry) => (!entry ? '<removed>' : entry.link !== undef
 const sorted = (entry: Entry) => `${entry.mode.toString(8)} ${JSON.stringify(Object.entries(parse(entry.text ?? '') ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))}`;
 const parse = (text: string): Json | undefined => { try { return JSON.parse(text); } catch { return undefined; } };
 
-const rawRequest = (server: Server, step: Step, vars: Record<string, string>, before: Map<string, Entry>): Promise<{ seen: Seen; rawText: string }> => new Promise((resolve) => {
+const rawRequest = (server: Server, step: Step, vars: Record<string, string>, before: Map<string, Entry>, recorded?: Seen): Promise<{ seen: Seen; rawText: string }> => new Promise((resolve) => {
   const host = new URL(server.url);
   const socket = net.connect(Number(host.port), host.hostname);
   const stepHeaders = Object.fromEntries(Object.entries(step.headers ?? {}).map(([key, value]) => [key.toLowerCase(), substitute(value, vars)]));
@@ -233,8 +233,15 @@ const rawRequest = (server: Server, step: Step, vars: Record<string, string>, be
     if (listening) return;
     listening = true;
     void (async () => {
+      const said = () => wsText(buffer.subarray(split + 4)).split('\n');
+      const due = recorded?.text.split('\n') ?? [];
+      const picture = due.findIndex((row) => row.startsWith('binary '));
+      const reply = due.findIndex((row) => /"type":"(error|resized|clipboard)"/.test(row));
+      // The first picture comes once the service runs, and the old server had it before anything was said.
+      if (step.say?.length && picture >= 0 && (reply < 0 || picture < reply)) await patiently(`${step.target} first picture`, () => said().some((row) => row.startsWith('binary ')));
       for (const message of step.say ?? []) { await Bun.sleep(150); socket.write(wsFrame(typeof message === 'string' ? message : JSON.stringify(message))); }
       await Bun.sleep(step.listen ?? 0);
+      if (due.length > 1) await patiently(`${step.target} said everything`, () => said().length >= due.length);
       await finish(status, responseHeaders, wsText(buffer.subarray(split + 4)));
     })();
   });
@@ -292,7 +299,7 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>, recor
     }
     await Bun.sleep(2500);
   }
-  if (step.method === 'WS') return rawRequest(server, step, vars, before);
+  if (step.method === 'WS') return rawRequest(server, step, vars, before, recorded);
   const headers: Record<string, string> = { 'accept-encoding': 'identity', ...auth(server, step.who) };
   for (const [key, value] of Object.entries(step.headers ?? {})) headers[key] = substitute(value, vars);
   const init: RequestInit = { method: step.method, headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) };
