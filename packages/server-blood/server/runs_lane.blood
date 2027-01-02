@@ -464,6 +464,7 @@ priv fn runs_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
 priv fn runs_lane(config: Access, whole: std.sys.EnvMap, linear: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
     needs { ocsatellite.Native, DesktopChannel, PullReader, tls.Tls, ocorchestrator.Native, std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, std.sys.Env, occapabilities.Idna, AutomationVM, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } {
     loop {
+        turn_over()
         let _ = ready.recv() ?? break
         loop {
             let clock = task_clock()

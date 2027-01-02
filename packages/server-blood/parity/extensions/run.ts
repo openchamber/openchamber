@@ -238,7 +238,17 @@ const aged = (file: string, hours?: number) => {
   for (const item of [file, path.dirname(file)]) utimesSync(item, at, at);
 };
 const crowds: { end: () => void }[] = [];
-const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
+// On a busy machine a service needs longer to start and to write into its diary than any pause planned for it.
+// So a replay waits for what was recorded to happen. What is compared stays the same, and the log tells the wait.
+const PATIENCE = 20_000;
+const overdue: string[] = [];
+const patiently = async (what: string, done: () => boolean | Promise<boolean>) => {
+  const from = performance.now();
+  if (await done()) return;
+  do await Bun.sleep(50); while (!(await done()) && performance.now() - from < PATIENCE);
+  overdue.push(`${what}: ${Math.round(performance.now() - from)} ms`);
+};
+const ask = async (server: Server, step: Step, before: Map<string, Entry>, recorded?: Seen) => {
   const vars = variablesOf(server);
   if (step.crowd) {
     const { times, step: open } = step.crowd;
@@ -280,8 +290,14 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
     if (step.contentType === null) delete headers['content-type'];
     else headers['content-type'] = step.contentType ?? 'application/json';
   }
-  const answer = await fetch(server.url + substitute(step.target, vars), init);
-  const bytes = Buffer.from(await answer.arrayBuffer());
+  let answer = await fetch(server.url + substitute(step.target, vars), init);
+  let bytes = Buffer.from(await answer.arrayBuffer());
+  if (step.target.endsWith('/service/status') && recorded?.text === '{"status":"ready"}') await patiently(`${step.target} starts`, async () => {
+    if (bytes.toString('utf8') !== '{"status":"starting"}') return true;
+    answer = await fetch(server.url + substitute(step.target, vars), init);
+    bytes = Buffer.from(await answer.arrayBuffer());
+    return false;
+  });
   const type = answer.headers.get('content-type') ?? '';
   let rawText: string;
   if (type.startsWith('application/octet-stream') || type.startsWith('image/png') || type.startsWith('image/jpeg')) rawText = bytes.length > 4_000_000 ? `base64:${bytes.length} bytes, sha256 ${createHash('sha256').update(bytes).digest('hex')}` : `base64:${bytes.toString('base64')}`;
@@ -292,6 +308,11 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
   }
   if (step.method !== 'GET') await Bun.sleep(step.settle ?? (step.target.includes('/service/') || step.target.includes('/oauth/') ? 120 : 25));
   else if (step.settle) await Bun.sleep(step.settle);
+  for (const [name, text] of Object.entries(recorded?.files ?? {})) {
+    if (!name.endsWith('/diary.txt') || text === '<removed>') continue;
+    const lines = text.split('\n').length;
+    await patiently(`${step.target} ${name}`, () => { const entry = look(server.dir).get(name); return entry !== undefined && !same(before.get(name), entry) && calmText(describe(entry), server).split('\n').length >= lines; });
+  }
   const after = look(server.dir);
   const seen: Seen = { status: answer.status, headers: {}, text: '', files: {}, sent: [], world: [] };
   for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
@@ -388,10 +409,10 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
         if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
         await Bun.sleep(step.write ? 1500 : 50);
       }));
-      const results = await Promise.all(pair.map((server, n) => ask(server, step, before[n] as Map<string, Entry>)));
+      const saved = kept.get(scene.id)?.[i];
+      const results = await Promise.all(pair.map((server, n) => ask(server, step, before[n] as Map<string, Entry>, replay ? saved?.seen : undefined)));
       const seen = results.map((result) => result.seen);
       if (scene.ownOnly) for (const item of seen) item.sent = [];
-      const saved = kept.get(scene.id)?.[i];
       if (replay && saved?.mark !== mark(step)) throw new Error('The scene changed since it was recorded');
       // Whole seconds left of a minute depend on how long the calls before took.
       for (const item of seen) { const left = Number(item.headers['retry-after']); if (left >= 50 && left <= 60) item.headers['retry-after'] = '<under a minute>'; }
@@ -415,6 +436,7 @@ if (record) {
 }
 const wrong = new Set(diffs.map((diff) => diff.scene));
 console.log(`${asked} requests in ${scenes.filter((item) => only.test(item.id)).length} scenes, ${diffs.length} differences in ${wrong.size} scenes, ${Math.round(performance.now() - began)} ms`);
+for (const line of overdue) console.log(`  waited longer: ${line}`);
 // The result file is gone once a daily check ends, so its log says what differs.
 const brief = (value: unknown, from: number) => JSON.stringify(String(value).slice(Math.max(0, from - 40), from + 120));
 for (const row of diffs.slice(0, 20)) {

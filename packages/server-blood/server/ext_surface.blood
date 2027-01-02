@@ -491,7 +491,9 @@ priv fn ext_worker(config: Access, rules: WebRules, pages: std.sync.Shared<std.s
             p.extensions.panels.running -= 1
             !p.extensions.room.arrived.is_empty() || !p.extensions.room.readying.is_empty() || !p.extensions.duties.tasks.is_empty()
         }
-        if more { bells_ring(bells, .Panels) }
+        // A start that ended also lets its requests go on.
+        if more || task is .Start { .. } { bells_ring(bells, .Panels) }
+        turn_over()
     }
 }
 
@@ -501,16 +503,17 @@ priv const EXT_CREW: u64 = 24
 
 // Hands out what is to be asked of the services.
 priv fn ext_workers(config: Access, rules: WebRules, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
-    needs { occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna, ocsqueeze.Native } {
+    needs { PreviewIO, occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna, ocsqueeze.Native } {
     let ready = std.sync.Channel.unbounded<ExtTask>()
     defer ready.release()
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         let turns: Vec<ExtTurn> = []
+        let fetches = fork { ext_fetches(pages, bells) }
         loop {
-            let waiting = ext_room(pages, bells, rules, mut turns, false)
+            let _ = ext_room(pages, bells, rules, mut turns, false)
             let now = std.sys.Clock.now()
-            let (closed, work, running, none) = pages.with_mutex { mut p =>
+            let (closed, work, running) = pages.with_mutex { mut p =>
                 for id in p.extensions.panels.panels.keys() {
                     let .Some(panel) = p.extensions.panels.panels.lookup(id) else { continue }
                     if panel.agent_until == 0 || panel.agent_until > now { continue }
@@ -526,13 +529,15 @@ priv fn ext_workers(config: Access, rules: WebRules, pages: std.sync.Shared<std.
                     work = replies
                 }
                 p.extensions.panels.running += work.len()
-                (p.extensions.services.closed, work, p.extensions.panels.running, p.extensions.panels.panels.is_empty())
+                (p.extensions.services.closed, work, p.extensions.panels.running)
             }
             while workers.len_linear() < std.num.min(running, EXT_CREW) { workers.push_linear(fork { ext_worker(config, rules, pages, queue, reports, env, bells, ready) }) }
             for row in work { let _ = ready.send(row.clone()) }
             if closed { break }
-            bells_rest(bells, .Panels, true, 1000000, if waiting { EXT_ROOM_NS } else if none { BELL_NS } else { 50000000 })
+            bells_rest(bells, .Panels, true, 1000000, ext_room_pause(pages, turns))
         }
+        FetchNative.outside_stir()
+        std.tasks.Task.join_ok<()>(move fetches)
         ext_room_shut(pages, bells, rules, mut turns)
         ready.close()
         workers.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
@@ -559,7 +564,23 @@ priv linear struct ExtSocket { peer: Peer, id: str, seq: u64, viewer: str, part:
 
 priv linear struct ExtSockets { live: Vec<ExtSocket>, waiting: Map<u64, std.json.Value> = Map.new() }
 
-priv fn ext_sockets_lively(sockets: std.sync.Mutex<ExtSockets>) -> bool { sockets.with { mut t => !t.live.is_empty_linear() || t.waiting.len() != 0 } }
+// A picture or a word some viewer has yet to get.
+priv fn ext_sights_told(p: Pages) -> bool {
+    if !p.extensions.ended_sights.is_empty() { return true }
+    for panel in p.extensions.panels.panels.values_view() { for row in panel.sights { if !row.out.is_empty() { return true } } }
+    false
+}
+
+priv fn ext_sockets_watched(t: ExtSockets, mut out: Vec<i32>) { for row in t.live { out.push(peer_socket(row.peer)) } }
+
+// What a viewer says wakes the reactor, so open sockets alone need no short ticks.
+priv fn ext_sockets_lively(sockets: std.sync.Mutex<ExtSockets>) -> bool {
+    sockets.with { mut t =>
+        if t.waiting.len() != 0 { return true }
+        for row in t.live { if row.peer.closing || !row.peer.tx.is_empty() || !row.peer.rx.is_empty() { return true } }
+        false
+    }
+}
 
 priv fn ext_surface_upgrade(req: http.Request, id: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, sockets: std.sync.Mutex<ExtSockets>) -> http.Outcome
     needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {

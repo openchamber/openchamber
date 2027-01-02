@@ -57,7 +57,7 @@ const socket = (play: Play, target: string, more: { [name: string]: string }) =>
   request.on('error', (error) => done(String(error.message)));
   request.end();
 });
-// A setup that still runs in the background is part of the answer, so it is waited for where it matters.
+// A setup or a history that is still on its way in the background is part of the answer, so it is waited for where it matters.
 const settled = (id: string) => (body: any) => { const row = body?.spaces?.find((one: any) => one.id === id); return Boolean(row) && !['creating', 'starting', 'stopping', 'removing', 'unreachable'].includes(row.state) && !row.step; };
 const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {}): Promise<Made> => {
   const docker = await daemon(play);
@@ -65,7 +65,7 @@ const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {
   await play.ask('switch on', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: true } });
   const made = await play.ask('create', play.hub, 'POST', SPACES, { body: { projectDirectory: '/p/app', name: 'Invented work', ...body } });
   const id = made.body?.id ?? made.body?.space?.id ?? 'aaaaaaaaaaaa';
-  const list = await play.until('created', play.hub, SPACES, (body) => settled(id)(body) && body.spaces.find((one: any) => one.id === id).setup?.state !== 'running', 60);
+  const list = await play.until('created', play.hub, SPACES, (body) => { const row = body?.spaces?.find((one: any) => one.id === id); return settled(id)(body) && row.setup?.state !== 'running' && row.history !== 'pending'; }, 60);
   const row = list.body?.spaces?.find((one: any) => one.id === id);
   return { docker, id, folder: row?.directory ?? row?.sourceDirectory ?? `/spaces/${id}/app` };
 };

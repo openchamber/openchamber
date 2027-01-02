@@ -85,6 +85,8 @@ priv struct Pages {
     priv pulls_since: u64 = 0,
     // What a chat did that may have cost something, with its session. An empty kind is a new connection.
     priv usage_events: Vec<(str, str)> = [],
+    // A request took them, and usage_loop has a new deadline.
+    priv usage_moved: bool = false,
     // Chats whose agents may have runs of project actions: true once the chat is gone.
     priv action_chats: Vec<(str, bool)> = [],
     priv limits: Limits = Limits {},
@@ -122,6 +124,8 @@ priv struct Pages {
     priv review_watching: bool = false,
     priv goal_signals: Vec<GoalSignal> = [],
     priv goal_watching: bool = false,
+    // See goal_feed.
+    priv goal_line: GoalFeed = GoalFeed {},
     // A goal waits for its next check or is being checked.
     priv goal_busy: bool = false,
     // Unlike review events these also go to /api/openchamber/events.
@@ -484,7 +488,10 @@ priv layer Projected(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acce
             // Admitted workers can outlive the reactor during shutdown.
             let admission = p.admission
             let link = std.mem.replace(mut p.opencode, OpencodeLink {})
+            // The end of the server wakes the loop of the previews through it.
+            let previews = p.node_previews.wake
             p = pages_new()
+            p.node_previews.wake = previews
             p.admission = admission
             p.opencode = move link
             // The new state has no tickets. Unmarked, a running upload takes that for a sign-out.

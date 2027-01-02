@@ -426,13 +426,17 @@ priv fn node_satellite_cloning(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id
 
 priv fn node_satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
     needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let look = MachineLook {}
     loop {
-        match move stop.recv_timeout(1000000000) {
+        match move turn_wait(stop,1000000000) {
             .Err(.Timeout) => (),
             _ => return,
         }
+        if look.still(config) { continue }
         let known = Set.new<str>()
-        if machine_book(config) is .Some(book) {
+        let found = machine_book(config)
+        look.settle(found)
+        if found is .Some(book) {
             for row in book.rows {
                 let id = field_text(row, "id")
                 let rows = node_satellite_rows(book, id) ?? continue

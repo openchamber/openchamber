@@ -332,6 +332,7 @@ priv fn push_line_release(move line: PushLine) {
 priv fn push_sender(config: Access, line: PushLine, told: PushGate -> ())
     needs { occrypt.Crypto, AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     loop {
+        turn_over()
         let item = line.sends.recv() ?? break
         if push_rang(config,item) { if item.gate is .Some(gate) { told(gate) } }
         let _ = line.open.fetch_sub(1,.AcqRel)

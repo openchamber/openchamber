@@ -70,20 +70,13 @@ elif [ -e /opt/opencode-cli ]; then
     fi
     export OPENCHAMBER_LOCAL_OPENCODE_BINARY=/opt/opencode-cli
 fi
-if [ "${OPENCHAMBER_UI_PASSWORD_FILE+x}" = x ]; then
-    password=$(cat "$OPENCHAMBER_UI_PASSWORD_FILE")
-else
-    password=${OPENCHAMBER_UI_PASSWORD:-${UI_PASSWORD:-}}
+# The command reads the password, the address and OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN
+# itself. Only the older name of the password is known here alone.
+if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ] && [ "${UI_PASSWORD+x}" = x ]; then
+    export OPENCHAMBER_UI_PASSWORD="$UI_PASSWORD"
 fi
-if ! printf %s "$password" | node -e 'process.exit(require("node:fs").readFileSync(0, "utf8").trim() ? 0 : 1)'; then
-    echo 'Set a nonblank UI password before publishing the container port.' >&2
-    exit 78
-fi
-case "${OPENCHAMBER_HOST:-0.0.0.0}" in
-    0.0.0.0) export OPENCHAMBER_DOCKER_BIND=1 ;;
-    127.0.0.1|localhost) unset OPENCHAMBER_DOCKER_BIND ;;
-    *) echo 'Use 0.0.0.0 or 127.0.0.1 for OPENCHAMBER_HOST.' >&2; exit 78 ;;
-esac
+unset UI_PASSWORD
+export OPENCHAMBER_HOST="${OPENCHAMBER_HOST:-0.0.0.0}"
 mkdir -p "$HOME/workspaces" "$HOME/.config/openchamber" "$HOME/.ssh"
 mkdir -p "$NPM_CONFIG_PREFIX/bin"
 chmod 700 "$HOME/.config/openchamber"
@@ -93,19 +86,12 @@ if [ -f "$HOME/.ssh/id_ed25519" ]; then
 elif [ ! -e "$HOME/.ssh/id_ed25519.pub" ]; then
     ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519" || echo 'Cannot generate SSH key.' >&2
 fi
-unset OPENCHAMBER_UI_PASSWORD OPENCHAMBER_UI_PASSWORD_FILE UI_PASSWORD
-export OPENCHAMBER_LOCAL_CLI_UI=1
-export OPENCHAMBER_LOCAL_DICTATION=native
-export OPENCHAMBER_LOCAL_UI_PASSWORD="$password"
-token=$(node -p "require('node:crypto').randomBytes(32).toString('hex')")
-export OPENCHAMBER_LOCAL_TOKEN="$token"
 instance=$(node -p "require('node:crypto').randomUUID()")
 printf '%s' "$instance" > /tmp/openchamber-instance
 export OPENCHAMBER_LOCAL_CONTAINER_INSTANCE_ID="$instance"
-export OPENCHAMBER_LOCAL_PERSISTENT=1
 export OPENCHAMBER_LOCAL_DIRECTORY="$HOME/workspaces"
-export OPENCHAMBER_LOCAL_DIST=/opt/openchamber/dist
-exec /opt/openchamber/bin/openchamber-server --port "${OPENCHAMBER_PORT:-3000}"
+# Through the command, so that `openchamber status` in the container finds it.
+exec /opt/openchamber/bin/openchamber serve --foreground --port "${OPENCHAMBER_PORT:-3000}"
 SH
 
 # Commands of people's compose files and scripts: `docker exec … bun packages/web/build/bin/cli.js status`.

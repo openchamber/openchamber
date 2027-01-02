@@ -88,7 +88,7 @@ Asked with the key of the window of both desktop servers, each with its own Open
 | `OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON` | `server/access.blood:131` | desktop app | no | no reason shown | yes |
 | `OPENCHAMBER_DESKTOP_NOTIFY` | `server/access.blood:99` | desktop app | no | no native notifications | yes |
 | `OPENCHAMBER_DOCKER` | `server/external_core.blood:54` | Docker | stand | OPENCHAMBER_TUNNEL_* ignored | no |
-| `OPENCHAMBER_DOCKER_BIND` | `server/access.blood:44` | Docker | no | loopback only | no |
+| `OPENCHAMBER_DOCKER_BIND` | `server/access.blood:44` | nobody, the image uses `OPENCHAMBER_HOST` | no | loopback only | no |
 | `OPENCHAMBER_ELECTRON_DEV` | `domains/occapabilities/policy.blood:53` | the person | no | no development origins | yes |
 | `OPENCHAMBER_EMBEDDED_FORWARD` | `server/main.blood:644` | Windows CLI, desktop app, npm API | no | no SSH port requests to the host program | no |
 | `OPENCHAMBER_EMBEDDED_GUESTS` | `server/main.blood:646` | npm API | no | built-in extensions of the package | no |

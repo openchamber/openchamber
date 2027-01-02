@@ -324,7 +324,7 @@ priv fn goal_serve(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: s
     needs { tls.Tls, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
     let queue = std.sync.Shared.new_mutex(queue_init(config))
     defer queue.release_mutex()
-    let bells = bells_new(.None)
+    let bells = bells_new()
     defer bells_release(move bells)
     pages.with_mutex { mut p => p.opencode.starts += 1 }
     provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCore(core,pages) } {
@@ -474,7 +474,7 @@ priv fn goal_crowd(config: Access, crowd: std.sync.Mutex<GoalCrowdState>, pages:
     needs { tls.Tls, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
     let queue = std.sync.Shared.new_mutex(queue_init(config))
     defer queue.release_mutex()
-    let bells = bells_new(.None)
+    let bells = bells_new()
     defer bells_release(move bells)
     let stopped: u64 = 0
     provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCrowd(crowd) } {

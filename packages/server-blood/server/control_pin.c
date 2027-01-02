@@ -190,6 +190,12 @@ static int64_t channel_send(channel *to, const void *buf, uint64_t len) {
 static void channel_wait(void) { usleep(1000); }
 #endif
 
+// The descriptor that reports bytes from the window. A pipe of Windows has none to wait for.
+#ifdef _WIN32
+int32_t oclaunch_desktop_watch(void) { return -1; }
+#else
+int32_t oclaunch_desktop_watch(void) { return desktop; }
+#endif
 int32_t oclaunch_desktop_open(void) { return channel_open(&desktop, 3); }
 int64_t oclaunch_desktop_recv(void *buf, uint64_t len) { return channel_recv(&desktop, buf, len); }
 int64_t oclaunch_desktop_send(const void *buf, uint64_t len) { return channel_send(&desktop, buf, len); }

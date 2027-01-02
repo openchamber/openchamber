@@ -37,6 +37,7 @@ priv fn model_replaced(config: Access, root: str, model: SpeechModel) needs { st
 priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: std.sync.Channel<str>)
     needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks } {
     loop {
+        turn_over()
         let id = ready.recv() ?? break
         let .Some(model) = speech_model(id) else { continue }
         let error = provide { http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } { 

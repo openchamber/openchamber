@@ -53,6 +53,8 @@ export class Play {
         .replace(/(?<=\/worktree\/[^/]*\/)(feature-one)-[a-z]+-[a-z]+\d*/g, '$1-<two words>')
         // How much of its window a model used is known only once its list was read, which takes a moment after a restart.
         .replace(/Context: 15(\/100k \(0%\))? /g, 'Context: 15 ')
+        // Either end of the same cut stream may be noticed first, also by the old server on its own.
+        .replace(/(?<=The server inside the space could not be reached: )(The machine closed the connection|\/p\/tools\/docker exec exited with code 1)$/, '<cut>')
         .replace(/\b[0-3] min(?=[, )])/g, '<minutes>')
         // The stand-in counts through all scenes of a run.
         .replace(/\bmsg_stub\d+/g, (found) => this.name('message', found)).replace(/\bses_stub\d+/g, (found) => this.name('chat', found))

@@ -15,6 +15,7 @@ After every step: who listens and where, answers without a password, with it and
 | umask 002, umask 077 | same steps | same | same |
 | root, root with umask 002 on an open address | same steps | same | same |
 | Bun instead of Node | same steps | same | same |
+| three servers with three passwords: a variable, a network address, `--api-only` | update, restart, update, stop | same | same |
 | `bun build/bin/cli.js --port N --json`, the old container | start, logs, stop | same | same |
 | `node build/bin/cli.js serve --foreground` | same steps | same | same |
 | `node build/server/index.js` | start, stop | same | same |
@@ -25,6 +26,7 @@ After every step: who listens and where, answers without a password, with it and
 | proxy variables in the shell, Bun, no exception for the loopback | update, update, stop | 3 | 3 |
 | a server without a password, later a password in the shell | update, update, stop | same | same |
 | the record of the server is lost | update, restart, stop | 4 | same |
+| the same with a password of spaces only in the shell | restart, update, stop | 4 | same |
 | plain `npm install` over a running server, then restart | look, restart, stop | same | 5 |
 
 And back: the **new** command starts a server, the old version is installed again and its command restarts it.
@@ -33,6 +35,7 @@ And back: the **new** command starts a server, the old version is installed agai
 |---|---|
 | password from a variable, `--ui-password` on `0.0.0.0`, a file, `--foreground`, no password | same, 5 |
 | `--api-only`, then `update` of the old command | same |
+| three servers with three passwords | same |
 
 ## Differences
 
@@ -50,7 +53,7 @@ No file or folder the old server had is more open than before. An existing folde
 
 ## Permanent tests
 
-- `integration/cli-commands/keep_tests.blood`: what is read before a stop, a refusal when the password cannot be read, the settings and release locks, the record with its password.
+- `integration/cli-commands/keep_tests.blood`: what is read before a stop, a refusal when the password cannot be read, the settings and release locks, the record with its password, and the settings of servers that wait for their turn in an update.
 - `server/visitor_tests.blood`: the key of the server with a password and without one.
 - `integration/cli-commands/build.sh --check FOLDER` runs the first group.
 
