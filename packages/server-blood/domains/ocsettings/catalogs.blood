@@ -96,10 +96,10 @@ priv fn catalog_data(dir: std.os.DirFd) -> Option<Source> needs { std.os.Libc } 
 }
 
 priv fn store_instance_edit(path: str, dev: u64, inode: u64, edit: str -> Option<str>)
-    needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
     let dir = profile_dir(path, dev, inode)?
     defer dir.close_quiet()
-    let lock = exclusive(dir, SETTINGS_LOCK)?
+    let lock = settings_lock(dir)?
     defer std.os.close_quiet(move lock)
     defer unlink_owned(dir, SETTINGS_LOCK, lock)
     let before = catalog_data(dir)?
@@ -133,7 +133,7 @@ priv fn store_instance_edit(path: str, dev: u64, inode: u64, edit: str -> Option
 /// Run inside the profile's reader mutex. Addresses that a client saw without
 /// credentials get the stored credentials back under the settings lock.
 pub fn Reader.save_catalogs(mut reader: Reader, dev: u64, inode: u64, rows: std.json.Value, public: str -> str) -> bool
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     store_instance_edit(reader.directory, dev, inode, |data| try catalog_edit(data, rows, public)) ?? return false
     true
 }

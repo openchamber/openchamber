@@ -48,7 +48,7 @@ priv fn relay_edit(data: str, expected: std.json.Value, value: std.json.Value) -
 }
 
 pub fn Reader.save_relay(reader: Reader, dev: u64, inode: u64, enabled: bool, url: str) -> bool
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let expected = field(reader.instance,"privateRelay")
     let obj = std.json.object()
     obj.push("enabled",.Bool(enabled))
