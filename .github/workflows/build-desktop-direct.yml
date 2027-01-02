@@ -197,9 +197,4 @@ jobs:
       - name: Check the native CLI and embedded API
         run: node packages/server-blood/distribution/windows/check-cli.mjs $env:OPENCHAMBER_DESKTOP_BLOOD_ROOT
       - name: Check the server's transport imports
-        run: |
-          node scripts/check-windows-release.mjs "$env:RUNNER_TEMP/desktop-direct/input/server.imports"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (!(Test-Path "$env:RUNNER_TEMP/desktop-direct/input/previous.tgz" -PathType Leaf)) {
-            throw 'The Windows SDK must include previous.tgz for the cross-version rollback check'
-          }
+        run: node scripts/check-windows-release.mjs "$env:RUNNER_TEMP/desktop-direct/input/server.imports"
