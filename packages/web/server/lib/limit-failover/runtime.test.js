@@ -63,7 +63,7 @@ describe('limit failure classification', () => {
   });
 
   it('counts OpenCode free-tier exhaustion, Console spend limits and the Go limit as quota errors', () => {
-    for (const type of ['provider.free-limit', 'provider.budget-limit', 'provider.model-budget-limit', 'provider.go-limit']) {
+    for (const type of ['provider.free-limit', 'provider.budget-limit', 'provider.model-budget-limit', 'provider.go-limit', 'provider.go-active']) {
       const report = quotaReport({ providerID: 'opencode', error: { type, message: '', body: null } });
       expect(classifyLimitFailure(report, NOW)).toEqual({ resetAt: NOW + DEFAULT_EXHAUSTION_MS });
     }
@@ -1087,6 +1087,8 @@ describe('limit failover plugin', () => {
       expect(JSON.parse(fetchMock.mock.calls[1][1].body).error.type).toBe('provider.model-budget-limit');
       await hooks.retry(retryEvent('provider.chatgpt-limit'));
       expect(JSON.parse(fetchMock.mock.calls[2][1].body).error.type).toBe('provider.chatgpt-limit');
+      await hooks.retry(retryEvent('provider.go-active'));
+      expect(JSON.parse(fetchMock.mock.calls[3][1].body).error.type).toBe('provider.go-active');
 
       const none = retryEvent();
       await hooks.retry(none);
