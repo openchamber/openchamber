@@ -31,7 +31,11 @@ const post = (path: string, body: Json, more: Partial<Ask> = {}): Ask => ({ meth
 const saved: Ask = { path: `${base}/saved?directory=${project}` };
 const file = (name: string) => `project/.openchamber/workflows/${name}.js`;
 const go = (script: string, more: Record<string, Json> = {}): Step[] => [run(script, more), act('approve')];
-const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `run-${id}`, bundled: true, skip: ['^opencode\\.managed\\.json$'], clock: more.world ? true : CLOCK, chats: [chat()], flows: true, steps: [...steps, quiet], ...more, quiet: ['source-control\\.activity', 'settings-changed', ...(more.quiet ?? [])], settings: { agentWorkflowToolEnabled: true, ...more.settings } });
+const identityJson: Json = IDENTITY;
+const relayed = { 'POST https://relay.example.com/h/sync': { json: { pending: {}, dropped: {} } } };
+const withRelay = (more: Partial<Scene>): Partial<Scene> => ({ world: relayed, ...more, files: { 'data/relay-identity.json': identityJson, ...more.files }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' }, ...more.settings } });
+const scene = (id: string, steps: Step[], given: Partial<Scene> = {}): Scene => finished(id, steps, /webhook:/.test(JSON.stringify(given.files ?? {})) && !given.world ? withRelay(given) : given);
+const finished = (id: string, steps: Step[], more: Partial<Scene>): Scene => ({ id: `run-${id}`, bundled: true, skip: ['^opencode\\.managed\\.json$'], clock: more.world ? true : CLOCK, chats: [chat()], flows: true, steps: [...steps, quiet], ...more, quiet: ['source-control\\.activity', 'settings-changed', ...(more.quiet ?? [])], settings: { agentWorkflowToolEnabled: true, ...more.settings } });
 const allow = (name: string, enabled = true): Ask[] => [
   ...(enabled ? [{ ...saved, keep: { mark: 'workflows.0.fingerprint' } }] : []),
   enabled
@@ -64,7 +68,6 @@ const HOOK = 'RelayedHook_0123456789'.slice(0, 22);
 const RELAYED = code('hooked', 'return args.trigger', ", triggers: [{ webhook: 'generic' }]");
 const registered: Ask = post('/saved/webhook/github', { directory: '/p/project', name: 'hooked' });
 const cut = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
-const identityJson: Json = IDENTITY;
 const mailbox = (script: string, secret: Json = null) => {
   const row = { key: cut('/p/project\0hooked'), directory: '/p/project', name: 'hooked' };
   return { 'data/relay-identity.json': identityJson, 'data/workflow-triggers.json': { version: 1, workflows: [{ ...row, approved: createHash('sha256').update(script).digest('hex'), queue: [] }] },
@@ -82,7 +85,6 @@ const letter = (id: string, body: string, aad = id): Json => {
   cipher.setAAD(Buffer.from(`${host}.${HOOK}.${aad}`));
   return { id, hookId: HOOK, receivedAt: 1772445600000, blob: Buffer.concat([Buffer.from([1]), raw, iv, cipher.update(Buffer.concat([size, head, Buffer.from(body)])), cipher.final(), cipher.getAuthTag()]).toString('base64url') };
 };
-const relayed = { 'POST https://relay.example.com/h/sync': { json: { pending: {}, dropped: {} } } };
 const letters = [letter('m1', '{"from":"relay"}'), letter('m2', '{"from":"someone else"}', 'other')];
 const badStartBodies: Json[] = [{}, { directory: '/p/project' }, { directory: '/p/project', name: 'missing' }, { directory: ' ', name: 'x' }, { directory: '/p/project', name: '../x' }];
 
@@ -132,7 +134,7 @@ export const scenes: Scene[] = [
   service('sentry', 'sentry-secret', { action: 'created' }, ({ body, now, hmac }) => ({ 'sentry-hook-signature': hmac('sentry-secret', body), 'sentry-hook-timestamp': seconds(now) }), { 'sentry-hook-resource': 'issue', 'request-id': 'r1' }),
   service('stripe', 'whsec_stripe', { id: 'evt_1', type: 'invoice.paid' }, ({ body, now, hmac }) => ({ 'stripe-signature': `t=${seconds(now)},v1=${hmac('whsec_stripe', `${seconds(now)}.${body}`)}` })),
   service('standard', 'whsec_c3RhbmRhcmQta2V5', { type: 'thing.made' }, ({ body, now, hmac }) => ({ 'webhook-timestamp': seconds(now), 'webhook-signature': `v1,${hmac(Buffer.from('c3RhbmRhcmQta2V5', 'base64'), `m1.${seconds(now)}.${body}`, 'base64')}` }), { 'webhook-id': 'm1' }),
-  service('linear', 'linear-secret', { type: 'Issue', action: 'create', webhookTimestamp: 1772445620000 }, ({ body, hmac }) => ({ 'linear-signature': hmac('linear-secret', body) }), { 'linear-delivery': 'l1' }),
+  service('linear', 'linear-secret', { type: 'Issue', action: 'create', webhookTimestamp: '{{now}}' }, ({ body, hmac }) => ({ 'linear-signature': hmac('linear-secret', body) }), { 'linear-delivery': 'l1' }),
   service('generic', '', { any: 'thing' }, () => ({})),
   scene('hook-reply', [...allow('hooked'), hooked, hook(comment('Look at this'), github, pushed('d1', 'issue_comment')), { runs: 'quiet', say: '"state": ?"completed"' }, { path: `${base}?directory=${project}` }, hook(comment('Done\n\n<!-- openchamber-workflow-reply -->'), github, pushed('d2', 'issue_comment')), hook({ action: 'opened' }, github, pushed('d3', 'push')), quiet, { path: `${base}?directory=${project}` }, saved],
     { files: { ...hub, 'data/relay-identity.json': identityJson, [file('hooked')]: code('hooked', "try { const said = await reply('Seen: ' + args.trigger.body.action); return said.url } catch (error) { return error.message }", ", triggers: [{ webhook: 'github' }]") }, settings: { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' } }, world: { ...relayed, 'POST https://api.github.com/repos/acme/widget/issues/4/comments': { status: 201, json: { id: 7, html_url: 'https://github.com/acme/widget/issues/4#issuecomment-7' } } } }),

@@ -14,7 +14,7 @@ Options: `--only <regexp>`, `--jobs <n>`, `--out <file with every difference>`, 
 
 ## What the fields of a scene mean
 
-- `keep` names values of an answer for later steps, which write them as `{{name}}`. The path looks like `session.items.0.id`.
+- `keep` names values of an answer for later steps, which write them as `{{name}}`. The path looks like `session.items.0.id`. A body value of `"{{now}}"` becomes the current time as a number.
 - `later` does not wait for the answer. A later `{ answer: name }` step collects it.
 - `till` asks again until the answer, as text, matches, because what it shows comes a moment after another request.
 - `runs: 'quiet'` waits until every workflow run is over or waits for an agent, a person or its turn to report. `say` is what their files say once the step is over.
@@ -140,6 +140,8 @@ For leads also:
 ### `scenes/workflows/runs.ts`
 
 - `run-hook-github` and the other public-service hook scenes use the scene clock because the stand-in's certificates are dated today, and the `run-*` scenes ignore `source-control.activity` because activity of a folder belongs to the group of Git.
+- Every scene with a webhook has the relay of the stand world, `relay.example.com`, and the real clock. With the fixed clock the old server refuses the certificate of the stand, which is dated today, and only says "fetch failed".
+- The number of a server process is not compared, only whether there is one: Blood runs under a supervisor that restarts it after a crash, so its number differs. The `threads` step counts the server, not its supervisor.
 - `run-by-the-clock`, `run-clock-and-a-changed-file`, `run-hook-github` and other `run-*` scenes that call `allow` send the saved fingerprint because the panel turns a file on in the version it showed.
 - `run-hook-gitlab`, `run-hook-sentry`, `run-hook-stripe`, `run-hook-standard`, `run-hook-linear` and `run-hook-generic`: each service scene sends its event signed as that service signs it, with a wrong key, without a signature, and with an old time.
 - `run-hook-*`: the relay is asked when the switch goes on, and what it said shows a moment later, so the address is read with `till`.
