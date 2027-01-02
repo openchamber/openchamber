@@ -26,9 +26,9 @@ test "a full journal gives up the chat that is idle the longest" {
     for i in 0..200 { journal.entries.push(Entry { parent:"ses_lead",child:"ses_$i",cursor:"msg_${1000+i}",follow:true,standing:.Some(new_standing()) }) }
     let running: Set<str> = Set.new()
     let _ = running.insert("ses_0")
-    journal.make_room(running)
+    journal.make_room(running) { child, _ => child == "ses_1" }
     assert journal.entries.len() == 199 && !journal.full()
-    assert journal.entries[0].child == "ses_0" && journal.entries[1].child == "ses_2"
+    assert journal.entries[0].child == "ses_0" && journal.entries[1].child == "ses_1" && journal.entries[2].child == "ses_3"
 }
 
 test "answers the old server held are read again from the chat" {
@@ -67,4 +67,10 @@ test "a last message the old server had ready is still sent" {
     journal.import_old(rows)
     let kept = Journal.decode(journal.encode()) ?? fail std.NotFound {}
     assert kept.entries.len() == 1 && kept.entries[0].idle == "@end" && !kept.entries[0].follow
+}
+
+test "an answer nobody read yet is seen, a compaction or a turn that still runs is not one" {
+    assert turn_after(std.json.Value.parse(r#"[{"type":"idle","id":"two"},{"type":"assistant"},{"type":"user"},{"type":"idle","id":"one"}]"#)?)
+    assert !turn_after(std.json.Value.parse(r#"[{"type":"idle","id":"two"},{"type":"compaction"},{"type":"idle","id":"one"}]"#)?)
+    assert !turn_after(std.json.Value.parse(r#"[{"type":"assistant"},{"type":"user"},{"type":"idle","id":"one"}]"#)?)
 }

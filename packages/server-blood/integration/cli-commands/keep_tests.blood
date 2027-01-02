@@ -1,0 +1,268 @@
+namespace occli
+
+priv fn keep_env(pairs: [(str, str)]) -> std.sys.EnvMap {
+    let m = std.sys.EnvMap.empty()
+    for (k, v) in pairs { m = m.set(k.clone(), v.clone()) ?? std.sys.EnvMap.empty() }
+    m
+}
+
+priv fn keep_instance(port: u64, has_ui_password: bool) -> Instance {
+    Instance {
+        port,
+        pid: .None,
+        host: .Some("127.0.0.1"),
+        address: "127.0.0.1",
+        protected: false,
+        pid_file_path: "",
+        instance_file_path: "",
+        mtime: 0,
+        started_at: 0.0,
+        launch_mode: "daemon",
+        runtime: "web",
+        source: "test",
+        api_only: false,
+        has_ui_password,
+        ui_password: .None,
+        launch_env: std.json.Value.Null,
+    }
+}
+
+priv fn keep_success_script() -> str {
+    r#"#!/bin/sh
+LOG="${0}.log"
+{
+  printf 'ARGS:'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+  printf 'PW:%s\n' "${OPENCHAMBER_UI_PASSWORD-<unset>}"
+  printf 'PWFILE:%s\n' "${OPENCHAMBER_UI_PASSWORD_FILE-<unset>}"
+  printf 'HOST:%s\n' "${OPENCODE_HOST-<unset>}"
+} >> "$LOG"
+if [ "$1" = "--launch-settings" ]; then
+  printf '%s\0' '-OPENCHAMBER_UI_PASSWORD_FILE' 'OPENCHAMBER_UI_PASSWORD=secret-of-server' '-OPENCODE_HOST' 'api-only'
+  exit 0
+fi
+exit 0
+"#.clone()
+}
+
+priv fn keep_exit3_script() -> str {
+    r#"#!/bin/sh
+LOG="${0}.log"
+{
+  printf 'ARGS:'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$LOG"
+if [ "$1" = "--launch-settings" ]; then
+  exit 3
+fi
+exit 0
+"#.clone()
+}
+
+priv fn keep_exit1_script() -> str {
+    r#"#!/bin/sh
+exit 1
+"#.clone()
+}
+
+test "keep launch settings start server from kept values" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-keep")?
+        defer temp.close_quiet()
+        let script = temp.join("fake-openchamber")?
+        let log = "${script}.log"
+        oc_write_file(script.clone(), keep_success_script(), 0o755)?
+        let instance = keep_instance(47441, true)
+        let env = keep_env([("OPENCHAMBER_CLI_PROGRAM", script.clone())])
+        let kept = provide { std.sys.Env.Fixed(move env) } {
+            try { keep_launch(instance)? } catch {
+                CliError { .. } => {
+                    assert false
+                    instance.clone()
+                }
+            }
+        }
+        assert kept.kept.len() == 4
+        assert kept.kept[0] == "-OPENCHAMBER_UI_PASSWORD_FILE"
+        assert kept.kept[1] == "OPENCHAMBER_UI_PASSWORD=secret-of-server"
+        assert kept.kept[2] == "-OPENCODE_HOST"
+        assert kept.kept[3] == "api-only"
+        oc_write_file(log.clone(), "", 0o600)?
+        let serve_env = keep_env([
+            ("OPENCHAMBER_CLI_PROGRAM", script.clone()),
+            ("OPENCHAMBER_UI_PASSWORD", "caller-password".clone()),
+            ("OPENCHAMBER_UI_PASSWORD_FILE", "caller-file".clone()),
+            ("OPENCODE_HOST", "caller-host".clone()),
+        ])
+        let started = provide { std.sys.Env.Fixed(move serve_env) } {
+            native_serve_kept(kept.clone())
+        }
+        assert started.code == .Some(0)
+        let text = std.sys.Fs.read_text(log.clone())?
+        assert text.contains("ARGS: serve --port=47441 --host=127.0.0.1 --api-only --quiet\n")
+        assert text.contains("PW:secret-of-server\n")
+        assert text.contains("PWFILE:<unset>\n")
+        assert text.contains("HOST:<unset>\n")
+        assert !text.contains("caller-password") && !text.contains("caller-host")
+        for line in text.lines() {
+            if line.starts_with("ARGS:") {
+                assert !line.contains("secret-of-server")
+                assert !line.contains("--ui-password")
+                assert line.contains("--api-only")
+            }
+        }
+    }
+}
+
+test "keep launch fails when launch settings exits 3" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-keep")?
+        defer temp.close_quiet()
+        let script = temp.join("fake-openchamber")?
+        let log = "${script}.log"
+        oc_write_file(script.clone(), keep_exit3_script(), 0o755)?
+        let instance = keep_instance(47442, false)
+        let env = keep_env([("OPENCHAMBER_CLI_PROGRAM", script.clone())])
+        let result = provide { std.sys.Env.Fixed(move env) } {
+            try keep_launch(instance)
+        }
+        match result {
+            .Ok(_) => assert false,
+            .Err(error) => {
+                assert error.exit_code == 1
+                assert error.message.contains("47442")
+            }
+        }
+        let text = std.sys.Fs.read_text(log.clone())?
+        assert text.contains("ARGS: --launch-settings 47442\n")
+        assert !text.contains("serve")
+    }
+}
+
+test "keep launch exit 1 depends on saved password" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-keep")?
+        defer temp.close_quiet()
+        let script = temp.join("fake-openchamber")?
+        oc_write_file(script.clone(), keep_exit1_script(), 0o755)?
+        let env = keep_env([("OPENCHAMBER_CLI_PROGRAM", script.clone())])
+        let saved = keep_instance(47451, true)
+        let failed = provide { std.sys.Env.Fixed(move env) } {
+            try keep_launch(saved)
+        }
+        match failed {
+            .Ok(_) => assert false,
+            .Err(error) => {
+                assert error.exit_code == 1
+                assert error.message.contains("47451")
+            }
+        }
+        let env2 = keep_env([("OPENCHAMBER_CLI_PROGRAM", script.clone())])
+        let unsaved = keep_instance(47452, false)
+        let result = provide { std.sys.Env.Fixed(move env2) } {
+            try keep_launch(unsaved)
+        }
+        match result {
+            .Err(_) => assert false,
+            .Ok(out) => assert out.kept.is_empty(),
+        }
+    }
+}
+
+test "keep replace file writes text, mode and follows link" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-keep")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let file = temp.join("settings.json")?
+        oc_write_file(file.clone(), "old", 0o644)?
+        oc_replace_file(file.clone(), "new-text", 0o600)?
+        assert std.sys.Fs.read_text(file.clone())? == "new-text"
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file.clone()))?
+        assert (st.mode.to_u32() & 0o777) == 0o600
+        let target = temp.join("target.json")?
+        let link = temp.join("link.json")?
+        oc_write_file(target.clone(), "before-link", 0o644)?
+        std.sys.Fs.symlink(target.clone(), link.clone())?
+        oc_replace_file(link.clone(), "via-link", 0o600)?
+        let link_st = std.sys.Fs.lstat(link.clone())?
+        assert link_st.kind == .Symlink
+        assert std.sys.Fs.read_text(link.clone())? == "via-link"
+        assert std.sys.Fs.read_text(target.clone())? == "via-link"
+        let target_st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target.clone()))?
+        assert (target_st.mode.to_u32() & 0o777) == 0o600
+        let entries = std.sys.Fs.list(dir.clone())?
+        for entry in entries {
+            assert !entry.name.contains(".tmp-")
+        }
+    }
+}
+
+test "keep lock file takes free, released and dead pid" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-keep")?
+        defer temp.close_quiet()
+        let free_path = temp.join("free.lock")?
+        assert oc_lock_file(free_path.clone())
+        assert std.sys.Fs.read_text(free_path.clone())?.contains("\"pid\":${std.sys.Process.pid()}")
+        let released_path = temp.join("released.lock")?
+        oc_write_file(released_path.clone(), "{\"released\":true}", 0o600)?
+        assert oc_lock_file(released_path.clone())
+        assert std.sys.Fs.read_text(released_path.clone())? != "{\"released\":true}"
+        let here = std.sys.Env.hostname() ?? ""
+        assert !here.is_empty()
+        let dead_path = temp.join("dead.lock")?
+        let dead_text = "{\"pid\":9999999,\"host\":${json_quote(here.clone())},\"at\":0,\"nonce\":\"dead\"}"
+        oc_write_file(dead_path.clone(), dead_text, 0o600)?
+        assert oc_lock_file(dead_path.clone())
+        assert std.sys.Fs.read_text(dead_path.clone())?.contains("\"pid\":${std.sys.Process.pid()}")
+    }
+}
+
+test "keep release lock names the place it cannot write" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-keep")?
+        defer temp.close_quiet()
+        oc_write_file(temp.join("plain")?, "", 0o600)?
+        let lock_path = "${temp.join("plain")?}/update.lock"
+        let lock = release_lock_new(lock_path.clone())
+        match try release_lock_acquire(mut lock) {
+            .Ok(_) => assert false,
+            .Err(error) => {
+                assert error.exit_code == 1
+                assert error.message.contains(lock_path)
+            }
+        }
+    }
+}
+
+priv fn record_start(native: str, home: str, extra: str, port: str) -> NativeResult needs { std.sys.Process } {
+    provide { std.sys.Env.Fixed(keep_env([("OPENCHAMBER_CLI_PROGRAM", native.clone())])) } {
+        run_native(["serve", "--foreground", "--port=$port", "--host=0.0.0.0"],
+            .Some(["HOME=$home", "PATH=/usr/bin:/bin", extra.clone()]))
+    }
+}
+
+// The old command reads the password of a server from this record when it restarts or updates it. After a
+// rollback or beside a second installation a record without one brought the server back open to everybody.
+test "the record of a server keeps its password where the old command reads it" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-record")?
+        defer temp.close_quiet()
+        let native = std.sys.Env.var("OCCLI_NATIVE") ?? ""
+        assert !native.is_empty()
+        let secret = "inv\"ented\\pass"
+        oc_write_file(temp.join("pw")?, secret.clone(), 0o600)?
+        let typed = record_start(native, temp.path(), "OPENCHAMBER_UI_PASSWORD=$secret", "47451")
+        assert typed.code == .Some(0) && typed.stdout.contains("1 -rw-------\n")
+        let record = std.json.Value.parse(typed.stdout[(typed.stdout.find("{\"port\"") ?? 0)..typed.stdout.len()].clone())?
+        assert json_bool(record, "hasUiPassword") == .Some(true)
+        assert json_str(record, "host") == .Some("0.0.0.0")
+        assert json_str(record, "uiPassword") == .Some(secret.clone())
+        // The server reads a file again at every start, and so does the old command.
+        let filed = record_start(native, temp.path(), "OPENCHAMBER_UI_PASSWORD_FILE=${temp.join("pw")?}", "47452")
+        assert filed.code == .Some(0) && filed.stdout.contains("\"OPENCHAMBER_UI_PASSWORD_FILE\":") && !filed.stdout.contains("uiPassword\":")
+    }
+}

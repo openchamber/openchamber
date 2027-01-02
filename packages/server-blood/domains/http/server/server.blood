@@ -85,6 +85,7 @@ priv struct ServerControl {
     priv applied_gen: std.sync.Atomic<u64>,
     priv waker: std.sync.Mutex<OffloadWake>,
     priv finished: std.sync.WaitFlag,
+    priv stop_signal: std.sync.Atomic<u8>,
 }
 
 priv fn server_control_new(move bound: BoundAddr) -> ServerControl {
@@ -95,11 +96,12 @@ priv fn server_control_new(move bound: BoundAddr) -> ServerControl {
         applied_gen: std.sync.Atomic.new<u64>(0u64),
         waker: std.sync.Mutex.new<OffloadWake>(OffloadWake.none()),
         finished: std.sync.WaitFlag.new(),
+        stop_signal: std.sync.Atomic.new<u8>(0u8),
     }
 }
 
 priv fn server_control_drop(move c: ServerControl) {
-    let ServerControl { bound: _, state: _, generation: _, applied_gen: _, waker, finished } = move c
+    let ServerControl { bound: _, state: _, generation: _, applied_gen: _, waker, finished, stop_signal: _ } = move c
     std.sync.Mutex.into_inner<OffloadWake>(move waker).release()
     finished.close()
 }
@@ -283,6 +285,20 @@ pub fn ServerHandle.shutdown(h: ServerHandle) {
     h.wake()
 }
 
+/// The signal that ended the server: 1 SIGHUP, 2 SIGINT, 3 SIGQUIT, 15 SIGTERM, 12 SIGUSR2,
+/// or 0 when it ended without a signal.
+pub fn ServerHandle.stop_signal(h: ServerHandle) -> u8 {
+    std.sync.Shared.with<ServerControl, u8>(h.inner, |c: ServerControl| -> u8 {
+        c.stop_signal.load(std.sync.Ordering.Acquire)
+    })
+}
+
+priv fn server_handle_set_stop_signal(h: ServerHandle, code: u8) {
+    std.sync.Shared.with<ServerControl, ()>(h.inner, |c: ServerControl| {
+        c.stop_signal.store(code, std.sync.Ordering.Release)
+    })
+}
+
 /// Parks up to `timeout_ns` nanoseconds (using 0 FDs via `std.sync.WaitFlag`) until the server
 /// exits, returning `true` when finished or `false` on timeout.
 pub fn ServerHandle.wait_timeout(h: ServerHandle, timeout_ns: u64) -> bool {
@@ -447,12 +463,16 @@ priv layer LiveServerSignals(signals: std.sys.SignalWatcher): ServerSignalOps ne
     }
     fn drain(handle: ServerHandle) fails { std.sys.IoError } {
         while !std.tasks.scope_cancelled() && std.sys.Signals.try_recv(signals)? is .Some(sig) {
-            match sig {
-                std.sys.Signal.Hup => {
-                    let _ = server_handle_bump_generation(handle)
-                },
-                _ => server_handle_mark_stopping(handle),
+            let code: u8 = match sig {
+                std.sys.Signal.Hup => 1,
+                std.sys.Signal.Int => 2,
+                std.sys.Signal.Quit => 3,
+                std.sys.Signal.Term => 15,
+                std.sys.Signal.Usr2 => 12,
+                _ => 0,
             }
+            if code != 0 { server_handle_set_stop_signal(handle, code) }
+            server_handle_mark_stopping(handle)
         }
     }
 }
@@ -1069,10 +1089,8 @@ pub fn BoundServer.run(move s: BoundServer) needs { Exchange, Ticker, SseHub, Wo
     }
 }
 
-/// Like [[BoundServer.run]], also watching `signals`: `SIGHUP` bumps `generation` (matching
-/// [[ServerHandle.reload]]) and recompiles [[Exchange.routes]] without draining (leaving
-/// [[ServerHandle.applied_generation]] unchanged on [[RouteConflict]]), while any other watched
-/// signal (such as `SIGINT` or `SIGTERM`) clears readiness and triggers graceful drain.
+/// Like [[BoundServer.run]], also watching `signals`: any watched signal (such as `SIGINT`,
+/// `SIGTERM` or `SIGHUP`) clears readiness and triggers graceful drain, as the old server did.
 /// Always runs on the `Poll` [[Reactor]] rather than `io_uring` on Linux.
 pub fn BoundServer.run_on_signals(move s: BoundServer, signals: std.sys.SignalWatcher) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, RouteConflict } {
     provide { LiveServerSignals(signals), TcpServerAccept } {

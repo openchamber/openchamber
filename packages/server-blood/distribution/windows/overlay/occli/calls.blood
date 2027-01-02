@@ -1,0 +1,11 @@
+namespace occli
+
+pub fn native_write(pipe: u64, bytes: [u8]) -> i32 { std.os.occli_write(pipe, bytes) }
+
+pub fn native_wait_key(timeout_ms: u32) -> i32 { std.os.occli_wait_key(timeout_ms) }
+
+pub fn native_raw(mode: i64) -> i64 { std.os.occli_raw(mode) }
+
+pub fn native_columns() -> u32 { std.os.occli_columns() }
+
+pub fn native_route_address() -> u32 { std.os.occli_route_address() }

@@ -42,6 +42,8 @@ typedef struct {
     Password password;
     // A server of the older Node version, see web.h.
     bool web, foreground, web_env;
+    // Nothing in the record says whether it has a password.
+    bool bare;
     char *web_password;
 } Running;
 
@@ -87,19 +89,12 @@ static void make_tree(const char *path, const char *error) {
     if (!make_folders(path)) fail(error);
 }
 
-// The profile holds secrets, so one that is ours gets the mode of a new one.
+// A new folder is private. One that exists keeps its mode, as web left it.
 static void own_profile(void) {
     char real[PATH_MAX];
-    struct stat s;
     make_tree(data_dir, "Cannot create the data directory");
     if (!realpath(data_dir, real)) fail("Cannot resolve the data directory");
     strcpy(data_dir, real);
-    // A data folder around the home is more than a profile.
-    const char *home = getenv("HOME");
-    char own[PATH_MAX];
-    size_t n = strlen(data_dir);
-    if (home && realpath(home, own) && !strncmp(own, data_dir, n) && (!own[n] || own[n] == '/')) return;
-    if (!stat(data_dir, &s) && s.st_uid == geteuid() && (s.st_mode & 07777) != 0700) chmod(data_dir, 0700);
 }
 
 static char *cli_path(void) {
@@ -186,19 +181,23 @@ static void journal(Record *rec) {
     save(profile, name, rec, rec->version == 1 ? offsetof(Record, env) : sizeof *rec);
 }
 
-static void web_files(const Record *rec, bool remove) {
-    char pid[64], options[1024 + 6 * host_bytes + 6 * (sizeof rec->env.values + PATH_MAX)], names[2][64], buf[sizeof options];
-    int port = rec->port;
-    snprintf(names[0], sizeof names[0], "openchamber-%d.json", port);
-    snprintf(names[1], sizeof names[1], "openchamber-%d.pid", port);
-    snprintf(pid, sizeof pid, "%d", rec->pid);
-    FILE *out = fmemopen(options, sizeof options, "w");
+static char *resume_password(const Record *rec);
+
+// The daemon's record as web wrote it, so the Node command can take the server over. Like there, its password is in it.
+static char *web_record(const Record *rec, const char *password) {
+    char *text = NULL;
+    size_t size;
+    FILE *out = open_memstream(&text, &size);
     if (!out) fail("Cannot prepare launch settings");
-    fprintf(out,
-        "{\"port\":%d,\"host\":", port);
+    fprintf(out, "{\"port\":%d,\"host\":", rec->port);
     oc_quote_to(out, rec->host, strlen(rec->host));
-    fprintf(out, ",\"launchMode\":\"daemon\",\"hasUiPassword\":%s,"
-        "\"apiOnly\":%s,\"startedAt\":%lld,\"launchEnv\":{",
+    fputs(",\"launchMode\":\"daemon\",", out);
+    if (password) {
+        fputs("\"uiPassword\":", out);
+        oc_quote_to(out, password, strlen(password));
+        fputc(',', out);
+    }
+    fprintf(out, "\"hasUiPassword\":%s,\"apiOnly\":%s,\"startedAt\":%lld,\"launchEnv\":{",
         rec->version >= protected_launch ? "true" : "false", rec->api_only ? "true" : "false", rec->started);
     if (rec->version >= 2) write_local(out, &rec->env);
     if (*rec->password_file) {
@@ -208,13 +207,37 @@ static void web_files(const Record *rec, bool remove) {
     }
     fputs("}}", out);
     if (ferror(out) || fclose(out)) fail("Cannot encode launch settings");
-    const char *values[] = {options, pid};
+    return text;
+}
+
+static bool drop_password(char *text) {
+    char *at = strstr(text, "\"uiPassword\":\""), *end = at ? at + 14 : NULL;
+    while (end && *end && *end != '"') end += *end == '\\' && end[1] ? 2 : 1;
+    if (!end || strncmp(end, "\",", 2)) return false;
+    memmove(at, end + 2, strlen(end + 2) + 1);
+    return true;
+}
+
+static void web_files(const Record *rec, bool remove) {
+    static char buf[1 << 20];
+    char pid[64], names[2][64];
+    snprintf(names[0], sizeof names[0], "openchamber-%d.json", rec->port);
+    snprintf(names[1], sizeof names[1], "openchamber-%d.pid", rec->port);
+    snprintf(pid, sizeof pid, "%d", rec->pid);
+    // The key of a running server opens its password, a file of its own is read at every start.
+    bool secret = rec->version == recoverable_launch && !*rec->password_file;
+    char *values[] = {web_record(rec, NULL), pid};
     bool missing[2];
     for (int i = 0; i < 2; ++i) {
-        int n = read_file(registry, names[i], buf, sizeof buf);
+        int n = read_file(registry, names[i], buf, sizeof buf - 1);
+        buf[n > 0 ? n : 0] = 0;
         missing[i] = n < 0;
-        if (!missing[i] && (n != (int)strlen(values[i]) || memcmp(values[i], buf, n))) {
-            if (remove) return;
+        bool kept = !i && !missing[i] && drop_password(buf);
+        if (!missing[i] && (strcmp(values[i], buf) || (!remove && !i && kept != secret))) {
+            if (remove) {
+                free(values[0]);
+                return;
+            }
             missing[i] = true;
         }
     }
@@ -222,9 +245,14 @@ static void web_files(const Record *rec, bool remove) {
         for (int i = 1; i >= 0; --i)
             if (!missing[i] && unlinkat(registry, names[i], 0)) fail("Cannot clear web registry");
     } else {
+        if (missing[0] && secret) {
+            free(values[0]);
+            values[0] = web_record(rec, resume_password(rec));
+        }
         for (int i = 0; i < 2; ++i)
             if (missing[i]) save(registry, names[i], values[i], strlen(values[i]));
     }
+    free(values[0]);
 }
 
 static void forget(const Record *rec) {
@@ -343,9 +371,7 @@ static int log_file(int port, bool create) {
     }
     int fd = openat(logs, name, O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|
                     (create ? O_CREAT|O_APPEND|O_RDWR : O_RDONLY), 0600);
-    // Web left its logs with the mode of the shell it was started from.
     if (fd < 0 || fstat(fd, &s) || !S_ISREG(s.st_mode)) fail("Invalid log file");
-    if (create && s.st_uid == geteuid() && (s.st_mode & 077)) fchmod(fd, 0600);
     return fd;
 }
 

@@ -1,0 +1,19 @@
+namespace std;
+@target(os: "windows")
+priv shareable extern service OccliNative {
+    fn write(pipe: u64, bytes: [u8]) -> i32 = "occli_write";
+    fn wait_key(timeout_ms: u32) -> i32 = "occli_wait_key";
+    fn raw(mode: i64) -> i64 = "occli_raw";
+    fn columns() -> u32 = "occli_columns";
+    fn route_address() -> u32 = "occli_route_address";
+}
+/// Fixed symbol from occli. Windows only.
+pub fn std.os.occli_write(pipe: u64, bytes: [u8]) -> i32 { provide { OccliNative } { OccliNative.write(pipe, bytes) } }
+/// Fixed symbol from occli. Windows only.
+pub fn std.os.occli_wait_key(timeout_ms: u32) -> i32 { provide { OccliNative } { OccliNative.wait_key(timeout_ms) } }
+/// Fixed symbol from occli. Windows only.
+pub fn std.os.occli_raw(mode: i64) -> i64 { provide { OccliNative } { OccliNative.raw(mode) } }
+/// Fixed symbol from occli. Windows only.
+pub fn std.os.occli_columns() -> u32 { provide { OccliNative } { OccliNative.columns() } }
+/// Fixed symbol from occli. Windows only.
+pub fn std.os.occli_route_address() -> u32 { provide { OccliNative } { OccliNative.route_address() } }

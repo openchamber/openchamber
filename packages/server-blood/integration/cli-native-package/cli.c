@@ -32,6 +32,8 @@ static const char *host_text(const char *value);
 #include "web.h"
 #include "probe.h"
 #include "password.h"
+// The caller's. The files of this program are private, those of the server and of npm follow the person.
+static mode_t own_umask;
 #include "commands.h"
 
 static bool protected_ui(void) {
@@ -132,7 +134,8 @@ static Password prepare_password(const char *file, const char *arg, const char *
             value = arg ? generated : NULL;
         }
     } else if (previous && previous->version == protected_launch) {
-        fail("Restart of an older instance requires --ui-password or OPENCHAMBER_UI_PASSWORD");
+        fail("The password of the running server could not be read. Nothing was stopped. "
+             "Pass it with --ui-password or OPENCHAMBER_UI_PASSWORD.");
     }
     Password password = {.file = file, .sealed = -1};
     if (value) {
@@ -282,6 +285,7 @@ static int launch(int port, const char *host, bool api_only, const LocalEnv *env
         if (oc_close_from(password->sealed >= 0 ? restart_fd + 1 : 3)) _exit(126);
 #endif
         restore_local(&rec.env);
+        umask(own_umask);
         execl(launcher, launcher, "--port", number, NULL);
         _exit(127);
     }
@@ -314,22 +318,37 @@ static int launch(int port, const char *host, bool api_only, const LocalEnv *env
     return ok ? pid : 0;
 }
 
-// web's record of a foreground server. The next command clears it once the process is gone. The password
-// stays out of it: the other commands read it from the environment of the process, see process_env.
-static void record_foreground(int port, const char *host, bool protected, bool api_only) {
-    char name[64], text[host_bytes * 6 + 256];
-    FILE *out = fmemopen(text, sizeof text, "w");
+// web's record of a foreground server. The next command clears it once the process is gone.
+static void record_foreground(int port, const char *host, const Password *password, const char *file, bool api_only) {
+    char *text = NULL, pid[16], name[64];
+    size_t size;
+    LocalEnv env = {0};
+    capture_local(&env);
+    FILE *out = open_memstream(&text, &size);
     if (!out) fail("Cannot prepare launch settings");
     fprintf(out, "{\"port\":%d,\"host\":", port);
     oc_quote_to(out, host, strlen(host));
-    fprintf(out, ",\"launchMode\":\"foreground\",\"hasUiPassword\":%s,\"apiOnly\":%s,\"startedAt\":%lld}",
-            protected ? "true" : "false", api_only ? "true" : "false", (long long)time(NULL) * 1000);
+    fputs(",\"launchMode\":\"foreground\",", out);
+    if (password->value && !file) {
+        fputs("\"uiPassword\":", out);
+        oc_quote_to(out, password->value, strlen(password->value));
+        fputc(',', out);
+    }
+    fprintf(out, "\"hasUiPassword\":%s,\"apiOnly\":%s,\"startedAt\":%lld,\"launchEnv\":{",
+            password->value ? "true" : "false", api_only ? "true" : "false", (long long)time(NULL) * 1000);
+    write_local(out, &env);
+    if (file) {
+        fprintf(out, "%s\"OPENCHAMBER_UI_PASSWORD_FILE\":", env.present ? "," : "");
+        oc_quote_to(out, file, strlen(file));
+    }
+    fputs("}}", out);
     if (ferror(out) || fclose(out)) fail("Cannot encode launch settings");
     snprintf(name, sizeof name, "openchamber-%d.json", port);
-    save(registry, name, text, strlen(text));
-    snprintf(text, sizeof text, "%d", getpid());
+    save(registry, name, text, size);
+    free(text);
+    snprintf(pid, sizeof pid, "%d", getpid());
     snprintf(name, sizeof name, "openchamber-%d.pid", port);
-    save(registry, name, text, strlen(text));
+    save(registry, name, pid, strlen(pid));
 }
 
 // --quiet prints the port once the server listens, and sends its output to the log.
@@ -442,6 +461,8 @@ static size_t discover(Running **items, int target) {
         }
         int fd = lookup((*items)[i].record.port, &record);
         if (fd >= 0) (*items)[alive++] = (Running){.record=record, .fd=fd};
+        // The record beside the log still tells about a running server whose own one is damaged.
+        else if (web_lookup((*items)[i].record.port, &web) >= 0) (*items)[alive++] = web;
     }
     return alive;
 }
@@ -483,6 +504,49 @@ static const char *host_text(const char *value) {
     return copy;
 }
 
+// A damaged record looks like one of a server without a password, and only the server knows better.
+static bool locked(const Running *live, const char *known) {
+    char answer[1024] = "";
+    const Record *rec = &live->record;
+    if (known || *rec->password_file) return false;
+    if (rec->version >= protected_launch) return true;
+    if (ask(rec->port, rec->host, "GET /auth/session", answer, sizeof answer)) return false;
+    return live->bare || !strncmp(answer, "HTTP/1.1 401", 12);
+}
+
+static const char *kept_password(const Running *live) {
+    const Record *rec = &live->record;
+    char generated[17] = "";
+    if (live->web_password) return live->web_password;
+    // web kept none for a server whose password comes from a file.
+    if (!*rec->password_file && rec->version == recoverable_launch)
+        return prepare_password(NULL, NULL, NULL, rec, generated).value;
+    if (live->foreground && !process_env(rec->pid, "OPENCHAMBER_LOCAL_PASSWORD_FROM"))
+        return process_env(rec->pid, "OPENCHAMBER_LOCAL_UI_PASSWORD");
+    return NULL;
+}
+
+// What `update` needs to start a server again after it was stopped: "NAME=value" to set, "-NAME" to unset and
+// "api-only", each ended by a zero byte. 3 when the server has a password that cannot be read.
+static int print_kept(const Running *live, const char *known) {
+    const Record *rec = &live->record;
+    const char *values[key_count];
+    // As in web, a server that comes back without a password of its own takes the one of the person's shell.
+    const char *shell = getenv("OPENCHAMBER_UI_PASSWORD");
+    if (!(shell && *shell) && locked(live, known)) return 3;
+    if (live->web ? live->web_env : rec->version != 1) {
+        unpack_local(&rec->env, values);
+        for (unsigned i = 0; i < key_count; ++i)
+            printf(values[i] ? "%s%s=%s%c" : "%s%s%s%c", values[i] ? "" : "-", local_keys[i], values[i] ? values[i] : "", 0);
+        if (!*rec->password_file) printf("-OPENCHAMBER_UI_PASSWORD_FILE%c", 0);
+    }
+    if (*rec->password_file) printf("-OPENCHAMBER_UI_PASSWORD%cOPENCHAMBER_UI_PASSWORD_FILE=%s%c", 0, rec->password_file, 0);
+    else if (known) printf("-OPENCHAMBER_UI_PASSWORD_FILE%cOPENCHAMBER_UI_PASSWORD=%s%c", 0, known, 0);
+    printf("-OPENCHAMBER_LOCAL_UI_PASSWORD%c", 0);
+    if (rec->api_only) printf("api-only%c", 0);
+    return 0;
+}
+
 // What a server gave its own children is not the choice of the person in a terminal it opened.
 static void drop_injected(void) {
     const char *list = getenv("OPENCHAMBER_INJECTED_ENV");
@@ -490,11 +554,13 @@ static void drop_injected(void) {
     for (char *name = copy ? strtok_r(copy, ",", &rest) : NULL; name; name = strtok_r(NULL, ",", &rest))
         if (!strchr(name, '=')) unsetenv(name);
     if (copy) unsetenv("OPENCHAMBER_INJECTED_ENV");
+    unsetenv("OPENCHAMBER_CLI_PROGRAM");
+    unsetenv("OPENCHAMBER_CLI_FOREGROUND");
     free(copy);
 }
 
 int main(int argc, char **argv) {
-    umask(077);
+    own_umask = umask(077);
     drop_injected();
 #ifdef __APPLE__
     unsetenv("OPENCHAMBER_CLI_CONTROL");
@@ -522,6 +588,7 @@ int main(int argc, char **argv) {
         validate_launch(port);
         char number[16];
         snprintf(number, sizeof number, "%d", port);
+        umask(own_umask);
         execl(launcher, launcher, "--port", number, NULL);
         fail("Cannot start development server");
     }
@@ -549,9 +616,21 @@ int main(int argc, char **argv) {
         puts("]");
         return 0;
     }
+    // The entry of the npm package waits for these when an old `openchamber update` starts it beside them.
+    if (argc == 2 && !strcmp(argv[1], "--older-servers")) {
+        resolve_data_dir();
+        home_folder();
+        paths();
+        Running *live = NULL;
+        size_t count = discover(&live, -1);
+        for (size_t i = 0; i < count; ++i)
+            if (!signs_place(live[i].record.pid)) printf("%d\n", live[i].record.pid);
+        return 0;
+    }
     // The password a running server was started with, for the program of the other commands to sign in.
     // It goes to that program only, never to a terminal.
-    if (argc == 3 && !strcmp(argv[1], "--launch-password")) {
+    bool kept = argc == 3 && !strcmp(argv[1], "--launch-settings");
+    if (kept || (argc == 3 && !strcmp(argv[1], "--launch-password"))) {
         struct stat pipe;
         int port = parse_port(argv[2]);
         if (fstat(1, &pipe) || S_ISREG(pipe.st_mode) || S_ISCHR(pipe.st_mode)) fail("This is not a command");
@@ -560,14 +639,8 @@ int main(int argc, char **argv) {
         paths();
         Running *live = NULL;
         if (!discover(&live, port)) return 1;
-        const Record *rec = &live->record;
-        char generated[17] = "";
-        const char *known = live->web_password;
-        // web kept none for a server whose password comes from a file.
-        if (!known && !*rec->password_file && rec->version == recoverable_launch)
-            known = prepare_password(NULL, NULL, NULL, rec, generated).value;
-        if (!known && live->foreground && !process_env(rec->pid, "OPENCHAMBER_LOCAL_PASSWORD_FROM"))
-            known = process_env(rec->pid, "OPENCHAMBER_LOCAL_UI_PASSWORD");
+        const char *known = kept_password(live);
+        if (kept) return print_kept(live, known);
         if (!known) return 1;
         fputs(known, stdout);
         return 0;
@@ -699,7 +772,12 @@ int main(int argc, char **argv) {
                 if (*generated) printf("Generated UI password: %s\nSave this password — it is not shown again.\n", generated);
                 fflush(stdout);
             }
-            record_foreground(port, bind_host, selected.value != NULL, api_only);
+            // The entry of the npm package is web's server itself: the command that runs it keeps the record.
+            if (getenv("OPENCHAMBER_SERVER_ENTRY")) unsetenv("OPENCHAMBER_SERVER_ENTRY");
+            else {
+                record_foreground(port, bind_host, &selected, file, api_only);
+                setenv("OPENCHAMBER_CLI_FOREGROUND", "1", 1);
+            }
             if (oc.quiet) quiet_foreground(port, bind_host, generated);
             // web kept no password that came from a file for the other commands.
             if (setenv("OPENCHAMBER_FOREGROUND_BIND", bind_host, 1) ||
@@ -712,6 +790,7 @@ int main(int argc, char **argv) {
             // A shell script starts programs in the background with these ignored, and the server must still end on them.
             signal(SIGINT, SIG_DFL);
             signal(SIGQUIT, SIG_DFL);
+            umask(own_umask);
             execl(launcher, launcher, "--port", number, NULL);
             fail("Cannot start foreground server");
         }
@@ -734,8 +813,11 @@ int main(int argc, char **argv) {
         // Its service manager starts a foreground server again, as it did for web.
         if (restart && !instances[i].foreground) {
             const char *known = instances[i].web_password ? instances[i].web_password : fallback;
+            if (!file && !password && rec->version < protected_launch && locked(&instances[i], known))
+                oc_error(1, "The server asks for a password that could not be read. Nothing was stopped. "
+                            "Pass it with --ui-password or OPENCHAMBER_UI_PASSWORD.");
             instances[i].password = prepare_password(*rec->password_file ? rec->password_file : file,
-                                                     password, known, instances[i].web ? NULL : rec, generated);
+                                                     password, known, rec, generated);
             items[i].password = protected_ui();
             check_exposure(rec->host, &instances[i].password, known);
             validate_launch(rec->port);
@@ -761,9 +843,14 @@ int main(int argc, char **argv) {
             } else {
                 oc_begin(true);
                 if (desktop) { oc_desktop_restart(target); return 0; }
+                char answer[1024];
+                if (!file && !password && !fallback && !ask(target, bind_host, "GET /auth/session", answer, sizeof answer))
+                    oc_error(1, "The server asks for a password that could not be read. Nothing was stopped. "
+                                "Pass it with --ui-password or OPENCHAMBER_UI_PASSWORD.");
                 // Without its settings it becomes an ordinary background server of this profile.
                 oc_progress(true, target, who.pid, "daemon");
                 if (stop_unmanaged(target, bind_host, &who) != 1) oc_error(1, "Could not stop local server");
+                web_forget(target);
                 Password selected = prepare_password(file, password, fallback, NULL, generated);
                 check_exposure(bind_host, &selected, fallback);
                 validate_launch(target);

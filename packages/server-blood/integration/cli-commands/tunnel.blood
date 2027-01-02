@@ -56,7 +56,7 @@ pub fn format_provider_with_icon(provider: str) -> str {
 }
 
 priv fn default_cloudflared_config_path() -> str needs { std.sys.Env } {
-    std.path.join(std.path.join(current_home(), ".cloudflared"), "config.yml")
+    path_join(path_join(current_home(), ".cloudflared"), "config.yml")
 }
 
 priv fn is_readable_regular_file(file_path: str) -> bool needs { std.sys.Fs } {
@@ -913,7 +913,7 @@ priv fn outcomes_failed(outcomes: [Outcome]) -> bool {
     false
 }
 
-priv fn resolve_tunnel_read_entries(options: Options) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+priv fn resolve_tunnel_read_entries(options: Options) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
     let running = discover_running_instances(.None, options.dry_run)
     if options.explicit_port {
         for entry in running {
@@ -935,7 +935,7 @@ pub struct ResolvedTunnelProviders {
     pub source: str
 }
 
-pub fn resolve_tunnel_providers(options: Options) -> ResolvedTunnelProviders needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn resolve_tunnel_providers(options: Options) -> ResolvedTunnelProviders needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let running = discover_running_instances(.None, options.dry_run)
     let candidate_ports: Vec<u64> = []
     if options.port > 0 { candidate_ports.push(options.port) }
@@ -1121,7 +1121,7 @@ priv fn tunnel_status_run(options: Options, out: Output) -> u8 needs { http.Clie
 // ---------------------------------------------------------------------------
 // stop
 
-priv fn resolve_stop_entries(options: Options) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+priv fn resolve_stop_entries(options: Options) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
     let running = discover_running_instances(.None, options.dry_run)
     if options.all {
         if running.is_empty() {
@@ -1440,7 +1440,7 @@ priv fn doctor_diagnostics_entries(entries: [Instance]) -> Vec<Instance> needs {
     out
 }
 
-priv fn resolve_doctor_port_statuses(options: Options) -> DoctorPorts needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn resolve_doctor_port_statuses(options: Options) -> DoctorPorts needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let running = discover_running_instances(.None, options.dry_run)
     let desktop_port = discover_desktop_instance()
     let statuses: Vec<DoctorPortStatus> = []
@@ -2102,6 +2102,7 @@ pub fn js_shell_quote(value: str) -> str {
         if !ok { safe = false; break }
     }
     if safe { return value.clone() }
+    if on_windows() { return powershell_quote(value) }
     let out = "'"
     let start: u64 = 0
     for i in 0..value.len() {

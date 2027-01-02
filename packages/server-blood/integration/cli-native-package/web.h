@@ -138,6 +138,7 @@ static int web_lookup(int port, Running *out) {
         return -1;
     }
     rec->api_only = web_true(json, "apiOnly");
+    out->bare = !strstr(json, "\"hasUiPassword\":");
     if (web_true(json, "hasUiPassword")) rec->version = protected_launch;
     static char value[65537];
     if (web_text(json, "uiPassword", value, sizeof value) && !(out->web_password = strdup(value))) fail("Out of memory");

@@ -15,6 +15,8 @@ type owner struct {
 	Address   string
 	Identity  string
 	Protected bool
+	// Set on Windows only: where the server was told to listen, and how it was started.
+	Host, LaunchMode string `json:",omitempty"`
 }
 
 // Requests name 127.0.0.1. The connection goes where the server really listens.

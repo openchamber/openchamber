@@ -2,6 +2,16 @@ namespace server
 
 // Use the runtime owner so status, pairing, revocation and exit see the
 // same process. Environment credentials never become saved presets.
+// The old server chose a quick Cloudflare tunnel when TRY_CF_TUNNEL was true
+// and no other tunnel setting was named. A named setting still wins.
+priv fn tunnel_env_choice(provider: str, mode: str, path: str, token: str, host: str, try_cf: bool) -> Option<(str, str)> {
+    if provider.is_empty() && mode.is_empty() && token.is_empty() && host.is_empty() && path.is_empty() {
+        if !try_cf { return .None }
+        return .Some(("cloudflare", "quick"))
+    }
+    .Some((if provider.is_empty() { "cloudflare" } else { provider.clone() }, mode.clone()))
+}
+
 priv fn tunnel_boot(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
     needs { TunnelIO, std.sys.Env, std.sys.Clock, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let provider = std.text.ascii_lower_str((std.sys.Env.var("OPENCHAMBER_TUNNEL_PROVIDER") ?? "").trim())
@@ -9,9 +19,9 @@ priv fn tunnel_boot(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let path = (std.sys.Env.var("OPENCHAMBER_TUNNEL_CONFIG") ?? "").trim()
     let token = (std.sys.Env.var("OPENCHAMBER_TUNNEL_TOKEN") ?? "").trim()
     let host = (std.sys.Env.var("OPENCHAMBER_TUNNEL_HOSTNAME") ?? "").trim()
-    if provider.is_empty() && mode.is_empty() && token.is_empty() && host.is_empty() && path.is_empty() { return true }
+    let try_cf = (std.sys.Env.var("OPENCHAMBER_TRY_CF_TUNNEL") ?? "") == "true"
+    let .Some((provider, mode)) = tunnel_env_choice(provider, mode, path.clone(), token.clone(), host.clone(), try_cf) else { return true }
     if tunnel_enterprise(config) || !valid_profile(config) || config.ui_password.trim().is_empty() { return false }
-    if provider.is_empty() { provider = "cloudflare" }
     let modes = tunnel_modes(provider)
     if modes.is_empty() { return false }
     if mode.is_empty() {

@@ -1,5 +1,6 @@
 // A lead hands work to an agent on another computer, hears of its end, answers it and stops it, also over restarts of both servers.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode } from '../chat/opencode.ts';
@@ -27,6 +28,15 @@ export const steeredLead = (name: string) => {
   } };
 };
 const chats = (server: Server) => stubs.get(server.name) as ReturnType<typeof startOpenCode>;
+
+// What the lead's server wrote down about those who work elsewhere.
+const teamOf = (server: Server, lead: string) => {
+  for (const file of new Bun.Glob('**/*.{db,sqlite}').scanSync({ cwd: server.dir, absolute: true })) {
+    const db = new Database(file, { readonly: true });
+    try { return db.query('SELECT title,settled,tokens,cost,born IS NOT NULL AS born FROM lead_workers WHERE owner=? ORDER BY title').all(lead) as Json; } catch { /* another database */ } finally { db.close(); }
+  }
+  return 'no database';
+};
 
 const setup = async (play: Play, n: number) => {
   for (const server of [play.hub, play.peer]) for (let wait = 0; wait < 100 && !chats(server).connected(); wait += 1) await Bun.sleep(100);
@@ -60,7 +70,10 @@ const setup = async (play: Play, n: number) => {
     give: async (title: string, more: Record<string, Json> = {}) => {
       const made = await tool(`hand out ${title}`, play.hub, lead, 'session.create', { title, ownWork: true, prompt: `Do ${title}`, outcome: `${title} works`, authority: 'You choose the library', target: { kind: 'node', node: far.name }, ...more });
       const id = String((made?.data ?? made?.result ?? made)?.sessionId ?? 'ses_none');
-      await Bun.sleep(1000);
+      await Bun.sleep(2000);
+      // Said again, as the link may be younger than the agent and the old server believes only what it hears.
+      chats(play.peer).control({ do: 'emit', type: 'session.execution.started', directory: '/p/project', data: { sessionID: id } });
+      await Bun.sleep(500);
       return id;
     },
     report: (id: string, state: string, more: Record<string, Json> = {}) => tool(`report ${state}`, play.peer, id, 'report.send', { state, summary: `Summary of ${state}`, ...more }),
@@ -166,6 +179,36 @@ export const leadScenes: { [name: string]: Scene } = {
     await play.peer.again('SIGTERM');
     await Bun.sleep(8000);
     await at.board('board at the end');
+    await at.finish();
+  },
+  'an agent there has helpers': async (play) => {
+    const at = await setup(play, 7);
+    const id = await at.give('Big');
+    const there = chats(play.peer);
+    const spend = (sessionID: string, input: number, cost: number) => there.control({ do: 'emit', type: 'session.usage.updated', directory: '/p/project',
+      data: { sessionID, cost, tokens: { input, output: 20, reasoning: 0, cache: { read: 3, write: 0 } } } });
+    for (const [helper, parentID] of [['ses_helper0001', id], ['ses_helper0002', 'ses_helper0001']] as const) {
+      there.control({ do: 'chat', chat: { id: helper, parentID, title: helper } });
+      there.control({ do: 'emit', type: 'session.created', directory: '/p/project', data: { sessionID: helper, parentID, title: helper, location: { directory: '/p/project' }, projectID: 'path_L3AvcHJvamVjdA', version: '2.7.0' } });
+      there.control({ do: 'start', id: helper });
+      await Bun.sleep(2500);
+    }
+    spend(id, 1000, 0.5);
+    spend('ses_helper0001', 40_000, 1.25);
+    spend('ses_helper0002', 7000, 0.75);
+    await Bun.sleep(2500);
+    await at.board('board with helpers');
+    there.control({ do: 'end', id: 'ses_helper0002', text: 'Checked' });
+    there.control({ do: 'end', id: 'ses_helper0001', text: 'Helped' });
+    await at.report(id, 'done');
+    at.end(id, 'Big is done');
+    await at.heard('result', 1);
+    await play.hub.again('SIGTERM');
+    await Bun.sleep(8000);
+    spend('ses_helper0001', 90_000, 2);
+    await Bun.sleep(2500);
+    await at.board('board after a restart');
+    play.note('kept', teamOf(play.hub, at.lead));
     await at.finish();
   },
   'the line breaks as it ends': async (play) => {

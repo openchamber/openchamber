@@ -408,6 +408,13 @@ priv fn return_roster(config: Access, owner: str) -> Vec<std.json.Value> needs {
         if row.problem_at != 0 { item.push("deliveryProblemAt",std.json.Value.from_u64(row.problem_at)) }
         out.push(item.finish())
     }
+    // Helpers of agents there, as far as they work now. The database knows whose they are.
+    for (key,since) in config.lead_jobs.entries() {
+        let at = key.find(":ses_") ?? continue
+        let (node,id) = (key[0..at].clone(),key[at+1..key.len()].clone())
+        if node == "job" || node.contains(":") || book.find(node,id).is_some() { continue }
+        out.push(squad_fields([("id",.Str(id)),("machine",.Str(node)),("below",.Bool(true)),("live",std.json.Value.from_u64(since))]))
+    }
     out
 }
 
