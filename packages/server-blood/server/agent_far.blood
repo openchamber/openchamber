@@ -262,7 +262,6 @@ priv fn far_team(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
         }
         let owner = far_owner(pages,db,row.parent)
         if owner.is_empty() { continue }
-        row.owner = owner.clone()
         let worker = squad_fields([("node",.Str(row.node.clone())),("id",.Str(row.session.clone())),("parent",.Str(row.parent.clone())),
             ("title",.Str(row.title.clone())),("born",std.json.Value.from_u64(row.at))])
         let saved: Option<()> = try db.transaction { tx => try oclead.save_worker(tx,owner,worker) }
@@ -271,7 +270,9 @@ priv fn far_team(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
             pages.with_mutex { mut p => p.node_events.born.push(row.clone()) }
             continue
         }
-        pages.with_mutex { mut p => p.node_events.helpers.insert("${row.node}:${row.session}",row.clone()) }
+        let held = row.clone()
+        held.owner = owner.clone()
+        pages.with_mutex { mut p => p.node_events.helpers.insert("${row.node}:${row.session}",held.clone()) }
         far_look(config,pages)
     }
     for (_,row) in pages.with_mutex({ mut p => p.node_events.helpers.clone() }).entries() {
