@@ -5,5 +5,5 @@ priv shareable extern service ServerSignal {
     fn install() -> i32 = "oc_signal_install"
     fn taken() -> i32 = "oc_signal_taken"
     fn supervise() -> i32 = "oc_signal_supervise"
-    fn ready() = "oc_signal_ready"
+    fn ready(port:i32) = "oc_signal_ready"
 }

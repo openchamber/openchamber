@@ -140,7 +140,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     if !environment_bind(config) { std.sys.Stdio.eprintln("Agent shell callback unavailable") }
     std.sys.Stdio.eprintln(if embedded { "Embedded HTTP ready" } else { "Listening on http://${url_host(bind_bare(host))}:${handle.port()}" })
     start_mark(config, "listens")
-    ServerSignal.ready()
+    let ready_port: i32 = if embedded { 0 } else { handle.port().to_i32() }
+    ServerSignal.ready(ready_port)
     pages.with_mutex { mut p => p.diagnostic_port = config.port }
     let foreground_cli = std.sys.Env.var("OPENCHAMBER_CLI_FOREGROUND") == .Some("1")
     if TUNNEL_ROUTES && !embedded && !foreground_cli && !config.desktop_embedded && !tunnel_boot(config,pages) {

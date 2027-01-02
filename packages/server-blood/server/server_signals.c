@@ -4,7 +4,7 @@
 int oc_signal_install(void) { return 1; }
 int oc_signal_taken(void) { return 0; }
 int oc_signal_supervise(void) { return 0; }
-void oc_signal_ready(void) {}
+void oc_signal_ready(int port) { (void)port; }
 
 #else
 
@@ -21,10 +21,11 @@ void oc_signal_ready(void) {}
 #include <sys/types.h>
 #include <sys/wait.h>
 #ifdef __linux__
-#include <poll.h>
 #include <sys/prctl.h>
 #endif
+#include <poll.h>
 #ifdef __APPLE__
+#include <crt_externs.h>
 #include <mach-o/dyld.h>
 #include <pthread.h>
 #endif
@@ -72,7 +73,9 @@ int oc_signal_taken(void) {
 
 static int saved_argc;
 static char **saved_argv;
+#ifndef __APPLE__
 static char *saved_buf;
+#endif
 static char exe_path[4096];
 static volatile sig_atomic_t supervisor_child = 0;
 static volatile sig_atomic_t supervisor_signal = 0;
@@ -125,8 +128,9 @@ static int status_code(int status) {
 static int is_crash(int status) {
     if (WIFEXITED(status)) {
         int code = WEXITSTATUS(status);
-        // 0 is a deliberate stop. 78 and 2 are refusals that repeating cannot fix.
-        if (code == 0 || code == 78 || code == 2) return 0;
+        // 0 and the container idle code 75 are deliberate stops. 78 and 2 are
+        // refusals that repeating cannot fix.
+        if (code == 0 || code == 75 || code == 78 || code == 2) return 0;
         // Foreground CLI stop codes: HUP, INT, QUIT, USR2 (Linux/macOS), TERM.
         if (code == 129 || code == 130 || code == 131 || code == 140 ||
             code == 143 || code == 159) return 0;
@@ -147,7 +151,7 @@ static int load_arguments(void) {
     int argc = *_NSGetArgc();
     char **original = *_NSGetArgv();
     if (argc < 1 || !original) return 0;
-    saved_argv = calloc((size_t)argc + 1, sizeof(char *));
+    saved_argv = calloc((size_t)argc + 4, sizeof(char *));
     if (!saved_argv) return 0;
     for (int i = 1; i < argc; ++i) saved_argv[i] = original[i];
     saved_argc = argc;
@@ -169,7 +173,7 @@ static int load_arguments(void) {
         ++i;
     }
     if (!count) return 0;
-    saved_argv = calloc((size_t)count + 1, sizeof(char *));
+    saved_argv = calloc((size_t)count + 4, sizeof(char *));
     if (!saved_argv) return 0;
     int at = 0;
     for (ssize_t i = 0; i < size && at < count; ) {
@@ -241,10 +245,12 @@ static int arguments_embedded(void) {
 
 #ifdef __APPLE__
 static void *parent_watch(void *argument) {
-    pid_t expected = (pid_t)(intptr_t)argument;
+    uintptr_t packed = (uintptr_t)argument;
+    pid_t expected = (pid_t)(packed >> 1);
+    int hard = (int)(packed & 1);
     for (;;) {
         if (getppid() != expected) {
-            kill(getpid(), SIGTERM);
+            kill(getpid(), hard ? SIGKILL : SIGTERM);
             return NULL;
         }
         struct timespec nap = { .tv_sec = 0, .tv_nsec = 100000000 };
@@ -253,14 +259,17 @@ static void *parent_watch(void *argument) {
 }
 #endif
 
-static void arm_parent(pid_t expected) {
+// hard ends the process at once when its parent dies (a supervisor worker must
+// not outlive a killed supervisor); soft lets a host child stop its own work.
+static void arm_parent(pid_t expected, int hard) {
     if (expected <= 1) return;
 #ifdef __linux__
-    prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0);
-    if (getppid() != expected) kill(getpid(), SIGTERM);
+    prctl(PR_SET_PDEATHSIG, hard ? SIGKILL : SIGTERM, 0, 0, 0);
+    if (getppid() != expected) kill(getpid(), hard ? SIGKILL : SIGTERM);
 #elif defined(__APPLE__)
     pthread_t thread;
-    if (pthread_create(&thread, NULL, parent_watch, (void *)(intptr_t)expected) == 0)
+    uintptr_t packed = ((uintptr_t)expected << 1) | (uintptr_t)(hard ? 1 : 0);
+    if (pthread_create(&thread, NULL, parent_watch, (void *)packed) == 0)
         pthread_detach(thread);
 #endif
 }
@@ -293,10 +302,23 @@ static void parent_handlers(void) {
     sigprocmask(SIG_UNBLOCK, &unblock, NULL);
 }
 
+static void child_handlers_default(void) {
+    struct sigaction action;
+    memset(&action, 0, sizeof action);
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGHUP, &action, 0);
+    sigaction(SIGINT, &action, 0);
+    sigaction(SIGQUIT, &action, 0);
+    sigaction(SIGTERM, &action, 0);
+    sigaction(SIGUSR2, &action, 0);
+}
+
 static pid_t start_worker(char *exe, char **argv, int ready_write, int ready_read) {
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid != 0) return pid;
+    child_handlers_default();
     if (ready_read >= 0) close(ready_read);
     char number[32];
     if (ready_write >= 0) {
@@ -308,7 +330,7 @@ static pid_t start_worker(char *exe, char **argv, int ready_write, int ready_rea
     snprintf(number, sizeof number, "%ld", (long)parent);
     setenv(PARENT_ENV, number, 1);
 #ifdef __linux__
-    prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0);
+    prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
     if (getppid() != parent) _exit(1);
 #endif
     execv(exe, argv);
@@ -322,6 +344,33 @@ static void log_line(const char *format, ...) {
     va_end(args);
     fputc('\n', stderr);
     fflush(stderr);
+}
+
+// The first launch reports the port it actually listens on, which differs from
+// the arguments when the caller left the port to the system.
+static void bind_restart_port(int port) {
+    static char text[16];
+    snprintf(text, sizeof text, "%d", port);
+    if (saved_argc == 1) {
+        saved_argv[1] = "--port";
+        saved_argv[2] = text;
+        saved_argv[3] = NULL;
+        saved_argc = 3;
+    } else if (saved_argc == 3 && strcmp(saved_argv[1], "--port") == 0) {
+        saved_argv[2] = text;
+    }
+}
+
+static int parse_ready_port(const char *text, size_t used) {
+    if (!used || used >= 16) return 0;
+    if (text[used - 1] != '\n') return 0;
+    int port = 0;
+    for (size_t i = 0; i + 1 < used; ++i) {
+        if (text[i] < '0' || text[i] > '9') return 0;
+        port = port * 10 + (text[i] - '0');
+        if (port > 65535) return 0;
+    }
+    return port;
 }
 
 static int supervisor_loop(char *exe) {
@@ -345,10 +394,14 @@ static int supervisor_loop(char *exe) {
             _exit(1);
         }
         supervisor_child = (sig_atomic_t)pid;
+        // A stop that arrived between fork and the stored child was not forwarded yet.
+        if (supervisor_signal) kill(pid, supervisor_signal);
         if (first) close(ready_pipe[1]);
-        int status = 0, got_status = 0, ready = 0;
+        int status = 0, got_status = 0, ready = 0, ready_port = 0;
         if (first) {
             int reader = ready_pipe[0];
+            char line[16];
+            size_t used = 0;
             while (!got_status && !ready) {
                 if (supervisor_signal) break;
                 pid_t waited = waitpid(pid, &status, WNOHANG);
@@ -357,10 +410,19 @@ static int supervisor_loop(char *exe) {
                 struct pollfd watch = { reader, POLLIN, 0 };
                 int polled = poll(&watch, 1, 50);
                 if (polled > 0 && (watch.revents & POLLIN)) {
-                    char byte;
-                    ssize_t got = read(reader, &byte, 1);
-                    if (got == 1) ready = 1;
-                    else if (got == 0) break;
+                    char chunk[16];
+                    ssize_t got = read(reader, chunk, sizeof chunk);
+                    if (got > 0) {
+                        if (used + (size_t)got < sizeof line) {
+                            memcpy(line + used, chunk, (size_t)got);
+                            used += (size_t)got;
+                            if (memchr(line, '\n', used)) {
+                                ready_port = parse_ready_port(line, used);
+                                if (ready_port > 0) ready = 1;
+                                else break;
+                            }
+                        } else break;
+                    } else if (got == 0) break;
                 }
             }
             close(reader);
@@ -385,6 +447,7 @@ static int supervisor_loop(char *exe) {
             int code = status_code(status);
             _exit((code ? code : 1) & 0xff);
         }
+        if (first && ready_port > 0) bind_restart_port(ready_port);
         first = 0;
         if (supervisor_signal) {
             int code = status_code(status);
@@ -417,12 +480,12 @@ int oc_signal_supervise(void) {
         pid_t expected = parent ? (pid_t)strtol(parent, NULL, 10) : 0;
         unsetenv(WORKER_ENV);
         unsetenv(PARENT_ENV);
-        arm_parent(expected);
+        arm_parent(expected, 1);
         return 0;
     }
     const char *no_supervisor = getenv("OPENCHAMBER_NO_SUPERVISOR");
     if (no_supervisor && *no_supervisor && strcmp(no_supervisor, "0")) {
-        if (!parent_is_service_manager()) arm_parent(getppid());
+        if (!parent_is_service_manager()) arm_parent(getppid(), 0);
         return 0;
     }
     if (skip_supervision()) return 0;
@@ -430,7 +493,7 @@ int oc_signal_supervise(void) {
     if (!supervise_arguments()) {
         // Embedded servers and desktop/service children have no internal
         // watcher, but must still end when their host process dies.
-        if (arguments_embedded()) arm_parent(getppid());
+        if (arguments_embedded()) arm_parent(getppid(), 0);
         return 0;
     }
     char *exe = self_executable();
@@ -439,14 +502,17 @@ int oc_signal_supervise(void) {
     _exit(supervisor_loop(exe));
 }
 
-void oc_signal_ready(void) {
+void oc_signal_ready(int port) {
     const char *raw = getenv(READY_ENV);
     if (!raw) return;
     int fd = atoi(raw);
     if (fd >= 0) {
-        const char byte = 'R';
-        ssize_t ignored = write(fd, &byte, 1);
-        (void)ignored;
+        char line[24];
+        int n = snprintf(line, sizeof line, "%d\n", port > 0 && port <= 65535 ? port : 0);
+        if (n > 0) {
+            ssize_t ignored = write(fd, line, (size_t)n);
+            (void)ignored;
+        }
         close(fd);
     }
     unsetenv(READY_ENV);

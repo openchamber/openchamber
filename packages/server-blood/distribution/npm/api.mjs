@@ -305,7 +305,7 @@ export async function startWebUiServer(options = {}) {
     const watchChild = child => {
       child.closed.then(async event => {
         if (state.stopping || abort.signal.aborted || state.child !== child) return;
-        if (event?.stopping || event?.code === 0) {
+        if (event?.stopping || event?.code === 0 || event?.code === 2 || event?.code === 75 || event?.code === 78) {
           state.child = null;
           void state.stop();
           return;

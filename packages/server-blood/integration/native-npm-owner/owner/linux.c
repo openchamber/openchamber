@@ -310,25 +310,46 @@ static int server_ended(void) {
 static int server_ended(void) { return 0; }
 #endif
 
+// Forward all log text already waiting. The server's last trap line can still
+// be in the pipe when its channel hangs up.
+static void forward_logs(void) {
+    if (logs < 0) return;
+    for (;;) {
+        struct pollfd fd = {logs,POLLIN,0};
+        if (poll(&fd,1,0) <= 0 || !(fd.revents & POLLIN)) return;
+        char buf[4096];
+        ssize_t got = read(logs, buf, sizeof(buf));
+        if (got <= 0) return;
+        ssize_t ignored = write(2, buf, (size_t)got);
+        (void)ignored;
+    }
+}
+
 uint64_t npmio_next(char *out, uint64_t cap) {
     while (!closing && server > 0) {
 #ifdef OC_CLI_OWNER
         struct pollfd control = {oc_control,POLLIN,0};
-        if (poll(&control,1,0) > 0 && (control.revents & POLLIN) && oc_control_stop()) break;
+        if (poll(&control,1,0) > 0 && (control.revents & POLLIN) && oc_control_stop()) {
+            closing = 1;
+            break;
+        }
 #endif
         struct pollfd fds[] = {{channel,POLLIN,0},{logs,POLLIN,0}};
-        if ((poll(fds, 2, 500) < 0 && errno != EINTR) || server_ended()) break;
-        if (fds[0].revents & (POLLHUP | POLLERR)) break;
-        if (fds[1].revents & POLLIN) {
-            char buf[4096];
-            ssize_t got = read(logs, buf, sizeof(buf));
-            if (got > 0) { ssize_t ignored = write(2, buf, (size_t)got); (void)ignored; }
+        if ((poll(fds, 2, 500) < 0 && errno != EINTR) || server_ended()) {
+            forward_logs();
+            break;
+        }
+        if (fds[1].revents & POLLIN) forward_logs();
+        if (fds[0].revents & (POLLHUP | POLLERR)) {
+            forward_logs();
+            break;
         }
         if (fds[0].revents & POLLIN) {
             int n = receive_line(out, cap);
             if (n) return n > 0 ? (uint64_t)n : 0;
         }
     }
+    forward_logs();
     return 0;
 }
 
@@ -625,7 +646,7 @@ int32_t npmio_last_code(void) { return last_exit; }
 int32_t npmio_crash(void) {
     int code = last_exit;
     last_exit = -1;
-    if (code < 0 || code == 0 || code == 78 || code == 2) return 0;
+    if (code < 0 || code == 0 || code == 75 || code == 78 || code == 2) return 0;
     if (code == 129 || code == 130 || code == 131 || code == 140 || code == 143 || code == 159) return 0;
     int64_t at = now();
     int kept = 0;

@@ -105,6 +105,26 @@ static void web_forget(int port) {
     }
 }
 
+// True when child is the direct child of parent in this user's processes.
+static bool web_parent(pid_t child, pid_t parent) {
+#ifdef __APPLE__
+    struct proc_bsdinfo info;
+    return child > 1 && parent > 1 && oc_process(child, &info) && info.pbi_ppid == (uint32_t)parent;
+#else
+    char path[64], line[4096];
+    if (child <= 1 || parent <= 1) return false;
+    snprintf(path, sizeof path, "/proc/%d/stat", child);
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : read(fd, line, sizeof line - 1);
+    if (fd >= 0) close(fd);
+    if (n <= 0) return false;
+    line[n] = 0;
+    int ppid = 0;
+    char *end = strrchr(line, ')');
+    return end && sscanf(end + 1, " %*c %d", &ppid) == 1 && ppid == parent;
+#endif
+}
+
 // A descriptor that ends with the server, or -1 after clearing the record of
 // one that is gone.
 static int web_lookup(int port, Running *out) {
@@ -126,8 +146,11 @@ static int web_lookup(int port, Running *out) {
     Occupant who;
     bool named = first && web_command(pid), confirmed = pid > 0 && !kill(pid, 0) && probe(port, address, &who);
     if (confirmed && !strcmp(who.runtime, "desktop")) named = confirmed = false;
-    // 1 is the server itself in a container without an init.
-    if (confirmed && who.pid > 0 && (who.pid > 1 || web_command(1))) pid = who.pid;
+    // 1 is the server itself in a container without an init. A supervisor keeps
+    // its recorded PID while its child answers the probe.
+    if (confirmed && who.pid > 0 && (who.pid > 1 || web_command(1))) {
+        if (!(pid > 0 && web_parent(who.pid, pid))) pid = who.pid;
+    }
     *out = (Running){.web = true, .fd = pid > 0 ? oc_exit_watch(pid) : -1};
     Record *rec = &out->record;
     *rec = (Record){.version = 2, .port = port, .pid = pid, .ticks = pid > 0 ? start_ticks(pid) : 0};

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -77,26 +78,64 @@ type exitCodeError int
 func (e exitCodeError) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
 
 // The server reports readiness on stderr. A server that never reached that
-// line (busy port, unavailable profile) is not restarted.
+// line (busy port, unavailable profile) is not restarted. The port on the
+// line is kept so a restart listens on the address the first one was given.
 type readyDetector struct {
 	seen bool
-	tail []byte
+	port int
+	line []byte
 }
 
 func (d *readyDetector) Write(p []byte) (int, error) {
-	if !d.seen {
-		const marker = "Listening on http://"
-		data := append(append([]byte(nil), d.tail...), p...)
-		if bytes.Contains(data, []byte(marker)) {
+	if d.seen {
+		return len(p), nil
+	}
+	const marker = "Listening on http://"
+	d.line = append(d.line, p...)
+	for {
+		nl := bytes.IndexByte(d.line, '\n')
+		if nl < 0 {
+			if idx := bytes.Index(d.line, []byte(marker)); idx >= 0 {
+				if idx > 0 {
+					d.line = d.line[idx:]
+				}
+			} else if len(d.line) > len(marker)-1 {
+				d.line = d.line[len(d.line)-(len(marker)-1):]
+			}
+			break
+		}
+		line := d.line[:nl]
+		d.line = d.line[nl+1:]
+		idx := bytes.Index(line, []byte(marker))
+		if idx < 0 {
+			continue
+		}
+		rest := line[idx+len(marker):]
+		colon := bytes.LastIndexByte(rest, ':')
+		if colon < 0 {
+			continue
+		}
+		port, err := strconv.Atoi(string(rest[colon+1:]))
+		if err == nil && port > 0 && port <= 65535 {
 			d.seen = true
-			d.tail = nil
-		} else if len(data) > len(marker) {
-			d.tail = append([]byte(nil), data[len(data)-len(marker):]...)
-		} else {
-			d.tail = data
+			d.port = port
+			d.line = nil
+			return len(p), nil
 		}
 	}
 	return len(p), nil
+}
+
+func boundArgs(args []string, port int) []string {
+	next := append([]string(nil), args...)
+	value := strconv.Itoa(port)
+	for i := 0; i+1 < len(next); i++ {
+		if next[i] == "--port" {
+			next[i+1] = value
+			return next
+		}
+	}
+	return append(next, "--port", value)
 }
 
 // What the server started (OpenCode, terminals) outlives a crash and holds its stderr open, so
@@ -178,6 +217,7 @@ func superviseServer(server string, args []string) error {
 		}
 		if detector.seen {
 			listened = true
+			args = boundArgs(args, detector.port)
 		}
 		if code == 0 {
 			return nil
@@ -186,10 +226,10 @@ func superviseServer(server string, args []string) error {
 			fmt.Fprintf(os.Stderr, "OpenChamber server failed before it began listening (%s)\n", serverText(code))
 			return exitCodeError(code)
 		}
-		// A trap and a crash signal arrive as NTSTATUS (0x80000000 and above).
-		// Codes below that, including 1 from taskkill or an older command, are
-		// deliberate stops and must not be restarted.
-		if uint32(code) < 0x80000000 {
+		// A crash signal arrives as NTSTATUS (0x80000000 and above), and a Blood
+		// trap is exit code 101. Other codes below NTSTATUS, including 1 from
+		// taskkill or an older command, are deliberate stops and do not restart.
+		if uint32(code) < 0x80000000 && code != 101 {
 			return exitCodeError(code)
 		}
 		now := time.Now()
