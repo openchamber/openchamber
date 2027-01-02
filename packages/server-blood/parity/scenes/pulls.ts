@@ -88,13 +88,13 @@ const preferences = (more: Record<string, Json> = {}): Json => ({
     key, { value, updatedAt: 1700000000000 },
   ])),
 });
-const gitFiles: Record<string, Json> = {
+const gitFiles = {
   'project/.git/HEAD': 'ref: refs/heads/main\n',
   'project/.git/config': GIT_CONFIG,
   'project/.git/objects/info/packs': '',
 };
 
-const pushWorld: Record<string, Answer> = {
+const pushWorld = {
   'POST https://push.example.com/one': { status: 201, text: '' },
   'POST https://push2.example.com/two': { status: 201, text: '' },
   'POST https://fcm.googleapis.com/fcm/send/three': { status: 201, text: '' },
@@ -189,7 +189,7 @@ const enableAutoMerge: Answer = {
     },
   },
 };
-const githubWorld = (number: number, graphql: Answer | Answer[]): Record<string, Answer | Answer[]> => ({
+const githubWorld = (number: number, graphql: Answer | Answer[]) => ({
   ...pushWorld,
   [`GET https://api.github.com/repos/${OWNER}/${REPO}`]: { json: repoMeta },
   [`GET https://api.github.com/repos/${OWNER}/${REPO}/pulls/${number}`]: { json: restPull(number) },
@@ -245,7 +245,7 @@ const scene = (name: string, number: number, terminal: 'merged' | 'checks-failed
     files: {
       'data/settings.json': settings(),
       'data/preferences.json': preferences(),
-      'data/relay-identity.json': identity as unknown as Json,
+      'data/relay-identity.json': identity,
       'data/github-auth.json': authFile,
       'data/source-control-bindings.json': bindingFile,
       ...gitFiles,

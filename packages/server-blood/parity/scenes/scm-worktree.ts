@@ -14,12 +14,15 @@ let n = 8000;
 const trees = '/api/git/worktrees', here = '?directory=%2Fp%2Fproject';
 const add = (provider: Provider, name: string, said: World, more: { steps?: (source: Record<string, Json>, one: Account) => Step[]; remotes?: Record<string, string>; project?: Record<string, Json>; source?: Record<string, Json>; mode?: string; wish?: Record<string, Json>; kept?: string; old?: string } = {}) => {
   const one = account(provider, n += 1);
-  const source: Record<string, Json> = { context: { directory: '/p/project', repositoryId: '{{repository}}', provider, instance: home[provider].instance, accountId: one.id, bindingRevision: 0, primaryRemote: 'origin' },
+  const source = { context: { directory: '/p/project', repositoryId: '{{repository}}', provider, instance: home[provider].instance, accountId: one.id, bindingRevision: 0, primaryRemote: 'origin' },
     project: more.project ?? { id: 'acme/widget', owner: 'acme', name: 'widget' }, number: 3, expectedHeadSha: sha, requestedRemoteName: 'fork-worker', ...more.source };
   const make = (path: string, body: Record<string, Json>): Step => ({ method: 'POST', target: `${trees}${path}${here}`, body });
   const wish = { mode: more.mode ?? 'existing', branchName: `try-${n}`, worktreeName: `try-${n}`, changeRequestSource: source, ...more.wish };
+  const files: NonNullable<Scene['files']> = { ...repository({ origin: url(provider), ...more.remotes }), ...signedIn([[provider, one]]) };
+  if (more.kept) files[`project/.git/refs/heads/try-${n}`] = `${more.kept}\n`;
+  if (more.old) files[`project/.git/refs/heads/try-${n}-backup-${more.kept?.slice(0, 7)}`] = `${more.old}\n`;
   out.push(scene(`worktree from a ${provider} request: ${name}`, [look, ...(more.steps?.(source, one) ?? [make('/validate', wish), { ...make('', wish), settle: 1500 }, { target: `/api/git/branches${here}` }, { target: `/api/git/remotes${here}` }])],
-    { world: said, files: { ...repository({ origin: url(provider), ...more.remotes }), ...signedIn([[provider, one]]), ...(more.kept ? { [`project/.git/refs/heads/try-${n}`]: `${more.kept}\n` } : {}), ...(more.old ? { [`project/.git/refs/heads/try-${n}-backup-${more.kept?.slice(0, 7)}`]: `${more.old}\n` } : {}) }, look: ['project/.git/config'], skip: 'worktree-bootstrap|lock|^GET /api/session/' }));
+    { world: said, files, look: ['project/.git/config'], skip: 'worktree-bootstrap|lock|^GET /api/session/' }));
 };
 const own = { [`GET ${at}/pulls/3`]: ok(pull(3, { head: { ref: 'change', sha, label: 'acme:change', repo: main } })) };
 const theirs = { [`GET ${at}/pulls/3`]: ok(pull(3, { head: { ref: 'change', sha, label: 'worker:change', repo: fork } })) };

@@ -12,16 +12,16 @@ const last = { state: 'open', headSha: head, checks: 'success', merge: 'clean', 
 const wait = (sessionID: string, more: Record<string, Json> = {}): Json => ({ sessionID, directory: '/p/project', url: address, item, startedAt: now - 90_000, baselineAt: now - 90_000, last, queueRemoval: { cursor: null }, wake: null, ...more });
 export const seed = (dir: string) => {
   const saved = signedIn([['github', one], ['gitlab', account('gitlab', 9802)]], (state) => {
-    (state.providers as Record<string, Json>)['ext-acmegit'] = { instances: { 'https://forge.example.com': { activeCredentialId: 'occred:v1:ext-acmegit:00000000-0000-4000-8000-000000000007:r1', cliDisabled: false, cliActive: false, credentials: ['worker', 'nobody'].map((login, i) => ({
-      credentialId: `occred:v1:ext-acmegit:00000000-0000-4000-8000-00000000000${7 + i}:r1`, revision: 1, providerUserId: `https://forge.example.com#${7 + i}`, token: 'invented-ext', source: 'pat', scope: '', status: 'valid', user: { id: 7 + i, login, name: i === 0 ? 'The worker' : '', ...(i === 0 ? { email: 'worker@example.com' } : {}) } })) } } };
+    Object.assign(state.providers, { 'ext-acmegit': { instances: { 'https://forge.example.com': { activeCredentialId: 'occred:v1:ext-acmegit:00000000-0000-4000-8000-000000000007:r1', cliDisabled: false, cliActive: false, credentials: ['worker', 'nobody'].map((login, i) => ({
+      credentialId: `occred:v1:ext-acmegit:00000000-0000-4000-8000-00000000000${7 + i}:r1`, revision: 1, providerUserId: `https://forge.example.com#${7 + i}`, token: 'invented-ext', source: 'pat', scope: '', status: 'valid', user: i === 0 ? { id: 7 + i, login, name: 'The worker', email: 'worker@example.com' } : { id: 7 + i, login, name: '' } })) } } } });
   });
   const files = { ...repository({ origin: url('github') }), ...installed(ext), ...saved,
     'data/pr-watch.json': { version: 1, revision: now - 90_000, watches: [wait(id), wait(gone, { item: { ...item, kind: 'issue' } }), { sessionID: 'x' }] } };
   for (const [name, value] of Object.entries(files)) {
     if (value === null) continue;
-    const file = path.join(dir, name), bytes = typeof value === 'object' && 'base64' in (value as object);
+    const file = path.join(dir, name), bytes = typeof value === 'object' && value !== null && 'base64' in value && typeof value.base64 === 'string' ? value.base64 : null;
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, bytes ? Buffer.from((value as { base64: string }).base64, 'base64') : typeof value === 'string' ? value : JSON.stringify(value), { mode: name.startsWith('data/') ? 0o600 : 0o644 });
+    writeFileSync(file, bytes !== null ? Buffer.from(bytes, 'base64') : typeof value === 'string' ? value : JSON.stringify(value), { mode: name.startsWith('data/') ? 0o600 : 0o644 });
   }
 };
 const said = (more: Record<string, Json>) => { const a0 = { pullRequest: { ...summary, number, url: address, ...more }, queueRemoval: { timelineItems: { nodes: [] } } }; return graphql({ 'a0:': { data: { a0 } }, 'a0 ': { data: { a0 } } }); };
@@ -31,4 +31,4 @@ const list: Step = { target: '/api/pr-watch' };
 export default [
   scene('start: profiles for accounts that had none', [{ ...granted(ext), settle: 1500 }, { target: '/api/source-control/providers' }, { target: '/api/git/identities' }, { target: '/api/git/identities' }], { world, files: {}, skip: 'pr-watch|tracked-items', hush: 'PrSummary' }),
   { ...scene('start: a saved watch goes on', [list, { ...list, settle: 36_000 }, list], { world: { ...world, ...said({ state: 'MERGED' }) }, mine: id, skip: 'tracked-items|lock\\.guard|^GET /api/session/', files: {} }), core },
-].map((item) => ({ ...item, files: {} })) as Scene[];
+].map((item) => ({ ...item, files: {} }));

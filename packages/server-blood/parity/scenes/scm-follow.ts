@@ -4,7 +4,7 @@ import { at, done, graphql, head, summary, waiting, world } from './scm-github.t
 const out: Scene[] = [];
 let n = 7900;
 const queued: World = { [`PUT ${at}/pulls/3/merge-async`]: ok({ status: 'enqueued' }) };
-const state = (more: Record<string, Json>): Record<string, Json> => { const a0 = { pullRequest: { ...summary, ...more }, queueRemoval: { timelineItems: { nodes: [] } } }; return { 'a0:': { data: { a0 } }, 'a0 ': { data: { a0 } }, 'fragment PrSummary': { data: { a0 } } }; };
+const state = (more: Record<string, Json>) => { const a0 = { pullRequest: { ...summary, ...more }, queueRemoval: { timelineItems: { nodes: [] } } }; return { 'a0:': { data: { a0 } }, 'a0 ': { data: { a0 } }, 'fragment PrSummary': { data: { a0 } } }; };
 const failing = { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ __typename: 'StatusContext', context: 'ci', state: 'FAILURE', targetUrl: null, description: null, createdAt: '2026-01-01T00:00:00Z' }] } } } }] };
 const fine = { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ __typename: 'StatusContext', context: 'ci', state: 'SUCCESS', targetUrl: null, description: null, createdAt: '2026-01-01T00:00:00Z' }] } } } }] };
 const auto = { autoMergeRequest: { enabledAt: '2026-01-01T00:00:00Z', mergeMethod: 'SQUASH' } };

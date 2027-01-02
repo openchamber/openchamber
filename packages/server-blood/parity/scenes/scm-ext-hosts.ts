@@ -1,4 +1,4 @@
-import { account, look, ok, query, repository, scene, signedIn, type Json, type Provider, type Scene, type Step, type World } from '../scm/build.ts';
+import { look, ok, query, repository, scene, type Json, type Scene, type Step, type Values, type World } from '../scm/build.ts';
 import { dropped, granted, installed, type Guest, type Rule } from '../scm/guest.ts';
 
 const site = 'https://forge.example.com';
@@ -7,16 +7,16 @@ const head = 'a'.repeat(40), base = 'b'.repeat(40);
 const user = { id: 7, login: 'worker', name: 'Worker', avatarUrl: 'https://example.com/w.png' };
 const project = { id: '10', owner: 'acme', name: 'widget' };
 const projectFull = { provider: 'ext-acmegit', instance: site, id: '10', owner: 'acme', name: 'widget', url: `${site}/acme/widget` };
-const person = (id: number, username: string, more: Record<string, Json> = {}): Record<string, Json> => ({ provider: 'ext-acmegit', instance: site, id: String(id), username, name: `The ${username}`, avatarUrl: `https://example.com/${username}.png`, ...more });
-const mr = (n: number, more: Record<string, Json> = {}): Record<string, Json> => ({ provider: 'ext-acmegit', instance: site, id: `10#${n}`, number: n, project: projectFull, title: `Change ${n}`, url: `${site}/acme/widget/pulls/${n}`, state: 'open', draft: false, base: 'main', head: 'feature', headSha: head, body: 'What it does', labels: [{ name: 'bug', color: 'ff0000' }, { name: 'docs', color: '00ff00' }], mergeable: true, mergeableState: 'mergeable', author: person(5, 'ann'), createdAt: '2026-01-02T03:04:05Z', updatedAt: '2026-02-02T03:04:05Z', ...more });
-const issue = (n: number, more: Record<string, Json> = {}): Record<string, Json> => ({ provider: 'ext-acmegit', instance: site, id: `10#${n}`, number: n, project: projectFull, title: `Issue ${n}`, url: `${site}/acme/widget/issues/${n}`, state: 'open', body: 'Words', author: person(5, 'ann'), assignees: [person(7, 'worker')], labels: [{ name: 'bug', color: 'ff0000' }], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z', ...more });
-const note = (id: number, more: Record<string, Json> = {}): Record<string, Json> => ({ provider: 'ext-acmegit', instance: site, id: String(id), body: `Note ${id}`, url: `${site}/acme/widget/pulls/3#note-${id}`, author: person(5, 'ann'), createdAt: '2026-01-03T00:00:00Z', updatedAt: '2026-01-04T00:00:00Z', ...more });
+const person = (id: number, username: string, more: Record<string, Json> = {}) => ({ provider: 'ext-acmegit', instance: site, id: String(id), username, name: `The ${username}`, avatarUrl: `https://example.com/${username}.png`, ...more });
+const mr = (n: number, more: Record<string, Json> = {}) => ({ provider: 'ext-acmegit', instance: site, id: `10#${n}`, number: n, project: projectFull, title: `Change ${n}`, url: `${site}/acme/widget/pulls/${n}`, state: 'open', draft: false, base: 'main', head: 'feature', headSha: head, body: 'What it does', labels: [{ name: 'bug', color: 'ff0000' }, { name: 'docs', color: '00ff00' }], mergeable: true, mergeableState: 'mergeable', author: person(5, 'ann'), createdAt: '2026-01-02T03:04:05Z', updatedAt: '2026-02-02T03:04:05Z', ...more });
+const issue = (n: number, more: Record<string, Json> = {}) => ({ provider: 'ext-acmegit', instance: site, id: `10#${n}`, number: n, project: projectFull, title: `Issue ${n}`, url: `${site}/acme/widget/issues/${n}`, state: 'open', body: 'Words', author: person(5, 'ann'), assignees: [person(7, 'worker')], labels: [{ name: 'bug', color: 'ff0000' }], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z', ...more });
+const note = (id: number, more: Record<string, Json> = {}) => ({ provider: 'ext-acmegit', instance: site, id: String(id), body: `Note ${id}`, url: `${site}/acme/widget/pulls/3#note-${id}`, author: person(5, 'ann'), createdAt: '2026-01-03T00:00:00Z', updatedAt: '2026-01-04T00:00:00Z', ...more });
 
-const ci = { summary: { state: 'failure', total: 2, success: 1, failure: 1, pending: 0, startedAt: '2026-01-01T00:00:00Z' },
+const ci: Json = { summary: { state: 'failure', total: 2, success: 1, failure: 1, pending: 0, startedAt: '2026-01-01T00:00:00Z' },
   runs: [{ provider: 'ext-acmegit', instance: site, id: 'j-1', name: 'test', status: 'completed', conclusion: 'failure', detailsUrl: `${site}/acme/widget/actions/1`, startedAt: '2026-01-01T00:00:00Z', completedAt: '2026-01-01T00:01:00Z' }, { provider: 'ext-acmegit', instance: site, id: 'j-2', name: 'lint', status: 'completed', conclusion: 'success' }] };
 const files = [{ path: 'src/a.ts', status: 'modified', patch: '@@ -1,2 +1,2 @@\n-old\n+new\n ctx', additions: 1, deletions: 1 }, { path: 'README.md', status: 'added', patch: '@@ -0,0 +1 @@\n+hello\n', additions: 1, deletions: 0 }];
 const references = [{ kind: 'issue', number: 7, url: `${site}/acme/widget/issues/7`, createdAt: '2026-01-01T00:00:00Z', title: 'Issue 7', repo: 'acme/widget', author: { login: 'ann', avatarUrl: 'https://example.com/ann.png' } }];
-const contextData = {
+const contextData: Json = {
   provider: 'ext-acmegit', instance: site, project: projectFull, changeRequest: mr(3),
   issueComments: [note(1)], reviewComments: [note(2, { path: 'src/a.ts', line: 4 })], files, diff: '@@ -1,2 +1,2 @@\n-old\n+new\n ctx',
   ci, reviewers: [person(5, 'ann'), person(6, 'bob')], verdicts: [{ state: 'approved', url: `${site}/acme/widget/pulls/3#note-1`, createdAt: '2026-01-04T00:00:00Z', author: { login: 'ann', avatarUrl: 'https://example.com/ann.png' } }],
@@ -25,7 +25,7 @@ const contextData = {
   commits: [{ sha: head, headline: 'First change', authorName: 'Ann', committedAt: '2026-01-02T00:00:00Z', url: `${site}/acme/widget/commits/${head}` }],
   commitsComplete: true, canDismissReviews: true, branchWriteAccess: true, references,
 };
-const statusData = {
+const statusData: Json = {
   identity: { provider: 'ext-acmegit', instance: site }, project: projectFull, branch: 'feature', changeRequest: mr(3), ci,
   canMerge: true, defaultBranch: 'main', resolvedRemoteName: 'origin',
 };
@@ -38,7 +38,8 @@ const reviewStateData = {
   truncated: false,
 };
 
-const rules: Record<string, Rule> = {
+const rulesOf = (one: Record<string, Rule>): Record<string, Rule> => one;
+const rules = rulesOf({
   'auth.probe': { data: { supported: true, version: '1.0' } },
   'auth.verify': { data: { user } },
   'auth.status': { data: { user } },
@@ -62,7 +63,7 @@ const rules: Record<string, Rule> = {
   'mutation.resolveTarget': { data: { providerTarget: { projectId: '10', number: 3, headRef: 'refs/heads/feature' }, target: { repositoryId: '$context', bindingRevision: 0, primaryRemote: 'origin', project: { id: '10', owner: 'acme', name: 'widget' } } } },
   'mutation.perform': { verb: 'POST', data: {} },
   'mutation.reconcile': { data: { state: 'succeeded', result: {} } },
-};
+});
 
 const serviceProgram = `
 import http from 'node:http';
@@ -114,13 +115,13 @@ http.createServer(async (req, res) => {
 }).listen(Number(process.env.OPENCHAMBER_SERVICE_PORT), '127.0.0.1');
 `;
 
-const caps = (more: Record<string, Json | undefined> = {}): Record<string, Json> => ({
+const caps = (more: Record<string, Json | undefined> = {}) => ({
   projects: true, issues: true, changeRequests: true, draftChangeRequests: true, draftConversion: true,
   merge: { methods: ['merge', 'squash', 'rebase'] }, ci: true, comments: true, commentEdit: true, reviews: true, state: true, labels: true, reviewers: true,
   reviewThreads: { reply: true, resolve: true }, reviewDrafts: { fileComments: true }, reviewDismiss: 'others', reviewUndismiss: true,
   changeRequestPatch: true, liveSummaries: true, reviewModel: 'verdict', revisions: true, ...more,
-} as unknown as Record<string, Json>);
-const offer = (more: Record<string, Json | undefined> = {}): Record<string, Json> => ({
+});
+const offer = (more: Record<string, Json | undefined> = {}) => ({
   sourceControl: {
     wire: 1, label: 'Acme Git',
     terminology: { changeRequest: 'pullRequest', ci: 'checks' },
@@ -139,7 +140,7 @@ const offer = (more: Record<string, Json | undefined> = {}): Record<string, Json
       changeRequestTemplates: ['.acme/pull_request_template.md'],
     },
     ...more,
-  } as unknown as Json,
+  },
 });
 const guest = (more: Partial<Guest> = {}, changed: Record<string, Rule> = {}, part: Record<string, Json | undefined> = {}): Guest => ({
   id: 'acmegit', name: 'Acme Git', provides: ['source-control'], contributes: offer(part), rules: { ...rules, ...changed }, ...more,
@@ -152,16 +153,20 @@ const world: World = {
   [`PATCH ${site}/*`]: ok({ fine: true }), [`DELETE ${site}/*`]: ok({ fine: true }),
 };
 const get = (path: string, step: Partial<Step> = {}): Step => ({ target: path, ...step });
-const send = (method: string, path: string, body?: Json, step: Partial<Step> = {}): Step => ({ method, target: path, ...(body === undefined ? {} : { body }), ...step });
+const send = (method: string, path: string, body?: Json, step: Partial<Step> = {}): Step => {
+  const out: Step = { method, target: path };
+  if (body !== undefined) out.body = body;
+  return { ...out, ...step };
+};
 const instanceQ = (instance = site) => query({ instance });
 const statusUrl = (instance = site) => `${T}/auth/status?${instanceQ(instance)}`;
 const accountsUrl = (instance = site) => `${T}/auth/accounts?${instanceQ(instance)}`;
 const capsUrl = (instance = site) => `${T}/capabilities?${instanceQ(instance)}`;
 const login = (instance = site, more: Record<string, Json> = {}): Step => send('POST', `${T}/auth/token?${instanceQ(instance)}`, { instance, token: 'invented-token', ...more });
 const takeAccount: Step = { target: statusUrl(), take: { account: 'accounts.0.id' } };
-const readCtx = (more: Record<string, unknown> = {}) => ({ directory: '/p/project', repositoryId: '{{repository}}', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', ...more });
-const read = (suffix: string, ask: Record<string, unknown> = {}, step: Partial<Step> = {}): Step => ({ target: `${T}${suffix}?${query({ ...readCtx(), ...ask })}`, ...step });
-const walk = (path: string, source: Record<string, Json>, more: Record<string, unknown> = {}, step: Partial<Step> = {}): Step => ({ target: `${path}?${query({ ...readCtx({ provider: 'ext-acmegit' }), source: JSON.stringify(source), ...more })}`, ...step });
+const readCtx = (more: Values = {}) => ({ directory: '/p/project', repositoryId: '{{repository}}', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', ...more });
+const read = (suffix: string, ask: Values = {}, step: Partial<Step> = {}): Step => ({ target: `${T}${suffix}?${query({ ...readCtx(), ...ask })}`, ...step });
+const walk = (path: string, source: Record<string, Json>, more: Values = {}, step: Partial<Step> = {}): Step => ({ target: `${path}?${query({ ...readCtx({ provider: 'ext-acmegit' }), source: JSON.stringify(source), ...more })}`, ...step });
 const write = (path: string, key: string, target: Record<string, Json>, input: Record<string, Json> = {}, more: Record<string, Json> = {}, step: Partial<Step> = {}): Step => ({
   method: 'POST', target: `${T}${path}`,
   body: { directory: '/p/project', repositoryId: '{{repository}}', provider: 'ext-acmegit', instance: site, accountId: '{{account}}', bindingRevision: 0, primaryRemote: 'origin', idempotencyKey: key, target: { project: { owner: 'acme', name: 'widget' }, ...target }, ...input, ...more },
@@ -176,7 +181,9 @@ const add = (name: string, steps: Step[], one: Guest = guest(), more: { world?: 
   out.push(scene(`extension git hosts: ${name}`, [granted(one), ...steps, dropped(one)], { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, files: { ...repository({ origin: repoUrl }), ...files, ...more.files } }));
 };
 const views = [capsUrl(), statusUrl(), accountsUrl()].map((path) => get(path));
-const allStill = Object.fromEntries(Object.entries(rules).map(([method, rule]) => [method, { ...rule, still: true }])) as Record<string, Rule>;
+const allStill: Record<string, Rule> = {};
+for (const [method, rule] of Object.entries(rules)) allStill[method] = { ...rule, still: true };
+const ruleAt = (key: string): Rule => { const one = rules[key]; if (one === undefined) throw new Error(key); return one; };
 const serviceLogin = { login: { kind: 'service', hint: 'Run acme auth login on the server' } };
 
 add('offered', [get('/api/source-control/providers'), get('/api/source-control/instances'), get(capsUrl()), get(statusUrl()), get(accountsUrl())]);
@@ -194,7 +201,7 @@ add('several accounts and sign-out', [look, login(), get(statusUrl(), { take: { 
   send('DELETE', `${T}/auth?${query({ instance: site, accountId: '{{account}}' })}`), get(statusUrl()), get(accountsUrl()),
   send('DELETE', `${T}/auth?${query({ instance: site, accountId: '{{account}}' })}`), send('DELETE', `${T}/auth?${instanceQ()}`), send('DELETE', `${T}/auth?${instanceQ()}`, { accountId: '{{account2}}' }), get(statusUrl())]);
 for (const verb of ['POST', 'DELETE', 'HEAD', 'get']) add(`a read that sends ${verb}`, [...enter(), read('/pulls/list'), read('/issues/list')],
-  guest({}, { listChangeRequests: { ...(rules.listChangeRequests as Rule), verb }, listIssues: { ...(rules.listIssues as Rule), verb } }));
+  guest({}, { listChangeRequests: { ...ruleAt('listChangeRequests'), verb }, listIssues: { ...ruleAt('listIssues'), verb } }));
 add('basic sign-in', [look, login(), login(site, { username: 'worker' }), get(statusUrl(), { take: { account: 'accounts.0.id' } }), get(accountsUrl()), read('/pulls/list'),
   login(site, { username: 'a:b' }), login(site, { username: '  ' })], guest({}, {}, { token: { header: 'authorization', scheme: 'basic', username: true, scopes: [] } }));
 add('service signs in itself', [look, get('/api/source-control/providers'), get(statusUrl()), get(accountsUrl()), get(capsUrl()), login(), get(statusUrl(), { take: { account: 'accounts.0.id' } }), read('/pulls/list'),
@@ -214,9 +221,10 @@ add('turned off and on', [look, login(), takeAccount, get('/api/source-control/p
 add('removed', [look, login(), takeAccount, get('/api/source-control/providers'), read('/pulls/list'), send('DELETE', '/api/guests/acmegit'), get('/api/source-control/providers'), get(statusUrl()), read('/pulls/list')]);
 add('without consent', [get('/api/source-control/providers'), get(statusUrl()), get(accountsUrl()), get(capsUrl()), login()], guest({ grants: [] }));
 
-const saved = { ...account('ext-acmegit' as unknown as Provider, 1, { instance: site }) };
+const saved = { user: 1001, login: 'worker1', id: `occred:v1:ext-acmegit:00000000-0000-4000-8000-000000000001:r1`, token: 'invented-ext-acmegit-1', instance: site };
+const savedAuth = { version: 5, providers: { gitlab: { instances: {} }, github: { instances: {} }, 'ext-acmegit': { instances: { [site]: { activeCredentialId: saved.id, credentials: [{ credentialId: saved.id, revision: 1, providerUserId: `${site}#${saved.user}`, token: saved.token, user: { id: saved.user, login: saved.login, name: `Worker ${saved.user}` }, source: 'pat', scope: '', status: 'valid' }], cliDisabled: false, cliActive: false } } } } };
 add('saved sign-in', [look, get(statusUrl()), get(accountsUrl()), read('/pulls/list', { accountId: saved.id })],
-  guest(), { files: signedIn([['ext-acmegit' as unknown as Provider, saved]]) });
+  guest(), { files: { 'data/source-control-auth.json': savedAuth } });
 add('a broken account file', [look, login(), get(statusUrl()), get(accountsUrl())], guest(), { files: { 'data/source-control-auth.json': { raw: 1 } } });
 
 add('reads', [...enter(), get('/api/source-control/providers'), get('/api/source-control/instances'), ...views,
@@ -236,7 +244,7 @@ add('reads refused', [...enter(), read('/pulls/context', { number: 0 }), read('/
   read('/references/labels', {}), read('/references/labels', { owner: 'acme' }), read('/references/reviewers', { owner: 'acme', repo: 'widget', role: 'bad' }),
   read('/pr/status', { directory: undefined, branch: 'feature', force: 1 }), read('/pulls/list', { accountId: 'nobody' })]);
 
-type Fault = { rule?: Rule; world?: World; suffix?: string; ask?: Record<string, unknown> };
+type Fault = { rule?: Rule; world?: World; suffix?: string; ask?: Values };
 const fault = (name: string, one: Fault) => {
   const suffix = one.suffix ?? '/pulls/list';
   const key = suffix === '/pulls/list' ? 'listChangeRequests' : suffix === '/pr/status' ? 'changeRequestStatus' : 'reviewState';
