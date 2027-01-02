@@ -48,7 +48,6 @@ export class Play {
         .replace(/git_network_[\w-]+|git_[0-9a-f-]{20,}/g, (found) => this.name('operation', found))
         .replace(/(?<=\/worktree\/[^/]*\/)(feature-one)-[a-z]+-[a-z]+\d*/g, '$1-<two words>')
         .replace(/Context: 15(\/100k \(0%\))? /g, 'Context: 15 ')
-        .replace(/(?<=The server inside the space could not be reached: )(The machine closed the connection|\/p\/tools\/docker exec exited with code 1)$/, '<cut>')
         .replace(/\b[0-3] min(?=[, )])/g, '<minutes>')
         .replace(/\bmsg_stub\d+/g, (found) => this.name('message', found)).replace(/\bses_stub\d+/g, (found) => this.name('chat', found))
         .replace(/\bmsg_(?!7d1e0)[0-9a-zA-Z]{20,}/g, (found) => this.name('message', found))
@@ -65,7 +64,7 @@ export class Play {
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/\b[0-9a-f]{32}(?=\.previews\.)/g, (found) => this.name('label', found))
         .replace(/socket hang up|read ECONNRESET/, 'The machine closed the connection')
-        .replace(/(?<=inside could not be reached: )(The machine closed the connection|\S+ exec exited with code 1)/, '<cut>')
+        .replace(/(?<=The server inside the space could not be reached: )(The machine closed the connection|\/p\/tools\/docker exec exited with code 1)$/, '<cut>')
         .replace(/\b[0-9a-f]{64}\b/g, '<hash>')
         .replace(new RegExp(`\\b(${this.hub.port}|${this.peer.port}|${this.door.port}|${this.relay.port})\\b`, 'g'), '<port>');
     }
