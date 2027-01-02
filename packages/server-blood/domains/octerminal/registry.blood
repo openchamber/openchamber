@@ -22,6 +22,7 @@ priv struct State {
     waits: Vec<(u64, str)> = [],
     serial: u64 = 0,
     stopped: bool = false,
+    stop_limit: u64 = STOP_NS,
     // Changes of the terminal list that the server has not announced yet.
     changes: u64 = 0,
 }
@@ -92,8 +93,10 @@ priv fn prepare(env: Vec<(str, str)>, win: bool) -> State {
     State { shells: default_shells(env, win), path: in_env(env, "PATH"), env: env.clone(), win, terminals: Vec.new_linear(), clients: [] }
 }
 
-pub fn init(env: Vec<(str, str)>) -> Registry {
-    Registry { inner: std.sync.Shared.new_mutex(prepare(env, std.os.windows())) }
+pub fn init(env: Vec<(str, str)>, container: bool = false) -> Registry {
+    let state = prepare(env, std.os.windows())
+    if container { state.stop_limit = CONTAINER_STOP_NS }
+    Registry { inner: std.sync.Shared.new_mutex(move state) }
 }
 
 pub fn share(reg: Registry) -> Registry {
@@ -111,18 +114,18 @@ priv fn terminate(move t: Terminal) needs { pty.PtySys, std.os.Libc } {
 pub fn release(move reg: Registry) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
     let Registry { inner } = reg
     inner.release_mutex_with { move state =>
-        let State { terminals, .. } = state
-        stop_all(move terminals)
+        let State { terminals, stop_limit, .. } = state
+        stop_all(move terminals, stop_limit)
     }
 }
 
 pub fn shutdown(reg: Registry) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
-    let all = reg.inner.with_mutex { mut state =>
+    let (all, limit) = reg.inner.with_mutex { mut state =>
         state.stopped = true
         state.clients.clear()
-        std.mem.replace(mut state.terminals, Vec.new_linear<Terminal>())
+        (std.mem.replace(mut state.terminals, Vec.new_linear<Terminal>()), state.stop_limit)
     }
-    stop_all(move all)
+    stop_all(move all, limit)
 }
 
 priv fn invalid(cols: u64, rows: u64) -> bool {

@@ -149,7 +149,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     }
     if config.upstream == config.port { config.upstream = 0 }
     pages.with_mutex { mut p => p.preview.port = config.port; p.node_previews.network = network && !embedded }
-    let reg = octerminal.init(environment_pairs(environment_sealed(config.shell_env)))
+    let reg = octerminal.init(environment_pairs(environment_sealed(config.shell_env)), std.sys.Env.var("OPENCHAMBER_DOCKER") == .Some("1"))
     let blocked = !config.ui_password.is_empty() && valid_profile(config) &&
         !ocpasskey.recover(config.profile.path, config.ui_password)
     let line = wait_line()

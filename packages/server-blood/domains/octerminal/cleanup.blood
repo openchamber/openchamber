@@ -134,9 +134,13 @@ priv fn starts_more(owned: Map<u64, Process>, shell: u64) -> bool {
     more
 }
 
-priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
+// `docker stop` kills a container after ten seconds, so there the terminals get less time.
+priv const STOP_NS: u64 = 20000000000
+priv const CONTAINER_STOP_NS: u64 = 4000000000
+
+priv fn stop_all(move terminals: Vec<Terminal>, limit: u64) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
     let owned = Map.new<u64, Process>()
-    let deadline = std.sys.Clock.now() + 20000000000
+    let deadline = std.sys.Clock.now() + limit
     if tracks_processes() {
         for t in terminals.view_of() {
             let .Some(child) = t.child else { continue }
