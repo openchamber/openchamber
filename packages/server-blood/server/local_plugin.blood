@@ -175,7 +175,7 @@ if (isMainThread) {
       }
     }
   })
-  let refreshing = false, again = false
+  let refreshing = false, again = false, used = false
   const refresh = async () => {
     if (refreshing) { again = true; return }
     refreshing = true
@@ -188,7 +188,7 @@ if (isMainThread) {
     } finally { refreshing = false }
   }
   // Settings may have changed while no server answered.
-  welcome = () => { if (settingsWatch) void refresh().catch(() => {}) }
+  welcome = () => { if (used) void refresh().catch(() => {}) }
   globalThis[key] = async ctx => {
     const leadTools = ["opencode_session_create","opencode_session_fork"]
     const createsSession = (action, resources) => action === "opencode_api" && resources.some((resource) => resource === "POST /api/session" || /^POST \/api\/session\/[^/]+\/fork$/.test(resource))
@@ -261,13 +261,14 @@ if (isMainThread) {
     })
     // The plugin beside this one gives the tools, as every OpenCode gets them, and they ask the address. Settings are
     // replaced atomically, so watch the directory.
+    used = true
     if (!settingsWatch) try {
       settingsWatch = watch(profilePath, { persistent: false }, (_, file) => {
         if (!file || file === 'settings.json') void refresh().catch(() => {})
       })
       settingsWatch.on('error', () => settingsWatch?.close())
-      void refresh().catch(() => {})
     } catch {}
+    void refresh().catch(() => {})
     if (renderEnabled) void introduce({ renderReady: true }, () => {})
   }
 }

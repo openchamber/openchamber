@@ -22,7 +22,6 @@
 | `workflow_answer_allowed` | `parity opencode workflow answer stays denied in a custom config` |
 | `own_question_untrusted` | `parity opencode own question about an untrusted folder stays local` |
 | `agent_ask_dropped` | `parity opencode agent ask stays alive while its call is in the map` |
-| `tools_unshaped` | `parity opencode managed plugin keeps the tool shape guard` |
 | `restart_forgets_chats` | `parity opencode restart resume grace is one minute` |
 | `silence_kept` | `parity opencode silent feed is ended when patience runs out` |
 
