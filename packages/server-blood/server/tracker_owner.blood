@@ -134,6 +134,9 @@ priv fn linear_enqueue(mut p: Pages, inputs: Vec<str>) {
         if input.len() <= 2048 && p.linear_events.len() < 2 * oclinear.SESSION_LIMIT && !p.linear_events.contains(input) {
             p.linear_events.push(input.clone())
         }
+        if input.len() <= 2048 && p.tracker_events.len() < 2 * oclinear.SESSION_LIMIT && !p.tracker_events.contains(input) {
+            p.tracker_events.push(input.clone())
+        }
     }
 }
 

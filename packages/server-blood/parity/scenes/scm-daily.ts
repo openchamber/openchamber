@@ -3,6 +3,7 @@
 import type { Scene } from '../scenes.ts';
 import hosts from './scm-ext-hosts.ts';
 import trackers from './scm-ext-trackers.ts';
+import enterprise from './scm-enterprise.ts';
 import follow from './scm-follow.ts';
 import gerrit from './scm-gerrit.ts';
 import gitea from './scm-gitea.ts';
@@ -13,4 +14,4 @@ import shared from './scm-shared.ts';
 import worktree from './scm-worktree.ts';
 
 const thin = (list: Scene[]) => { let broken = 0; return list.filter((scene) => !/, (GET|POST|PUT|PATCH|DELETE) (https?:|\/)|: (no answer|limited|\d{3})$/.test(scene.name) || (broken += 1) % 12 === 0); };
-export default [...shared, ...linear, ...trackers, ...hosts, ...follow, ...worktree, ...thin(gerrit), ...thin(gitlab), ...thin(gitea), ...thin(github)];
+export default [...shared, ...linear, ...trackers, ...hosts, ...follow, ...worktree, ...enterprise, ...thin(gerrit), ...thin(gitlab), ...thin(gitea), ...thin(github)];

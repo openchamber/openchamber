@@ -185,6 +185,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let events = fork { if ext_open(config) { ext_events(config, pages, queue, panel_env, bells) } }
             let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers, jobs) } }
             let environments = fork { environment_loop(config, pages, bells) }
+            let roots = fork { places_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
             let shares = fork { local_share_loop(config,pages,queue,answers,share_stop) }
             let relays = fork { relay_loop(config,share_stop) }
@@ -218,6 +219,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let shown = fork { page_loop(config, pages, queue, answers, bells) }
             let linear = linear_env()
             let cards = fork { cards_loop(config, queue, pages, linear, bells) }
+            let told_env = so_cli_env()
+            let told = fork { provide { std.sys.Env.Fixed(told_env.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { told_loop(config, pages, queue, host_home(), told_env, bells) } }
             let context = fork { context_loop(config, pages, queue, bells) }
             let messages = fork { search_loop(config, search, pages, bells) }
             let indexer = fork {
@@ -459,6 +462,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move shown)
                 std.tasks.Task.join_ok<()>(move goals)
                 std.tasks.Task.join_ok<()>(move cards)
+                std.tasks.Task.join_ok<()>(move told)
                 std.tasks.Task.join_ok<()>(move context)
                 std.tasks.Task.join_ok<()>(move messages)
                 std.tasks.Task.join_ok<()>(move indexer)
@@ -504,6 +508,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move call_workers)
                 std.tasks.Task.join_ok<()>(move helper_workers)
                 std.tasks.Task.join_ok<()>(move environments)
+                std.tasks.Task.join_ok<()>(move roots)
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
                 // Last, so that the next leader starts when nothing of this one runs.

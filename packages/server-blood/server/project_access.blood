@@ -639,6 +639,15 @@ priv struct ChatPlaces {
     // As of the last look, at most PROJECT_LOOK old. Events use it, requests read the file.
     roots: Vec<str> = [],
     looked: u64 = 0,
+    // Counts the looks and the changes that make one due.
+    turn: u64 = 0,
+    // places_loop is asked for a look, and what it found at which turn.
+    look: bool = false,
+    found: Option<(u64, Vec<str>)> = .None,
+    // Whether OpenCode may not work in the launch folder, as of the last look before the feed opened.
+    // refusals counts the restarts and lost feeds after which an earlier answer no longer holds.
+    refused: Option<bool> = .None,
+    refusals: u64 = 0,
     // Messages accepted lately. A stopping server announces them first, see stream_ends.blood.
     confirmed: Vec<Confirmed> = [],
     streams: Map<u64, ChatStreamFilter> = Map.new(),
@@ -791,7 +800,7 @@ priv fn chat_active(mut places: ChatPlaces, folder: str) -> bool {
     if places.active_chats.contains(folder) { return false }
     if places.active_chats.len() >= 128 { places.active_chats = places.active_chats.slice(1, 128) }
     places.active_chats.push(folder.clone())
-    places.looked = 0
+    places_changed(mut places)
     true
 }
 
@@ -1125,12 +1134,30 @@ priv fn chat_watch(req: http.Request, meta: http.RequestMeta, path: str, config:
 priv fn event_roots(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> Option<Vec<str>>
     needs { std.sys.Fs, std.os.Libc } {
     if pages.with_mutex({ mut p => p.places.looked != 0 && now - p.places.looked < PROJECT_LOOK }) { return .None }
+    let roots = event_look(config, pages.with_mutex({ mut p => p.places.active_chats.clone() }))
+    pages.with_mutex { mut p => places_looked(mut p.places, roots, now) }
+    .Some(roots)
+}
+
+priv fn places_looked(mut places: ChatPlaces, roots: Vec<str>, now: u64) {
+    places.turn += 1
+    places.looked = now
+    places.roots = roots.clone()
+}
+
+priv fn places_unsure(mut places: ChatPlaces) {
+    places.refusals += 1
+    places.refused = .None
+}
+
+// The next look is due at once. One that has begun no longer counts.
+priv fn places_changed(mut places: ChatPlaces) {
+    places.turn += 1
+    places.looked = 0
+}
+
+priv fn event_look(config: Access, chats: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
     let roots = project_roots(config)
-    let chats = pages.with_mutex { mut p =>
-        p.places.looked = now
-        p.places.roots = roots.clone()
-        p.places.active_chats.clone()
-    }
     if !chats.is_empty() && valid_profile(config) {
         let open = roots.clone()
         for folder in chats {
@@ -1139,7 +1166,49 @@ priv fn event_roots(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             if !directory(folder).is_empty() { roots.push(folder.clone()) }
         }
     }
-    .Some(roots)
+    move roots
+}
+
+// The same for the loop that answers every request: places_loop reads the files, and this takes what it found.
+priv fn event_roots_found(mut places: ChatPlaces, now: u64) -> Option<Vec<str>> {
+    if std.mem.replace(mut places.found, .None) is .Some((turn, roots)) {
+        if turn == places.turn {
+            places_looked(mut places, roots, now)
+            return .Some(move roots)
+        }
+    }
+    if places.looked == 0 || now - places.looked >= PROJECT_LOOK { places.look = true }
+    .None
+}
+
+// A list saved meanwhile waits for its turn, so this older one cannot replace it.
+priv fn follows_opened(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    follow_turn(pages)
+    defer follow_release(pages)
+    let kept = (try follow_read(config)).ok() ?? []
+    if !kept.is_empty() { pages.with_mutex { mut p => p.forge.follows = .Some(follow_items(kept)) } }
+}
+
+// Reads the files that the event feed needs. On a slow disk they held up every answer, and the desktop app
+// gave up waiting for the window.
+priv fn places_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    follows_opened(config, pages)
+    while !pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
+        let asked = pages.with_mutex { mut p =>
+            if !std.mem.replace(mut p.places.look, false) { return Option<(u64, Vec<str>, bool, u64)>.None }
+            .Some((p.places.turn, p.places.active_chats.clone(), (!p.connected || p.places.refused.is_none()) && p.opencode.port != 0, p.places.refusals))
+        }
+        if asked is .Some((turn, chats, opening, refusals)) {
+            let roots = event_look(config, chats)
+            let refused = opening && refusal(config, config.root, false).is_some()
+            pages.with_mutex { mut p =>
+                p.places.found = .Some((turn, move roots))
+                if opening && refusals == p.places.refusals { p.places.refused = .Some(refused) }
+            }
+        }
+        bells_rest(bells,.Roots,true,0)
+    }
 }
 
 // A project row in a settings update that neither the launch folder, an earlier row nor a grant explains.

@@ -77,6 +77,8 @@ priv struct Pages {
     priv via: ViaWork = ViaWork {},
     priv tracker: Option<TrackerOwner> = .Some(TrackerOwner {}),
     priv linear_events: Vec<str> = [],
+    // The same for trackers of extensions.
+    priv tracker_events: Vec<str> = [],
     priv card_job: Option<CardJob> = .None,
     priv cards_changed: bool = false,
     // When this server first told of its pull request watches.

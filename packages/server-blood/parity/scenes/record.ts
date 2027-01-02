@@ -10,6 +10,7 @@ import { calm, parse, walk, quietFiles } from '../compare.ts';
 import type { Server } from '../stand.ts';
 import { randomNames } from './random-names.ts';
 import type { Canon, CanonEntry, Json, Scene, Step } from './types.ts';
+import { clockEnv, clockMount } from '../clock.ts';
 
 const HERE = path.dirname(import.meta.dir);
 const SCENES = import.meta.dir;
@@ -313,13 +314,13 @@ const hostSceneRoot = (sceneId: string) => path.join(server.dir, 's', sceneId);
 const pSceneRoot = (sceneId: string) => `/p/s/${sceneId}`;
 type BwrapOptions = { cwd?: string; shell?: string; args?: string[]; timeoutMs?: number };
 const runBwrap = async (options: BwrapOptions): Promise<{ code: number; stdout: string; stderr: string }> => {
-  const env = BASE_ENV;
+  const env = { ...BASE_ENV, ...clockEnv() };
   const cmd = options.shell !== undefined ? ['/bin/sh', '-c', options.shell] : ['/bin/sh', ...(options.args ?? [])];
   const bwrapArgs = [
     'bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', wrapperPath, '/usr/bin/git',
     '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
-    '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
+    '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', ...clockMount(),
     '--ro-bind', HERE, HERE,
     '--bind', server.dir, '/p', '--chdir', options.cwd ?? '/p', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]),
