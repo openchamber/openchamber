@@ -78,7 +78,7 @@ priv fn valid_profile(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } 
         return supervised_current(paths, trusted, config.root) &&
             (config.writer_pin.path.is_empty() || writer_current(config))
     }
-    if profile_looked(config, false) { return true }
+    if profile_looked(config, false) && profile_stays(config) { return true }
     let now = profile_now(config, config.root)
     let good = !now.path.is_empty() && now.dev == trusted.dev && now.inode == trusted.inode &&
         (config.writer_pin.path.is_empty() || writer_current(config))

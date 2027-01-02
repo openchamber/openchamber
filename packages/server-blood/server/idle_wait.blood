@@ -453,7 +453,7 @@ priv fn pages_told(p: Pages) -> bool {
         p.browser_commands.context_pending || p.warming.changed || p.admission.closed || p.cards_changed || !p.extensions.room.replies.is_empty() ||
         !p.forge.touched.is_empty() || p.forge.follows.is_some() || p.forge.watching.is_some() || p.forge.trackers || p.forge.hosts ||
         !p.agent_asks.is_empty() || !p.desktop_notices.out.is_empty() || ext_sights_told(p) { return true }
-    if p.card_job is .Some(job) && job.done || p.places.found.is_some() { return true }
+    if p.card_job is .Some(job) && job.done || places_news(p) { return true }
     for beat in p.browser_commands.beats.values_view() { if !beat.files.is_empty() { return true } }
     for stream in p.notice_streams.values_view() { if !stream.pending.is_empty() { return true } }
     for stream in p.tool_streams.values_view() { if !stream.pending.is_empty() { return true } }

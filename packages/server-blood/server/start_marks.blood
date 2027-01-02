@@ -1,12 +1,25 @@
 namespace server
 
-// On Windows one look at the profile opens a dozen files through the antivirus, and every request and worker asks.
-// There a good look counts for a second in a running server, so what another program changes waits that long.
+priv shareable extern service ProfileLook {
+    fn look(key: [u8], keep: i32) -> i32 = "ocpreview_look"
+}
+
+// One look at the profile opens a dozen files, on Windows through the antivirus, and every request and worker asks.
+// A good look counts for a second in a running server, so what another program changes waits that long.
 priv fn profile_looked(config: Access, keep: bool) -> bool {
     if config.born == 0 { return false }
     let pin = config.profile
     let key = "${pin.path}\0${pin.dev}\0${pin.inode}\0${config.root}\0${config.writer_pin.path}\0${config.writer_generation}"
-    ocdirlock.native_look(std.bytes.of_str(key), if keep { 1 } else { 0 }) == 1
+    let keeping: i32 = if keep { 1 } else { 0 }
+    if std.os.target() is .Windows { return ocdirlock.native_look(std.bytes.of_str(key), keeping) == 1 }
+    provide { ProfileLook } { ProfileLook.look(std.bytes.of_str(key), keeping) == 1 }
+}
+
+// A folder put in place of the profile is refused at once, where asking costs one call.
+priv fn profile_stays(config: Access) -> bool needs { std.os.Libc } {
+    if std.os.target() is .Windows { return true }
+    let st = std.os.lstat(config.profile.path) ?? return false
+    std.sys.stat_meta(st).kind == .Dir && std.sys.stat_dev(st) == config.profile.dev && std.sys.stat_ino(st) == config.profile.inode
 }
 
 // The desktop app keeps what its server says in server.log. These lines show which step of a slow start took the time.

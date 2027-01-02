@@ -306,14 +306,15 @@ priv fn lead_review_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
         let here = opencode_here(config,pages)
         if !valid_profile(here) { continue }
         let connected = pages.with_mutex { mut p => p.connected && p.lead_time.ready }
-        if !leads(here) { briefs = .None }
+        let leading = leads(here)
+        if !leading { briefs = .None }
         else if team_files(here,".md") is .Some(files) {
             if briefs is .Some(old) { for id in team_changed(old,files) { if !id.ends_with(".team") && connected { provide { TimerGate(here,pages) } { brief_changed(here,pages,queue,id) } } } }
             if connected || briefs.is_none() { briefs = .Some(files) }
         }
         // A review that runs in another server is not one left behind.
-        if !connected || !leads(here) { recovered = false; if !connected { continue } }
-        if !recovered && leads(here) {
+        if !connected || !leading { recovered = false; if !connected { continue } }
+        if !recovered && leading {
             recovered = true
             if std.sys.Fs.exists("${here.profile.path}/openchamber.sqlite") ?? false {
                 lead_journal(here) { db => try oclead.review_recover(db) } ?? ()
@@ -321,7 +322,7 @@ priv fn lead_review_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
                 for (id,_) in waiting { review_want(pages,id) }
             }
         }
-        if leads(here) { review_leftovers(here,pages,links) }
+        if leading { review_leftovers(here,pages,links) }
         let now = machine_time()
         let due = pages.with_mutex { mut p =>
             let list = std.mem.replace(mut p.lead_reviews.due,[])

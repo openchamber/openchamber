@@ -22,6 +22,30 @@ priv struct MachineBook {
     hidden: Vec<std.json.Value> = [],
 }
 
+// What a loop that follows machines saw in their file. While nothing is linked and the file
+// stays the same, the loop has nothing to read.
+priv struct MachineLook { stamp: str = "", none: bool = false }
+
+priv fn MachineLook.still(mut look: MachineLook, config: Access) -> bool needs { std.os.Libc } {
+    let stamp = match (try std.os.lstat("${config.profile.path}/nodes/nodes.json")) {
+        .Ok(st) => {
+            let time = std.sys.stat_mtime(st)
+            "${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}"
+        }
+        .Err(reason) => if reason.code == std.os.ENOENT { "none" } else { "" },
+    }
+    let same = look.none && !stamp.is_empty() && stamp == look.stamp
+    look.stamp = stamp
+    look.none = false
+    if same { look.none = true }
+    same
+}
+
+priv fn MachineLook.settle(mut look: MachineLook, book: Option<MachineBook>) {
+    // Without a book the file may still name machines that the policy hides for now.
+    look.none = match book { .Some(found) => found.rows.is_empty() && found.hidden.is_empty(), .None => look.stamp == "none" }
+}
+
 priv fn machine_book(config: Access) -> Option<MachineBook>
     needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     let store = node_store(config)?
