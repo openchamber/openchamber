@@ -129,7 +129,9 @@ export function compare(a: Transcript, b: Transcript): string[] {
     if (['leads-no-lead', 'leads-squad-messages', 'leads-squad-early-plan', 'leads-work-send-result', 'leads-job-at-work'].includes(a.scene)) [a, b] = [a, b].map((t) => ({ ...t, events: t.events.map((line) => line.replace(/msg_stub\d+/g, 'msg_stub')).sort(), sent: [...t.sent].sort() })) as [Transcript, Transcript];
   }
   lines('event', a.events, b.events, found);
-  lines('queue event', a.queue, b.queue, found);
+  const chat = (line: string) => /"sessionID":"([^"]*)"/.exec(line)?.[1] ?? '';
+  const apart = (list: string[]) => (scenes.find((scene) => scene.id === a.scene)?.apart ? list.map((line, i) => ({ line, i })).sort((x, y) => (chat(x.line) < chat(y.line) ? -1 : chat(x.line) > chat(y.line) ? 1 : x.i - y.i)).map(({ line }) => line) : list);
+  lines('queue event', apart(a.queue), apart(b.queue), found);
   lines('aside', a.aside, b.aside, found);
   // Blood names queued messages itself, so a crash does not send one twice. A name only the old server gave is lost.
   const named = / ((?:\{|.*,))"id":"<msg \d+>",?/;

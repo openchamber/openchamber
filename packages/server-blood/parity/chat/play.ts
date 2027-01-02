@@ -30,6 +30,8 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   sign?: (given: { secret: (name: string) => string; body: string; now: number; hmac: (key: string | Buffer, text: string, as?: 'hex' | 'base64') => string }) => Record<string, string>;
   // How long to wait for the answer, in milliseconds.
   patience?: number;
+  // Ask again until the answer, as text, matches: what it shows comes a moment after another request.
+  till?: string;
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
 export type Step = Ask
@@ -37,7 +39,7 @@ export type Step = Ask
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
   | { until: { sent?: string; event?: string; times?: number }; within?: number }
   // Waits until every workflow run is over or waits for an agent, a person or its turn to report.
-  | { runs: 'quiet'; within?: number }
+  | { runs: 'quiet'; within?: number; /** What their files say once the step is over. */ say?: string }
   | { sleep: number }
   // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
   | { pass: number }
@@ -69,6 +71,8 @@ export type Scene = { id: string; steps: Step[];
   bundled?: boolean;
   // Requests sent together finish in either order, so only what is left at the end counts.
   racing?: boolean;
+  // Things that go on side by side: the events of waits are compared chat by chat.
+  apart?: boolean;
   // What the event streams said is left out: a restarted server speaks before anybody listens again.
   deaf?: boolean;
   // /p/project is a Git repository; these commands follow its first commit.
@@ -463,6 +467,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     }
   };
   const ask = async (step: Ask): Promise<Took> => {
+    for (const end = Date.now() + 20_000; ;) { const took = await once(step); if (!step.till || Date.now() > end || new RegExp(step.till).test(JSON.stringify(took.body ?? null))) return took; await Bun.sleep(50); }
+  };
+  const once = async (step: Ask): Promise<Took> => {
     const role = step.as ?? 'owner';
     await mint(role);
     const method = step.method ?? show(step).split(' ')[0] as string;
@@ -540,10 +547,10 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
             busy ||= !text || (run.state === 'running' && !waits) || run.report?.delivered === false;
             all += text;
           }
-          return { busy, all };
+          return { busy: busy || !!step.say && !new RegExp(step.say).test(all), all };
         };
         let seen = look(), since = Date.now();
-        for (const until = Date.now() + (step.within ?? 8000); Date.now() < until && (seen.busy || Date.now() - since < 500);) {
+        for (const until = Date.now() + (step.within ?? (step.say ? 20_000 : 8000)); Date.now() < until && (seen.busy || Date.now() - since < 500);) {
           await Bun.sleep(50);
           const now = look();
           if (now.all !== seen.all) since = Date.now();
