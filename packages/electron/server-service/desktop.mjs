@@ -14,9 +14,9 @@ import { writeAgentLaunch } from './login-agent.mjs';
 
 const SERVER_LOG_MAX_BYTES = 5 * 1024 * 1024;
 const SERVICE_NODE_ARGS = [titleArg(PROCESS_TITLES.server), '--max-semi-space-size=4', '--heap-growing-percent=50'];
-const RESTART_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
-const RESTART_WINDOW_MS = 5 * 60_000;
-const RESTARTS_PER_WINDOW = 5;
+const RESTART_DELAYS_MS = [200, 500, 1_000, 2_000];
+const RESTART_WINDOW_MS = 60_000;
+const RESTARTS_PER_WINDOW = 10;
 const BOOT_STATUS_TIMEOUT_MS = 1_500;
 
 export const serverServiceSwitch = (env = process.env) => {
@@ -226,7 +226,7 @@ export const createDesktopServerService = ({
       const now = Date.now();
       while (restarts.length && now - restarts[0] > RESTART_WINDOW_MS) restarts.shift();
       if (restarts.length >= RESTARTS_PER_WINDOW) {
-        log.warn('[service] the OpenChamber server keeps stopping; giving up');
+        log.warn('[service] the OpenChamber server crashed more than 10 times in 60 seconds; giving up');
         gate?.close();
         onGaveUp();
         return false;

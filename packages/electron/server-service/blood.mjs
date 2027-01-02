@@ -36,7 +36,7 @@ export function checkBloodConfig({ bindHost, uiPassword, lanActive }) {
 }
 
 // Names the launch decides itself. A value inherited from a terminal of another OpenChamber must not reach the server.
-const LAUNCH_NAME = /^(OPENCHAMBER_(LOCAL|EMBEDDED|SERVICE|DESKTOP|HANDOFF|UPDATE_OWNER|UI_PASSWORD|TERMINAL_PATH|RUNTIME|VERSION|DATA_DIR|INJECTED_ENV|DOCKER|FOREGROUND_BIND|GLOBAL_NPM)(_|$)|(ELECTRON_RUN_AS_NODE|NODE_CHANNEL_FD|ARGV0)$)/i;
+const LAUNCH_NAME = /^(OPENCHAMBER_(LOCAL|EMBEDDED|SERVICE|DESKTOP|HANDOFF|UPDATE_OWNER|UI_PASSWORD|TERMINAL_PATH|RUNTIME|VERSION|DATA_DIR|INJECTED_ENV|DOCKER|FOREGROUND_BIND|GLOBAL_NPM|NO_SUPERVISOR)(_|$)|(ELECTRON_RUN_AS_NODE|NODE_CHANNEL_FD|ARGV0)$)/i;
 
 // As stripAppImageLauncherEnv in host-shared, which the packaged smoke check cannot import: it runs this file unbundled.
 const APPIMAGE_ENTRIES = {
@@ -115,6 +115,8 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
     ...(windowChannel && desktopUpdater && { OPENCHAMBER_EMBEDDED_UPDATES: '1' }),
     ...(windowChannel && desktopSshForward && { OPENCHAMBER_EMBEDDED_FORWARD: '1' }),
     OPENCHAMBER_LOCAL_UI_PASSWORD: uiPassword || '',
+    // The app service and Electron already watch this server; one watcher is enough.
+    OPENCHAMBER_NO_SUPERVISOR: '1',
     ...(lanActive && { OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: 'true' }),
     ...(lanBlockedReason && { OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON: lanBlockedReason }),
   });
