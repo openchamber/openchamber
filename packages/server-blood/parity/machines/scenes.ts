@@ -132,7 +132,8 @@ export const scenes: SceneMap = {
     const socket = await play.socket(play.hub);
     await play.send(play.peer, 'PUT', '/api/config/settings', { body: { nodeIcon: 'laptop' } });
     await Bun.sleep(3000);
-    play.note('events after an icon', [...new Set(stream.events.map((event: any) => String(event?.type)))].sort());
+    // All heartbeats fall on whole intervals of the clock, so whether one comes in these seconds depends on when the scene runs.
+    play.note('events after an icon', [...new Set(stream.events.map((event: any) => String(event?.type)).filter((type) => type !== 'openchamber:heartbeat'))].sort());
     await play.until('list after an icon', play.hub, NODES, (body) => body?.nodes?.find((node: any) => node.id === id)?.icon === 'laptop');
     await play.send(play.peer, 'PUT', '/api/config/settings', { body: { nodeIcon: 'server' } });
     play.passed('events', (item) => /event/.test(item.path));

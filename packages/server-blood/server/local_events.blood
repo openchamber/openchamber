@@ -21,7 +21,7 @@ priv fn open_local_events(pages:std.sync.Shared<std.sync.Mutex<Pages>>,meta:http
     let ns = interval * 1000000
     pages.with_mutex { mut p =>
         p.local_events.insert(meta.request_id,LocalEvents {
-            due:std.sys.Clock.now() + ns,interval:ns,pending:"data: $ready\n\n"
+            due:beat_due(std.sys.Clock.now(),machine_time(),ns),interval:ns,pending:"data: $ready\n\n"
         })
     }
     .Pull { head:http.ResponseHead.sse(),flight:http.FlightId.new(meta.request_id) }
@@ -45,8 +45,9 @@ priv fn local_frame(mut streams:Map<u64,LocalEvents>,id:u64,now:u64,wall:() -> u
     let .Some(stream) = streams.remove(id) else { return .None }
     let data = std.mem.replace(mut stream.pending,"")
     if now >= stream.due {
-        data.push("data: {\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":${wall()}}}\n\n")
-        stream.due = now + stream.interval
+        let ms = wall()
+        data.push("data: {\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":$ms}}\n\n")
+        stream.due = beat_again(now,ms,stream.interval)
     }
     streams.insert(id,move stream)
     .Some(move data)

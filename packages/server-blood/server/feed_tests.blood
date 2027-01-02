@@ -1,23 +1,33 @@
 namespace server
 
+test "heartbeats of all streams fall on whole intervals of the wall clock" {
+    let every: u64 = 25000000000
+    // 7 s past a whole interval, whenever the stream was opened.
+    assert beat_due(5, 1000000007000, every) == 18000000005
+    assert beat_due(900, 1000000025000, every) == 25000000900
+    assert beat_again(5, 1000000000020, every) == 24980000005
+    // Woken 2 ms early: that heartbeat is not sent twice.
+    assert beat_again(5, 999999999998, every) == 25002000005
+}
+
 test "only negotiated readers hear about an unavailable upstream at their own cadence" {
     provide { std.sys.Host } {
         let fd = std.sys.Fs.open("/dev/null",.Read)?
         let peer = Peer { fd, client:0, rx:std.bytes.Bytes.new(), interval: heartbeat_interval("60000"), beat: 1 }
         assert heartbeat_interval("invalid") == 15000000000 && heartbeat_interval("1") == 15000000000
         assert heartbeat_interval("21000") == 21000000000
-        event_heartbeat(mut peer, 1, false)
+        event_heartbeat(mut peer, 1, false, 0)
         assert peer.tx.is_empty()
         peer.aware = true
-        event_heartbeat(mut peer, 30000000000, false)
+        event_heartbeat(mut peer, 30000000000, false, 0)
         assert peer.tx.is_empty()
-        event_heartbeat(mut peer, 30000000001, false)
+        event_heartbeat(mut peer, 30000000001, false, 0)
         match http.ws_decode_frame(peer.tx.view_of(), 1024) {
             .Frame { frame, .. } => assert (std.text.from_utf8_slice(frame.payload) ?? "") == r#"{"type":"upstream-unavailable"}"#,
             _ => assert false,
         }
         peer.tx.clear()
-        event_heartbeat(mut peer, 60000000001, true)
+        event_heartbeat(mut peer, 60000000001, true, 0)
         match http.ws_decode_frame(peer.tx.view_of(), 1024) {
             .Frame { frame, .. } => assert (std.text.from_utf8_slice(frame.payload) ?? "").contains("openchamber:heartbeat"),
             _ => assert false,

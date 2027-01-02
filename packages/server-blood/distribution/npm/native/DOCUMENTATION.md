@@ -31,6 +31,13 @@ component with `node build-native.mjs /absolute/output/openchamber.node`.
 Add `--target darwin-arm64` or `--target win32-x64` to cross-build. `BLOOD_CC`
 selects the compiler with the system headers and libraries of the target.
 `--std DIR` builds with that standard library, as the Windows kit requires.
+
+The program that loads the addon defines the functions of Node-API. On
+Windows an import names `node.exe`, but that program may be `bun.exe` or an
+Electron app, so the import is delayed and its hook returns the running
+program. `BLOOD_CPU=generic` keeps the addon off AVX2 and ARMv8.2, which the
+compiler would choose by itself. Every Apple silicon runs the default.
+
 To exercise the additional test-only bindings in a clean environment:
 
 ```sh

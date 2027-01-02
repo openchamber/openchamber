@@ -273,12 +273,13 @@ priv fn control_tick(mut p: Pages, notices: Vec<str>, scheduled: Vec<ScheduleNot
             continue
         }
         if now >= beat.due {
-            let data = "{\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":${machine_time()}}}"
+            let wall = machine_time()
+            let data = "{\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":$wall}}"
             if !http.SseHub.push_to(beat.conn,http.SseFrame.data(data)) {
                 p.revoked.insert(beat.conn.raw(), beat.conn)
                 continue
             }
-            beat.due = now + beat.interval
+            beat.due = beat_again(now, wall, beat.interval)
         }
         p.browser_commands.beats.insert(request,move beat)
     }
@@ -302,7 +303,7 @@ priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access
         let ns = interval * 1000000
         let revision = p.browser_commands.context_revision
         p.browser_commands.beats.insert(meta.request_id, ControlBeat { conn: meta.conn_id, connection_id: id.clone(), interval: ns,
-            opened, due: opened + ns, context_revision: revision })
+            opened, due: beat_due(opened, machine_time(), ns), context_revision: revision })
         // One that only shows pages still receives browser.open.
         let _ = browser_drivers(mut p.browser_commands)
         p.browser_commands.clients.insert(id.clone(),capable)

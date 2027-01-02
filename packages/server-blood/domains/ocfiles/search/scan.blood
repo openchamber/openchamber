@@ -87,7 +87,6 @@ priv struct Scan {
     rules: Rules,
     files: Vec<str> = [],
     next_file: u64 = 0,
-    skipped: bool = false,
 }
 
 priv fn start_scan(root: str, path: str, options: Options, content: bool, cancel: Cancel) -> Scan

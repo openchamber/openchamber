@@ -88,7 +88,7 @@ priv fn tool_open(req: http.Request, meta: http.RequestMeta, config: Access, pag
     let frame = std.bytes.Bytes.new()
     frame.push_str("data: ${ready.json}\n\n")
     let ns = interval * 1000000
-    let due = std.sys.Clock.now() + ns
+    let due = beat_due(std.sys.Clock.now(),machine_time(),ns)
     let status: u16 = pages.with_mutex { mut p =>
         if p.admission.closed || p.tool_streams.len() >= OPEN_VIEWS { return 503 }
         // on_close takes this same lock. A request that already closed must
@@ -138,7 +138,7 @@ priv fn tool_step(mut streams: Map<u64,ToolStream>, id: u64, now: u64, wall: u64
     stream.check = now + TOOL_RECHECK_NS
     if now >= stream.due {
         stream.pending.push_str("data: ${ocschedule.heartbeat(wall)}\n\n")
-        stream.due = now + stream.interval
+        stream.due = beat_again(now,wall,stream.interval)
     }
     let size = stream.pending.len()
     let end = std.num.min(size,stream.pos + 32768)
