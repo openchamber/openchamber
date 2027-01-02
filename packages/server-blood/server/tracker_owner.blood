@@ -41,7 +41,7 @@ priv fn linear_send(config: Access, request: oclinear.Request) -> oclinear.Respo
         headers.push(("authorization",request.authorization.clone()))
         headers.push(("public-file-urls-expire-in",request.public_file_urls_expire_in.clone()))
     }
-    let heard = forge_send(config,[ocforge.Ask { url: request.url.clone(), method: "POST", headers, body: .Some(ext_bytes(request.body)) }],0)
+    let heard = forge_send(config,[ocforge.Ask { url: request.url.clone(), method: "POST", headers, body: .Some(ext_bytes(request.body)) }],0,{ => true })
     oclinear.Response { status: heard[0].status.to_u64(), body: heard[0].text() }
 }
 
