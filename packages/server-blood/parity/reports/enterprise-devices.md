@@ -1,6 +1,6 @@
 # Enterprise mode and connected devices: old server at ee5b826bb2 against Blood
 
-Run: `parity/daily.sh devices`. It plays 111 scenes against the recorded answers of the old server (`cases/devices.json.gz`). Both servers start from their own command. Differences somebody decided about are in `cases/devices.accepted.tsv`, one reason a line. Anything else fails the check.
+Run: `parity/daily.sh devices`. It plays 114 scenes against the recorded answers of the old server (`cases/devices.json.gz`). Both servers start from their own command. Differences somebody decided about are in `cases/devices.accepted.tsv`, one reason a line. Anything else fails the check.
 
 Results: *same*, *differs* (named here), *not compared*.
 
@@ -20,7 +20,7 @@ The policy came from a file, from variables, from both, from a file changed whil
 | Account | same | Only what answers without a real account |
 | Pages for people, usage reports | same | |
 | Updates | differs | Blood asks npm about OpenCode only when it could install it. A real update was not compared |
-| Webhooks | same | The key of a machine gets the answer of anybody: 404, or 403 from policy, instead of 401 |
+| Webhooks | same | |
 | Words of a policy fault | same | File content is never quoted |
 
 ## Connected devices
@@ -36,6 +36,8 @@ The policy came from a file, from variables, from both, from a file changed whil
 | Chat events, control events, notifications | same | |
 | Terminal and dictation sockets | same | Opening and closing. No speech was recognised |
 | Revoking while connected | same | |
+| The right password after 1100 sign-ins | same | Blood remembers the last 1024 sessions in memory. An older one is read from its signed cookie again, and a page that was still open reconnects |
+| Through a tunnel: sockets with an address token, devices and pairing with a session from before the restart | same | Other requests get 401 on both |
 | Key that expires, is replaced or loses its issuer, sign out everywhere | differs | Blood also ends the open streams. The old server left them open until they broke |
 | Server restart, the device returns by itself | same | Directly and through the relay |
 | Phone through the relay | same | With the tunnel client of the app and a relay of the stand, which saw no plain text |

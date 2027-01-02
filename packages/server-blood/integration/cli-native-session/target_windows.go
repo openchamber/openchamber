@@ -116,14 +116,32 @@ type installation struct {
 	root, profile, state string
 }
 
-func locate() (installation, error) {
-	var i installation
+// npm's bin is a junction to the selected optional dependency, and EvalSymlinks of Go leaves junctions alone.
+func realExecutable() (string, error) {
 	self, err := os.Executable()
 	if err != nil {
-		return i, err
+		return "", err
 	}
-	// npm's bin is a junction to the selected optional dependency.
-	self, err = filepath.EvalSymlinks(self)
+	f, err := os.Open(self)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	name := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &name[0], uint32(len(name)), 0)
+	if err != nil {
+		return "", err
+	}
+	real := windows.UTF16ToString(name[:n])
+	if unc, ok := strings.CutPrefix(real, `\\?\UNC\`); ok {
+		return `\\` + unc, nil
+	}
+	return strings.TrimPrefix(real, `\\?\`), nil
+}
+
+func locate() (installation, error) {
+	var i installation
+	self, err := realExecutable()
 	if err != nil {
 		return i, err
 	}
@@ -166,8 +184,9 @@ func (i installation) lock() (*os.File, error) {
 	return f, nil
 }
 
-// Only this locator reaches disk. The launch settings live in an unnamed
-// pagefile mapping held by the existing job owner until its process exits.
+// The commands of this package read only this locator. The launch settings live in an
+// unnamed pagefile mapping held by the existing job owner until its process exits.
+// web_record_windows.go writes the copy the packages/web command reads.
 type locator struct {
 	Parent, PID, Port     int
 	Started, ChildStarted int64
@@ -242,6 +261,9 @@ func (l locator) recover(parent windows.Handle, profile string) (launch, error) 
 	var section windows.Handle
 	err := windows.DuplicateHandle(parent, l.Section, windows.CurrentProcess(), &section, windows.FILE_MAP_READ, false, 0)
 	if err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return s, err
+		}
 		return s, changed
 	}
 	defer windows.CloseHandle(section)
@@ -333,11 +355,15 @@ func locatorsOf(live []liveLocator) []locator {
 	return out
 }
 
-func (i installation) check(l locator) (windows.Handle, bool, error) {
+func (i installation) check(l *locator) (windows.Handle, bool, error) {
 	if l.Parent == 0 || l.PID == 0 || l.Port <= 0 {
 		return 0, false, nil
 	}
 	h, err := windows.OpenProcess(query|windows.PROCESS_DUP_HANDLE|windows.PROCESS_TERMINATE, false, uint32(l.Parent))
+	// A server started as administrator. It is listed, and stopping it says what is wrong.
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		h, err = windows.OpenProcess(query, false, uint32(l.Parent))
+	}
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return 0, false, nil
 	}
@@ -349,10 +375,19 @@ func (i installation) check(l locator) (windows.Handle, bool, error) {
 		windows.CloseHandle(h)
 		return 0, false, nil
 	}
-	child, childErr := i.child(l)
-	if childErr != nil || child != l.ChildStarted {
-		windows.CloseHandle(h)
-		return 0, false, nil
+	if child, err := i.child(*l); err != nil || child != l.ChildStarted {
+		// The server launcher outlives a crash and starts the server again under a new PID.
+		// Until the new one listens, the record of the old one still leads to the launcher.
+		next := *l
+		if next.PID = tcpOwner(l.Port, 0); next.PID == 0 {
+			return h, true, nil
+		}
+		if next.ChildStarted, err = i.child(next); err != nil || next.ChildStarted < l.Started {
+			windows.CloseHandle(h)
+			return 0, false, nil
+		}
+		*l = next
+		return h, true, nil
 	}
 	if tcpOwner(l.Port, 0) != l.PID {
 		windows.CloseHandle(h)
@@ -374,7 +409,10 @@ func (i installation) loadLive(clean bool) ([]liveLocator, error) {
 		if l.Host == "" {
 			l.Host = "127.0.0.1"
 		}
-		h, ok, err := i.check(l)
+		h, ok, err := i.check(&l)
+		if !clean && errors.Is(err, changed) {
+			continue
+		}
 		if err != nil {
 			for _, entry := range live {
 				entry.Close()
@@ -424,14 +462,14 @@ func owners(ctx context.Context, port int) ([]owner, error) {
 		if port != 0 && entry.Port != port {
 			continue
 		}
-		if _, err := entry.locator.recover(entry.handle, i.profile); err != nil {
+		if _, err := entry.locator.recover(entry.handle, i.profile); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			return nil, err
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		out = append(out, owner{Port: entry.Port, PID: entry.PID, Address: ownerAddress(entry.Host),
-			Identity: entry.Identity, Protected: entry.Protected})
+			Identity: entry.Identity, Protected: entry.Protected, Host: entry.Host, LaunchMode: entry.LaunchMode})
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -441,7 +479,7 @@ func owners(ctx context.Context, port int) ([]owner, error) {
 			continue
 		}
 		out = append(out, owner{Port: entry.Port, PID: entry.PID, Address: ownerAddress(entry.Host),
-			Identity: entry.Identity, Protected: entry.Protected})
+			Identity: entry.Identity, Protected: entry.Protected, Host: entry.Host, LaunchMode: entry.LaunchMode})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Port < out[b].Port })
 	return out, nil

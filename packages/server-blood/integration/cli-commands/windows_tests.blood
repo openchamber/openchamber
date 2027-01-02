@@ -1,0 +1,48 @@
+namespace occli
+
+priv fn task_pids(text: str) -> str {
+    let found = parse_windows_task_processes(text) catch { CliError { message, .. } => return message }
+    let list = match found { .Some(pids) => pids, .None => return "stopped" }
+    let out = "running"
+    for pid in list { out.push(" $pid") }
+    out
+}
+
+priv fn owner_port(pids: Option<Vec<i64>>) -> str {
+    let servers: Vec<Instance> = []
+    for (port, pid) in [(3001u64, 22i64), (3002u64, 33i64)] {
+        servers.push(Instance {
+            port, pid: .Some(pid), host: .None, address: "127.0.0.1", protected: false, pid_file_path: "", instance_file_path: "",
+            mtime: 0, started_at: 0.0, launch_mode: "foreground", runtime: "cli", source: "", api_only: false,
+            has_ui_password: false, ui_password: .None, launch_env: .Null,
+        })
+    }
+    let found = windows_task_instance(servers, pids) catch { CliError { message, .. } => return message }
+    match found { .Some(server) => "${server.port}", .None => "none" }
+}
+
+test "the startup task says which processes are its own" {
+    assert task_pids("stopped\r\n") == "stopped"
+    assert task_pids("running 4242 4243\r\n") == "running 4242 4243"
+    assert task_pids("running\r\n") == "running"
+    assert task_pids("") == "unexpected task state: no output"
+    assert task_pids("running x") == "unexpected task state: running x"
+    assert task_pids("runningly 4") == "unexpected task state: runningly 4"
+}
+
+test "update finds the server of the startup task beside others" {
+    assert owner_port(.None) == "none"
+    assert owner_port(.Some([9000, 33])) == "3002"
+    assert owner_port(.Some([9000])) == "Could not tell which running server belongs to the startup task: the task is running, but none of the running servers is its process. Nothing was stopped or installed. Run `openchamber startup disable`, update, then run `openchamber startup enable`."
+}
+
+test "the startup wrapper reads its settings and starts the command" {
+    let options = StartupOptions { port: 3010, host: .Some("127.0.0.1"), api_only: true }
+    let text = render_windows_wrapper("C:/it's here/openchamber.exe", options, "C:\\Users\\a b\\startup.env")
+    assert text == r#"$envFile='C:\Users\a b\startup.env'; if (Test-Path $envFile) { Get-Content $envFile | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { $v=$matches[2]; if ($v.StartsWith("'") -and $v.EndsWith("'")) { $v=$v.Substring(1,$v.Length-2).Replace("'\''","'") }; [Environment]::SetEnvironmentVariable($matches[1], $v, 'Process') } } }; & 'C:/it''s here/openchamber.exe' 'serve' '--foreground' '--port' '3010' '--host' '127.0.0.1' '--api-only'"#
+    assert windows_task_command("C:\\w.ps1") == "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\\w.ps1\""
+}
+
+test "PowerShell gets its script as UTF-16" {
+    assert powershell_args("a\n")[3] == "YQAKAA=="
+}

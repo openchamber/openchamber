@@ -299,7 +299,7 @@ func runLifecycle(args []string) bool {
 			o.hostnameFlag = strings.TrimSpace(value)
 		case "--ui-password":
 			o.supplied = true
-			if hasInline && inline != "" {
+			if hasInline {
 				o.password = inline
 			} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
@@ -387,10 +387,7 @@ func (o *options) showJSON(value any) {
 
 func (o *options) showVersion() {
 	var version string
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
+	exe, err := realExecutable()
 	if err != nil {
 		o.fail(1, "Cannot locate native CLI.")
 	}
@@ -640,10 +637,19 @@ func (i installation) startDaemon(s launch) (locator, error) {
 	}
 	defer windows.CloseHandle(l.Section)
 	l.Identity = s.Identity
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW,
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_BREAKAWAY_FROM_JOB,
 		AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(l.Section)}}
 	if err = cmd.Start(); err != nil {
-		return l, err
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return l, err
+		}
+		cmd = i.command(s)
+		cmd.Stdout, cmd.Stderr = log, log
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW,
+			AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(l.Section)}}
+		if err = cmd.Start(); err != nil {
+			return l, err
+		}
 	}
 	ok := false
 	defer func() {
@@ -703,7 +709,6 @@ func createKillJob() (windows.Handle, error) {
 }
 
 func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, locator, error) {
-	s.Foreground = true
 	host := s.Host
 	if host == "" {
 		host = "127.0.0.1"
@@ -787,19 +792,20 @@ func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, lo
 	return nil, l, fmt.Errorf("Local server failed to start. Check %s.", i.log(s.Port))
 }
 
-func (i installation) removeLocator(port int, identity string) {
+func (i installation) removeLocator(l locator) {
 	lock, err := i.lock()
 	if err != nil {
 		return
 	}
 	defer lock.Close()
+	i.removeWebRecord(l)
 	live, err := i.loadLive(false)
 	if err != nil {
 		return
 	}
 	var entries []locator
 	for _, entry := range live {
-		if entry.Port == port && entry.Identity == identity {
+		if entry.Port == l.Port && entry.Identity == l.Identity {
 			entry.Close()
 			continue
 		}
@@ -826,10 +832,10 @@ func (i installation) waitForeground(cmd *exec.Cmd, l locator) error {
 			windows.WaitForSingleObject(child, 5000)
 			windows.CloseHandle(child)
 		}
-		i.removeLocator(l.Port, l.Identity)
+		i.removeLocator(l)
 		os.Exit(130)
 	case err := <-done:
-		i.removeLocator(l.Port, l.Identity)
+		i.removeLocator(l)
 		if err != nil {
 			code := 1
 			if exited, ok := err.(*exec.ExitError); ok {
@@ -1201,6 +1207,7 @@ func (o *options) execute() error {
 		next := entries[:0]
 		for _, entry := range entries {
 			if entry.Port == port && entry.Identity == identity {
+				i.removeWebRecord(entry)
 				continue
 			}
 			next = append(next, entry)
@@ -1568,6 +1575,7 @@ func (o *options) execute() error {
 			if err := writeEntries(); err != nil {
 				return err
 			}
+			i.writeWebRecord(next, item.s)
 			results = append(results, restartResult{FromPort: item.target.Port, ToPort: next.Port, LaunchMode: mode, OK: true})
 			if human {
 				humanLog(f.success, fmt.Sprintf("port %d restarted\nmode: %s", next.Port, mode))
@@ -1695,9 +1703,17 @@ func (o *options) execute() error {
 		} else {
 			defer logFile.Close()
 		}
+		// The server entry of the npm package runs this for the old command's update. No process
+		// manager starts that server again, so restart has to.
+		background := os.Getenv("OPENCHAMBER_SERVER_ENTRY") != ""
+		os.Unsetenv("OPENCHAMBER_SERVER_ENTRY")
+		s.Foreground = !background
 		cmd, l, err := i.beginForeground(s, logFile)
 		if err != nil {
 			return err
+		}
+		if background {
+			l.LaunchMode = "daemon"
 		}
 		if networkWarning != "" && !o.quiet {
 			humanWarning(networkWarning)
@@ -1708,6 +1724,7 @@ func (o *options) execute() error {
 			cmd.Wait()
 			return err
 		}
+		i.writeWebRecord(l, s)
 		closeLock()
 		if o.quiet {
 			line := strconv.Itoa(l.Port)
@@ -1728,6 +1745,7 @@ func (o *options) execute() error {
 	if err := writeEntries(); err != nil {
 		return err
 	}
+	i.writeWebRecord(next, s)
 	if networkWarning != "" {
 		messages = append(messages, cliMessage{Level: "warning", Code: "UI_PASSWORD_MISSING", Message: networkWarning})
 		if !o.json && !o.quiet {

@@ -69,7 +69,9 @@ again, and from the profile folder unless it holds your home.
 
 ## Windows npm
 
-The Windows CLI shares the Go session, schedule, project and model client.
+`openchamber.exe` is the Go launcher for serve, stop, restart, status and
+logs. It hands every other command to `libexec/oc-cli-commands.exe`, the
+Blood program Linux and macOS use too.
 It resolves npm's directory junction before locating the verified server
 launcher. One persistent profile has one writer. The CLI serializes changes
 under `%LOCALAPPDATA%\OpenChamber\cli`, with a separate lock per profile.
@@ -79,10 +81,14 @@ handle to anonymous memory with the restart settings. A password file is
 read again before stopping the old process. Neither a password nor a bearer
 token goes into the locator on disk.
 
-Stop the server before changing npm versions. Windows keeps executable
-images open while they run. Install the selected version with
-`npm install -g @openchamber/web@VERSION`, then start it again. To roll
-back, repeat with the previous version and the same profile.
+`openchamber update` works while servers run. Windows keeps executable
+images open, so the command first moves the package's `.exe`, `.dll` and
+`.node` files to a sibling `.web.openchamber-running-<uuid>` folder and puts
+copies in their place. After npm, pnpm, yarn or bun finishes, it restarts
+each server with its saved settings and password. The next update deletes
+the folder. A plain `npm install -g` needs the servers stopped first. So
+does a rollback: stop, install the previous version, start again with the
+same profile.
 
 For desktop smoke, the Linux producer runs `pack.mjs VERSION direct.tar.gz
 --local REVISION win32-ARCH` once with the verified target archive. The

@@ -26,6 +26,10 @@ cp -R integration/native-workflow-host/src "$work/wfhost"
 cp "$here/overlay/domains/ocdirlock/nt.c" "$work/wfhost/nt.c"
 sed -i 's/^\( *\)common: Link.*/&\n\1windows: Link { c_sources: ["nt.c"] }/' "$work/wfhost/package.blood"
 grep -Fq '"nt.c"' "$work/wfhost/package.blood"
+cp -R integration/cli-commands "$work/occli"
+rm "$work/occli/build.sh" "$work"/occli/{workspace,package,calls_posix}.blood "$work"/occli/*_tests.blood "$work/occli/package.lock"
+cp "$here/overlay/domains/ocdirlock/nt.c" "$work/occli/nt.c"
+printf 'namespace occli\n\npub fn version() -> str { "%s" }\n' "$(node -p "require(process.argv[1]).version" "$server/../../package.json")" > "$work/occli/version.blood"
 while read -r hash; do
   [[ -d $pkgs/$hash && ! -L $pkgs/$hash ]]
 done < <(sed -n 's/.*hash: "blake3:\([0-9a-f]*\)".*/\1/p' package.lock | sort -u)

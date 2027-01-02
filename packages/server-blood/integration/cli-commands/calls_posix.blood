@@ -1,0 +1,13 @@
+namespace occli
+
+// The Windows build has its own file in place of this one.
+
+pub fn native_write(_pipe: u64, _bytes: [u8]) -> i32 { 0 }
+
+pub fn native_wait_key(_timeout_ms: u32) -> i32 { 0 }
+
+pub fn native_raw(_mode: i64) -> i64 { -1 }
+
+pub fn native_columns() -> u32 { 80 }
+
+pub fn native_route_address() -> u32 { 0 }

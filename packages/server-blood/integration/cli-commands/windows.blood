@@ -1,0 +1,277 @@
+namespace occli
+
+// Autostart on Windows is a Task Scheduler task that runs a PowerShell wrapper. Port of the win32 parts
+// of cli-startup.ts.
+
+pub fn powershell_quote(value: str) -> str { "'${value.replace("'", "''")}'" }
+
+pub fn windows_wrapper_path(data_dir: str) -> str { path_join(path_join(data_dir, "bin"), "OpenChamber.ps1") }
+
+pub fn windows_task_command(wrapper: str) -> str { "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$wrapper\"" }
+
+pub fn render_windows_wrapper(program: str, options: StartupOptions, env_file: str) -> str {
+    let quoted: Vec<str> = []
+    for arg in build_startup_args(program, options) { quoted.push(powershell_quote(arg)) }
+    let read = "if (Test-Path $$envFile) { Get-Content $$envFile | ForEach-Object { if ($$_ -match '^([^=]+)=(.*)$$') { $$v=$$matches[2]; if ($$v.StartsWith(\"'\") -and $$v.EndsWith(\"'\")) { $$v=$$v.Substring(1,$$v.Length-2).Replace(\"'\\''\",\"'\") }; [Environment]::SetEnvironmentVariable($$matches[1], $$v, 'Process') } } }"
+    "$$envFile=${powershell_quote(env_file)}; $read; & ${std.text.join(quoted, " ")}"
+}
+
+// The old server was a child of the wrapper. This one runs below its launcher, so every descendant counts.
+pub fn windows_task_processes_script() -> str {
+    std.text.join([
+        "$$ErrorActionPreference = \"Stop\"",
+        "$$task = Get-ScheduledTask -TaskPath \"\\\" -TaskName \"${STARTUP_SERVICE_ID}\"",
+        "if ($$task.State -ne \"Running\") { \"stopped\"; exit 0 }",
+        "$$arguments = $$task.Actions[0].Arguments",
+        "$$all = @(Get-CimInstance Win32_Process)",
+        "$$wrappers = @($$all | Where-Object { $$_.Name -eq 'powershell.exe' -and $$_.CommandLine -and $$_.CommandLine.Contains($$arguments) })",
+        "if ($$wrappers.Count -ne 1) { \"running\"; exit 0 }",
+        "$$tree = @($$wrappers[0])",
+        "for ($$i = 0; $$i -lt $$tree.Count; $$i++) { $$parent = $$tree[$$i]; $$tree += @($$all | Where-Object { $$_.ParentProcessId -eq $$parent.ProcessId -and $$_.CreationDate -ge $$parent.CreationDate -and $$tree.ProcessId -notcontains $$_.ProcessId }) }",
+        "\"running \" + (($$tree | Select-Object -Skip 1 | ForEach-Object { $$_.ProcessId }) -join \" \")",
+    ], "\n")
+}
+
+pub fn windows_task_start_script(server_pid: i64) -> str {
+    std.text.join([
+        "$$deadline = (Get-Date).AddSeconds(60)",
+        "while ((Get-Date) -lt $$deadline) {",
+        "  $$serverGone = -not (Get-Process -Id ${server_pid} -ErrorAction SilentlyContinue)",
+        "  $$task = Get-ScheduledTask -TaskPath \"\\\" -TaskName \"${STARTUP_SERVICE_ID}\" -ErrorAction SilentlyContinue",
+        "  if ($$serverGone -and $$task.State -ne \"Running\") {",
+        "    schtasks.exe /Run /TN ${STARTUP_SERVICE_ID}",
+        "    exit $$LASTEXITCODE",
+        "  }",
+        "  Start-Sleep -Milliseconds 250",
+        "}",
+    ], "\n")
+}
+
+// None when the task is not running. Fails on anything but the lines of the script above.
+pub fn parse_windows_task_processes(stdout: str) -> Option<Vec<i64>> fails { CliError } {
+    let output = stdout.trim()
+    if output == "stopped" { return .None }
+    let unexpected = CliError { message: "unexpected task state: ${if output.is_empty() { "no output" } else { output.clone() }}", exit_code: 1 }
+    if !output.starts_with("running") { fail unexpected }
+    let rest = output["running".len()..output.len()].clone()
+    let pids: Vec<i64> = []
+    if rest.is_empty() { return .Some(pids) }
+    if !rest.starts_with(" ") { fail unexpected }
+    for part in rest.split(" ") {
+        if part.is_empty() { continue }
+        pids.push(std.num.parse_i64(part) catch { _ => return fail unexpected })
+    }
+    .Some(pids)
+}
+
+// -EncodedCommand takes UTF-16LE. The scripts above are ASCII.
+pub fn powershell_args(script: str) -> Vec<str> {
+    let wide = std.bytes.Bytes.new()
+    for i in 0..script.len() {
+        wide.push_byte(script.byte(i))
+        wide.push_byte(0)
+    }
+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", std.enc.base64_str(wide.view_of(), .Standard)]
+}
+
+priv fn powershell_path() -> str needs { std.sys.Env } {
+    let root = std.sys.Env.var("SystemRoot") ?? ""
+    path_join(if root.is_empty() { "C:\\Windows" } else { root }, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+}
+
+pub fn windows_startup_status() -> StartupStatus needs { std.sys.Process } fails { CliError } {
+    let found = run_startup_command("schtasks.exe", ["/Query", "/TN", STARTUP_SERVICE_ID], true)?
+    StartupStatus {
+        platform: "windows",
+        supported: true,
+        enabled: code_is_zero(found.code),
+        active: .None,
+        active_state: .None,
+        service_path: .Some(STARTUP_SERVICE_ID),
+        has_linger: false,
+        linger_enabled: .None,
+        linger_user: .None,
+    }
+}
+
+pub fn enable_windows_startup(options: StartupOptions, program: str, data_dir: str) -> StartupStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    write_startup_env_file(options.clone(), data_dir, false)?
+    let wrapper = windows_wrapper_path(data_dir)
+    ensure_dir(path_dir(wrapper))?
+    write_file(wrapper, render_windows_wrapper(program, options, startup_env_file_path(data_dir)), 0o700)?
+    run_startup_command("schtasks.exe", ["/Create", "/TN", STARTUP_SERVICE_ID, "/SC", "ONLOGON", "/RL", "LIMITED", "/F", "/TR", windows_task_command(wrapper)], false)?
+    run_startup_command("schtasks.exe", ["/Run", "/TN", STARTUP_SERVICE_ID], true)?
+    windows_startup_status()?
+}
+
+pub fn disable_windows_startup(data_dir: str) -> StartupStatus needs { std.sys.Fs, std.sys.Process } fails { CliError } {
+    run_startup_command("schtasks.exe", ["/End", "/TN", STARTUP_SERVICE_ID], true)?
+    run_startup_command("schtasks.exe", ["/Delete", "/TN", STARTUP_SERVICE_ID, "/F"], true)?
+    std.sys.Fs.remove(windows_wrapper_path(data_dir)) ?? ()
+    remove_startup_env_file(data_dir)
+    windows_startup_status()?
+}
+
+priv fn windows_task_processes() -> Option<Vec<i64>> needs { std.sys.Env, std.sys.Process } fails { CliError } {
+    if !windows_startup_status()?.enabled { return .None }
+    let result = run_startup_command(powershell_path(), powershell_args(windows_task_processes_script()), true, 15_000_000_000)?
+    if !code_is_zero(result.code) {
+        let said = (if result.stderr.trim().is_empty() { result.stdout } else { result.stderr }).trim().clone()
+        let code = if result.code is .Some(value) { "$value" } else { "null" }
+        fail CliError { message: if said.is_empty() { "PowerShell exited with $code" } else { said }, exit_code: 1 }
+    }
+    parse_windows_task_processes(result.stdout)?
+}
+
+priv fn windows_task_ownership_error(detail: str) -> CliError {
+    CliError { message: "Could not tell which running server belongs to the startup task: $detail. Nothing was stopped or installed. Run `openchamber startup disable`, update, then run `openchamber startup enable`.", exit_code: 1 }
+}
+
+pub fn windows_task_instance(instances: [Instance], pids: Option<Vec<i64>>) -> Option<Instance> fails { CliError } {
+    let owned = match pids { .Some(list) => list, .None => return .None }
+    for instance in instances {
+        if instance.pid is .Some(pid) && owned.contains(pid) { return .Some(instance.clone()) }
+    }
+    fail windows_task_ownership_error("the task is running, but none of the running servers is its process")
+}
+
+pub fn find_windows_task_instance(instances: [Instance]) -> Option<Instance> needs { std.sys.Env, std.sys.Process } fails { CliError } {
+    let pids = windows_task_processes() catch { CliError { message, .. } => return fail windows_task_ownership_error(message) }
+    windows_task_instance(instances, pids)?
+}
+
+// The helper outlives this program: the task can only start once the server is gone, and when that
+// program was started by the task, it goes with it.
+priv fn start_windows_task_after_exit(pid: i64) needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(powershell_path())
+    cmd.args = powershell_args(windows_task_start_script(pid))
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true,
+    })?
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(kept) => {
+            let std.sys.IoDetachError { child: left, error } = move kept
+            std.sys.IoChild.abort(move left)
+            fail error
+        }
+    }
+}
+
+pub fn restart_windows_task(instance: Instance) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let pid = instance.pid ?? 0
+    let by_hand = "The new version is installed. Run `taskkill /PID $pid /T /F`, then `schtasks /Run /TN ${STARTUP_SERVICE_ID}`."
+    start_windows_task_after_exit(pid) catch {
+        std.sys.IoError { kind, .. } => return fail CliError { message: "Could not prepare the startup task restart: ${kind.message()}. $by_hand", exit_code: 1 },
+    }
+    let ended = run_startup_command("schtasks.exe", ["/End", "/TN", STARTUP_SERVICE_ID], true)?
+    // The native program asks the server to shut down, with its password, waits and then ends it.
+    let _ = native_stop(instance.port, true, false, true, true)
+    if !is_process_running(.Some(pid)) { return }
+    if !code_is_zero(ended.code) {
+        let said = (if ended.stderr.trim().is_empty() { ended.stdout } else { ended.stderr }).trim().clone()
+        fail CliError { message: "Could not end the startup task${if said.is_empty() { "" } else { ": $said" }}. The new version is installed. Run `schtasks /End /TN ${STARTUP_SERVICE_ID}`, then `schtasks /Run /TN ${STARTUP_SERVICE_ID}`.", exit_code: 1 }
+    }
+    fail CliError { message: "The startup server (pid $pid) did not exit, so the task was not started again. $by_hand", exit_code: 1 }
+}
+
+pub fn windows_write(pipe: u64, bytes: [u8]) -> bool {
+    native_write(pipe, bytes) == 1
+}
+
+// A negative time waits without end.
+pub fn windows_wait_key(timeout_ms: i32) -> bool {
+    let wait: u32 = if timeout_ms < 0 { 0xFFFF_FFFF } else { timeout_ms.to_u32() }
+    native_wait_key(wait) == 1
+}
+
+pub fn windows_route_address() -> Option<str> {
+    let address = native_route_address()
+    if address == 0 || address >> 24 == 127 { return .None }
+    .Some("${address >> 24}.${address >> 16 & 255}.${address >> 8 & 255}.${address & 255}")
+}
+
+// PATHEXT the way cli-executables.ts reads it.
+pub fn windows_extensions() -> Vec<str> needs { std.sys.Env } {
+    let value = std.sys.Env.var("PATHEXT") ?? ""
+    let list: Vec<str> = []
+    for part in (if value.is_empty() { ".EXE;.CMD;.BAT;.COM" } else { value }).split(";") {
+        let name = std.text.lower(part.trim())
+        if !name.is_empty() { list.push(if name.starts_with(".") { name } else { ".$name" }) }
+    }
+    list
+}
+
+// npm, pnpm and yarn are batch files. Only absolute folders of PATH count, or the folder one stands in
+// could supply the program.
+pub fn windows_shim(command: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let value = std.sys.Env.var("PATHEXT") ?? ""
+    let extensions = (if value.is_empty() { ".COM;.EXE;.BAT;.CMD" } else { value }).split(";")
+    for entry in (std.sys.Env.var("PATH") ?? "").split(";") {
+        let dir = entry.trim().clone()
+        if dir.len() > 1 && dir.starts_with("\"") && dir.ends_with("\"") { dir = dir[1..dir.len() - 1].clone() }
+        if !std.path.is_fully_qualified_win(dir) { continue }
+        for part in extensions {
+            let extension = part.trim()
+            if extension.is_empty() { continue }
+            let candidate = path_join(dir, "$command$extension")
+            if is_executable(candidate) { return .Some(candidate) }
+        }
+    }
+    .None
+}
+
+// Windows cannot delete the image of a running program, and a package manager replaces the whole package.
+// Running images move next to the package and copies take their places: the programs go on, and a failed
+// installation leaves a complete package.
+pub fn release_running_images(package_root: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    remove_released_images(package_root)
+    let images: Vec<str> = []
+    let program = std.sys.Process.self_path() ?? return
+    collect_images(path_dir(path_dir(program)), mut images)
+    let folder = "${released_prefix(package_root)}${release_uuid()}"
+    let made = false
+    for image in images {
+        // A running image cannot be opened for writing.
+        let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(image), .ReadWrite, 0o600)
+        if move opened is .Ok(fd) {
+            let _ = try std.sys.Fs.close(move fd)
+            continue
+        }
+        if !made { std.sys.Fs.make_dir_all(folder) ?? return }
+        made = true
+        let moved = path_join(folder, "${release_uuid()}.old")
+        if (try std.sys.Fs.rename(image, moved)).is_err() { continue }
+        if (try std.sys.Fs.copy_file(moved, image)).is_err() {
+            std.sys.Fs.remove(image) ?? ()
+            std.sys.Fs.rename(moved, image) ?? ()
+        }
+    }
+}
+
+priv fn released_prefix(package_root: str) -> str { path_join(path_dir(package_root), ".web.openchamber-running-") }
+
+// What still runs stays until the next time.
+pub fn remove_released_images(package_root: str) needs { std.sys.Fs } {
+    let prefix = released_prefix(package_root)
+    let scope = path_dir(prefix)
+    let entries = std.sys.Fs.list(scope) ?? return
+    for entry in entries {
+        let path = path_join(scope, entry.name)
+        if !path.starts_with(prefix) { continue }
+        let files = std.sys.Fs.list(path) ?? continue
+        for file in files { std.sys.Fs.remove(path_join(path, file.name)) ?? () }
+        std.sys.Fs.remove(path) ?? ()
+    }
+}
+
+priv fn collect_images(dir: str, mut images: Vec<str>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) ?? return
+    for entry in entries {
+        let path = path_join(dir, entry.name)
+        let info = std.sys.Fs.lstat(path) ?? continue
+        if info.kind == .Dir { collect_images(path, mut images); continue }
+        let name = std.text.lower(entry.name)
+        if info.kind == .File && (name.ends_with(".exe") || name.ends_with(".dll") || name.ends_with(".node")) { images.push(path) }
+    }
+}

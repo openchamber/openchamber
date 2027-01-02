@@ -3,6 +3,7 @@ namespace occli
 // Small file helpers with names of their own.
 
 pub fn oc_dirname(path: str) -> str {
+    if on_windows() { return path_dir(path) }
     let last: Option<u64> = .None
     for i in 0..path.len() {
         if path.byte(i) == '/' { last = .Some(i) }
@@ -151,9 +152,9 @@ pub fn oc_unique_paths(paths: Vec<str>) -> Vec<str> {
 }
 
 pub fn oc_resolve_path(path: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    if path.starts_with("/") { return std.path.normalize(path) }
+    if path_abs(path) { return path_clean(path) }
     let cwd = std.path.resolve(".") catch { std.sys.IoError { .. } => "/" }
-    std.path.normalize(std.path.join(cwd, path))
+    path_clean(path_join(cwd, path))
 }
 
 pub fn oc_strip_trailing_slashes(text: str) -> str {

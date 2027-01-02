@@ -86,3 +86,29 @@ test "a turn on another computer is followed from its own events" {
         assert remote.activity.knows("ses_far") && !(remote.activity.status("ses_far") is .Idle) == working
     }
 }
+
+test "an agent there counts as unknown from a broken stream until its machine answers again" {
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    let rows = provide { std.sys.Host, std.os.Libc } {
+        pages.with_mutex { mut p =>
+            let doc = std.json.Value.parse(r#"{"complete":true,"sessions":{"ses_there":{"status":"busy","turnStartedAt":7}}}"#) ?? .Null
+            let rows: Vec<oclead.Remote> = []
+            for step in 0..3 {
+                if step == 1 { node_cut(mut p,CREATE_NODE) } else {
+                    let remote = node_remote(mut p,CREATE_NODE,"one")
+                    let read = remote.activity.begin_remote()
+                    p.node_events.remotes.insert(CREATE_NODE.clone(),move remote)
+                    node_status_apply(mut p,CREATE_NODE,"one",read,doc,["ses_there"],Set.new(),machine_time())
+                }
+                let item = oclead.Remote { node:CREATE_NODE.clone(),session:"ses_there",parent:"ses_lead" }
+                far_heard(p,mut item)
+                rows.push(item)
+            }
+            rows
+        }
+    }
+    assert(rows[0].known && rows[0].busy)
+    assert(!rows[1].known && !rows[1].busy && !rows[1].linked)
+    assert(rows[2].known && rows[2].busy)
+}

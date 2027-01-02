@@ -492,7 +492,7 @@ priv fn upload_steps(hit: Hit, mut who: Option<Session>) -> Answer needs { Host 
     headers.push(("Cache-Control", "private, max-age=3600"))
     headers.push(("X-Content-Type-Options", "nosniff"))
     headers.push(("Content-Security-Policy", "default-src 'none'; sandbox"))
-    Answer { status: heard.status, bytes: heard.body.clone(), kind, headers }
+    Answer { status: heard.status, bytes: if heard.stream == 0 { heard.body.clone() } else { [] }, stream: heard.stream, kind, headers }
 }
 
 // An address of one service. None when the method or the name is not one of its.

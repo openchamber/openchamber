@@ -2,7 +2,7 @@ namespace server
 
 // A walkthrough published by link, with a PIN or for anyone who has it.
 
-priv fn publication_signer(config:Access,expected:str) -> str needs { PushDisk } {
+priv fn publication_signer(config:Access,expected:str) -> str needs { std.os.Libc, PushDisk } {
     let dir = push_profile_lock(config)
     if dir < 0 { return "" }
     defer PushDisk.unlock(dir)

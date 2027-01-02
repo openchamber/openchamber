@@ -348,7 +348,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(tracker_entry(req, config, home, linear_config, pages, scm_env)) }
         }
         if forge_wide(meta.route_id) {
-            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages, scm_env)) }
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return forge_http(req, config, home, pages, scm_env, meta) }
         }
         if meta.route_id == 453 { return .Reply(project_identity_request(req, meta, config, pages)) }
         if meta.route_id == 394 {

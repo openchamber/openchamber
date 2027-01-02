@@ -62,7 +62,10 @@ try {
   const { extensions } = await validateRegistry(registry, version);
   assert.equal(extensions.length, 0, 'Nonempty Windows registry requires pinned built-in guests');
   writeFileSync(join(root, 'libexec/version'), `${version}\n`, { flag: 'wx' });
-  if (cli) copy(cli, join(root, 'bin/openchamber.exe'));
+  if (cli) {
+    copy(cli, join(root, 'bin/openchamber.exe'));
+    copy(join(binaries, 'oc-cli-commands.exe'), join(root, 'libexec/oc-cli-commands.exe'));
+  }
   const data = join(root, 'data');
   const voice = sums(data, files(join(data, 'espeak-ng-data')));
   assert.ok(lstatSync(join(data, 'espeak-ng-data/phontab')).size);

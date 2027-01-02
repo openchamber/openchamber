@@ -9,6 +9,8 @@ pub struct SessionOwner {
     pub pid: Option<i64>
     pub address: str
     pub protected: bool
+    pub host: Option<str>
+    pub launch_mode: Option<str>
 }
 
 pub struct Instance {
@@ -57,24 +59,12 @@ pub struct ServeNativeOptions {
     pub plain: bool = false
 }
 
-priv fn parent_dir(path: str) -> str {
-    let last: Option<u64> = .None
-    for i in 0..path.len() {
-        if path.byte(i) == '/' { last = .Some(i) }
-    }
-    match last {
-        .Some(at) => if at == 0 { "/" } else { path[0..at].clone() },
-        .None => ".",
-    }
-}
-
 pub fn native_program() -> str needs { std.sys.Process, std.sys.Env } {
     let started_by = std.sys.Env.var("OPENCHAMBER_CLI_PROGRAM") ?? ""
-    if started_by.starts_with("/") { return started_by }
+    if path_abs(started_by) { return path_clean(started_by) }
     let exe = std.sys.Process.self_path() ?? ""
     if exe.is_empty() { return "openchamber" }
-    let parent = parent_dir(exe)
-    std.path.normalize(std.path.join(parent, "../bin/openchamber"))
+    path_clean(path_join(oc_dirname(exe), program_file("../bin/openchamber")))
 }
 
 pub fn run_native(args: Vec<str>, env: Option<Vec<str>> = .None) -> NativeResult needs { std.sys.Process, std.sys.Env } {
@@ -95,7 +85,7 @@ pub fn run_native(args: Vec<str>, env: Option<Vec<str>> = .None) -> NativeResult
 }
 
 pub fn pid_file_path(port: u64) -> str needs { std.sys.Env, std.sys.Fs } {
-    std.path.normalize(std.path.join(run_dir(), "openchamber-${port}.pid"))
+    path_clean(path_join(run_dir(), "openchamber-${port}.pid"))
 }
 
 pub fn read_pid_file(path: str) -> Option<i64> needs { std.sys.Fs } {
@@ -150,7 +140,7 @@ pub fn parse_session_owners(text: str) -> Vec<SessionOwner> {
         }
         let address = json_text(row, "address") ?? "127.0.0.1"
         let protected = json_flag(row, "protected")
-        rows.push(SessionOwner { port, pid, address, protected })
+        rows.push(SessionOwner { port, pid, address, protected, host: json_text(row, "host"), launch_mode: json_text(row, "launchMode") })
     }
     rows
 }
@@ -169,18 +159,27 @@ priv fn record_host(stored: Option<std.json.Value>) -> Option<str> {
     }
 }
 
-pub fn discover_running_instances(target_port: Option<u64>, _read_only: bool) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+// Linux and macOS keep the host in the run file, Windows in the launcher's own record.
+pub fn stored_bind_host(port: u64) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let kept = record_host(read_instance_record(port))
+    if kept.is_some() || !on_windows() { return kept }
+    for owner in parse_session_owners(run_native(["--session-owners", "$port"]).stdout) { if owner.port == port { return owner.host.clone() } }
+    .None
+}
+
+pub fn discover_running_instances(target_port: Option<u64>, _read_only: bool) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args: Vec<str> = ["--session-owners"]
     match target_port {
         .Some(port) => args.push("${port}"),
         .None => {}
     }
     let result = run_native(args)
+    if on_windows() && result.code != .Some(0) { std.sys.Stdio.eprintln(result.stderr.trim().clone()) }
     let owners = parse_session_owners(result.stdout.clone())
     let instances: Vec<Instance> = []
     for owner in owners {
         let stored = read_instance_record(owner.port)
-        let host = record_host(stored.clone())
+        let host = if stored.is_some() { record_host(stored.clone()) } else { owner.host.clone() }
         let info = fetch_system_info_from_port(owner.port, host.clone())
         let runtime = match info.clone() {
             .Some(value) => value.runtime.clone(),
@@ -199,7 +198,7 @@ pub fn discover_running_instances(target_port: Option<u64>, _read_only: bool) ->
             .None => owner.pid,
         }
         let started_at = 0.0
-        let launch_mode = "daemon"
+        let launch_mode = if owner.launch_mode == .Some("foreground") { "foreground" } else { "daemon" }
         let api_only = false
         let has_ui_password = false
         let ui_password: Option<str> = .None
@@ -293,7 +292,7 @@ pub fn discover_open_chamber_instance_on_port(port: u64, host: Option<str>) -> O
     })
 }
 
-pub fn discover_lifecycle_instances(options: TargetOptions) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn discover_lifecycle_instances(options: TargetOptions) -> Vec<Instance> needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let running = discover_running_instances(.None, false)
     if !options.explicit_port { return running }
     for entry in running {
@@ -305,7 +304,7 @@ pub fn discover_lifecycle_instances(options: TargetOptions) -> Vec<Instance> nee
     }
 }
 
-pub fn resolve_target_port(options: TargetOptions) -> u64 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+pub fn resolve_target_port(options: TargetOptions) -> u64 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
     if options.explicit_port && options.port > 0 { return options.port }
     let desktop = discover_desktop_instance()
     let lifecycle = discover_lifecycle_instances(options.clone())

@@ -101,6 +101,8 @@ priv struct Pages {
     priv diagnostic_routes: Map<u64,(str,str)> = Map.new(),
     priv chat_grants: occhatassets.Grants = occhatassets.Grants.new(),
     priv chat_streams: Map<u64, ChatStream> = Map.new(),
+    // Files of source control services on their way, by request.
+    priv forge_streams: Map<u64, u64> = Map.new(),
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},
@@ -440,6 +442,12 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
         }
     }
     .None
+}
+
+// A quiet connection is let go after 4 seconds, as in the old server. Node closes one after 5, and a POST
+// that goes out at that moment is lost: only reads are sent again by themselves.
+priv fn opencode_connections() -> http.ClientReactorConfig {
+    http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_idle_pool_timeout_ms(4000)
 }
 
 priv fn chat_named(raw: str) -> bool {

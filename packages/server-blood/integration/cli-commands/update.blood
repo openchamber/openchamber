@@ -151,6 +151,7 @@ priv fn quote_command(command: str) -> str {
     if command.is_empty() { return command.clone() }
     let has_space = command.contains(" ") || command.contains("\t")
     if !has_space { return command.clone() }
+    if on_windows() { return "\"${command.replace("\"", "\"\"")}\"" }
     "'${command.replace("'", "'\\''")}'"
 }
 
@@ -161,17 +162,17 @@ priv fn is_package_manager_name(name: str) -> bool {
 priv fn pm_candidates(pm: str) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     if pm == "bun" {
-        let exe = "bun"
+        let exe = program_file("bun")
         match std.sys.Env.var("BUN_INSTALL") {
-            .Some(value) => if !value.is_empty() { out.push(std.path.join(std.path.join(value, "bin"), exe.clone())) },
+            .Some(value) => if !value.is_empty() { out.push(path_join(path_join(value, "bin"), exe.clone())) },
             .None => {}
         }
         match std.sys.Env.var("HOME") {
-            .Some(value) => if !value.is_empty() { out.push(std.path.join(std.path.join(value, ".bun"), std.path.join("bin", exe.clone()))) },
+            .Some(value) => if !value.is_empty() { out.push(path_join(path_join(value, ".bun"), path_join("bin", exe.clone()))) },
             .None => {}
         }
         match std.sys.Env.var("USERPROFILE") {
-            .Some(value) => if !value.is_empty() { out.push(std.path.join(std.path.join(value, ".bun"), std.path.join("bin", exe.clone()))) },
+            .Some(value) => if !value.is_empty() { out.push(path_join(path_join(value, ".bun"), path_join("bin", exe.clone()))) },
             .None => {}
         }
     }
@@ -179,9 +180,23 @@ priv fn pm_candidates(pm: str) -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-priv fn is_command_available(command: str) -> bool needs { std.sys.Process } {
-    let cmd = std.sys.command(command)
-    cmd.args = ["--version"]
+// None when Windows has no such batch file.
+priv fn pm_command(command: str, args: Vec<str>, seconds: u64 = 10) -> Option<std.sys.Command> needs { std.sys.Env, std.sys.Fs } {
+    let batch = on_windows() && contains_text(["npm", "pnpm", "yarn"], command)
+    let cmd = if batch {
+        let shim = windows_shim(command) ?? return .None
+        std.sys.shell_command("\"$shim\" ${std.text.join(args, " ")}")
+    } else {
+        let direct = std.sys.command(command)
+        direct.args = args.clone()
+        direct
+    }
+    cmd.timeout_ns = seconds * 1_000_000_000
+    .Some(cmd)
+}
+
+priv fn is_command_available(command: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let cmd = pm_command(command, ["--version"], 5) ?? return false
     let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
     match output.status {
         .Code { code } => code == 0,
@@ -189,16 +204,15 @@ priv fn is_command_available(command: str) -> bool needs { std.sys.Process } {
     }
 }
 
-priv fn resolve_pm_command(pm: str) -> str needs { std.sys.Process, std.sys.Env } {
+priv fn resolve_pm_command(pm: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     for candidate in pm_candidates(pm) {
         if is_command_available(candidate) { return candidate.clone() }
     }
     pm.clone()
 }
 
-priv fn get_command_output(command: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
-    let cmd = std.sys.command(command)
-    cmd.args = args.clone()
+priv fn get_command_output(command: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let cmd = pm_command(command, args) ?? return .None
     let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
     let ok = match output.status { .Code { code } => code == 0, _ => false }
     if !ok { return .None }
@@ -208,8 +222,9 @@ priv fn get_command_output(command: str, args: Vec<str>) -> Option<str> needs { 
 
 priv fn normalized_compare_path(path: str) -> Option<str> needs { std.sys.Fs } {
     if path.is_empty() { return .None }
-    let resolved = std.path.resolve(path) catch { std.sys.IoError { .. } => std.path.normalize(path) }
-    .Some(std.path.normalize(resolved))
+    let resolved = std.path.resolve(path) catch { std.sys.IoError { .. } => path_clean(path) }
+    let clean = path_clean(resolved)
+    .Some(if on_windows() { std.text.lower(clean) } else { clean })
 }
 
 priv fn comparable_paths(path: str) -> Vec<str> needs { std.sys.Fs } {
@@ -230,10 +245,10 @@ priv fn comparable_paths(path: str) -> Vec<str> needs { std.sys.Fs } {
 
 priv fn evaluate_current_package_root() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let exe = native_program()
-    if !exe.starts_with("/") { return "" }
+    if !path_abs(exe) { return "" }
     let dir = oc_dirname(exe)
     loop {
-        let manifest = std.path.join(dir.clone(), "package.json")
+        let manifest = path_join(dir.clone(), "package.json")
         let text = oc_read_text(manifest) ?? ""
         if !text.is_empty() {
             let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
@@ -246,14 +261,14 @@ priv fn evaluate_current_package_root() -> str needs { std.sys.Env, std.sys.Fs, 
         if parent == dir || dir == "/" { break }
         dir = parent
     }
-    std.path.normalize(oc_dirname(oc_dirname(exe)))
+    path_clean(oc_dirname(oc_dirname(exe)))
 }
 
 priv fn package_root_from_binary(binary_path: str) -> Option<str> needs { std.sys.Fs } {
     let real = std.sys.Fs.resolve(binary_path) catch { std.sys.IoError { .. } => binary_path.clone() }
     let dir = oc_dirname(real.clone())
     loop {
-        let manifest = std.path.join(dir.clone(), "package.json")
+        let manifest = path_join(dir.clone(), "package.json")
         let text = oc_read_text(manifest) ?? ""
         if !text.is_empty() {
             let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
@@ -275,17 +290,17 @@ priv fn global_bin_dirs(pm: str) -> Vec<str> needs { std.sys.Process, std.sys.En
     let dirs: Vec<str> = []
     if pm == "pnpm" {
         match get_command_output(command.clone(), ["bin", "-g"]) { .Some(v) => dirs.push(v), .None => {} }
-        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => dirs.push(std.path.join(v, "bin")), .None => {} }
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => dirs.push(if on_windows() { v } else { path_join(v, "bin") }), .None => {} }
     } else if pm == "yarn" {
         match get_command_output(command, ["global", "bin"]) { .Some(v) => dirs.push(v), .None => {} }
     } else if pm == "bun" {
         match get_command_output(command, ["pm", "bin", "-g"]) { .Some(v) => dirs.push(v), .None => {} }
     } else {
-        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => dirs.push(std.path.join(v, "bin")), .None => {} }
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => dirs.push(if on_windows() { v } else { path_join(v, "bin") }), .None => {} }
     }
     let out: Vec<str> = []
     for dir in dirs {
-        let resolved = std.path.resolve(dir.clone()) catch { std.sys.IoError { .. } => std.path.normalize(dir) }
+        let resolved = std.path.resolve(dir.clone()) catch { std.sys.IoError { .. } => path_clean(dir) }
         if !out.contains(resolved.clone()) { out.push(resolved) }
     }
     out
@@ -297,41 +312,41 @@ priv fn global_node_modules_roots(pm: str) -> Vec<str> needs { std.sys.Process, 
     let roots: Vec<str> = []
     if pm == "pnpm" {
         match get_command_output(command.clone(), ["root", "-g"]) { .Some(v) => roots.push(v), .None => {} }
-        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => roots.push(std.path.join(std.path.join(v, "lib"), "node_modules")), .None => {} }
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => roots.push(path_join(if on_windows() { v } else { path_join(v, "lib") }, "node_modules")), .None => {} }
     } else if pm == "yarn" {
-        match get_command_output(command, ["global", "dir"]) { .Some(v) => roots.push(std.path.join(v, "node_modules")), .None => {} }
+        match get_command_output(command, ["global", "dir"]) { .Some(v) => roots.push(path_join(v, "node_modules")), .None => {} }
     } else if pm == "bun" {
         match get_command_output(command, ["pm", "bin", "-g"]) {
             .Some(v) => {
-                roots.push(std.path.resolve(std.path.join(v.clone(), "../install/global/node_modules")) catch { std.sys.IoError { .. } => "" })
-                roots.push(std.path.resolve(std.path.join(v, "../../node_modules")) catch { std.sys.IoError { .. } => "" })
+                roots.push(std.path.resolve(path_join(v.clone(), "../install/global/node_modules")) catch { std.sys.IoError { .. } => "" })
+                roots.push(std.path.resolve(path_join(v, "../../node_modules")) catch { std.sys.IoError { .. } => "" })
             }
             .None => {}
         }
     } else {
         match get_command_output(command.clone(), ["root", "-g"]) { .Some(v) => roots.push(v), .None => {} }
-        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => roots.push(std.path.join(std.path.join(v, "lib"), "node_modules")), .None => {} }
+        match get_command_output(command, ["prefix", "-g"]) { .Some(v) => roots.push(path_join(if on_windows() { v } else { path_join(v, "lib") }, "node_modules")), .None => {} }
     }
     let out: Vec<str> = []
     for root in roots {
         if root.is_empty() { continue }
-        let resolved = std.path.resolve(root.clone()) catch { std.sys.IoError { .. } => std.path.normalize(root) }
+        let resolved = std.path.resolve(root.clone()) catch { std.sys.IoError { .. } => path_clean(root) }
         if !out.contains(resolved.clone()) { out.push(resolved) }
     }
     out
 }
 
 priv fn get_npm_global_install_prefix(package_path: str) -> Option<str> needs { std.sys.Fs } {
-    if !package_path.starts_with("/") { return .None }
+    if on_windows() || !package_path.starts_with("/") { return .None }
     let normalized = std.text.lower(package_path.clone())
     for part in ["/.pnpm/", "/pnpm/", "/pnpm-store/", "/.yarn/", "/.bun/", "/bun/install/", "/.volta/", "/tools/image/packages/"] {
         if normalized.contains(part) { return .None }
     }
-    let prefix = std.path.resolve(std.path.join(package_path.clone(), "../../../..")) catch { std.sys.IoError { .. } => return .None }
-    let candidate_pkg = std.path.join(std.path.join(std.path.join(std.path.join(prefix.clone(), "lib"), "node_modules"), "@openchamber"), "web")
-    let wanted = std.path.resolve(package_path.clone()) catch { std.sys.IoError { .. } => std.path.normalize(package_path) }
-    if std.path.normalize(candidate_pkg) != std.path.normalize(wanted) { return .None }
-    let lib_pkg = std.path.join(std.path.join(prefix.clone(), "lib"), "package.json")
+    let prefix = std.path.resolve(path_join(package_path.clone(), "../../../..")) catch { std.sys.IoError { .. } => return .None }
+    let candidate_pkg = path_join(path_join(path_join(path_join(prefix.clone(), "lib"), "node_modules"), "@openchamber"), "web")
+    let wanted = std.path.resolve(package_path.clone()) catch { std.sys.IoError { .. } => path_clean(package_path) }
+    if path_clean(candidate_pkg) != path_clean(wanted) { return .None }
+    let lib_pkg = path_join(path_join(prefix.clone(), "lib"), "package.json")
     if std.sys.Fs.exists(lib_pkg) ?? false { return .None }
     .Some(prefix)
 }
@@ -343,7 +358,7 @@ priv fn same_filesystem_path(a: str, b: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-priv fn custom_npm_global_prefix(npm_command: str, package_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+priv fn custom_npm_global_prefix(npm_command: str, package_path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let install_prefix = get_npm_global_install_prefix(package_path.clone()) ?? return .None
     match get_command_output(npm_command, ["prefix", "-g"]) {
         .Some(configured) => {
@@ -354,7 +369,7 @@ priv fn custom_npm_global_prefix(npm_command: str, package_path: str) -> Option<
     .Some(install_prefix)
 }
 
-priv fn npm_prefix_args(npm_command: str, package_path: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+priv fn npm_prefix_args(npm_command: str, package_path: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     match custom_npm_global_prefix(npm_command, package_path) {
         .Some(prefix) => ["--prefix", prefix],
         .None => [],
@@ -365,10 +380,10 @@ priv fn package_manager_owns_current_install(pm: str, package_path: str) -> bool
     let current_paths = comparable_paths(package_path)
     let candidates: Vec<str> = []
     for root in global_node_modules_roots(pm.clone()) {
-        candidates.push(std.path.join(std.path.join(root, "@openchamber"), "web"))
+        candidates.push(path_join(path_join(root, "@openchamber"), "web"))
     }
     for bin_dir in global_bin_dirs(pm.clone()) {
-        let binary = std.path.join(bin_dir, "openchamber")
+        let binary = path_join(bin_dir, if on_windows() { "openchamber.cmd" } else { "openchamber" })
         if !(std.sys.Fs.exists(binary.clone()) ?? false) { continue }
         match package_root_from_binary(binary) { .Some(root) => candidates.push(root), .None => {} }
     }
@@ -433,7 +448,6 @@ priv fn package_installed_with(pm: str, package_path: str) -> bool needs { std.s
         .None => {
             // getCommandOutput hides status; check stdout even on nonzero like spawnSync status text
             let command2 = resolve_pm_command(pm.clone())
-            let cmd = std.sys.command(command2)
             let a: Vec<str> = if pm == "pnpm" { ["list", "-g", "--depth=0", PACKAGE_NAME_UPDATE] }
                 else if pm == "yarn" { ["global", "list", "--depth=0"] }
                 else if pm == "bun" { ["pm", "ls", "-g"] }
@@ -444,7 +458,7 @@ priv fn package_installed_with(pm: str, package_path: str) -> bool needs { std.s
                     b.push(PACKAGE_NAME_UPDATE.clone())
                     b
                 }
-            cmd.args = a
+            let cmd = pm_command(command2, a) ?? return false
             let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
             let ok = match output.status { .Code { code } => code == 0, _ => false }
             if !ok { return false }
@@ -525,10 +539,10 @@ priv fn get_npm_permission_error(pm: str) -> Option<str> needs { std.sys.Env, st
     }
     let prefix_value = match prefix { .Some(v) => v, .None => return .None }
     if !prefix_value.starts_with("/") { return .None }
-    let bin_dir = std.path.join(prefix_value.clone(), "bin")
+    let bin_dir = path_join(prefix_value.clone(), "bin")
     let denied = dir_write_denied(bin_dir.clone())
     if denied {
-        let has_bin = std.sys.Fs.exists(std.path.join(bin_dir.clone(), "openchamber")) ?? false
+        let has_bin = std.sys.Fs.exists(path_join(bin_dir.clone(), "openchamber")) ?? false
         let mut_bin_links = true
         let prefix_args = npm_prefix_args("npm", package_path.clone())
         let args: Vec<str> = ["config", "get", "bin-links", "--global"]
@@ -543,12 +557,12 @@ priv fn get_npm_permission_error(pm: str) -> Option<str> needs { std.sys.Env, st
         }
     }
     let global_root: Option<str> = match install_prefix {
-        .Some(value) => .Some(std.path.join(std.path.join(value, "lib"), "node_modules")),
+        .Some(value) => .Some(path_join(path_join(value, "lib"), "node_modules")),
         .None => get_command_output("npm", ["root", "-g"]),
     }
     let root_value = match global_root { .Some(v) => v, .None => return .None }
     if !root_value.starts_with("/") { return .None }
-    let scope_dir = std.path.join(root_value, "@openchamber")
+    let scope_dir = path_join(root_value, "@openchamber")
     if !dir_write_denied(scope_dir.clone()) { return .None }
     .Some("Can't write to ${scope_dir}.\nRun the update as root: sudo openchamber update".clone())
 }
@@ -573,8 +587,7 @@ priv fn get_installed_global_version(pm: str) -> Option<str> needs { std.sys.Pro
             a.push(PACKAGE_NAME_UPDATE.clone())
             a
         }
-    let cmd = std.sys.command(command)
-    cmd.args = args
+    let cmd = pm_command(command, args) ?? return .None
     let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
     let text = output.stdout
     let needle = "@openchamber/web"
@@ -593,8 +606,8 @@ priv fn get_installed_global_version(pm: str) -> Option<str> needs { std.sys.Pro
     .Some(text[start..i].clone())
 }
 
-priv fn get_pnpm_allow_build_flags(pm_command: str) -> str needs { std.sys.Process } {
-    let version_raw = get_command_output(pm_command.clone(), ["--version"]) ?? return ""
+priv fn get_pnpm_allow_build_flags(command: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let version_raw = get_command_output(command.clone(), ["--version"]) ?? return ""
     let version = match normalize_target_version(version_raw) { .Some(v) => v, .None => return "" }
     if compare_versions(version, "10.4.0") < 0 { return "" }
     " --allow-build=msgpackr-extract --allow-build=node-pty"
@@ -825,8 +838,8 @@ priv fn npmrc_values() -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
     let config_path = match configured {
         .Some(v) => v,
         .None => match std.sys.Env.var("NPM_CONFIG_USERCONFIG") {
-            .Some(v) => { let t = v.trim(); if !t.is_empty() { t.clone() } else { std.path.join(current_home(), ".npmrc") } }
-            .None => std.path.join(current_home(), ".npmrc"),
+            .Some(v) => { let t = v.trim(); if !t.is_empty() { t.clone() } else { path_join(current_home(), ".npmrc") } }
+            .None => path_join(current_home(), ".npmrc"),
         },
     }
     let out: Vec<(str, str)> = []
@@ -1023,8 +1036,9 @@ priv fn update_get_or_create_install_id(scope: str) -> Option<str> needs { std.s
     let normalized = if scope == "desktop-electron" || scope == "vscode" || scope == "web" || scope == "mobile-capacitor" { scope.clone() } else { "web" }
     let home = current_home()
     if home.is_empty() { return .None }
-    let dir = std.path.join(std.path.join(home, ".config"), "openchamber")
-    let path = std.path.join(dir.clone(), "install-id-${normalized}")
+    let data = if on_windows() { std.sys.Env.var("APPDATA") ?? "" } else { "" }
+    let dir = if data.is_empty() { path_join(path_join(home, ".config"), "openchamber") } else { path_join(data, "openchamber") }
+    let path = path_join(dir.clone(), "install-id-${normalized}")
     let existing = (oc_read_text(path.clone()) ?? "").trim().clone()
     if !existing.is_empty() { return .Some(existing) }
     let id_value = std.Uuid.v4() catch { std.os.Errno { .. } => return .None }
@@ -1035,7 +1049,7 @@ priv fn update_get_or_create_install_id(scope: str) -> Option<str> needs { std.s
 }
 
 priv fn read_update_channel(current_version: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    let path = std.path.join(openchamber_data_dir(), "settings.json")
+    let path = path_join(openchamber_data_dir(), "settings.json")
     let text = oc_read_text(path) ?? ""
     if !text.is_empty() {
         let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
@@ -1193,8 +1207,8 @@ priv fn parent_pid(pid: i64) -> Option<i64> needs { std.sys.Fs, std.sys.Process 
     parse_pid_text(output.stdout)
 }
 
-priv fn find_startup_service_instance(instances: [Instance]) -> Option<Instance> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    if platform_name() == "windows" { return .None }
+priv fn find_startup_service_instance(instances: [Instance]) -> Option<Instance> needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { CliError } {
+    if on_windows() { return find_windows_task_instance(instances)? }
     let pid = get_startup_service_pid() ?? return .None
     for instance in instances {
         match instance.pid {
@@ -1216,9 +1230,9 @@ priv fn runs_from_install(pid: i64, install_root: str) -> bool needs { std.sys.F
     for arg in cmdline.split("\0") {
         if arg.is_empty() { continue }
         let file = if arg.starts_with("/") {
-            std.path.normalize(arg.clone())
+            path_clean(arg.clone())
         } else {
-            std.path.normalize(std.path.join(cwd.clone(), arg.clone()))
+            path_clean(path_join(cwd.clone(), arg.clone()))
         }
         if !(std.sys.Fs.exists(file.clone()) ?? false) { continue }
         let real = std.sys.Fs.resolve(file) catch { std.sys.IoError { .. } => continue }
@@ -1342,7 +1356,8 @@ priv fn start_stopped_instance(instance: Instance) -> bool needs { std.sys.Env, 
     true
 }
 
-priv fn restart_startup_service(instance: Instance) -> bool needs { std.sys.Process, std.sys.Env } fails { CliError } {
+priv fn restart_startup_service(instance: Instance) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { CliError } {
+    if on_windows() { restart_windows_task(instance)?; return true }
     let platform = platform_name()
     if platform == "macos" {
         let uid = std.os.current_euid() ?? 0
@@ -1399,7 +1414,7 @@ priv fn release_holder_release(holder: ReleaseHolder) needs { std.sys.Fs } {
     }
 }
 
-priv fn is_process_running(pid: Option<i64>) -> bool needs { std.sys.Process } {
+pub fn is_process_running(pid: Option<i64>) -> bool needs { std.sys.Process } {
     let value = match pid {
         .Some(number) => number,
         .None => return false,
@@ -1439,7 +1454,7 @@ priv fn require_idle_service(service: Instance, options: Options) -> () needs { 
 }
 
 priv fn prepare_update_release(running: [Instance], pm: str, options: Options, target_version: str) -> UpdatePreparation needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { CliError } {
-    let service_instance = find_startup_service_instance(running.clone())
+    let service_instance = find_startup_service_instance(running.clone())?
     if service_instance.is_none() && is_linux_service_unanswered() {
         return fail CliError { message: "The OpenChamber service is running from this installation, but its shell commands could not be checked. Retry the update in a moment. If the service uses another OPENCHAMBER_DATA_DIR, run the update with the same value.", exit_code: 1 }
     }
@@ -1476,7 +1491,7 @@ priv fn prepare_update_release(running: [Instance], pm: str, options: Options, t
     UpdatePreparation { service_instance, held_release: held, release_ready }
 }
 
-priv fn finish_update(options: Options, out: Output, current_version: str, info: UpdateInfo, running: [Instance], service_instance: Option<Instance>, release_ready: bool, holder: ReleaseHolder) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+priv fn finish_update(options: Options, out: Output, current_version: str, info: UpdateInfo, running: [Instance], service_instance: Option<Instance>, release_ready: bool, holder: ReleaseHolder) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { CliError } {
     let show_output = !options.json && !options.quiet
     let pm = detect_package_manager()
     let target_version = info.version.clone()
@@ -1497,6 +1512,7 @@ priv fn finish_update(options: Options, out: Output, current_version: str, info:
     let install_exit_code: Option<i32> = .None
     let install_error: Option<str> = .None
     if !release_ready {
+        if on_windows() { release_running_images(evaluate_current_package_root()) }
         let result = execute_update(pm.clone(), if info.version.is_empty() { .None } else { .Some(info.version.clone()) }, options.json || options.quiet) catch {
             CliError { message, exit_code } => {
                 return fail CliError { message, exit_code }

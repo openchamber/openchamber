@@ -109,6 +109,20 @@ pub fn Span.add(mut span: Span, kind: str) {
 
 pub fn Span.turn(span: Span) -> bool { span.spoken || !span.compacted }
 
+/// Whether a real turn ended after the one `rows`, newest first, goes back to.
+pub fn turn_after(rows: std.json.Value) -> bool {
+    let span = new_span()
+    let ended = false
+    for i in 0..rows.len() {
+        let kind = text(rows.at(i) ?? continue,"type")
+        if kind != "idle" { span.add(kind); continue }
+        if ended && span.turn() { return true }
+        ended = true
+        span = new_span()
+    }
+    ended && span.spoken
+}
+
 /// How many answers before its cursor an imported entry still holds.
 pub fn Pending.rewinds(entry: Pending) -> bool { entry.cursor.starts_with(held_prefix()) }
 
