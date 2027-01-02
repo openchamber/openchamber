@@ -281,7 +281,8 @@ priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value,
     node_event_queue(mut p.node_events.scoped,read.id,room,read.binding,"data: ${payload.encode()}\n\n")
     let keyed = node_event_payload(read.id,payload)
     node_remote_event(mut p,read.id,read.binding,keyed,at)
-    if field_text(payload,"type").starts_with("session.execution.") && p.node_events.cut.remove(read.id) is .Some(old) {
+    let said = field_text(payload,"type")
+    if (said.starts_with("session.execution.") || "session.step.started session.retry.scheduled session.status session.idle".split(" ").contains(said)) && p.node_events.cut.remove(read.id) is .Some(old) {
         let _ = old.remove(session)
         p.node_events.cut.insert(read.id.clone(),move old)
     }
@@ -292,7 +293,7 @@ priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value,
             p.node_events.spent.insert((read.id.clone(),session.clone()),payload.get("data") ?? .Null)
         }
         if kind == "session.created" { far_born(mut p,read.id,session,payload) }
-        if (kind == "session.deleted" || kind == "session.archived") && p.node_events.helpers.contains("${read.id}:$session") { p.node_events.ended.push("${read.id}:$session") }
+        if (kind == "session.deleted" || kind == "session.archived") && far_helps(p,read.id,session) { p.node_events.ended.push("${read.id}:$session") }
         // A message from the user there replaces the assignment.
         if kind == "session.inbox.enqueued" && p.lead_time.child("${read.id}:$session") {
             p.lead_time.hear(push_change(payload,"data",push_change(payload.get("data") ?? .Null,"sessionID",.Str("${read.id}:$session"))),at)

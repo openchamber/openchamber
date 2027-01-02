@@ -528,13 +528,19 @@ pub fn save_worker(db: ocorchestrator.Db, owner: str, row: std.json.Value) needs
             tokens,cost,if count(row,"born") > 0 { .Integer(count(row,"born").to_i64()) } else { .Null },words(row,"name")])?
 }
 
-/// Helpers that agents on other computers started there: computer, chat and `<computer>:<chat>` above it.
-pub fn helpers(db: ocorchestrator.Db) -> Vec<(str,str,str)> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
-    let out: Vec<(str,str,str)> = []
-    for row in db.all("SELECT substr(member,1,length(member)-length(session)-1),session,parent FROM lead_workers WHERE settled=0 AND member<>session AND instr(parent,':')>0",[])? {
-        out.push((string_cell(row,0)?,string_cell(row,1)?,string_cell(row,2)?))
+/// Helpers that agents on other computers started there: computer, chat, `<computer>:<chat>` above it and the lead.
+pub fn helpers(db: ocorchestrator.Db) -> Vec<(str,str,str,str)> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let out: Vec<(str,str,str,str)> = []
+    for row in db.all("SELECT substr(member,1,length(member)-length(session)-1),session,parent,owner FROM lead_workers WHERE settled=0 AND member<>session AND instr(parent,':')>0",[])? {
+        out.push((string_cell(row,0)?,string_cell(row,1)?,string_cell(row,2)?,string_cell(row,3)?))
     }
     out
+}
+
+/// The lead of a chat on another computer, "" for none. It stays known after the chat was closed.
+pub fn worker_owner(db: ocorchestrator.Db, key: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for row in db.all("SELECT owner FROM lead_workers WHERE member=? ORDER BY rowid DESC LIMIT 1",[.Text(key.clone())])? { return string_cell(row,0)? }
+    ""
 }
 
 pub fn settle_worker(db: ocorchestrator.Db, key: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {

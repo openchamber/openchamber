@@ -44,8 +44,9 @@ priv fn late_prompt() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } f
     save_worker(db,"ses_a",std.json.Value.parse(r#"{"node":"node-1","id":"ses_far","parent":"ses_a","tokens":15,"cost":0.5}"#) ?? fail .Invalid)?
     assert(string_cell(db.all("SELECT member||machine||tokens||cost FROM lead_workers",[])?[0],0)? == "node-1:ses_farStudio150.5")
     save_worker(db,"ses_a",parsed(r#"{"node":"node-1","id":"ses_help","parent":"node-1:ses_far","title":"Tests","born":7}"#))?
-    assert(helpers(db)? == [("node-1","ses_help","node-1:ses_far")])
+    assert(helpers(db)? == [("node-1","ses_help","node-1:ses_far","ses_a")])
     settle_worker(db,"node-1:ses_help")?
+    assert(worker_owner(db,"node-1:ses_help")? == "ses_a" && worker_owner(db,"node-1:ses_none")? == "")
     assert(helpers(db)?.is_empty())
 }
 
