@@ -173,8 +173,8 @@ priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home:
         let value = std.ffi.CStr.from_str(home) ?? return changed
         let p = IndexProcess.new(value) ?? return problem(503, "Git process unavailable")
         let run = TreeRun { p, scope: scope.clone(), deadline, session_hold: held && release, creation }
-        let response = if git_move_route(meta.route_id) && !creating { move_execute(run, ctx, body, config, meta, pages, extra) }
-            else { tree_execute(run, ctx, op, body, config, meta, pages, extra, mut pin) }
+        let response = if git_move_route(meta.route_id) && !creating { move_execute(run, ctx, body, config, git_begun(meta), pages, extra) }
+            else { tree_execute(run, ctx, op, body, config, git_begun(meta), pages, extra, mut pin) }
         if IndexProcess.free(p) == 0 { return problem(500, "Git cleanup failed") }
         if !extra.with({ mut items => tree_finish(mut items) }) { return changed }
         move response

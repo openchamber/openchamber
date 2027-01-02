@@ -23,6 +23,9 @@
 #endif
 #include "tree_git.h"
 
+// The longest text web can hold. A hook may print as much as it likes.
+#define OUTPUT_LIMIT 536870888U
+
 const tree_engine *tree_git;
 
 // One private index per HTTP operation. Never export its path to ordinary
@@ -36,7 +39,7 @@ typedef struct {
     DWORD code;
     int ended;
 #else
-    int streams[2], stop;
+    int streams[2], stop, ended;
 #if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
     int failed;
 #endif
@@ -247,7 +250,7 @@ static void supervise(int input, int out, int err, int control, const char *root
 #ifdef __APPLE__
     close(life[1]);
 #endif
-    int code = 255;
+    int code = 255, stopped = 0;
     struct pollfd cancel = {3, POLLIN, 0};
     for (;;) {
         siginfo_t info = {0};
@@ -267,7 +270,7 @@ static void supervise(int input, int out, int err, int control, const char *root
 #ifdef __APPLE__
         // Darwin poll can time out on a FIFO after its last writer closes.
         char byte;
-        if (read(3, &byte, 1) >= 0) { code = 130; break; }
+        if (read(3, &byte, 1) >= 0) { code = 130; stopped = 1; break; }
         if (errno != EAGAIN && errno != EINTR) break;
 #endif
         int ready = poll(&cancel, 1, 5);
@@ -275,7 +278,19 @@ static void supervise(int input, int out, int err, int control, const char *root
         // Distinguish cancellation with confirmed cleanup from failure.
         if (ready > 0 && (cancel.revents & (POLLIN | POLLHUP))) code = 130;
 #endif
+        if (ready > 0) stopped = 1;
         if (ready > 0 || (ready < 0 && errno != EINTR)) break;
+    }
+    // What a hook left running in the background goes on, as under web.
+    if (code != 255 && !stopped) _exit(code);
+    // Git removes its lock files on SIGTERM. SIGKILL would leave index.lock
+    // behind and block every later write.
+    if (stopped && !kill(-git, SIGTERM)) {
+        for (int i = 0; i < 200; ++i) {
+            siginfo_t info = {0};
+            if (waitid(P_PID, git, &info, WEXITED | WNOHANG | WNOWAIT) < 0 || info.si_pid == git) break;
+            poll(NULL, 0, 5);
+        }
     }
     // Keep the leader unreaped until after kill so its PGID cannot be reused.
 #if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
@@ -483,6 +498,7 @@ int ocindex_start(operation *op, const char *root, const char *args, uint64_t le
     op->streams[0] = pipes[0][0];
     op->streams[1] = pipes[1][0];
     op->stop = pipes[2][1];
+    op->ended = 0;
     ok = 1;
 done:
     if (!ok) fprintf(stderr, "Could not start Git in %s, system error %d\n", root, errno);
@@ -527,11 +543,8 @@ static int step(operation *op) {
         if (n < 0) eof++;
         if (n <= 0) continue;
         moved = 1;
-#if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
-        progress = 1;
-#endif
         size_t next = op->size[i]+n;
-        if (next > (i ? 65536U : 16777216U)) return -1;
+        if (next > OUTPUT_LIMIT) return -1;
         char *buf = realloc(op->data[i], next);
         if (!buf) return -1;
         memcpy(buf+op->size[i], chunk, n);
@@ -547,44 +560,30 @@ static int step(operation *op) {
 #else
     struct pollfd p[2] = {{op->streams[0], POLLIN, 0}, {op->streams[1], POLLIN, 0}};
     if (poll(p, 2, 10) < 0 && errno != EINTR) return -1;
-#if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
-    int eof = 0, progress = 0;
-#else
     int eof = 0;
-#endif
     for (int i = 0; i < 2; i++) {
         char chunk[65536];
         ssize_t n = read(op->streams[i], chunk, sizeof chunk);
         if (n < 0 && errno != EAGAIN && errno != EINTR) return -1;
         if (!n) eof++;
         if (n <= 0) continue;
-#if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
-        progress = 1;
-#endif
         size_t next = op->size[i]+n;
-        if (next > (i ? 65536U : 16777216U)) return -1;
+        if (next > OUTPUT_LIMIT) return -1;
         char *buf = realloc(op->data[i], next);
         if (!buf) return -1;
         memcpy(buf+op->size[i], chunk, n);
         op->data[i] = buf;
         op->size[i] = next;
     }
-#if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
-    if (eof != 2) {
-        if (progress) return -2;
-        // A surviving child may still hold stdout after cleanup failed.
+    if (eof != 2 && !op->ended) {
+        // A program that a hook left behind may hold the output open. Once Git
+        // has ended, one more read takes everything it wrote.
         siginfo_t info = {0};
         if (waitid(P_PID, op->pid, &info, WEXITED | WNOHANG | WNOWAIT) < 0)
             return errno == EINTR ? -2 : -1;
-        if (info.si_pid == op->pid && (info.si_code != CLD_EXITED || info.si_status == 255)) {
-            finish(op);
-            return -1;
-        }
+        op->ended = info.si_pid == op->pid;
         return -2;
     }
-#else
-    if (eof != 2) return -2;
-#endif
     int status;
     pid_t ended = waitpid(op->pid, &status, WNOHANG);
     if (!ended || (ended < 0 && errno == EINTR)) return -2;

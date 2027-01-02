@@ -119,6 +119,27 @@ export const writeStagingScenes: Scene[] = [
     ],
   },
   {
+    // A hook may print a lot of any bytes and leave a program behind that keeps the output open.
+    id: 'write_commit_hook_output',
+    repo: 'write_base',
+    steps: [
+      sh('printf "#!/bin/sh\\nhead -c 200000 /dev/urandom >&2\\n" > .git/hooks/pre-commit && printf "#!/bin/sh\\n(sleep 2; echo done > .git/side) &\\n" > .git/hooks/post-commit && chmod +x .git/hooks/p*-commit && printf "hook change\\n" >> README.md'),
+      post('/api/git/commit', { message: 'noisy', addAll: true }),
+      sh('sleep 4; cat .git/side'),
+      get('/api/git/status'),
+    ],
+  },
+  {
+    // No limit of time applies to a hook.
+    id: 'write_commit_long_hook',
+    repo: 'write_base',
+    steps: [
+      sh('printf "#!/bin/sh\\nsleep 32\\n" > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && printf "hook change\\n" >> README.md'),
+      post('/api/git/commit', { message: 'slow', addAll: true }),
+      get('/api/git/status'),
+    ],
+  },
+  {
     id: 'write_apply_hunk_stage',
     repo: 'write_changes',
     steps: [

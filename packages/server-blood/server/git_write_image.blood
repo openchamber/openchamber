@@ -35,13 +35,14 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     defer dir.close_quiet()
     let fd = ocdirlock.lock_target(dir) ?? return problem(409, "Checkout changed")
     defer ocdirlock.release(move fd)
-    let deadline = std.sys.Clock.now() + 30000000000
+    // A hook or a large checkout takes as long as it needs, and the next write waits for it.
+    let deadline = std.u64.MAX
+    let begun = git_begun(meta)
     while (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
-        if !call_live(pages, meta) { return problem(401, "Authentication required") }
-        if std.sys.Clock.now() >= deadline { return problem(409, "Repository busy") }
+        if !call_live(pages, begun) { return problem(401, "Authentication required") }
         std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
     }
-    if !repo_live(config, meta, pages) || repo_bind(config.root) != .Some(checkout.clone()) ||
+    if !repo_live(config, begun, pages) || repo_bind(config.root) != .Some(checkout.clone()) ||
         directory(home).is_empty() { return problem(409, "Checkout changed") }
     let .Run(bound) = q.begin(ticket, config.root) else { return problem(409, "Checkout changed") }
     pending = false
@@ -49,7 +50,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     if tree is .Some(scope) {
         result = tree_apply(scope, body, config, home, meta, pages, deadline, mut pin, naming, creating, pull)
     } else if meta.route_id >= 240 {
-        result = refs_apply(bound, body, config, home, meta, pages, deadline)
+        result = refs_apply(bound, body, config, home, begun, pages, deadline)
     } else {
         provide { std.mem.Arena } {
             if (try std.ffi.CStr.from_str(home)) is .Ok(value) {

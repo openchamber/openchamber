@@ -31,6 +31,10 @@ static pid_t audited_wait(pid_t pid, int *status, int flags) {
 }
 static int audited_kill(pid_t pid, int sig) {
     if (sig && ((consumed && observer == getpid()) || pid == 0 || pid == -1)) _exit(80);
+    if (denied && sig == SIGTERM) {
+        errno = EPERM;
+        return -1;
+    }
     if (denied && sig == SIGKILL) {
         int fd = open(pid < 0 ? "group.denied" : "child.denied", O_WRONLY | O_CREAT | O_EXCL, 0600);
         assert(fd >= 0);
@@ -249,7 +253,7 @@ static void cancellation(int reject) {
     if (reject == 2) {
         int status;
         while ((status = ocindex_step(op)) == -2) assert(now_ms() - start < 3500);
-        assert(status == -1);
+        assert(status == 0);
     }
     int cleaned = ocindex_free(op);
     long long elapsed = now_ms() - start;
@@ -261,11 +265,12 @@ static void cancellation(int reject) {
         expect_exit(child.pid, 0);
 #endif
         gone(child.pid, now_ms() + 2000);
-        assert(!unlink("release") && !unlink("group.denied") && !unlink("child.denied"));
+        assert(!unlink("release"));
+        if (reject == 1) assert(!unlink("group.denied") && !unlink("child.denied"));
     } else {
         gone(child.pid, now_ms() + 2000);
     }
-    assert(elapsed < 3500 && cleaned == !reject);
+    assert(elapsed < 3500 && cleaned == (reject != 1));
     printf("PASS: %s denied=%d cleanup=%d in %lld ms\n",
            reject == 2 ? "exit with open writer" : "cancel", !!reject, cleaned, elapsed);
     blocked = denied = 0;
@@ -376,7 +381,8 @@ int main(void) {
     cancellation(0);
     cancellation(1);
     cancellation(2);
-    for (int i = 0; i < 5; ++i) run(i);
+    // After an ordinary exit the rest of the group goes on, see cancellation(2).
+    for (int i = 1; i < 5; ++i) run(i);
     assert(write(sentinel[1], "S", 1) == 1);
     close(sentinel[1]);
     expect_exit(sibling, 0);
