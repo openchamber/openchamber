@@ -105,3 +105,8 @@ phone. An event on the wrong channel shows there as lost or added.
 | `tracker-providers-changed` | E | `changes-extension-tracker` |
 | `workflow-run`, `workflow-run-removed` | E S | `workflows` |
 | `worktree-changed` | E | `changes-chat-in-a-worktree` |
+
+## Found beside the events
+
+An agent's `usage.read` for an extension said "Not configured" when OpenCode failed to give its logins. The old server
+repeats the failure. Scene: `changes-agent-reads-extension-usage`, which also plays a good answer and an unknown name.
