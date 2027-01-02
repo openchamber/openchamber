@@ -315,6 +315,15 @@ const KEYS = { '/api/credential': { data: [{ id: 'cred_1', integrationID: 'deeps
   '/api/integration': { data: [link('openrouter', 'OPENROUTER_API_KEY'), link('deepseek', 'DEEPSEEK_API_KEY'), link('zai-coding-plan', 'NONE', 'ZAI_KEY'), link('mistral', 'BLANK_KEY'), link('nano-gpt', 'NO_SUCH_KEY'), { id: 'kilo', name: 'kilo', connections: [{ type: 'credential', id: 'x' }] }] } };
 // The time of the reading is the server's own clock.
 const usage = async (run: Run, id: string) => JSON.parse(JSON.stringify(await run.get(`/api/quota/${id}`)).replaceAll(/"fetchedAt":\d+/g, '"fetchedAt":0')) as unknown;
+const TODAY = new Date().toISOString().slice(0, 10);
+const counted = { input: 10, output: 20, reasoning: 5, cache: { read: 30, write: 1 } };
+const SPENT = {
+  '/api/project': [{ id: 'project', canonical: '/p/project', name: 'Lab', time: { created: 1, updated: 2, active: 3 }, sandboxes: [] }],
+  '/api/session': { data: [], cursor: {} },
+  '/api/experimental/session/stats': { data: { sessions: 1, subagents: 0, prompts: 3, steps: 4, tokens: counted, cost: 0.5, tools: [], activity: [{ date: TODAY, prompts: 3, steps: 4, tokens: 65, cost: 0.5 }],
+    models: [{ model: { providerID: 'stub', id: 'alpha' }, steps: 4, tokens: counted, cost: 0.5 }] } },
+};
+const shown = (answer: unknown) => JSON.parse(JSON.stringify(answer).replaceAll(TODAY, '<today>').replace(/"syncedAt":\d+/, '"syncedAt":"<now>"')) as unknown;
 const lives: Life[] = [
   { name: 'logins of the environment', env: { OPENROUTER_API_KEY: ' one ', DEEPSEEK_API_KEY: 'two', ZAI_KEY: 'three', BLANK_KEY: ' ' }, plan: { answers: KEYS }, steps: async (run) => {
     run.note('running', await run.until(run.up));
@@ -403,6 +412,14 @@ const lives: Life[] = [
   { name: 'external without starting', service: '2.9.0', fixed: '45635', env: { OPENCODE_SKIP_START: 'true', OPENCODE_HOST: 'http://127.0.0.1:45635', OPENCODE_SERVER_PASSWORD: 'outside' }, steps: outside },
   { name: 'external is unsupported', service: '2.1.0', fixed: '45636', env: { OPENCODE_HOST: 'http://127.0.0.1:45636', OPENCODE_SERVER_PASSWORD: 'outside' }, steps: failed },
   { name: 'external is absent', env: { OPENCODE_HOST: 'http://127.0.0.1:45637' }, steps: first },
+  { name: 'spending of its own OpenCode', plan: { answers: SPENT }, steps: async (run) => {
+    run.note('running', await run.until(run.up));
+    await run.until(async () => (await run.get('/api/opencode/version'))[0] === 200);
+    run.note('sync', shown(await run.post('/api/usage-history/sync')));
+    run.note('history', shown(await run.get('/api/usage-history')));
+    await Bun.sleep(4000);
+    run.note('log', `${run.seen('log.txt')}\n${run.seen('err.txt')}`.split('\n').filter((line) => line.includes('usage-history')));
+  } },
   { name: 'works elsewhere', env: { OPENCHAMBER_OPENCODE_CWD: '/p/folder' }, steps: own },
   { name: 'host is not a URL', env: { OPENCODE_HOST: 'nonsense' }, steps: first },
   { name: 'host without a port', env: { OPENCODE_HOST: 'http://127.0.0.1' }, steps: first },

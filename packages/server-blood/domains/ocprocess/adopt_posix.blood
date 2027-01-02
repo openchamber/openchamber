@@ -164,6 +164,13 @@ priv fn proc_secret(env: Vec<(str, str)>, owner: Owner) -> bool needs { occrypt.
         occrypt.same(std.enc.hex_32(occrypt.sha256(secret)), owner.secret)
 }
 
+// Node gives OpenCode the title "OpenCode" and overwrites the arguments in /proc with that one word.
+priv fn proc_titled(words: Vec<str>) -> bool {
+    if words.len() == 0 || words[0] != "OpenCode" { return false }
+    for i in 1..words.len() { if !words[i].is_empty() { return false } }
+    true
+}
+
 // The folder and the arguments `begin` gives. An interpreter may stand before them.
 priv fn proc_ours(pid: u64, profile: str, started: u64) -> bool needs { std.sys.Fs } {
     // One that works in a folder of the user names its private folder instead. What runs in a terminal of OpenCode
@@ -173,6 +180,11 @@ priv fn proc_ours(pid: u64, profile: str, started: u64) -> bool needs { std.sys.
         if started == 0 || fields.len() < 3 || fields[2] != "$started" || proc_value(proc_env(pid), "OPENCHAMBER_OPENCODE_PROFILE") != profile { return false }
     }
     let words = proc_words(pid, "cmdline")
+    if proc_titled(words.clone()) {
+        let env = proc_env(pid)
+        let secret = proc_value(env, "OPENCODE_PASSWORD")
+        return secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD")
+    }
     if words.len() < 6 { return false }
     let tail = serve_args(false, words[words.len() - 3], words[words.len() - 1])
     words.len() > tail.len() && words.slice(words.len() - tail.len(), words.len()) == tail

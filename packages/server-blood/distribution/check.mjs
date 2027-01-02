@@ -56,13 +56,13 @@ try {
   try {
     let log = '';
     const reader = child.stderr.getReader();
-    while (!log.includes('\n')) {
+    let origin;
+    // A library may write first. The speech one names an unknown processor.
+    while (!(origin = log.match(/^Listening on (http:\/\/127\.0\.0\.1:\d+)\n/m)?.[1])) {
       const { done, value } = await reader.read();
-      assert.ok(!done, 'Exited before ready');
+      assert.ok(!done, `Exited before ready: ${log}`);
       log += Buffer.from(value).toString();
     }
-    const origin = log.match(/Listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
-    assert.ok(origin);
     async function get(path) {
       const response = await fetch(origin + path, { redirect: 'error', signal: AbortSignal.timeout(3000) });
       assert.equal(response.status, 200, path);
