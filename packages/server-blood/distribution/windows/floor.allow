@@ -48,6 +48,9 @@ oc-workflow-vm.exe	memmove
 server.exe	memcpy_avx_ermsb_Intel
 server.exe	memcpy_avx_ermsb_amd
 server.exe	memmove
+openchamber.node	memcpy_avx_ermsb_Intel
+openchamber.node	memcpy_avx_ermsb_amd
+openchamber.node	memmove
 
 # openchamber.exe: Go runtime, bytealg, GC scan, big and crypto dispatch
 openchamber.exe	cmpbody
