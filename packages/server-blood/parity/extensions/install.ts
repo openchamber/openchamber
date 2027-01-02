@@ -1,16 +1,14 @@
-// Installing from folders, uploads, URLs and Git, invalid packages, replacement and updates.
-import { packageOf, manifestOf, zipBase64, packageOfZip, seedFiles, withFiles, type Files } from './fixtures.ts';
+import { packageOf, manifestOf, zipBase64, packageOfZip, seedFiles, withFiles, type Files, type ManifestOptions } from './fixtures.ts';
 import { del, get, post, put, send, type Scene } from './scenes.ts';
 
 const strip = (files: Files, prefix: string): Files => Object.fromEntries(Object.entries(files).map(([name, value]) => [name.slice(prefix.length), value]));
-const gitConfig = { 'home/.gitconfig': '[url "http://127.0.0.1:{{gitport}}/"]\n\tinsteadOf = https://ghe.example.com/\n' } as Files;
-// `git` finds this ssh first. It writes down how it was called and goes to the sshd of this run.
+const gitConfig = { 'home/.gitconfig': '[url "http://127.0.0.1:{{gitport}}/"]\n\tinsteadOf = https://ghe.example.com/\n' };
 const sshWorld = withFiles({
   'tools/ssh': { text: `#!/bin/bash\necho "ssh $*" >> /p/data/ssh-calls.txt\nwords=(); for word; do words+=("\${word/#git@/}"); done\nexec /usr/bin/ssh -F /p/home/ssh/config "\${words[@]}"\n`, mode: 0o755 },
   'home/ssh/config': 'Host *\n  HostName 127.0.0.1\n  Port {{sshport}}\n  User {{sshuser}}\n  IdentityFile /p/home/ssh/person\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n',
   'home/ssh/person': { text: '{{sshkey}}', mode: 0o600 },
   'data/git-identities.json': JSON.stringify({ profiles: [{ id: 'work', name: 'Work', userName: 'Mona', userEmail: 'mona@example.com', sshKey: '/p/home/ssh/person' }, { id: 'lost', name: 'Lost', userName: 'Mona', userEmail: 'mona@example.com', sshKey: "/p/home/no key's" }] }),
-}) as Files;
+});
 const zipSmall = packageOfZip({ id: 'zipguest', name: 'Zip guest' }, { 'text.txt': 'from zip\n' });
 const zipRooted = packageOfZip({ id: 'ziproot', name: 'Zip root' }, {}, 'single-root');
 const zipBad = Buffer.from('not a zip').toString('base64');
@@ -33,7 +31,8 @@ const zipSymlink = zipBase64([
   { name: 'escape', text: '/p/project/secret.txt', unixMode: 0o120777 },
 ]);
 
-const manifestText = (id: string, more: Record<string, unknown> = {}, version = '1.0.0') => JSON.stringify({
+type ManifestMore = { panel?: { id: string; name: string; icon: string; entry: string } };
+const manifestText = (id: string, more: ManifestMore = {}, version = '1.0.0') => JSON.stringify({
   name: `@acme/${id}`, version, openchamber: { apiVersion: 1, contributes: { panel: { id, name: id, icon: 'icon.svg', entry: 'index.html' }, ...more } },
 }, null, 2);
 
@@ -44,7 +43,7 @@ const badPackage = (id: string, manifest: string, extra: Files = {}): Files => (
   [`ext/${id}/icon.svg`]: '<svg></svg>',
   ...extra,
 });
-const pkg = (id: string, options: Record<string, unknown> = {}, extra: Files = {}): Files => packageOf({ id, name: id, ...options } as never);
+const pkg = (id: string, options: ManifestOptions = {}, extra: Files = {}): Files => packageOf({ id, name: id, ...options });
 const dest = (id: string) => `data/extensions/${id}/`;
 
 export const install = (): Scene[] => [
@@ -249,7 +248,6 @@ export const install = (): Scene[] => [
     ],
   },
   {
-    // What checks and updates of a server that was killed left behind. Process 4194303 does not run, 1 does.
     id: 'update checks clear what a killed one left',
     files: withFiles(gitConfig, {
       'tmp/openchamber-update-check-4194303-aB3dE6/HEAD': { text: 'old', hours: 3 },

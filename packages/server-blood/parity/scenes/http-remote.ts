@@ -86,6 +86,7 @@ const backend = async (req: http.IncomingMessage, res: http.ServerResponse) => {
   const errors: Buffer[] = [];
   child.stdout.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
   child.stderr.on('data', (chunk) => errors.push(Buffer.from(chunk)));
+  child.stdin.on('error', () => undefined);
   child.stdin.end(body);
   const code = await new Promise<number | null>((resolve) => {
     child.on('close', (exit) => resolve(exit));

@@ -29,6 +29,9 @@ phone. An event on the wrong channel shows there as lost or added.
 | `settings-changed` | no `origin` | `origin` is `save` or `external`: `changes-settings*` |
 | `agent-memory-changed` | also after an edit in the panel | only after an agent, a dream or sync: `changes-memory-by-hand` |
 | `settings-changed`, `themes-changed`, `guests-changed`, `guest-plugin-options-changed`, `source-control.activity`, `source-control-providers-changed`, `tracker-providers-changed`, `quota-credentials-changed` | E and S | E only: `changes-settings`, `changes-themes`, `changes-extension`, `changes-usage-login` |
+| Lists that an extension joins or leaves: `quota-providers-changed`, `tracker-providers-changed`, `source-control-providers-changed` | after `guests-changed`, and for trackers also when the extension has no tracker | before `guests-changed` and only for the list it is on: `changes-extension`, `changes-extension-tracker`, `changes-extension-source-control` |
+| `guests-changed` after a new organization policy | E only, with `properties` | E and S, without `properties`: by code |
+| `guests-changed` at the first answer of OpenCode after a start | never sent | E and S, once: a test in `web_events_tests.blood` |
 | `session-statuses-ready` after a lost connection to OpenCode | twice on E | once, by code |
 
 ## Every event
@@ -45,7 +48,7 @@ phone. An event on the wrong channel shows there as lost or added.
 | `auto-review.updated` | E S | `sessions` |
 | `browser-control-preferred` | E, the page that drives | `browser-window` in `files/scenes-other.ts` |
 | `browser-control-request` | E, the page that drives | `browser-request` in `files/scenes-other.ts` |
-| `browser-provider-reset` | E | **missing**. Blood has no browser of an extension to reset. Handed to the owner of extensions |
+| `browser-provider-reset` | E | the browser scenes of `extensions/browser.ts` |
 | `dispatch.outbox` | E S | `sessions`; of a hosted workflow agent by code |
 | `event-stream-ready` | E | `changes-*` |
 | `extension-waits.updated` | E S | `leads`, `workflows` |
@@ -53,7 +56,7 @@ phone. An event on the wrong channel shows there as lost or added.
 | `guest-marks-changed` | E S | by code |
 | `guest-plugin-options-changed` | E | by code |
 | `guest-service-event` | E S | by code |
-| `guests-changed` | E | `changes-extension` |
+| `guests-changed` | E; E S after a policy and at the first answer of OpenCode | `changes-extension*` |
 | `heartbeat` | E | by code: the players leave it out. To a paired computer Blood sends an SSE comment instead of this event; the old and the new server both take it as a sign of life |
 | `lead-brief-changed` | E S | `leads-brief-told` |
 | `lead-overview-changed`, `watch-changed` | E S | `leads` |
@@ -92,13 +95,13 @@ phone. An event on the wrong channel shows there as lost or added.
 | `session-warming` | E S | by code |
 | `settings-changed` | E | `changes-settings`, `changes-settings-by-hand` |
 | `source-control.activity` | E | `scm` |
-| `source-control-providers-changed` | E | by code |
+| `source-control-providers-changed` | E | `changes-extension-source-control` |
 | `space-progress`, `space-setup`, `space-task-title.updated` | S | by code, over the same path as `space-stream` |
 | `space-queue-stream` | E S | `requests, chats and events of a space` |
 | `space-stream` | S | `requests, chats and events of a space` |
 | `terminal-sessions-changed` | E S | `changes-todos-and-terminal`; of another computer and of a space in `machines` |
 | `themes-changed` | E | `changes-themes` |
 | `tracked-items.changed` | E, who reads the card | `knowledge` |
-| `tracker-providers-changed` | E | by code |
+| `tracker-providers-changed` | E | `changes-extension-tracker` |
 | `workflow-run`, `workflow-run-removed` | E S | `workflows` |
 | `worktree-changed` | E | `changes-chat-in-a-worktree` |

@@ -1,12 +1,15 @@
-// What the owner and a phone could open at the old server and lost for a while: many sign-ins, and sockets through a tunnel.
 import { PASSWORD, TUNNEL_HOST } from '../fixtures.ts';
+import { readJson, recordOf, textOf, type Json } from './json.ts';
 import { scene, type Ask, type Run } from './scene.ts';
 
-const post = (path: string, body: unknown, as?: string): Ask => ({ method: 'POST', path, body, ...(as ? { as } : {}) });
+const post = (path: string, body: Json, as?: string): Ask => {
+  const request: Ask = { method: 'POST', path, body };
+  if (as) request.as = as;
+  return request;
+};
 const signIn: Ask = post('/auth/session', { password: PASSWORD }, 'page');
 const cookieOf = (answer: { headers: { 'set-cookie'?: string[] | undefined } }) => (answer.headers['set-cookie'] ?? []).map((value) => value.split(';')[0] ?? '').find((value) => value.includes('=')) ?? '';
 
-// Each command with the password signs in once. The page beside them goes on.
 scene({ name: 'access, many sign-ins', steps: async (run) => {
   const page = await run.open('/api/openchamber/events', 'owner');
   const first = cookieOf(await run.ask(signIn));
@@ -39,7 +42,10 @@ const look = async (run: Run, label: string, headers: Record<string, string>, qu
   await run.step(`${label}: agents switch`, { method: 'PATCH', path: `/api/client-auth/clients/client-phone${query}`, as: 'none', body: { agentsOff: true }, headers: { ...site, ...headers } });
   await run.step(`${label}: link`, { ...post('/api/client-auth/pairing/sessions', { label: 'Lab', clientName: 'My phone', allowedClientKinds: ['mobile'] }, 'none'), headers: { ...site, ...headers } });
 };
-const token = async (run: Run, as: string) => `?oc_url_token=${encodeURIComponent((JSON.parse((await run.ask(post('/auth/url-token', {}, as))).body) as { token?: string }).token ?? '')}`;
+const token = async (run: Run, as: string) => {
+  const answer = await run.ask(post('/auth/url-token', {}, as));
+  return `?oc_url_token=${encodeURIComponent(textOf(recordOf(readJson(answer.body)).token))}`;
+};
 
 scene({ name: 'access, tunnel', steps: async (run) => {
   const before = { cookie: `oc_ui_session=${run.cookie().split('=')[1] ?? ''}` };
@@ -59,7 +65,6 @@ scene({ name: 'access, tunnel', steps: async (run) => {
   await run.stop();
   await run.start();
   await tunnel(run, 'start again');
-  // The server has not met this session since its start.
   await open(run, 'an earlier session', before);
   await run.stop();
   await run.start();

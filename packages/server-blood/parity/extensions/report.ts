@@ -1,23 +1,19 @@
-// One row per address of the group: how often it was asked, by whom, old statuses and differences.
-//   bun extensions/report.ts <result.json> <report.md> [answers.jsonl]
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fieldsOf, listOf, numberOf, parse, savedOf, textOf } from './read.ts';
 import { scenes } from './scenes.ts';
 
 const [result = '', out = '', answers = ''] = process.argv.slice(2);
 if (!out) throw new Error('Usage: report.ts <result.json> <report.md> [answers.jsonl]');
 const rows = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-server.tsv'), 'utf8').split('\n').map((line) => line.split('\t')).filter((row) => row[0]?.startsWith('12 '));
 const answerPath = answers || path.join(import.meta.dir, '../cases/extensions.jsonl');
-const seen = new Map((existsSync(answerPath) ? readFileSync(answerPath, 'utf8').trim().split('\n').filter(Boolean) : []).map((line) => {
-  const row = JSON.parse(line) as { id: string; steps: { seen: { status: number } }[] };
-  return [row.id, row.steps];
-}));
-const wrong = new Set((JSON.parse(readFileSync(result, 'utf8')) as { scene: string; step: number }[]).map((row) => `${row.scene}\n${row.step}`));
+const seen = new Map((existsSync(answerPath) ? readFileSync(answerPath, 'utf8').trim().split('\n').filter(Boolean) : []).map(savedOf).map((row) => [row.id, row.steps]));
+const wrong = new Set(listOf(parse(readFileSync(result, 'utf8'))).map(fieldsOf).map((row) => `${textOf(row.scene)}\n${numberOf(row.step)}`));
 const steps = scenes.flatMap((scene) => scene.steps.map((step, i) => ({ scene: scene.id, i, step, status: seen.get(scene.id)?.[i]?.seen.status ?? 0 })));
 const all = rows.map(([, method = '', target = '']) => {
   const rule = new RegExp(`^${target.split('{}').map((part) => part.replaceAll(/[.*+?^$()|[\]\\]/g, '\\$&')).join('[^/?]+')}$`);
   const literal = new Set(rows.filter((row) => row[1] === method && !row[2]?.includes('{}')).map((row) => row[2]));
-  return { method, target, hits: steps.filter(({ step }) => { const at = step.target.split('?')[0] as string; return (method === 'ALL' || step.method === method) && rule.test(at) && (!target.includes('{}') || !literal.has(at)); }) };
+  return { method, target, hits: steps.filter(({ step }) => { const at = step.target.split('?')[0] ?? ''; return (method === 'ALL' || step.method === method) && rule.test(at) && (!target.includes('{}') || !literal.has(at)); }) };
 });
 const line = ({ method, target, hits }: typeof all[number]) => {
   const who = ['owner', 'device', 'hub', 'none'].filter((name) => hits.some(({ step }) => (step.who ?? 'owner') === name));

@@ -1,11 +1,9 @@
-// What an administrator may forbid. Every address that asks for the policy is tried under every policy, by the
-// callers it knows. The policy is read at each request, so one server lives through all of them.
-import { PAIRING } from '../fixtures.ts';
-import { LAN, PORT, scene, type Ask, type Run } from './scene.ts';
+import { LAN, scene, type Ask, type Run } from './scene.ts';
+import { type Json, type JsonRecord, isRecord } from './json.ts';
 
 const ON = { enterpriseMode: true };
 const RELAY = 'wss://relay.example.com/ws';
-export const policies: Record<string, string | Record<string, unknown> | null> = {
+export const policies = {
   'no file': null,
   'file without the mode': { organization: 'Lab' },
   'the mode is off': { enterpriseMode: false },
@@ -41,9 +39,9 @@ export const policies: Record<string, string | Record<string, unknown> | null> =
   'empty name of an extension': { allowedExtensions: [' '] },
   'two faults': { enterpriseMode: 1, relayUrl: 5 },
   'empty relay': { ...ON, relayUrl: '  ' },
-};
+} satisfies Record<string, string | JsonRecord | null>;
 const env = { OPENCHAMBER_ENTERPRISE_MODE: '1' };
-export const launches: Record<string, [Record<string, string>, (string | Record<string, unknown>)?]> = {
+export const launches = {
   'variable 1': [env], 'variable TRUE with spaces': [{ OPENCHAMBER_ENTERPRISE_MODE: ' TRUE ' }], 'variable yes': [{ OPENCHAMBER_ENTERPRISE_MODE: 'yes' }], 'variable 0': [{ OPENCHAMBER_ENTERPRISE_MODE: '0' }],
   'variable with network': [{ ...env, OPENCHAMBER_ALLOW_NETWORK_ACCESS: '1' }], 'variable with machines': [{ ...env, OPENCHAMBER_ALLOW_REMOTE_MACHINES: 'true' }],
   'variable with machines and files': [{ ...env, OPENCHAMBER_ALLOW_REMOTE_MACHINES: '1', OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES: '1' }], 'variable with relay': [{ ...env, OPENCHAMBER_RELAY_URL: RELAY }],
@@ -52,24 +50,26 @@ export const launches: Record<string, [Record<string, string>, (string | Record<
   'file over variables': [{ OPENCHAMBER_ENTERPRISE_MODE: '0', OPENCHAMBER_ALLOW_NETWORK_ACCESS: '1', OPENCHAMBER_RELAY_URL: RELAY, OPENCHAMBER_ALLOW_REMOTE_MACHINES: '1', OPENCHAMBER_ALLOW_WEBHOOKS: '1' }, ON],
   'variable over a file without the mode': [{ ...env, OPENCHAMBER_ALLOW_NETWORK_ACCESS: '1' }, { enterpriseMode: false, allowNetworkAccess: false, relayUrl: RELAY }],
   'broken file over variables': [{ OPENCHAMBER_ENTERPRISE_MODE: '0', OPENCHAMBER_ALLOW_NETWORK_ACCESS: '1' }, '{'],
-};
+} satisfies Record<string, [Record<string, string>, (string | JsonRecord)?]>;
 
-const post = (path: string, body: unknown = {}, as?: string): Ask => ({ method: 'POST', path, body, ...(as ? { as } : {}) });
-const get = (path: string, as?: string): Ask => ({ path, ...(as ? { as } : {}) });
-const put = (path: string, body: unknown, as?: string): Ask => ({ method: 'PUT', path, body, ...(as ? { as } : {}) });
-const drop = (path: string, as?: string): Ask => ({ method: 'DELETE', path, ...(as ? { as } : {}) });
+const post = (path: string, body: Json = {}, as?: string): Ask => ({ method: 'POST', path, body, as });
+const get = (path: string, as?: string): Ask => ({ path, as });
+const put = (path: string, body: Json, as?: string): Ask => ({ method: 'PUT', path, body, as });
+const drop = (path: string, as?: string): Ask => ({ method: 'DELETE', path, as });
 const SHARE = 'https://share.example.com/p/abcdefghijklmnop#k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-// By what they let in or out. `who` are the keys a real caller of this kind would bring.
-export const areas: Record<string, Ask[]> = {
+export const areas = {
   policy: [get('/api/openchamber/enterprise-policy'), get('/api/openchamber/enterprise-policy', 'phone'), get('/api/openchamber/enterprise-policy', 'hub'), get('/api/openchamber/enterprise-policy', 'none'),
     get('/api/openchamber/settings/capability'), get('/api/openchamber/settings/capability', 'hub')],
-  // Keys given out earlier: does the policy still let them in?
   devices: [...['phone', 'browser', 'desktop', 'hub', 'quiet', 'plain', 'revoked'].flatMap((as) => [get('/auth/session', as), get('/api/version', as), get('/api/session', as)]), get('/api/client-auth/clients')],
   pairing: [get('/api/client-auth/pairing/transports'), get('/api/client-auth/connection/candidates'), get('/api/client-auth/connection/candidates', 'phone'), get('/api/client-auth/pairing/sessions'),
-    ...[undefined, ['mobile'], ['desktop'], ['browser'], ['hub'], ['mobile', 'hub']].map((kinds) => post('/api/client-auth/pairing/sessions', { label: 'Invented', serverUrl: 'http://127.0.0.1:4500', ...(kinds ? { allowedClientKinds: kinds } : {}) })),
+    ...[undefined, ['mobile'], ['desktop'], ['browser'], ['hub'], ['mobile', 'hub']].map((kinds) => post('/api/client-auth/pairing/sessions', kinds ? { label: 'Invented', serverUrl: 'http://127.0.0.1:4500', allowedClientKinds: kinds } : { label: 'Invented', serverUrl: 'http://127.0.0.1:4500' })),
     post('/api/client-auth/pairing/sessions', { label: 'Invented', serverUrl: 'http://127.0.0.1:4500' }, 'phone'), post('/api/client-auth/pairing/sessions', { label: 'Invented' }, 'hub'),
     post('/api/client-auth/pairing/redeem', { pairingId: 'pair_nobody', secret: 'wrong', clientKind: 'mobile' }, 'none'),
-    ...[undefined, 'mobile', 'desktop', 'browser', 'hub', 'nonsense'].map((clientKind) => post('/api/client-auth/clients', { label: `Invented ${clientKind}`, ...(clientKind ? { clientKind } : {}), ...(clientKind === 'hub' ? { hubServerId: 'inventedserver99' } : {}) })),
+    ...[undefined, 'mobile', 'desktop', 'browser', 'hub', 'nonsense'].map((clientKind) => {
+      const label = `Invented ${clientKind}`;
+      const body = clientKind === 'hub' ? { label, clientKind, hubServerId: 'inventedserver99' } : clientKind ? { label, clientKind } : { label };
+      return post('/api/client-auth/clients', body);
+    }),
     ...['phone', 'browser', 'desktop', 'hub', 'none'].map((as) => post('/api/client-auth/clients/hub-exchange', { hubServerId: 'inventedserver98', label: 'Invented' }, as))],
   relay: [get('/api/openchamber/relay/status'), get('/api/openchamber/relay/status', 'phone'), post('/api/openchamber/relay/enable', { relayUrl: 'wss://else.example/ws' }), post('/api/openchamber/relay/enable'), post('/api/openchamber/relay/disable'), get('/api/openchamber/relay/status')],
   tunnel: [get('/api/openchamber/tunnel/status'), get('/api/openchamber/tunnel/providers'), post('/api/openchamber/tunnel/start', { provider: 'cloudflare', mode: 'quick' }), post('/api/openchamber/tunnel/stop'),
@@ -102,18 +102,15 @@ export const areas: Record<string, Ask[]> = {
   extensions: [get('/api/guests'), post('/api/guests/install', { url: 'https://github.com/lab/lab' }), post('/api/guests', { path: '/p/project' }), get('/api/config/skills/catalog'), get('/api/config/skills/catalog/source?sourceId=anthropic')],
   updates: [get('/api/openchamber/update-check?appType=web&installId=lab-install&currentVersion=2.0.0&platform=linux&arch=x64&instanceMode=local'), get('/api/openchamber/update-check?appType=web&installId=lab-install&reportUsage=false'), get('/api/openchamber/update-check', 'hub'), post('/api/openchamber/update-install', {}, 'hub'), get('/api/opencode/upgrade-status'), get('/api/openchamber/update-shells')],
   permissions: [get('/api/permission-auto-accept'), put('/api/permission-auto-accept/sessions/ses_parity', { mode: 'auto' }), put('/api/permission-auto-accept/sessions/ses_parity', { mode: 'ask' }), put('/api/permission-auto-accept/default', { mode: 'auto' }), put('/api/config/settings', { permissionDefaultMode: 'auto' }), put('/api/config/settings', { permissionDefaultMode: 'ask' })],
-};
-const named = (ask: Ask) => `${ask.method ?? 'GET'} ${ask.path}${ask.as ? ` as ${ask.as}` : ''}${ask.body && Object.keys(ask.body as object).length > 0 ? ` ${JSON.stringify(ask.body).slice(0, 120)}` : ''}`;
+} satisfies Record<string, Ask[]>;
+const named = (ask: Ask) => `${ask.method ?? 'GET'} ${ask.path}${ask.as ? ` as ${ask.as}` : ''}${isRecord(ask.body) && Object.keys(ask.body).length > 0 ? ` ${JSON.stringify(ask.body).slice(0, 120)}` : ''}`;
 
-// Once per distinct request: how often a server repeats a look at the same list is its own business.
 const sent = async (run: Run, label: string) => run.note(`${label}: asked outside`, Object.fromEntries((await run.outside()).map((item) => [`${item.method} ${item.url} ${item.body}`, true])));
 const walk = async (run: Run, label: string, asks: Ask[]) => {
-  // Both servers answer a webhook with "starting" for a moment after they start.
   if (asks.some((ask) => ask.path.startsWith('/api/hooks/'))) await run.until(async () => !(await run.ask(post('/api/hooks/AAAAAAAAAAAAAAAAAAAAAA', {}, 'none'))).body.includes('"starting"'));
   run.core();
   for (const ask of asks) {
     await run.step(`${label}: ${named(ask)}`, ask);
-    // What reached OpenCode says more than an answer: a refusal must come before it.
     const core = run.core().filter((item) => item.method !== 'GET').map((item) => `${item.method} ${item.path}`);
     if (core.length > 0) run.note(`${label}: ${named(ask)} reached OpenCode`, core);
   }
@@ -130,22 +127,30 @@ for (const [area, asks] of Object.entries(areas)) {
   } });
 }
 for (const [name, [variables, file]] of Object.entries(launches)) {
-  scene({ name: `launch, ${name}`, env: variables, ...(file === undefined ? {} : { policy: file }), steps: async (run) => {
+  scene({ name: `launch, ${name}`, env: variables, policy: file ?? null, steps: async (run) => {
     for (const area of ['policy', 'devices', 'pairing', 'relay', 'tunnel', 'routing', 'machines', 'webhooks', 'account', 'updates']) await walk(run, area, areas[area] ?? []);
     await walk(run, 'providers', (areas.providers ?? []).slice(0, 14));
   } });
 }
 
-// Where the server listens. The command line and the server both have a say.
-const binds: Record<string, [string[], Record<string, string>?]> = { 'every address': [['--host', '0.0.0.0']], 'one address': [['--host', LAN]], 'this machine': [['--host', '127.0.0.1']], 'the address of a variable': [[], { OPENCHAMBER_HOST: '0.0.0.0' }] };
+const binds = { 'every address': [['--host', '0.0.0.0']], 'one address': [['--host', LAN]], 'this machine': [['--host', '127.0.0.1']], 'the address of a variable': [[], { OPENCHAMBER_HOST: '0.0.0.0' }] } satisfies Record<string, [string[], Record<string, string>?]>;
+const bindPolicies: [string, [Record<string, string>, string | JsonRecord]?][] = [
+  ['no policy', [{}]],
+  ['on', [{}, ON]],
+  ['on, network', [{}, { ...ON, allowNetworkAccess: true }]],
+  ['broken', [{}, '{']],
+  ['variable 1', launches['variable 1']],
+  ['variable with network', launches['variable with network']],
+  ['file over variables', launches['file over variables']],
+  ['broken file over variables', launches['broken file over variables']],
+];
 for (const [bind, [args, address]] of Object.entries(binds)) {
-  for (const [name, [variables, file]] of Object.entries({ 'no policy': [{}], on: [{}, ON], 'on, network': [{}, { ...ON, allowNetworkAccess: true }], broken: [{}, '{'], ...Object.fromEntries(['variable 1', 'variable with network', 'file over variables', 'broken file over variables'].map((key) => [key, launches[key]])) } as typeof launches)) {
-    scene({ name: `listen on ${bind}, ${name}`, start: false, ...(file === undefined ? {} : { policy: file }), steps: async (run) => {
+  for (const [name, [variables, file]] of bindPolicies) {
+    scene({ name: `listen on ${bind}, ${name}`, start: false, policy: file ?? null, steps: async (run) => {
       const up = await run.start(args, { ...variables, ...address });
       run.note('started', up);
       if (!up) { run.note('ended', await run.exit() !== 0); return; }
       for (const from of ['127.0.0.1', LAN]) for (const as of ['none', 'phone', 'hub', 'page']) await run.step(`${from} ${as}`, { path: '/auth/session', as, from });
-      // The administrator closes the network while somebody is connected over it.
       const stream = await run.open('/api/event', 'phone', { from: LAN });
       run.note('stream', stream.status);
       run.policy(ON);
@@ -162,4 +167,3 @@ scene({ name: 'listen on the network without a password', start: false, steps: a
   run.note('started', await run.start(['--host', '0.0.0.0'], { OPENCHAMBER_UI_PASSWORD: '' }));
   run.note('ended', await run.exit() !== 0);
 } });
-void PAIRING; void PORT;
