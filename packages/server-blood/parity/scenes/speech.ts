@@ -159,7 +159,9 @@ const sets: Record<string, Record<string, Json>> = {
   uk: model('sherpa-onnx-parakeet-uk-v3-int8-8edc8db7', nemo), 'old voices': { ...model('vits-piper-uk_UA-lada-x_low', ['uk_UA-lada-x_low.onnx', 'tokens.txt', 'espeak-ng-data/phondata']), ...model('kokoro-en-v0_19', ['model.onnx', 'voices.bin', 'tokens.txt', 'espeak-ng-data/phondata']), ...model('kokoro-multi-lang-v1_1', ['model.onnx', 'voices.bin', 'tokens.txt', 'espeak-ng-data/phondata', 'lexicon-us-en.txt', 'lexicon-zh.txt']) },
 };
 for (const [name, files] of Object.entries(sets)) add(`models on disk, ${name}`, { files, steps: [status, get('/api/dictation/status?localModel=parakeet-uk-v3-int8'), get('/api/dictation/status?provider=openai-compatible'), ...ids.map((id): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` })), ...['kokoro-v1_0', 'kokoro-en-v0_19', 'kokoro-multi-lang-v1_1', 'piper-uk_UA-lada-x_low', 'holos-uk-v1', 'supertonic-3', 'qwen3-tts-0.6b', 'x', '__proto__'].map((id): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` })), status] });
-const load = (id: string, body: Json = {}) => post(`/api/dictation/models/${id}/download`, body, { settle: 700 });
+// A download is refused or done whenever the machine gets to it.
+const finished = { while: ['/api/dictation/status', '"downloading":true'] as [string, string] };
+const load = (id: string, body: Json = {}) => post(`/api/dictation/models/${id}/download`, body, finished);
 const lost = (id: string, world: Record<string, Answer | Answer[]> = {}, name = '') => add(`download ${id}${name}`, { world, steps: [load(id), status, load(id), status, { method: 'DELETE', target: `/api/dictation/models/${id}` }, status] });
 for (const id of [...ids, 'kokoro-v1_0', 'kokoro-en-v0_19', 'kokoro-multi-lang-v1_1', 'holos-uk-v1', 'qwen3-tts-0.6b', 'piper-uk_UA-lada-x_low', 'piper-uk_UA-tetiana-high', 'piper-uk_UA-mykyta-high', 'piper-uk_UA-oleksa-high', 'piper-de_DE-thorsten-medium', 'piper-sv_SE-nst-medium', 'x', '__proto__']) lost(id);
 add('download supertonic-3', { steps: [load('supertonic-3'), load('supertonic-3', { acceptedLicense: 'x' }), load('supertonic-3', { acceptedLicense: 'OpenRAIL-M-2022-08-18' }), status] });
@@ -192,7 +194,7 @@ add('a download under way', { world: { [v2url]: { wait: 2500, base64: packed } }
 const local = (body: Json): Step => post('/api/dictation/tts/speak', body);
 const texts: Json[] = [{}, { text: ' ' }, { text: 7 }, { text: 'Hello' }, { text: 'Hello', model: 'x' }, { text: 'Hello', model: 'supertonic-3' }, { text: 'Hello', model: 'qwen3-tts-0.6b' }, { text: 'Hallo', model: 'piper-de_DE-thorsten-medium' }, { text: 'Привіт, як справи сьогодні? Їжак.', language: 'auto' }, { text: 'Guten Tag, wie geht es Ihnen heute? Ich bin müde und möchte schlafen.', language: 'auto' }, { text: 'שלום לכולם', language: 'auto' }, { text: 'Hello', language: 'auto', languageSample: 'Добрий день, сьогодні гарна погода, їдьмо!' },
   { text: 'Hello', language: 'auto', languageVoices: [{ language: 'en', model: 'supertonic-3', speakerId: 1 }] }, { text: 'Hello', language: 'auto', languageVoices: [{ language: 'en', model: 'kokoro-v1_0', speakerId: 47 }] }, { text: 'Hello', language: 'auto', languageVoices: 'x' }, { text: 'a\u0000b' }, { text: 'x'.repeat(5000) }];
-for (const [i, body] of texts.entries()) add(`local speech ${i} without its model`, { steps: [{ ...local(body), settle: 300 }, local(body)] });
+for (const [i, body] of texts.entries()) add(`local speech ${i} without its model`, { steps: [{ ...local(body), ...finished }, local(body)] });
 
 // --- dictation ---
 const rate = (hz = 16000) => `audio/pcm;rate=${hz};bits=16`;

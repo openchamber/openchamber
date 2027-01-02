@@ -55,7 +55,7 @@ priv struct Terminal {
 // Only this program knows these names, or they belong to one process and not to a child of it.
 pub fn private_name(name: str) -> bool {
     let key = std.text.ascii_upper_str(name)
-    let own: Vec<str> = ["OPENCHAMBER_UI_PASSWORD", "OPENCHAMBER_UI_PASSWORD_FILE", "OPENCHAMBER_HANDOFF", "NODE_CHANNEL_FD", "ARGV0",
+    let own: Vec<str> = ["OPENCHAMBER_UI_PASSWORD", "OPENCODE_UI_PASSWORD", "OPENCHAMBER_UI_PASSWORD_FILE", "OPENCHAMBER_HANDOFF", "NODE_CHANNEL_FD", "ARGV0",
         "BASH_XTRACEFD", "BASH_ENV", "ENV", "ELECTRON_RUN_AS_NODE"]
     key.starts_with("OPENCHAMBER_LOCAL_") || own.contains(key)
 }

@@ -199,6 +199,7 @@ type launch struct {
 	Port                         int
 	Host                         string
 	ApiOnly                      bool
+	Foreground                   bool `json:"-"`
 	Settings                     map[string]string
 }
 

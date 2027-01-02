@@ -415,7 +415,7 @@ done:
 static int prune_tree(int parent, const char *part, int depth, unsigned *budget) {
     struct stat st;
     if (fstatat(parent,part,&st,AT_SYMLINK_NOFOLLOW)) return errno == ENOENT && depth <= 0 ? 0 : -1;
-    if (!*budget || depth > 32 || st.st_uid != geteuid() || (st.st_mode & 0022)) return -1;
+    if (!*budget || depth > 32) return -1;
     --*budget;
     if (S_ISREG(st.st_mode)) return depth > 0 && st.st_nlink == 1 ? 0 : -1;
     if (!S_ISDIR(st.st_mode)) return -1;
@@ -448,7 +448,7 @@ static int prune_safe(const char *root, const char *remote) {
     if (git < 0) return -1;
     struct stat st;
     int rc = fstatat(git,"packed-refs",&st,AT_SYMLINK_NOFOLLOW)
-        ? (errno != ENOENT) : (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid() || (st.st_mode & 0022));
+        ? (errno != ENOENT) : (!S_ISREG(st.st_mode) || st.st_nlink != 1);
     unsigned budget = 8192;
     const char *parts[] = {"logs","refs","remotes"};
     for (int start = 0; !rc && start <= 1; ++start) {
@@ -460,7 +460,6 @@ static int prune_safe(const char *root, const char *remote) {
             close(parent);
             parent = fd;
             if (fd < 0) break;
-            if (fstat(fd,&st) || st.st_uid != geteuid() || (st.st_mode & 0022)) { rc = -1; break; }
         }
         if (parent >= 0) {
             if (!rc) rc = prune_tree(parent,remote,0,&budget);

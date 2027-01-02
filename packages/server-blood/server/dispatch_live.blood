@@ -275,7 +275,7 @@ priv fn make_room(config: Access, mut owner: ResultOwner, parent: str = "", chil
     if dispatch_active(config) is .Some(.Object { keys, .. }) {
         let running: Set<str> = Set.new()
         for i in 0..keys.len() { let _ = running.insert(keys.get(i).clone()) }
-        owner.file.journal.make_room(running)
+        owner.file.journal.make_room(running) { child, cursor => match dispatch_history(config,child,cursor) { .Some(rows) => ocdispatch.turn_after(rows), .None => true } }
     }
 }
 

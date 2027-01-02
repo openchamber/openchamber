@@ -1,0 +1,7 @@
+namespace server
+
+// Process-wide signals that worker threads do not block. See server_signals.c.
+priv shareable extern service ServerSignal {
+    fn install() -> i32 = "oc_signal_install"
+    fn taken() -> i32 = "oc_signal_taken"
+}

@@ -22,6 +22,8 @@ export type Step = {
   take?: Record<string, string>; method?: string; target: string; auth?: 'owner' | 'none' | 'device' | 'hub'; headers?: Record<string, string>; body?: Json; raw?: string;
   // Events OpenCode sends before the request, and how long to let the server work afterwards.
   events?: Json[]; settle?: number; blind?: boolean;
+  // Asks this address after the step until its answer no longer holds the text: work goes on and its length is no difference.
+  while?: [target: string, text: string];
   // Sends the browser's session beside another sign-in.
   both?: boolean; core?: Core; world?: Record<string, Answer | Answer[]>;
   // Talks over a web socket instead: what to send and what to wait for.
@@ -282,6 +284,11 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     } catch (error) { reply = `no answer: ${error instanceof Error ? error.name : 'unknown'}`; }
     if (step.blind) reply = (reply as { status: number }).status;
     if (step.settle) await Bun.sleep(step.settle);
+    for (const end = Date.now() + 20_000; step.while && Date.now() < end;) {
+      const answer = await fetch(server.url + step.while[0], { headers: { cookie: server.cookie, origin: server.url, 'sec-fetch-site': 'same-origin' } });
+      if (!(await answer.text()).includes(step.while[1])) break;
+      await Bun.sleep(20);
+    }
     return reply;
   };
   const answers: Json[] = [];

@@ -355,14 +355,14 @@ priv fn read_settings_strict() -> std.json.Value needs { std.sys.Env, std.sys.Fs
     parsed
 }
 
-priv fn write_settings_value(value: std.json.Value) needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+priv fn write_settings_value(value: std.json.Value) needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { CliError } {
     let text = json_pretty(value, 0)
-    oc_write_file(settings_file_path(), text, 0o600) catch {
+    oc_replace_file(settings_file_path(), text, 0o600) catch {
         std.sys.IoError { .. } => fail CliError { message: "Could not write settings", exit_code: 1 },
     }
 }
 
-priv fn remove_settings_keys(keys: [str]) needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+priv fn remove_settings_keys(keys: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { CliError } {
     let parsed = read_settings_strict()?
     let obj = parsed
     let builder = std.json.object()
@@ -425,9 +425,9 @@ priv fn read_relay_identity() -> std.json.Value needs { std.sys.Env, std.sys.Fs 
     parsed
 }
 
-priv fn write_relay_identity(value: std.json.Value) needs { std.sys.Env, std.sys.Fs } fails { CliError } {
+priv fn write_relay_identity(value: std.json.Value) needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { CliError } {
     let text = json_pretty(value, 0)
-    oc_write_file(relay_identity_path(), text, 0o600) catch {
+    oc_replace_file(relay_identity_path(), text, 0o600) catch {
         std.sys.IoError { .. } => fail CliError { message: "Could not write relay identity", exit_code: 1 },
     }
 }
@@ -492,7 +492,7 @@ priv fn object_with_replaced(original: std.json.Value, field: str, value: std.js
     builder.finish()
 }
 
-priv fn scrub_legacy_relay_settings(store: std.json.Value) needs { std.sys.Env, std.sys.Fs } {
+priv fn scrub_legacy_relay_settings(store: std.json.Value) needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process } {
     let stale: Vec<str> = []
     let sign_ok = match store.get_view("signingKey") { .Some(v) => valid_jwk_pair(v.to_owned()), .None => false }
     let enc_ok = match store.get_view("encryptionKey") { .Some(v) => valid_jwk_pair(v.to_owned()), .None => false }
@@ -502,7 +502,10 @@ priv fn scrub_legacy_relay_settings(store: std.json.Value) needs { std.sys.Env, 
         if enc_ok && settings.get_view("relayEncryptionKey").is_some() { stale.push("relayEncryptionKey") }
     }
     if !stale.is_empty() {
+        let lock = "${settings_file_path()}.lock"
+        if !oc_lock_file(lock) { return }
         remove_settings_keys(stale) catch { _ => {} }
+        std.sys.Fs.remove(lock) ?? ()
     }
 }
 
@@ -512,7 +515,7 @@ priv fn legacy_setting_pair(settings: std.json.Value, key: str) -> Option<std.js
     if valid_jwk_pair(value.clone()) { .Some(value) } else { .None }
 }
 
-priv fn get_or_create_relay_key(slot: str, signing: bool) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { CliError } {
+priv fn get_or_create_relay_key(slot: str, signing: bool) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { CliError } {
     let store = read_relay_identity()?
     match store.get_view(slot) {
         .Some(field) => {
@@ -594,7 +597,7 @@ priv fn jwk_text(jwk: std.json.Value, key: str) -> str {
     if text.is_empty() { "null" } else { json_quote(text) }
 }
 
-priv fn build_relay_candidate_info() -> RelayCandidateInfo needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { CliError } {
+priv fn build_relay_candidate_info() -> RelayCandidateInfo needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { CliError } {
     let settings = read_settings_migrated()
     let relay_url = resolve_relay_url_from_settings(settings.clone())
     let enabled = relay_enabled_in_settings(settings)

@@ -107,7 +107,7 @@ priv fn team_roster(host: SquadHost, raw: std.json.Value, squads: Vec<std.json.V
         // Two computers may give one id. What works elsewhere has no branch here.
         if !field_text(worker, "machine").is_empty() {
             let key = "${field_text(worker, "machine")}:$id"
-            if field_text(worker, "parentID") == host.owner && !seen.contains(key) { seen.push(key); rows.push(worker) }
+            if (field_text(worker, "parentID") == host.owner || queue_value(worker, "below") == .Bool(true)) && !seen.contains(key) { seen.push(key); rows.push(worker) }
             continue
         }
         let archived = worker.get("archived") ?? .Null

@@ -170,3 +170,33 @@ test "a write drops missing directories and keeps web revisions" {
         assert project_member(saved,"projectRemovalVersions") == (std.json.Value.parse(history) ?? .Null)
     }
 }
+
+test "a list without the mark of the act adds a folder that is there, under the ID of its path" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-projects")?
+        defer tmp.close_quiet()
+        let path = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$path/new")?
+        let id = ocknowledge.project_id("$path/new")
+        let rows = "{\"id\":\"mine\",\"path\":\"$path/new\"},{\"id\":\"lost\",\"path\":\"$path/none\"}"
+        let sent = std.json.Value.parse("{\"projects\":[$rows],\"activeProjectId\":\"mine\"}") ?? .Null
+        let update = project_marked(.Null, ocsettings.usable_update(sent, occomposer.profile_key))
+        assert project_member(update,"projects").len() == 1
+        assert field_text(project_member(update,"projects").at(0) ?? .Null,"id") == id
+        assert field_text(update,"activeProjectId") == id
+        assert project_member(project_member(update,"projectAdditions"),id).as_u64() == .Some(0)
+        std.sys.Fs.make_dir_all("$path/profile")?
+        let home = private_directory("$path/profile")
+        let reader = ocsettings.Reader.new("$path/profile")
+        let first = ocknowledge.project_id("$path")
+        std.sys.write_text("$path/profile/settings.json", "{\"projects\":[{\"id\":\"$first\",\"path\":\"$path\"}],\"activeProjectId\":\"$first\"}")?
+        let options = ocsettings.Options { cwd: path.clone(), opened: ["$path/new"] }
+        assert reader.save(home.dev, home.inode, update, options, 1, { _ => false }, false, { => false })
+        let kept = std.json.Value.parse(reader.read(options).json) ?? .Null
+        assert project_member(kept,"projects").len() == 2
+        assert field_text(kept,"activeProjectId") == id
+        // A saved project gets no mark, so nothing returns one that another window removed meanwhile.
+        let stored = std.json.Value.parse("{\"projects\":[{\"id\":\"$id\",\"path\":\"$path/new\"}]}") ?? .Null
+        assert project_member(project_marked(stored, sent),"projectAdditions").is_null()
+    }
+}
