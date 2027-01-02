@@ -256,7 +256,7 @@ priv fn page_said(value: std.json.Value) -> str {
 // base, host, share and key of a link, or nothing when it is not one.
 priv fn page_parse_link(raw: str) -> Option<(str, str, str, str)> {
     let text = raw.trim().replace("\t", "").replace("\n", "").replace("\r", "")
-    if text.len() < 9 || !text[0..6].eq_ignore_ascii_case("https:") { return .None }
+    if text.len() < 9 || !text.is_char_boundary(6) || !text[0..6].eq_ignore_ascii_case("https:") { return .None }
     let rest = text[6..text.len()].clone()
     let hash = ""
     if page_at(rest, "#") is .Some(at) { hash = rest[at + 1..rest.len()].clone(); rest = rest[0..at].clone() }

@@ -86,6 +86,8 @@ priv fn timer_stray(q:QueueOwner,project:str,claims:std.json.Value) -> bool {
 
 // A project that cannot be read is left out, as on web. Unknown activity
 // fails the whole status, because it would otherwise read as idle.
+priv fn timer_count_add(a: u64, b: u64) -> u64 { std.u64.saturating_add(a, b) }
+
 priv fn timer_summary(req:http.Request,meta:http.RequestMeta,config:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
     needs { std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,http.Client } {
@@ -109,8 +111,8 @@ priv fn timer_summary(req:http.Request,meta:http.RequestMeta,config:Access,
             totals.push(project,.from_u64(total))
         } else {
             let active = queue_value(doc,"enabledScheduledTasksCount").as_u64() ?? return problem(503,"Schedule unavailable")
-            enabled += active
-            running += queue_value(doc,"runningScheduledTasksCount").as_u64() ?? return problem(503,"Schedule unavailable")
+            enabled = timer_count_add(enabled, active)
+            running = timer_count_add(running, queue_value(doc,"runningScheduledTasksCount").as_u64() ?? return problem(503,"Schedule unavailable"))
         }
         read += 1
     }

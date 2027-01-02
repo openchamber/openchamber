@@ -101,6 +101,20 @@ priv struct SpaceInsideAsk {
     pub Limit: u64,
 }
 
+priv fn space_inside_text(text: str) -> SpaceAnswer fails { SpaceFault } {
+    if text.starts_with("\x01") {
+        if text.len() < 5 || !text.is_char_boundary(5) {
+            return SpaceAnswer { status: 0, body: "" }
+        }
+        return SpaceAnswer { status: std.num.parse_u64(text[1..5]) ?? 0, body: text[5..text.len()].clone() }
+    }
+    let rest = text[1..text.len()].clone()
+    let end = rest.find("\0") ?? rest.len()
+    let code = rest[0..end].clone()
+    let message = if end < rest.len() { rest[end + 1..rest.len()].clone() } else { "" }
+    fail space_fault(code, message)
+}
+
 priv fn space_inside_answer(ask: SpaceInsideAsk) -> SpaceAnswer needs { SpaceIO } fails { SpaceFault } {
     let lost = space_fault("space_unreachable", "The server inside the space could not be reached: ")
     let ticket = SpaceIO.inside(std.json.encode(ask))
@@ -109,15 +123,7 @@ priv fn space_inside_answer(ask: SpaceInsideAsk) -> SpaceAnswer needs { SpaceIO 
     if size == 0 { fail lost }
     let buf = std.bytes.Bytes.zeroed(size)
     if SpaceIO.answer(ticket, mut buf.slice_mut(0, size)) != size { fail lost }
-    let text = std.text.from_utf8_lossy(buf.view_of())
-    if text.starts_with("\x01") {
-        return SpaceAnswer { status: std.num.parse_u64(text[1..5]) ?? 0, body: text[5..text.len()].clone() }
-    }
-    let rest = text[1..text.len()].clone()
-    let end = rest.find("\0") ?? rest.len()
-    let code = rest[0..end].clone()
-    let message = if end < rest.len() { rest[end + 1..rest.len()].clone() } else { "" }
-    fail space_fault(code, message)
+    space_inside_text(std.text.from_utf8_lossy(buf.view_of()))?
 }
 
 // What finding a space takes, for the requests below that go inside one.

@@ -21,8 +21,35 @@ test "addresses parse as the URL class parses them" {
 }
 
 layer Host.Fake(files: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
-    fn send(ask: Ask) -> Heard { Heard { error: "network" } }
-    fn send_all(asks: Vec<Ask>) -> Vec<Heard> { [Heard { error: "network" } for _ in asks] }
+    fn send(ask: Ask) -> Heard {
+        let _ = ask
+        let body = files.with_mutex { m => (try m.get("body")).ok() } ?? ""
+        if body.is_empty() { return Heard { error: "network" } }
+        let status = std.num.parse_u64(files.with_mutex { m => (try m.get("status")).ok() } ?? "200") ?? 200
+        let link = files.with_mutex { m => (try m.get("link")).ok() } ?? ""
+        let total = files.with_mutex { m => (try m.get("total")).ok() } ?? ""
+        let headers: Vec<(str, str)> = [("content-type", "application/json")]
+        if !link.is_empty() { headers.push(("link", link)) }
+        if !total.is_empty() { headers.push(("x-total-count", total)) }
+        Heard { status: status.to_u16(), headers, body: std.bytes.of_str(body), error: "" }
+    }
+    fn send_all(asks: Vec<Ask>) -> Vec<Heard> {
+        let out: Vec<Heard> = []
+        let body = files.with_mutex { m => (try m.get("body")).ok() } ?? ""
+        if body.is_empty() { for _ in asks { out.push(Heard { error: "network" }) }; return out }
+        let status = std.num.parse_u64(files.with_mutex { m => (try m.get("status")).ok() } ?? "200") ?? 200
+        let link = files.with_mutex { m => (try m.get("link")).ok() } ?? ""
+        let total = files.with_mutex { m => (try m.get("total")).ok() } ?? ""
+        let headers: Vec<(str, str)> = [("content-type", "application/json")]
+        if !link.is_empty() { headers.push(("link", link)) }
+        if !total.is_empty() { headers.push(("x-total-count", total)) }
+        for _ in asks {
+            let copy: Vec<(str, str)> = []
+            for head in headers.clone() { copy.push(head.clone()) }
+            out.push(Heard { status: status.to_u16(), headers: copy, body: std.bytes.of_str(body.clone()), error: "" })
+        }
+        out
+    }
     fn now() -> u64 { 1800000000000 }
     fn sleep(ms: u64) {}
     fn random(n: u64) -> Vec<u8> { [7 for _ in 0..n] }

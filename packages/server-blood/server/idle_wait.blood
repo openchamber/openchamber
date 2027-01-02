@@ -14,9 +14,9 @@ priv const BELL_LOOK_NS: u64 = 1000000000
 priv fn bell_left(due: u64, now: u64) -> u64 { if due == 0 { BELL_NS } else if due > now { std.num.min(due - now,BELL_NS) } else { 1 } }
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Asks, Satellites, Usage, Machines, Spaces, Nodes, Told, Roots }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Asks, Satellites, Usage, Machines, Spaces, Nodes, Told, Roots, Rewind }
 
-priv const BELL_COUNT: u64 = 44
+priv const BELL_COUNT: u64 = 45
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -64,6 +64,7 @@ priv fn bell_index(at: Bell) -> u64 {
         .Nodes => 41,
         .Told => 42,
         .Roots => 43,
+        .Rewind => 44,
     }
 }
 
@@ -390,6 +391,7 @@ priv fn pages_due(p: Pages, config: Access, ahead: u64) -> u64 needs { std.sys.C
     if p.places.look { due = due | bell_bit(.Roots) }
     if !p.environment.stale.is_empty() { due = due | bell_bit(.Environment) }
     if p.opencode.wanted || resume_calls(p,now) { due = due | bell_bit(.Opencode) }
+    if p.rewind.late { due = due | bell_bit(.Rewind) }
     if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { due = due | bell_bit(.Apps) }
     if !p.shell_orders.is_empty() { due = due | bell_bit(.Shells) }
     if via_writes(p,now) { due = due | bell_bit(.Via) }

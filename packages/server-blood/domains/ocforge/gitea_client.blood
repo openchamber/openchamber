@@ -120,7 +120,7 @@ pub fn gitea_page(api: Api, path: str, query: Vec<(str, str)>, page: u64, limit:
     let items = arr(got.value)
     let total = (try std.num.parse_u64(trim(got.heard.header("x-total-count")))).ok()
     let link = got.heard.header("link")
-    let more = if !link.is_empty() { next_link(link) } else if total is .Some(all) { page * limit < all } else { items.len() >= limit }
+    let more = if !link.is_empty() { next_link(link) } else if total is .Some(all) { std.u64.saturating_mul(page, limit) < all } else { items.len() >= limit }
     Page { items, more, total }
 }
 pub fn gitea_all(api: Api, path: str, query: Vec<(str, str)> = [], message: str = "") -> Vec<std.json.Value> needs { Host } fails { Fail } {

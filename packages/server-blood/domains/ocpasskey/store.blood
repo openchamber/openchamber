@@ -70,7 +70,17 @@ priv fn locked(profile: str) -> Held needs { std.os.Libc, ocuisecret.Native } fa
 }
 
 priv fn save(dir: std.os.DirFd, store: Store) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
-    let raw = std.json.encode(store)
+    save_text(dir, std.json.encode(store))?
+}
+
+// The old server left customLabel out of a key it had just added. Its next save,
+// of any key, wrote null there, because it reads a missing name as null.
+priv fn save_added(dir: std.os.DirFd, store: Store, added: Key) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    let row = std.json.encode(added)
+    save_text(dir, std.json.encode(store).replace(row, row.replace("\"customLabel\":null,", "")))?
+}
+
+priv fn save_text(dir: std.os.DirFd, raw: str) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
     if raw.len() > LIMIT { fail .Storage }
     let tmp = ".passkeys-${token(16)?}"
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC

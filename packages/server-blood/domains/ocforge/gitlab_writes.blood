@@ -142,7 +142,9 @@ fn lab_parse_uint_at(x: str, from: u64) -> Option<(u64, u64)> {
     let at = from
     let value: u64 = 0
     while at < x.len() && x.byte(at) >= '0' && x.byte(at) <= '9' {
-        value = value * 10 + (x.byte(at) - 48).to_u64()
+        let digit = (x.byte(at) - 48).to_u64()
+        if value > (std.u64.MAX - digit) / 10 { return .None }
+        value = value * 10 + digit
         at += 1
     }
     .Some((value, at))
@@ -175,14 +177,14 @@ fn lab_paired_line(patch: str, side: str, line: u64) -> Option<LabPair> {
         let mut_pair: Option<(Option<u64>, Option<u64>)> = .None
         if row.starts_with("+") {
             mut_pair = .Some((.None, .Some(new_line)))
-            new_line += 1
+            new_line = std.u64.saturating_add(new_line, 1)
         } else if row.starts_with("-") {
             mut_pair = .Some((.Some(old_line), .None))
-            old_line += 1
+            old_line = std.u64.saturating_add(old_line, 1)
         } else if row.starts_with(" ") {
             mut_pair = .Some((.Some(old_line), .Some(new_line)))
-            old_line += 1
-            new_line += 1
+            old_line = std.u64.saturating_add(old_line, 1)
+            new_line = std.u64.saturating_add(new_line, 1)
         }
         if mut_pair is .Some(pair) {
             let hit = if side == "old" { pair.0 == .Some(line) } else { pair.1 == .Some(line) }

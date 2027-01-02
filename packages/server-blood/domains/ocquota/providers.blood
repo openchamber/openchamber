@@ -23,7 +23,7 @@ priv fn balance_row(label: str) -> Vec<Row> {
 
 priv fn next_month(ms: u64) -> Option<f64> {
     if ms > 8800000000000 { return .None }
-    let date = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(ms, 9223372036854u64).to_i64() * 1000000 })
     let year = std.num.parse_u64(date[0..4]) ?? return .None
     let month = std.num.parse_u64(date[5..7]) ?? return .None
     if month >= 12 {

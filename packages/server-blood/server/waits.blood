@@ -497,7 +497,7 @@ priv fn waits_orphans(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
         let row = doc.at(i) ?? .Null
         let id = field_text(row, "id")
         if id.is_empty() || field_text(row, "name") != ocwait.script_name(script_owner(config)) || known.contains(id) { continue }
-        if machine_time() < (queue_value(queue_value(row, "time"), "created").as_u64() ?? 0) + WAITS_GRACE { waits_later(queue) }
+        if machine_time() < std.u64.saturating_add((queue_value(queue_value(row, "time"), "created").as_u64() ?? 0), WAITS_GRACE) { waits_later(queue) }
         else { waits_release(config, queue, id) }
     }
 }

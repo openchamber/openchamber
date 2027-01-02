@@ -364,7 +364,7 @@ priv fn browser_enrol(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: 
         if !browser_open(p.account_login.steps.list[i], now) { return "expired" }
         if !current { return "signed_out" }
         p.account_login.steps.list[i].enrolment = id.clone()
-        p.account_login.steps.list[i].enrol_expires = expires * 1000
+        p.account_login.steps.list[i].enrol_expires = std.u64.saturating_mul(expires, 1000)
         step = p.account_login.steps.list[i].clone()
         ""
     }

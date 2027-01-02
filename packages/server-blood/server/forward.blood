@@ -252,7 +252,7 @@ priv fn forward_is_prompt_url(method: http.Method, url: str) -> bool {
 }
 
 priv fn forward_session_move(method: http.Method, path: str) -> Option<str> {
-    if method != http.Method.Post || !path.starts_with("/api/session/") || !path.ends_with("/move") { return .None }
+    if method != http.Method.Post || !path.starts_with("/api/session/") || !path.ends_with("/move") || path.len() <= 18 { return .None }
     let id = path[13..path.len() - 5].clone()
     if id.is_empty() || id.contains("/") { return .None }
     let decoded = ""

@@ -62,6 +62,11 @@ static int control_socket(int port, bool create) {
     return fd;
 }
 
+static bool child_of(int child, int parent) {
+    struct proc_bsdinfo info;
+    return child > 1 && oc_process(child, &info) && info.pbi_ppid == (uint32_t)parent;
+}
+
 static int control_request(const Record *rec, char op) {
     int fd = control_socket(rec->port, false);
     pid_t pid;
@@ -70,15 +75,14 @@ static int control_request(const Record *rec, char op) {
     // LOCAL_PEERPID reports the last process to use the socket. Wait for
     // the daemon's greeting before checking it and the kernel start time.
     if (fd >= 0 && oc_transfer(fd, &hello, 1, 0) && hello == 'C' &&
-        !getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) && pid == rec->pid &&
+        !getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) &&
+        (pid == rec->pid || child_of(pid, rec->pid)) &&
         matches(rec) && oc_transfer(fd, &op, 1, 1)) return fd;
     if (fd >= 0) close(fd);
     return -1;
 }
 
-// Verify the accepted half before sending any HTTP request, including
-// credentials. The caller rechecks the journal after this probe.
-static bool accepted(int pid, int server_port, int client_port) {
+static bool accepted_fd(int pid, int server_port, int client_port) {
     int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
     if (size <= 0 || size > INT_MAX / 2) return false;
     struct proc_fdinfo *fds = malloc(size * 2);
@@ -98,5 +102,25 @@ static bool accepted(int pid, int server_port, int client_port) {
         found = same && ip->insi_lport == htons(server_port) && ip->insi_fport == htons(client_port);
     }
     free(fds);
+    return found;
+}
+
+// Verify the accepted half before sending any HTTP request, including
+// credentials. The caller rechecks the journal after this probe.
+static bool accepted(int pid, int server_port, int client_port) {
+    if (accepted_fd(pid, server_port, client_port)) return true;
+    // A direct server records its supervisor; its worker child accepts the connection.
+    int size = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+    if (size <= 0 || size > INT_MAX / 2) return false;
+    pid_t *pids = malloc((size_t)size);
+    if (!pids) return false;
+    int n = proc_listpids(PROC_ALL_PIDS, 0, pids, size);
+    bool found = false;
+    for (int i = 0; i < n / (int)sizeof *pids && !found; ++i) {
+        pid_t child = pids[i];
+        if (child > 1 && child != pid && child_of(child, pid))
+            found = accepted_fd(child, server_port, client_port);
+    }
+    free(pids);
     return found;
 }

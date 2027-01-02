@@ -1,0 +1,6 @@
+namespace ocproviderconfig
+
+test "mime part validation rejects multi-byte text without slicing" {
+    assert !mime_part("pngé")
+    assert mime_part("png+xml")
+}
