@@ -234,6 +234,7 @@ _posix_spawnattr_setsigmask
 _posix_spawnp
 _pread
 _printf
+_proc_listpids
 _proc_pidfdinfo
 _proc_pidinfo
 _proc_pidpath
