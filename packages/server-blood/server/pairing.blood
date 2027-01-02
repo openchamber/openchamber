@@ -18,7 +18,50 @@ priv fn owner_request(req: http.Request, config: Access) -> bool needs { occrypt
 }
 
 priv fn hub(req: http.Request, config: Access) -> Option<ocpairing.Hub> needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    hub_bearer(req.header("authorization") ?? "", config, relayed(req,config))
+    hub_bearer(req.header("authorization") ?? "", config, relayed(req,config), key_unused(req))
+}
+
+// Where the old server asked whether the caller is another machine, whatever
+// the method and beside a cookie too. Asking counts as a use of the key.
+priv fn key_asked(req: http.Request) -> bool {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    for own in ["/api/session", "/api/event", "/api/global/event", "/api/openchamber/events", "/api/sessions/status"] { if path == own { return true } }
+    for chats in ["/api/session/", "/api/openchamber/sessions/"] {
+        if path.starts_with(chats) && path.len() > chats.len() && !path[chats.len()..path.len()].starts_with("/") { return true }
+    }
+    let lower = std.text.ascii_lower_str(path)
+    for family in ["/api/browser-control/", "/api/openchamber/secret/"] { if lower.starts_with(family) { return true } }
+    for family in ["/api/routing", "/api/quota/credentials", "/api/config/plugins"] { if lower == family || lower.starts_with("$family/") { return true } }
+    // Its own handler asked there.
+    if path == "/api/openchamber/node/status" && req.method() != .Options { return true }
+    let parts = lower.split("/")
+    if parts.len() > 3 && parts[parts.len() - 1].is_empty() && parts[2] != "quota" { parts.truncate(parts.len() - 1) }
+    if parts.len() < 3 { return false }
+    let group = parts[2]
+    if parts.len() > 4 && group == "quota" && (parts[4] == "gift-reset" || parts[4] == "limit-reset" || parts[4] == "limit-resets") { return true }
+    if group == "provider" && parts.len() == 5 && (parts[4] == "source" || (parts[4] == "disabled" && req.method() == .Put)) { return true }
+    if group == "config" && (parts.len() == 3 || (parts[3] == "mcp" && parts.len() <= 5)) { return true }
+    key_sign_in(req.method(), path.split("/")) || machine_transit(req)
+}
+
+// Signing in to a provider of this computer from another one.
+priv fn key_sign_in(method: http.Method, parts: Vec<str>) -> bool {
+    let size = parts.len()
+    if size < 3 { return false }
+    if parts[2] == "integration" {
+        if size <= 4 { return method == .Get }
+        if parts[4] != "connect" { return false }
+        if size == 6 { return method == .Post && (parts[5] == "key" || parts[5] == "external" || parts[5] == "oauth") }
+        if size < 7 || parts[5] != "oauth" { return false }
+        return if size == 7 { method == .Get || method == .Delete } else { size == 8 && method == .Post && (parts[7] == "complete" || parts[7] == "callback") }
+    }
+    parts[2] == "credential" && ((size == 4 && (method == .Patch || method == .Delete)) || (size == 5 && method == .Post && parts[4] == "activate"))
+}
+
+// A preflight elsewhere went on without a look at the key, and the version is told to anybody.
+priv fn key_unused(req: http.Request) -> bool {
+    if (std.text.from_utf8_slice(req.path()) ?? "") == "/api/version" { return true }
+    req.method() == .Options && !key_asked(req)
 }
 
 // The same where a cookie may have won over the key.
@@ -93,12 +136,14 @@ priv fn machine_transit(req: http.Request) -> bool {
     false
 }
 
-priv fn hub_bearer(auth: str, config: Access, relay: bool = false) -> Option<ocpairing.Hub> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn hub_bearer(auth: str, config: Access, relay: bool = false, quiet: bool = false) -> Option<ocpairing.Hub> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.server_id.is_empty() || !auth.starts_with("Bearer oc_client_") || !valid_profile(config) { return .None }
     let .Some(env) = config.policy else { return .None }
     let policy = env.policy()
     if !policy.remoteMachines { return .None }
-    let identity = store_for(config).authenticate(auth[7..auth.len()].clone(), relay) ?? return .None
+    let store = store_for(config)
+    store.quiet = quiet
+    let identity = store.authenticate(auth[7..auth.len()].clone(), relay) ?? return .None
     .Some(move identity)
 }
 
@@ -129,17 +174,18 @@ priv fn device_store(config: Access) -> Option<ocpairing.Store> needs { occapabi
 }
 
 // Every call reads the store again, so a revoked key stops at once.
-priv fn device_key(auth: str, config: Access, relay: bool = false) -> Option<ocpairing.Device>
+priv fn device_key(auth: str, config: Access, relay: bool = false, quiet: bool = false) -> Option<ocpairing.Device>
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !auth.starts_with("Bearer oc_client_") || occrypt.same(auth, "Bearer ${config.token}") { return .None }
     let store = device_store(config)?
+    store.quiet = quiet
     try store.device(auth[7..auth.len()].clone(), relay)
 }
 
 /// The live device behind an Authorization header. Neither the owner's key nor a paired computer's counts.
-priv fn device_bearer(auth: str, config: Access, relay: bool) -> Option<str>
+priv fn device_bearer(auth: str, config: Access, relay: bool, quiet: bool = false) -> Option<str>
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    .Some(device_key(auth, config, relay)?.client_id)
+    .Some(device_key(auth, config, relay, quiet)?.client_id)
 }
 
 /// Whether that device's own key would still open this server.
@@ -170,7 +216,7 @@ priv fn account_settling(req: http.Request, config: Access, move verdict: http.E
 
 priv fn device_request(req: http.Request, config: Access) -> bool
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    device_bearer(req.header("authorization") ?? "", config, relayed(req,config)).is_some()
+    device_bearer(req.header("authorization") ?? "", config, relayed(req,config), key_unused(req)).is_some()
 }
 
 priv fn device_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict

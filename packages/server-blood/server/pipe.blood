@@ -47,6 +47,8 @@ priv struct Pages {
     // Worktrees a chat waits to move into while their setup commands run, by what was asked.
     priv trees_waiting: Map<str,str> = Map.new(),
     // Chats whose turn ended since another computer's results were looked at.
+    // Tags the caller already has, by connection.
+    priv known_tags: Map<u64,str> = Map.new(),
     // When the last turn of a chat ended.
     priv remote_ended: Map<str, u64> = Map.new(),
     // Chats that got a new name. Their worktree may be called after them.
@@ -290,6 +292,7 @@ priv fn Pages.clear(mut p: Pages, id: u64) {
     if p.active.remove(id) is .Some(read) { let _ = p.activity.finish(read, .None) }
     let _ = p.profiled.remove(id)
     let _ = p.plain.remove(id)
+    let _ = p.known_tags.remove(id)
     p.buffers.cancel(id)
     let _ = p.heads.remove(id)
     let _ = p.deliveries.remove(id)
@@ -316,6 +319,7 @@ priv fn Pages.emit(mut p: Pages, mut out: Vec<http.PipeAction>) {
 priv fn Pages.pass_on(mut p: Pages, id: u64) {
     let _ = p.node_marks.remove(id)
     let _ = p.published.remove(id)
+    let _ = p.known_tags.remove(id)
     p.buffers.cancel(id)
     let _ = p.profiled.remove(id)
     if p.active.remove(id) is .Some(read) { let _ = p.activity.finish(read, .None) }
@@ -337,7 +341,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             if p.plain.remove(id) && headers.get("etag").is_some() {
                 p.buffers.cancel(id)
             }
-            let page = !head_only && has_body && status >= 200 && status < 300 &&
+            let page = has_body && status >= 200 && status < 300 &&
                 kind.split(";")[0].trim().eq_ignore_ascii_case("application/json")
             if head_only && p.buffers.has(id) { headers.set("content-type", "application/json; charset=utf-8") ?? () }
             if !page || !p.buffers.has(id) { p.pass_on(id) }
@@ -404,6 +408,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             // web: res.json() of Express names the answer it made.
             let tag = ""
             let short = false
+            let bare = false
             if ok { ok = p.buffers.transform(id) { raw =>
                 short = raw.len() < WEB_SQUEEZE_FROM
                 // One chat without an id goes on as OpenCode sent it.
@@ -417,12 +422,20 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                             headers.set("etag", tag) ?? ()
                             headers.set("content-type", "application/json; charset=utf-8") ?? ()
                         }
+                        bare = head_only
+                        if p.known_tags.remove(id) is .Some(known) && !tag.is_empty() && status >= 200 && status < 300 && web_known(known, tag) {
+                            bare = true
+                            status = 304
+                            has_body = false
+                            headers.remove("content-type")
+                        }
                         if short { headers.set(SQUEEZE_SHORT, "1") ?? () }
                         out.push(.OpenedHead { conn: owner, meta: asked, status, headers, head_only, minor: version, has_body })
                     }
                     other => out.push(move other),
                 }
-                p.deliveries.insert(id, Delivery { meta, flight, minor })
+                // HEAD gets the tag of the body and no body.
+                if bare { p.clear(id) } else { p.deliveries.insert(id, Delivery { meta, flight, minor }) }
             } else {
                 p.clear(id)
                 out.push(.OpenFailed { conn, meta, status: 502, head_only: false })

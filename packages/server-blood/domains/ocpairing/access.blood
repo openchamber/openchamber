@@ -31,7 +31,7 @@ priv fn authenticate_with(store: Store, token: str, relay: bool, approved_only: 
         // A row without the switch was written before it existed, when agents were on.
         let switch = (row.get("agentsOff") ?? .Null).as_bool()
         let client_id = text(row, "id")
-        if used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
+        if !store.quiet && used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
         return Hub { client_id, server_id: hub, agents_off: switch ?? false, agents_known: true,
             label: text(row, "label"), method: trim(text(row, "authMethod")) }
     }

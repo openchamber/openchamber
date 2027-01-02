@@ -169,15 +169,19 @@ priv fn key_stale(req: http.Request, config: Access) -> bool
     let route = req.route_id
     config.open_ui && (route == 1800 || ((route == SYSTEM_INFO || (device_route(route) && route != 1808)) &&
         web_unnamed(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", req.header("cookie") ?? ""))) && auth.starts_with("Bearer oc_client_") && !occrypt.same(auth, "Bearer ${config.token}") &&
-        device_key(auth, config, relayed(req, config)).is_none() && hub(req, config).is_none()
+        device_key(auth, config, relayed(req, config), key_unused(req)).is_none() && hub(req, config).is_none()
 }
 
-// These two asked about the key before they looked at the cookie. That counts as its use, whoever then answers.
+// Some addresses asked about the key before they looked at the cookie. That counts as its use, whoever then answers.
 priv fn key_passed(req: http.Request, config: Access)
     needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = req.header("authorization") ?? ""
+    if auth.starts_with("Bearer oc_client_") && (req.header("cookie").is_some() || req.method() == .Options) && key_asked(req) {
+        if device_key(auth, config, relayed(req, config)).is_none() { let _ = hub(req, config) }
+        return
+    }
     if config.open_ui && (req.route_id == 1808 || req.route_id == 1901) && auth.starts_with("Bearer oc_client_") && req.header("cookie").is_some() &&
-        device_key(auth, config, relayed(req, config)).is_none() { let _ = hub(req, config) }
+        device_key(auth, config, relayed(req, config), key_unused(req)).is_none() { let _ = hub(req, config) }
 }
 
 // Handlers know a person by the cookie that admission let through. A visitor of
