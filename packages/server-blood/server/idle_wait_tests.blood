@@ -129,8 +129,8 @@ test "the reactor may sleep only while nothing waits for it or falls due" {
 
         // A pause under a lock of the view tells without waiting for that lock.
         provide { Telling(bells) } {
-            pages.with_mutex { mut _p => std.sys.Clock.sleep(std.time.Duration { ns: 1000000 }) }
-            queue.with_mutex { mut _q => std.sys.Clock.sleep(std.time.Duration { ns: 1000000 }) }
+            pages.with_mutex { mut _p => turn_over() }
+            queue.with_mutex { mut _q => turn_over() }
         }
     }
 }
