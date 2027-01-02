@@ -346,12 +346,46 @@ test "only the proven process is taken over" {
             assert blamed == pid && !identity(pid).is_empty()
         }
         std.sys.write_text("$profile/$OWNER", raw) catch { _ => { assert false } }
+        // Another start time is another process. Without a written number the password decides.
+        let owner: Owner = std.json.decode(raw) ?? Owner { secret: "", launch: "" }
+        assert owner.pid == pid && owner.born == identity(pid)
+        let other = Owner { secret: owner.secret.clone(), launch: owner.launch.clone(), port: 1, pid, born: "${owner.born}0" }
+        assert !proc_recorded(pid, profile, other) && proc_recorded(pid, profile, owner)
+        other = Owner { secret: owner.secret.clone(), launch: owner.launch.clone() }
+        assert proc_recorded(pid, profile, other)
         // Another process with the same number would have another start time.
         assert end_known(pid, "${identity(pid)}0") && !identity(pid).is_empty()
         let taken: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
         let .Some(child) = move taken else { assert false; return }
         assert child.pid().to_u64() == pid && child.password() == secret && child.launch() == "mark" && child.port() == 0
         assert child.running() ?? false
+        retire(move child)
+        assert identity(pid).is_empty()
+        let none: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
+        if move none is .Some(x) { stop(move x); assert false }
+    }
+}
+
+test "a titled OpenCode without arguments keeps its launch and port" {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, Native } {
+        if !(std.os.target() is .Linux) { return }
+        let node = std.sys.Env.var("OC_TEST_NODE") ?? "/usr/bin/node"
+        if !(std.sys.Fs.exists(node) ?? false) { return }
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let tool = "${tmp.path()}/tool"
+        let script = "#!/bin/sh\nexec \"$node\" --title=OpenCode -e 'require(\"node:net\").createServer().listen(0,\"127.0.0.1\",function(){console.log(\"server listening on http://127.0.0.1:\"+this.address().port)});setInterval(function(){},1000)'\n"
+        tool_at(tool, script)
+        let profile = "${tmp.path()}/p"
+        let first = start(tool, profile, 5000, RetryPlugin {}, "", [], "mark") catch { _ => { assert false; return } }
+        let pid = first.pid().to_u64()
+        let port = first.port()
+        assert port != 0
+        let kept = abandon(move first)
+        defer kept.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let taken: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
+        let .Some(child) = move taken else { assert false; return }
+        assert child.pid().to_u64() == pid && child.port() == port && child.launch() == "mark"
         retire(move child)
         assert identity(pid).is_empty()
         let none: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }

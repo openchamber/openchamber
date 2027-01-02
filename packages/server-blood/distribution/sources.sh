@@ -14,7 +14,7 @@ if [[ -n $unaudited ]]; then
   exit 1
 fi
 [[ ! -e $work/server && ! -e $work/domains && ! -e $work/integration ]]
-inputs=(server domains integration/{darwin-channel/local.h,darwin-process/process.h,isolation-source,profile-handoff/ochandoff,trackers/octrackers,trackers/octrackerhost,linear/oclinear})
+inputs=(server domains integration/{linux-floor.h,darwin-channel/local.h,darwin-process/process.h,isolation-source,profile-handoff/ochandoff,trackers/octrackers,trackers/octrackerhost,linear/oclinear})
 exclude=(--exclude=.blood --exclude=node_modules --exclude=__pycache__)
 case "$2" in
   account)

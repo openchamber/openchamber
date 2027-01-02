@@ -112,9 +112,10 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                     e.refresh_delay = 500000000
                     pages.with_mutex { mut p =>
                         p.connected = true
+                        // Tries before OpenCode was up lost nothing, only a break after it did.
+                        if e.retry != 0 && p.page_work.line > 0 { p.usage_events.push(("", "")) }
                         p.page_work.line += 1
                         p.page_work.touched = true
-                        if e.retry != 0 { p.usage_events.push(("", "")) }
                         warming_connected(mut p.warming)
                         lead_sleep_connected(mut p.lead_sleep)
                         chat_cleanup_connect(mut p, config)

@@ -351,10 +351,8 @@ static bool exited(int fd, int timeout) {
     if (rc < 0 || (rc && ((event.flags & EV_ERROR) || !(event.fflags & NOTE_EXIT))))
         fail("Cannot query local process");
 #else
-    struct pollfd p = {fd, POLLIN, 0};
-    int rc;
-    do rc = poll(&p, 1, timeout); while (rc < 0 && errno == EINTR);
-    if (rc < 0 || (p.revents & POLLNVAL)) fail("Cannot query local process");
+    int rc = oc_process_ended(fd, timeout);
+    if (rc < 0) fail("Cannot query local process");
 #endif
     return rc > 0;
 }
@@ -443,7 +441,7 @@ static int lookup(int port, Record *rec) {
     }
     // A record outlives a crash, a reboot and a copy of the profile. By then the number can belong to another
     // program, and nothing of ours runs. Web dropped such a record and started.
-    int fd = oc_exit_watch(rec->pid);
+    int fd = oc_process_open(rec->pid);
     if (fd < 0 || exited(fd, 0) || start_ticks(rec->pid) != rec->ticks) {
         if (fd >= 0) close(fd);
         forget(rec);

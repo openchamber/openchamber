@@ -129,6 +129,9 @@ priv fn usage_fetch(config: Access, ask: ocusage.Request, pages: std.sync.Shared
     let path = usage_path(ask.source)
     if path.is_empty() { return .Error("Invalid usage request") }
     let .Some(req) = signed_request(config, path, .None) else { return .Error("Invalid usage request") }
+    // The OpenCode this server started has an address of its own, known only once it runs.
+    let .Some(sent) = opencode_send(config, pages, move req) else { return .Error("Transport: fetch failed") }
+    req = move sent
     let log = ask.source is .Log(_)
     if log { req = req.with_header("accept","*/*") ?? return .Error("Invalid usage request") }
     let reply = match usage_hear(req, ask.timeout_ms, log, pages) {
@@ -242,7 +245,7 @@ priv fn usage_loop(config: Access, reports: std.sync.Shared<std.sync.Mutex<Repor
         let step = reports.with_mutex { mut state => state.history.tick(machine_time().to_i64()) }
         if step is .Fetch(_) {
             let done = usage_drive(reports, move step, config, pages)
-            if done is .Done(reply) && reply.status != 200 { std.sys.Stdio.eprintln("[usage-history] sync failed") }
+            if done is .Done(reply) && reply.status != 200 { std.sys.Stdio.eprintln("[usage-history] sync failed: ${reports.with_mutex({ mut state => state.history.trouble() })}") }
         }
         let now = machine_time().to_i64()
         let due = reports.with_mutex { mut state => state.history.due() }

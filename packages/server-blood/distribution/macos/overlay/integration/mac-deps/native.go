@@ -165,14 +165,25 @@ func (in inputs) bundle(roots map[string]string, lib string) map[string]string {
 }
 
 func (in inputs) native(out string) {
-	need(in.voice != "" && (in.brew != "") != (in.bottles != "") && (in.bottles == "") == (in.info == ""), "expected --voice and either --brew or --bottles with --bottle-info")
+	need(in.voice != "" && (in.bottles == "") == (in.info == ""), "expected --voice, and --bottles together with --bottle-info")
+	given := 0
+	for _, from := range []string{in.libs, in.brew, in.bottles} {
+		if from != "" {
+			given++
+		}
+	}
+	need(given == 1, "expected one of --libs, --brew and --bottles")
 	bottles := map[string]string{}
 	if in.bottles != "" {
 		in.brew = out + "/prefix"
 		bottles = in.unpack()
 		defer os.RemoveAll(in.brew)
 	}
-	in.brew = get(filepath.EvalSymlinks(get(filepath.Abs(in.brew))))
+	if in.libs != "" {
+		in.libs = get(filepath.EvalSymlinks(get(filepath.Abs(in.libs))))
+	} else {
+		in.brew = get(filepath.EvalSymlinks(get(filepath.Abs(in.brew))))
+	}
 	native, stage := out+"/native", out+"/stage"
 	lib, include := native+"/lib", native+"/include"
 	roots, releases := map[string]string{}, map[string]string{}
@@ -180,7 +191,9 @@ func (in inputs) native(out string) {
 		{"crypto", "openssl@3", "openssl"}, {"git2", "libgit2", "git2.h git2"}, {"sodium", "libsodium", "sodium.h sodium"}, {"icuuc", "icu4c", "unicode"}, {"icui18n", "icu4c", ""},
 	} {
 		root := in.brew + "/opt/" + pkg.formula
-		if pkg.formula == "icu4c" {
+		if in.libs != "" {
+			root = in.libs
+		} else if pkg.formula == "icu4c" {
 			newest := 0
 			for _, candidate := range get(filepath.Glob(root + "@*")) {
 				n, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(candidate), "icu4c@"))
@@ -199,6 +212,16 @@ func (in inputs) native(out string) {
 			}
 		}
 	}
+	if in.libs != "" {
+		clear(releases)
+		names := map[string]string{"openssl": "crypto ssl", "libgit2": "git2", "libssh2": "ssh2", "libsodium": "sodium", "icu": "icuuc icui18n icudata", "pcre2": "pcre2-8", "libzlib": "z", "libiconv": "iconv"}
+		for row := range strings.Lines(string(read(in.libs + "/versions"))) {
+			fields := strings.Fields(row)
+			for _, name := range strings.Fields(names[fields[0]]) {
+				releases[name] = fields[1]
+			}
+		}
+	}
 	data, proof := in.payload(sherpa)
 	defer os.RemoveAll(stage)
 	for rel, raw := range data {
@@ -210,7 +233,7 @@ func (in inputs) native(out string) {
 	releases["sherpa-onnx-c-api"], releases["onnxruntime"] = "2.0.4", "2.0.4"
 	sources := in.bundle(roots, lib)
 	need(sources["libonnxruntime.dylib"] != "", "Sherpa does not use onnxruntime")
-	target := uint32(15 << 16)
+	target := uint32(supported)
 	for _, path := range files(lib) {
 		target = max(target, inspect(read(path)).target)
 	}

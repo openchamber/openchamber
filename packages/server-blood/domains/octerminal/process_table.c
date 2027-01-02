@@ -102,6 +102,16 @@ int32_t octerminal_taken(uint32_t pid) {
 #endif
 }
 
+#ifdef __linux__
+// Headers of older systems do not name them. A kernel without them answers so.
+#ifndef SYS_pidfd_open
+#define SYS_pidfd_open 434
+#endif
+#ifndef SYS_pidfd_send_signal
+#define SYS_pidfd_send_signal 424
+#endif
+#endif
+
 // A Linux process handle, -1 when the process is gone or no handle can be
 // opened, or -2 when this system has none. Old container filters report EPERM
 // for a system call they do not know.

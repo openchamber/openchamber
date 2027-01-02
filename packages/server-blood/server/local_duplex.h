@@ -13,6 +13,7 @@ uint64_t occore_tool_bundled(const char *binary, uint64_t size) {
 #include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
 static pthread_mutex_t tool_lock = PTHREAD_MUTEX_INITIALIZER;
 static int tool_rendezvous = -1, tool_peer = -1;
@@ -65,14 +66,22 @@ uint64_t occore_tool_open(const char *name, uint64_t size, char *out, uint64_t c
     if (size != 64) goto done;
 #ifdef __APPLE__
     // Keep the address short even when the profile and TMPDIR are long.
-    // Never unlink a pre-existing directory or socket on a failed bind.
+    // Never unlink the directory or socket of somebody else.
     for (size_t i = 0; i < size; i++)
         if (!name[i] || !strchr("0123456789abcdef", name[i])) goto done;
     char dir[96];
     snprintf(dir, sizeof dir, "/private/tmp/oc-%.*s", (int)size, name);
     snprintf(addr.sun_path, sizeof addr.sun_path, "%s/tool", dir);
     size_t bytes = strlen(addr.sun_path);
-    if (bytes > cap || mkdir(dir, 0700)) goto done;
+    if (bytes > cap) goto done;
+    if (mkdir(dir, 0700)) {
+        // The random name belongs to one launch. A killed server of it leaves its folder behind.
+        struct stat old;
+        if (errno != EEXIST || lstat(dir, &old) || !S_ISDIR(old.st_mode) || old.st_uid != geteuid() ||
+            (old.st_mode & 07777) != 0700) goto done;
+        unlink(addr.sun_path);
+        if (rmdir(dir) || mkdir(dir, 0700)) goto done;
+    }
     strcpy(tool_dir, dir);
     addr.sun_len = SUN_LEN(&addr);
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);

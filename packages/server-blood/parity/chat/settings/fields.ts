@@ -31,7 +31,7 @@ const fields = new Map(Object.entries<Json[]>({
   agentImageModel: [' openai/image ', 'image', ''], agentSecretToolEnabled: no, agentMemoryToolEnabled: no, agentMemoryDreamingEnabled: yes, agentMemoryDreamingModel: ['openai/gpt-5', '', 'bare'],
   agentMemoryDreamingVariant: [' high ', ''], agentKnowledgeToolEnabled: no, agentWorkflowToolEnabled: no, agentWorkflowAutoApprove: yes, agentWorkflowAutoApproveLeads: yes, leadsAutoCompact: no,
   isolatedSpacesEnabled: yes, isolatedSpacesIdleStop: [{ enabled: true, hours: 7 }, { enabled: false, hours: 1 }, { enabled: true, hours: 0 }, { enabled: true, hours: 7, more: 1 }],
-  isolatedSpacesSshHost: ['me@box', ' box ', '', '-oProxy=x'], openCodeUpdateToastDismissedVersion: [' 2.9.9 ', 'x'.repeat(300), ''], autoDeleteEnabled: yes, autoDeleteAfterDays: number,
+  isolatedSpacesSshHost: ['me@127.0.0.1', ' 127.0.0.1 ', '', '-oProxy=x'], openCodeUpdateToastDismissedVersion: [' 2.9.9 ', 'x'.repeat(300), ''], autoDeleteEnabled: yes, autoDeleteAfterDays: number,
   nodeIcon: names('docker', 'server', 'laptop', 'raspberry-pi'), autoIncludesLocal: no, nodeProjectsRoot: [' /p/work ', '', 'x'.repeat(4097)], machinePreviewDomain: [' box.example.invalid ', '', 'x'.repeat(513)],
   sessionRetentionOnlyArchived: yes, sessionRetentionIncludeInWork: yes, sessionRetentionAction: names('delete', 'archive'), mergedWorktreeCleanupEnabled: yes, worktreeArchiveOnDoneEnabled: yes,
   terminalShell: names('zsh', 'BASH', 'fish', 'pwsh', 'default'), terminalLoginShells: [[' ZSH ', 'bash', 'zsh', 'odd', 1], []], openInAppId: [' cursor ', ''],
@@ -81,7 +81,7 @@ const foreign = [...Object.keys(registry.fields).filter((key) => !fields.has(key
 const put = (body: Json, tail = ''): Ask => ({ method: 'PUT', path: SETTINGS + tail, body });
 const get = (tail = ''): Ask => ({ path: SETTINGS + tail });
 const again: Step[] = [get(), { restart: 'stop' }, get()];
-const scene = (id: string, steps: Step[]): Scene => ({ id: `field-${id}`, steps, brief: true, skip: ['^opencode\\.managed\\.json$', '^openchamber-limit-failover/', '^spaces/owner$', '^opencode-service\\.log$'] });
+const scene = (id: string, steps: Step[]): Scene => ({ id: `field-${id}`, steps, brief: true, quiet: ['^ready$', '^openchamber:session-statuses-ready$'], skip: ['^opencode\\.managed\\.json$', '^openchamber-limit-failover/', '^spaces/owner$', '^opencode-service\\.log$'] });
 const single = ['usageModelGroups', 'projects', 'activeProjectId', 'managedLocalTunnelConfigPath'];
 const plain = [...fields.keys()].filter((key) => !single.includes(key));
 const groups = [...Array.from({ length: Math.ceil(plain.length / 24) }, (_, i) => [String(i + 1).padStart(2, '0'), plain.slice(i * 24, i * 24 + 24)] as const), ...single.map((key) => [key, [key]] as const)];

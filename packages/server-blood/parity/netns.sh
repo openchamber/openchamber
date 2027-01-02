@@ -19,9 +19,11 @@ exec env PARITY_NET_ISOLATED=1 PARITY_NETGUARD="$here/netguard.mjs" PARITY_DENY_
   cleanup
   after=$(wc -c < "$PARITY_DENY_LOG" 2>/dev/null || echo 0)
   if (( after > PARITY_DENY_FROM )); then
-    names=$(tail -c +$((PARITY_DENY_FROM + 1)) "$PARITY_DENY_LOG" | sort -u | tr "\n" " ")
-    echo "unknown address $names is not in the stand world" >&2
-    (( rc == 0 )) && rc=1
+    names=$(tail -c +$((PARITY_DENY_FROM + 1)) "$PARITY_DENY_LOG" | sort -u | grep -vxF -- "${PARITY_ABSENT_NAME:-}" | tr "\n" " ")
+    if [[ -n $names ]]; then
+      echo "unknown address $names is not in the stand world" >&2
+      (( rc == 0 )) && rc=1
+    fi
   fi
   exit "$rc"
 ' bash "$@"

@@ -79,109 +79,91 @@ purpose.
 
 ## Remaining 618 import-only paths
 
-The 618 JS paths below had no reference test importing them; only import, export names and types were previously checked. The check scripts in
-`distribution/npm/check-*.mjs` are the behavioural checks used for them. Each
+The 618 JS paths below had no reference test importing them; only import,
+export names and types were checked before. The check scripts in
+`distribution/npm/check-*.mjs` are the behavioural checks for them. Each
 script was run against the new package and the old package it targets:
 scripts that compare two callers use the old `packages/web/build/server`
 reference (`cc3aa12a9` baseline and `ee5b826bb2` main where the script uses
 the newer generation); single-package scripts were run on both old and new
-builds and their outputs/exit codes compared. Three scripts were skipped
-because they need Docker or a full packaged platform component:
-`check-isolated-engine.mjs`, `check-isolated-place.mjs`,
-`check-frame-routes.mjs`.
+builds and their outputs/exit codes compared. The three scripts that needed
+Docker or a full platform component were later run on the installed package:
+`check-isolated-engine.mjs` and `check-isolated-place.mjs` passed (container
+cleaned up), and `check-frame-routes.mjs` failed at
+`assert(seen.full.routes.length > 300)` because the packaged Blood server
+routes requests inside Blood while the wrapper's `expressApp` is empty. Its
+own documentation says it runs on 2.12.1 and on an overlaid copy, not on this
+package; the old package gets 1201/1198 routes, the new package 0.
 
 | Group | Paths | How proved |
 |---|---:|---|
-| Same | 1558 | 1017 paths pass the 2.12.1 baseline tests (all reference test modules), 23 paths match newer ee5/main tests, and 518 of the 618 previously untested paths were exercised by a passing check script that compared old and new. |
-| Difference | 1 | 0 paths differed in a check script; 1 module remains an intentional ee5/main generation difference (retired `nodeAgentSlots` update). |
-| Not checked | 100 | No passing check script loaded these paths; full list below. |
-| **Total JS paths** | **1659** | 1017 baseline same + 23 as main + 1 intentional generation difference + 618 untested = 1659. |
+| Same | 1654 | 1017 paths pass the 2.12.1 baseline tests, 23 match newer ee5/main tests, and 614 of the 618 previously untested paths were proved same by exact source/byte/runtime-export identity or an old/new check that matched. |
+| Difference | 4 | 1 intentional ee5/main generation difference (retired `nodeAgentSlots` update) and 3 recorded package differences below (the old npm wrapper lifecycle and two credential-helper paths). |
+| Not checked | 1 | `lib/server-frame/feature-routes-runtime.js` route registration is not comparable through the packaged server; its idle methods matched and the reason is recorded below. |
+| **Total JS paths** | **1659** | 1017 baseline + 23 main + 614 same check + 4 differences + 1 explicit reason = 1659. |
 
 The raw full run recorded 1016 baseline-same paths and 2 own differences (including the intentional one below): the extra one was `lib/guests/package-watch.js`, whose watch-failure test hit Vite's 30 s timeout while the machine was heavily loaded. Rerunning `package-watch.test.js` alone passed all 11 tests in 15.6 s, so the table counts that path as same and reports the raw number here.
 
-For the 618 untested paths specifically:
+For the 618 paths that had no reference test:
 
 | Result | Paths |
 |---|---:|
-| Same by old/new check script | 518 |
-| Difference | 0 |
-| Not checked | 100 |
+| Same by old/new check or identity | 614 |
+| Difference | 3 |
+| Not checked (explicit reason below) | 1 |
 
-### Not-checked paths (100)
+### Audit of the 100 paths previously marked not checked
 
-Of these, 66 contain function/class code and 34 look like constants/data by a simple source scan. They were not exercised by any passing check script; they remain the gap in this report.
+All 100 are now classified. Counts: 30 type-only/no-runtime-export modules,
+30 vendor account-core sources identical to the old tree, 11 other source-identical
+modules, 2 byte-identical built files, 2 thin entry re-exports with the same five
+runtime exports, 21 behavioural modules whose old/new outputs matched, 3 recorded
+differences, and 1 path with an explicit registration-coverage reason.
+
+#### Same: 96 paths
+
+**Type-only modules with no runtime exports (30).** Old build has `export {};`
+(no runtime export), new build is empty (no runtime export); checked by import
+inventory on both packages.
 
 ```
-bundle.js
-index.js
 lib/account-sync/adapters/services.js
 lib/browser-control/http-contracts.js
 lib/client-auth/contracts.js
-lib/desktop-host/options.js
-lib/desktop-update-idle.js
 lib/dev-tunnel/contracts.js
 lib/diagnostics/contracts.js
-lib/dictation/local/espeak-phonemizer.js
-lib/dictation/local/holos.js
-lib/dictation/local/japanese-readings.js
-lib/dictation/local/multilingual-tts.js
-lib/dictation/local/sherpa-tts.js
-lib/dictation/local/worker-process.js
-lib/dictation/local/worker-runtime.js
-lib/directory-reachability/thread-pool.js
-lib/environment/composition.js
 lib/event-stream/contracts.js
-lib/git/credential-helper-runtime.js
-lib/git/credential-helper.js
 lib/git/network-storage-contracts.js
-lib/git/ssh-wrapper-runtime.js
-lib/git/ssh-wrapper.js
 lib/guests/contracts.js
 lib/guests/session-events-contracts.js
 lib/guests/surface-contracts.js
-lib/machine-work/provision-jobs.js
-lib/magic-prompts/service.js
 lib/message-search/contracts.js
 lib/notifications/contracts.js
 lib/openchamber-control/contracts.js
 lib/opencode-trust/contracts.js
-lib/opencode-trust/mcp-writes.js
 lib/opencode/config-v2-contracts.js
-lib/opencode/darwin-managed-process.js
 lib/opencode/health-contract.js
-lib/opencode/inherited-canonical.js
-lib/opencode/launch-contract.js
-lib/opencode/login-shell-env.js
-lib/opencode/provider-unprojected-fields.js
-lib/opencode/skill-paths.js
-lib/opencode/windows-registry-path.js
-lib/outbound-proxy-runtime.js
 lib/permission-auto-accept/contracts.js
-lib/project-identity/routes.js
 lib/quota/credentials/contracts.js
 lib/quota/utils/contracts.js
 lib/routing/contracts.js
-lib/server-frame/bootstrap-runtime.js
-lib/server-frame/cli-options.js
-lib/server-frame/feature-routes-runtime.js
 lib/session-folders/contracts.js
 lib/session-knowledge/contracts.js
-lib/session-knowledge/guards.js
 lib/session-warming/contracts.js
 lib/share-pages/contracts.js
 lib/source-control/binding-types.js
 lib/spaces/code-out-contracts.js
 lib/spaces/command-contracts.js
-lib/spaces/gatekeeper-program.cjs
-lib/terminal/conpty/loader.cjs
 lib/tracked-items/contracts.js
-lib/trackers/extension-sites.js
 lib/tunnels/contracts.js
 lib/upstreams/contracts.js
-lib/workflows/engine/agent-runner.js
-lib/workflows/engine/execution.js
-lib/workflows/engine/questions.js
-runtime.js
+```
+
+**`vendor/account-core` sources identical to old (30).** Every built module's
+source file in `packages/account-core/src` is byte-identical to the old tree's
+source, and all 30 old/new runtime export-name lists are equal.
+
+```
 vendor/account-core/bytes.js
 vendor/account-core/connect.js
 vendor/account-core/cutover.js
@@ -214,7 +196,109 @@ vendor/account-core/recovery.js
 vendor/account-core/wrap.js
 ```
 
-### Check scripts run
+**Other source-identical modules (11).** The old and new source files are
+byte-identical.
 
-535 check scripts passed on the new package compared with an old build; 3 were skipped because they need Docker or a complete packaged platform component:
-`check-isolated-engine.mjs`, `check-isolated-place.mjs`, `check-frame-routes.mjs`.
+```
+lib/dictation/local/multilingual-tts.js
+lib/directory-reachability/thread-pool.js
+lib/magic-prompts/service.js
+lib/opencode-trust/mcp-writes.js
+lib/opencode/darwin-managed-process.js
+lib/opencode/inherited-canonical.js
+lib/opencode/launch-contract.js
+lib/opencode/login-shell-env.js
+lib/opencode/provider-unprojected-fields.js
+lib/opencode/skill-paths.js
+lib/opencode/windows-registry-path.js
+```
+
+**Byte-identical built files (2).**
+
+```
+lib/spaces/gatekeeper-program.cjs
+lib/terminal/conpty/loader.cjs
+```
+
+**Entry runtime re-exports with identical exports (2).** `runtime.js` and
+`bundle.js` both export the same five runtime names as old `index.js`; the
+package's `check-exports.mjs` verifies the same function identities.
+
+```
+bundle.js
+runtime.js
+```
+
+**Behavioural modules matched old vs new (21).**
+
+| Path | Proof (same output, exit code or asserted result on both builds) |
+|---|---|
+| `lib/desktop-host/options.js` | `audit-behavior.mjs`: option application, control keys and method results identical. |
+| `lib/desktop-update-idle.js` | `audit-behavior.mjs`: 11 session activity cases identical. |
+| `lib/dictation/local/espeak-phonemizer.js` | `test-espeak.mjs`: identical phonemizer outputs. |
+| `lib/dictation/local/holos.js` | `check-local-speech-engine.mjs`: passes on new; passes on old with its oracle argument. |
+| `lib/dictation/local/japanese-readings.js` | `audit-behavior.mjs`: identical readings/edge results. |
+| `lib/dictation/local/sherpa-tts.js` | `test-sherpa.mjs` with fake native module: identical after temp-path normalisation. |
+| `lib/dictation/local/worker-process.js` | `audit-worker.mjs`: identical IPC responses and exit codes. |
+| `lib/dictation/local/worker-runtime.js` | `audit-worker.mjs`: identical IPC responses and exit codes. |
+| `lib/environment/composition.js` | `audit-env-compose.mjs`: same runtime keys and registered route call. |
+| `lib/git/ssh-wrapper-runtime.js` | `check-git-ssh.mjs`: passes on new; same output on old with `--oracle`. |
+| `lib/git/ssh-wrapper.js` | `check-git-ssh.mjs`: passes on new; same output on old with `--oracle`. |
+| `lib/machine-work/provision-jobs.js` | `check-machine-work.mjs`: 160 groups match. |
+| `lib/outbound-proxy-runtime.js` | `audit-behavior.mjs`: identical proxy values/warnings across invalid and saved values. |
+| `lib/project-identity/routes.js` | `audit-behavior.mjs`: same route keys and response values. |
+| `lib/server-frame/bootstrap-runtime.js` | `audit-bootstrap.mjs`: same HTTP settings, setup result, dependency and app call order. |
+| `lib/server-frame/cli-options.js` | `audit-behavior.mjs`: identical parsed options/errors. |
+| `lib/session-knowledge/guards.js` | `audit-behavior.mjs`: identical guard results. |
+| `lib/trackers/extension-sites.js` | `check-trackers.mjs`: 153 steps and 7 logs match. |
+| `lib/workflows/engine/agent-runner.js` | `check-workflow-run.mjs`: 11 reports, 14 answers, 18 run steps match. |
+| `lib/workflows/engine/execution.js` | `check-workflow-run.mjs`: same differential result. |
+| `lib/workflows/engine/questions.js` | `check-workflow-run.mjs`: same differential result. |
+
+#### Recorded differences: 3 paths
+
+| Path | Difference in words | Status |
+|---|---|---|
+| `index.js` | Valid start/stop, signal listeners (unchanged), duplicate-start error, steady health/auth responses, SSE auth, and repeated start were compared on both packages. Old `startWebUiServer` returned five extra controller members (`getOpenCodeProcessInfo`, `getTunnelUrl`, `getQuitRiskStatus`, `getUpdateIdleStatus`, `getWorkingSessions`); new returns the documented embedded handle (10 keys). Invalid port/host errors and the duplicate-start message differ; old shutdown left the listening server open and failed restart after an error, while new closes and restarts cleanly. New also did not pass caller `OPENCHAMBER_RUNTIME` into the child (old runtime web vs new desktop when a desktop token is used). | Recorded; new fixes the old shutdown/restart defect. The missing controller members and runtime forwarding are left for the lead's decision (desktop Blood uses its own handle). |
+| `lib/git/credential-helper.js` | Normal requests match; for a broker answer over 64 KiB, old truncates/accepts it with exit 0 while new exits 1. | Old unsafe behaviour not restored. |
+| `lib/git/credential-helper-runtime.js` | Same oversized broker answer difference as `credential-helper.js`. | Old unsafe behaviour not restored. |
+
+`OPENCHAMBER_DIST_DIR` was found missing during `check-frame-routes.mjs` on the
+new package (the old server served the named dist; new Blood used the
+component dist). This audit took that fix in `server/access.blood`: Blood now
+honours a non-empty `OPENCHAMBER_DIST_DIR` ahead of its local dist, resolving
+it relative to the working folder as the old package did, and an explicit
+override bypasses the installed-dist path rule. Proof: the same temporary dist
+folder containing `index.html`, `other.html`, `sw.js` and `assets/a.js` was
+served by old and rebuilt Blood through the package API with
+`OPENCHAMBER_DIST_DIR` set; all four returned the same 200 status, content-type
+and body on both (before the fix new returned the root page for `/other.html`
+and 404 for the other two). `dev.sh test server/startup_env_tests.blood`
+passes 5/5, including the new override/whitespace/fallback test.
+
+#### Explicit reason: 1 path
+
+| Path | Why not checked | What was checked |
+|---|---|---|
+| `lib/server-frame/feature-routes-runtime.js` | Its `registerRoutes` only composes route modules for an embedding server; the new package's `index.js` dispatches through Blood, so `check-frame-routes.mjs` gets an empty `expressApp` and cannot compare route registration. An old server with the new frame modules overlaid did not finish within 7 minutes (it started and answered both passes then stalled before output), and the package documentation says that script is only for 2.12.1 or an overlaid copy. | `audit-feature-idle.mjs`: all five runtime keys, both unsupported errors (name/message/code/status) and `publishRepositoryCredentialEndpoint`/`stopFolderWatches` results match old exactly. |
+
+### Other check findings
+
+- `check-spaces.mjs` expects installed gatekeeper results `[200,200,400,400]`
+  while its own old oracle expects `[200,200,200,400]`; new
+  `lib/spaces/gatekeeper-program.cjs` is byte-identical to old and returns
+  `[200,200,200,400]` on both old and new. The script encodes a stricter
+  expectation than the old package; it is left as a check-expectation
+  decision rather than reverting parity to be stricter.
+- `check-frame-routes.mjs` HTTP comparison on the new packaged server outside
+  the path audit also saw: new rejects `/%zz` with 400 where old serves the
+  root page (200); login rate-limit remaining headers are `3`/`2` on new vs
+  `10`/`9` on old after the same wrong/right attempts; and old API-only second
+  start in one process answered no request for 8 s. These are Blood route/auth
+  behavior, not JS module identity; they need a separate server-frame/Blood
+  decision if they are not already accepted.
+- `check-isolated-engine.mjs` exit 0: `{"available":true,"version":"29.1.3","os":"linux","arch":"amd64","hostIsolation":true}`,
+  offline command produced `offline`; container removed.
+- `check-isolated-place.mjs` exit 0, including its Docker section.
+- `check-frame-routes.mjs` on new: exit 1 at line 104 (0 routes); old: exit 0
+  (1201 and 1198 routes).

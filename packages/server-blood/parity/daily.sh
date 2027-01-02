@@ -20,6 +20,10 @@ fi
 # an unknown address fails at once, and its name reaches the log.
 if [[ -z ${PARITY_NET_ISOLATED:-} && -z ${PARITY_NET:-} ]]; then
   [[ -n ${PARITY_DENY_LOG:-} ]] || export PARITY_DENY_LOG=$(mktemp "${TMPDIR:-/tmp}/parity-deny.XXXXXX")
+  # A scene gives the server an address that does not exist.
+  [[ $group != speech ]] || export PARITY_ABSENT_NAME=nowhere.example
+  # These scenes compare what a server says when the address of a provider, a catalog, a plugin or a skill is out of reach.
+  [[ $group != opencode ]] || export PARITY_ABSENT_NAME=$'api.anthropic.com\napi.github.com\nexample.invalid\ngit.invalid\ngithub.com\nmine.invalid\nmodels.dev\nregistry.npmjs.org'
   exec "$PWD/netns.sh" bash "$0" "$@"
 fi
 accept=
@@ -102,9 +106,12 @@ if [[ $group == opencode ]]; then
   bun stand.ts "$out/state.json" "$place" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
   rc=0
-  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl || rc=$?
+  local rrc=0
+  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rrc=$?
+  if [[ -n ${PARITY_ONLY:-} && $rrc == 2 ]]; then rrc=0; fi
+  (( rrc == 0 )) || rc=$rrc
   kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
-  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json || rc=$?
+  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
   [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
   exit "$rc"
 fi
@@ -218,7 +225,7 @@ netconf=$(mktemp -d "$kept/.net.XXXXXX")
 trap 'rm -rf "$netconf"; rm -f "$log"; [[ -z ${filtered:-} ]] || rm -rf "$filtered"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
 printf 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n' > "$netconf/resolv.conf"
 printf 'passwd: files\ngroup: files\nhosts: files dns\n' > "$netconf/nsswitch.conf"
-box=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind "$netconf/resolv.conf" /etc/resolv.conf --ro-bind "$netconf/nsswitch.conf" /etc/nsswitch.conf --symlink usr/bin /bin --symlink usr/sbin /sbin
+box=(bwrap --die-with-parent --cap-drop ALL --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind "$netconf/resolv.conf" /etc/resolv.conf --ro-bind "$netconf/nsswitch.conf" /etc/nsswitch.conf --symlink usr/bin /bin --symlink usr/sbin /sbin
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME")
 if [[ $group == files ]]; then
   # Names, links and modes on disk are compared too, so the server runs where /p is its own folder. A relative path of

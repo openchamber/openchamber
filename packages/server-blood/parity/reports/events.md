@@ -105,3 +105,9 @@ phone. An event on the wrong channel shows there as lost or added.
 | `tracker-providers-changed` | E | `changes-extension-tracker` |
 | `workflow-run`, `workflow-run-removed` | E S | `workflows` |
 | `worktree-changed` | E | `changes-chat-in-a-worktree` |
+
+## Found beside the events
+
+When OpenCode cannot give its logins, every provider and the agent's `usage.read` repeat its failure
+(`UnexpectedStatus: 500`), as in the old server. Blood answered 503 on the page and "Usage is not available on this
+server" to the agent. Scenes: `changes-agent-reads-usage-without-logins`, `changes-agent-reads-extension-usage`.

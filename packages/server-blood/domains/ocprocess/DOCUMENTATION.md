@@ -75,13 +75,19 @@ profile migration.
 
 After a crash of the parent the child lives on. With a `launch` mark `start`
 writes `openchamber-owner.json` into the profile before the spawn: the hash of
-the password, the mark and later the port. `claim` takes the profile's lock,
-looks for the one process with that password and returns it as a `Child`, or
-fails with `Unowned` when somebody else is there. The caller compares
+the password, the mark, then the process number with its start time and later
+the port. `claim` takes the profile's lock, looks for the one process with that
+password and that number, or that port, and returns it as a `Child`, or fails
+with `Unowned` when somebody else is there. The command line decides nothing:
+OpenCode run by Node sets `process.title`, and on Linux that erases it.
+`integration/opencode-real/check.sh` proves this with the real program, as no
+stand-in renames itself. The caller compares
 `Child.launch` with `launch_mark`, asks the process itself, and ends it with
 `retire` if it does not fit. `retire` also ends the commands the process
-started. A pidfd tells whether the process still lives. Linux 5.3 or newer,
-elsewhere `claim` finds nothing or, without pidfd, refuses.
+started. A pidfd tells whether the process still lives, before Linux 5.3 its
+folder in /proc. On macOS `darwin.c` reads the same facts from the kernel and a
+kqueue stands for the pidfd. The start time is not recorded there. On Windows
+the job ends OpenCode with its server, so `claim` finds nothing.
 
 `start` blocks until the port is known. A caller that must be able to give up,
 such as the restart in `server/opencode_restart.blood`, uses `begin` and asks

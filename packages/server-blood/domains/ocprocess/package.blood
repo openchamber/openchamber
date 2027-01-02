@@ -1,5 +1,8 @@
 Package {
     name: "ocprocess"
-    ffi: Ffi { symbols: ["syscall"] }
+    ffi: Ffi {
+        symbols: ["syscall", "ocprocess_*"]
+        common: Link { c_sources: ["darwin.c"] }
+    }
     deps: [Dep { name: "occrypt", allow_ffi: true }, Dep { name: "ocdirlock", allow_ffi: true }]
 }

@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "../../linux-floor.h"
 
 // One host per server frame. fd 3 is a sealed executable pinned by the server.
 // The engine never inherits the original request or result descriptors.
@@ -238,7 +239,7 @@ static void start(void) {
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent ||
             prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
             dup2(pair[1], 0) < 0 || dup2(pair[1], 1) < 0 ||
-            close_range(2, UINT_MAX, CLOSE_RANGE_CLOEXEC)) _exit(71);
+            oc_close_range(2, 1)) _exit(71);
         fexecve(3, argv, env);
         _exit(72);
     }

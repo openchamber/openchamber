@@ -11,6 +11,7 @@ priv fn local_sample(config:Access, pages:std.sync.Shared<std.sync.Mutex<Pages>>
     let src = quota_sources(config,a.id,a.aliases)?
     let now = machine_time()
     let identity = quota_identity(a.id,src.login,now,src.home)
+    if !src.refused.is_empty() { return .Some(quota.with { mut r => r.stopped(a.id,identity.selection,src.refused,now) }) }
     let turn:Option<u64> = quota.with { mut r => r.choose(a.id,src.mark,look) }
     identity.turn = turn ?? return .None
     let step = quota.with { mut r => r.begin(a.id,identity,now) }
@@ -41,7 +42,7 @@ priv fn local_sample(config:Access, pages:std.sync.Shared<std.sync.Mutex<Pages>>
                 }
             } }
             let after = quota.with { mut r => r.look() }
-            let fresh = quota_sources(config,a.id,a.aliases)
+            let fresh = quota_sources(config,a.id,a.aliases).filter({ seen => seen.refused.is_empty() })
             let finished:Option<ocquota.Reply> = quota.with { mut r =>
                 if fresh is .Some(next) && r.choose(a.id,next.mark,after) == .Some(identity.turn) {
                     return r.finish(job.ticket,response,identity.selection,machine_time())
