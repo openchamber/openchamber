@@ -133,7 +133,7 @@ func (o *loginOwner) invite() (int, enrolMap) {
 	if o.live() == nil || !o.enrolCurrent() {
 		return 409, nil
 	}
-	o.invitation = &enrolInvite{enrolNewCode(), time.Now().Add(10 * time.Minute).UnixMilli(), map[string]bool{}}
+	o.invitation = &enrolInvite{enrolNewCode(), parityNow().Add(10 * time.Minute).UnixMilli(), map[string]bool{}}
 	o.joined = nil
 	return 200, enrolMap{"code": o.invitation.code, "expiresAt": o.invitation.expires}
 }
@@ -142,7 +142,7 @@ func (o *loginOwner) invite() (int, enrolMap) {
 // it does not open is left alone, without spending one of its attempts.
 func (o *loginOwner) admitInvited() (int, enrolMap) {
 	i := o.invitation
-	if i == nil || i.expires <= time.Now().UnixMilli() {
+	if i == nil || i.expires <= parityNow().UnixMilli() {
 		o.invitation = nil
 		return 200, enrolMap{"approved": false, "open": false}
 	}
@@ -161,7 +161,7 @@ func (o *loginOwner) admitInvited() (int, enrolMap) {
 		i.tried[r.ID] = true
 		if status == 200 && result["approved"] == true {
 			o.invitation = nil
-			o.joined = enrolMap{"deviceId": r.DeviceID, "at": time.Now().UnixMilli()}
+			o.joined = enrolMap{"deviceId": r.DeviceID, "at": parityNow().UnixMilli()}
 			return 200, enrolMap{"approved": true, "open": false}
 		}
 	}
@@ -175,7 +175,7 @@ func claimStatement(from, to, account, nonce string, body json.RawMessage) strin
 // The machine describes its own request and signs that for one hub and nonce.
 func (o *loginOwner) claimEnrol(hub, nonce string) (int, enrolMap) {
 	keys, p, ok := o.pendingEnrol()
-	if !ok || hub == "" || p.Expires <= time.Now().UnixMilli() {
+	if !ok || hub == "" || p.Expires <= parityNow().UnixMilli() {
 		return 404, nil
 	}
 	dir := o.files.directory()
@@ -222,7 +222,7 @@ func (o *loginOwner) vouchEnrol(from, to, nonce string, wire json.RawMessage) (i
 	}
 	status, result := o.admitEnrol(claim.ID, enrolCode(claim.Code), enrolQuiet, &claim)
 	if status == 200 && result["approved"] == true {
-		o.joined = enrolMap{"deviceId": claim.Device, "at": time.Now().UnixMilli()}
+		o.joined = enrolMap{"deviceId": claim.Device, "at": parityNow().UnixMilli()}
 	}
 	if result == nil {
 		result = enrolMap{}
