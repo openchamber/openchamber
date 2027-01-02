@@ -3,4 +3,8 @@ namespace ocprocess
 pub shareable extern service Native {
     @target(os = "linux")
     fn syscall(number: i64, a: i64, b: i64, c: i64) -> i64 = "syscall"
+    @target(os = "macos")
+    fn facts(pid: u32, kind: u32, mut out: [u8]) -> u64 = "ocprocess_facts"
+    @target(os = "macos")
+    fn hold(pid: u32) -> i32 = "ocprocess_hold"
 }
