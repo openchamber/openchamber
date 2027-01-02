@@ -346,8 +346,8 @@ priv fn card_forge_get(batch: octracked.Batch, account: CardAccount, path: str) 
     let (name,value) = if batch.provider == "gitlab" && !account.oauth { ("PRIVATE-TOKEN",account.auth.clone()) }
         else if batch.provider == "gitlab" { ("Authorization","Bearer ${account.auth}") } else { ("Authorization",account.auth.clone()) }
     ask = ask.with_header(name,value) ?? return .Err(0)
-    ask = ask.with_header("Accept","application/json") ?? return .Err(0)
-    ask = ask.with_header("User-Agent","OpenChamber") ?? return .Err(0)
+    ask = ask.with_header("Accept","*/*") ?? return .Err(0)
+    ask = ask.with_header("User-Agent","node") ?? return .Err(0)
     let res = card_ask(move ask) ?? return .Err(0)
     if res.status < 200 || res.status >= 300 { return .Err(res.status) }
     let body = std.text.from_utf8_slice(res.body) ?? return .Err(0)

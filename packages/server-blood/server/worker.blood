@@ -382,7 +382,15 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
                 return .Reply(git_write(req, meta, config, home, pages, repo))
             }
         }
-        if repo_route(meta.route_id) { return .Reply(repo_request(req, meta, config, home, pages, repo)) }
+        if repo_route(meta.route_id) {
+            let hosts: Vec<(str, str)> = []
+            if meta.route_id == 220 && !repo.with({ mut state => state.filled }) {
+                provide { std.sys.Env.Fixed(scm_env.clone()) } { provide { ExtHost(config, pages, scm_env.clone()) } {
+                    hosts = ocforge.guests_hosts(ext_list(config, pages) ?? [])
+                } }
+            }
+            return .Reply(repo_request(req, meta, config, home, pages, repo, hosts))
+        }
         if provider_config_route(meta.route_id) {
             return .Reply(provider_config_request(req, meta, config, pages, writes, models, models_turn, reader, search_order))
         }
@@ -486,7 +494,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             if meta.route_id == 1903 || meta.route_id == 1904 { return .Reply(node_satellite_reply(config, pages, machine_manage(req, meta, config, pages, refreshes))) }
             if meta.route_id == 1900 || meta.route_id == 1902 { return .Reply(machine_link(req, meta, config, pages, refreshes)) }
             if account_machine_route(meta.route_id) { return .Reply(account_machines_request(req, meta, config, pages)) }
-            if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages)) }
+            if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages,queue)) }
             if outbox_route(meta.route_id) { return .Reply(outbox_request(req,meta,config)) }
             return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { node_session_move(req, meta, config, pages, queue) })
         }

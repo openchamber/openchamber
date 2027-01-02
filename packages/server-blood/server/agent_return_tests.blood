@@ -112,12 +112,14 @@ priv layer ReturnNode(node: Access, lost: bool): ReturnPeer needs { std.sys.Fs,s
 }
 
 priv fn return_collect(hub: Access, node: Access, lost: bool) -> bool
-    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
+    needs { std.sys.Process, ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
     // Each collection opens its own database handle, as after a restart.
     let db = orchestrator(hub)
     let timer = std.sync.Mutex.new(WatchTimer {})
     defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
-    provide { ReturnNode(node,lost) } { return_stored(hub,RETURN_NODE,"island",db,timer) }
+    let queue = std.sync.Shared.new_mutex(queue_init(hub))
+    defer queue.release_mutex()
+    provide { ReturnNode(node,lost) } { return_stored(hub,queue,RETURN_NODE,"island",db,timer) }
 }
 
 priv fn return_stub(root: str) -> http.ClientStubConfig {
@@ -329,5 +331,21 @@ test "a remote request names its owner, and a create body carries only what this
     assert !single.own && single.returns && RemoteWork.parent(single) == ""
     for raw in [r#"{"remoteOwner":{}}"#,r#"{"remoteOwner":{"sessionId":"ses_a/b"}}"#,r#"{"remoteOwner":{"sessionId":"ses_a","ownWork":1}}"#,r#"{"remoteOwner":"ses_a"}"#] {
         assert remote_request(std.json.Value.parse(raw)?,peer,"").is_err()
+    }
+}
+
+test "a hub that listens hears of a result that waits for it, and nothing else of the sockets" {
+    provide { std.sys.Host } {
+        let p = pages_new()
+        for (key, control) in [(1u64, true), (2u64, false)] {
+            p.node_events.exports.insert(key,NodeListener { id:"hub",binding:"key",root:"/p",control })
+        }
+        p.socket_events = [r#"{"type":"openchamber:dispatch.outbox","properties":{"hub":"one"}}"#,r#"{"type":"openchamber:settings-changed","properties":{}}"#]
+        assert outbox_told(mut p).len() == 2 && p.socket_events.is_empty()
+        for (key, heard) in [(1u64, true), (2u64, false)] {
+            let .Some(stream) = p.node_events.exports.remove(key) else { assert false; return }
+            let said = std.text.from_utf8_slice(stream.pending.view_range(0,stream.pending.len())) ?? "?"
+            assert said.contains("dispatch.outbox") == heard && !said.contains("settings-changed")
+        }
     }
 }

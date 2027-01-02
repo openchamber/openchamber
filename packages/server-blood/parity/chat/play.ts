@@ -12,6 +12,7 @@ import { ordinaryFolders } from '../fixtures.ts';
 import type { Json } from '../model.ts';
 import { startOpenCode, type Control } from './opencode.ts';
 import { Timeline, clockLibrary } from './timeline.ts';
+import { clockEnv, clockMount, clockShift } from '../clock.ts';
 import type { openWorld } from '../world.ts';
 
 // What the stand-in for public services answers: "GET https://host/path" to an answer, see world.mjs.
@@ -41,6 +42,8 @@ export type Step = Ask
   // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
   | { pass: number }
   | { answer: string }
+  // Whether a request sent with `later` still waits for its answer.
+  | { pending: string }
   | { together: Ask[] }
   // All of `load` at once. `meanwhile` is asked one by one before the first of them ends.
   | { load: Ask[]; meanwhile?: Ask[] }
@@ -168,7 +171,7 @@ export class Names {
       value = value.replace(/\bBun\/\d[\d.]*/g, 'Bun/<version>');
       value = value.replace(/(?<="x-openchamber-sig":")[\w-]+/g, '<signature>').replace(/(?<=workflow-trigger-claims\/[0-9a-f]{24}-)[0-9a-f]{24}/g, '<claim>');
       // How long an agent or a reply of a workflow took.
-      value = value.replace(/^((?:agent|reply)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
+      value = value.replace(/^((?:agent|reply|ask)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
       for (const [id, name] of this.seen) if (/^<(secret|hook) /.test(name)) value = value.replaceAll(id, name);
     }
     for (const [id, name] of this.given) value = value.replaceAll(id, name);
@@ -189,6 +192,8 @@ export class Names {
       .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
       .replace(/(?<=workflow-webhook-events\/)[\w-]{16}(?=\.json)/g, (all) => this.name('letter', all))
       .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
+      // A chat without a project lives in the folder of the day it began. Only this day, or the one before when midnight came meanwhile.
+      .replace(/(?<=\/chats\/)\d{4}-\d\d-\d\d(?=\/)/g, (all) => !this.timeline && [0, 120_000].some((ago) => new Date(Date.now() - ago).toISOString().startsWith(all)) ? '<today>' : all)
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
       .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
   }
@@ -264,12 +269,13 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   }
   const clockFile = path.join(root, 'tmp/clock');
   let ahead = 0;
-  const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
+  const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(clockShift() + ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
   if (scene.clock === true) {
-    writeFileSync(clockFile, new Uint8Array(8));
+    writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(clockShift())]).buffer));
     cpSync(clockLibrary(), path.join(root, 'tmp/clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/tmp/clock.so', PARITY_CLOCK: '/p/tmp/clock' });
   }
+  if (!timeline && scene.clock !== true) Object.assign(env, clockEnv());
   const mounts: string[] = [];
   const launch = (binary: string): string[] => {
     if (!binary) {
@@ -328,7 +334,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const start = async () => {
     ordinaryFolders(root);
     child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...offline, ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
-      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
+      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), ...clockMount(), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
     for (let i = 0; i < 400; i += 1) {
       if (child.exitCode !== null) break;
@@ -470,6 +476,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const reads: string[] = [];
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
+  const answered = new Set<string>();
   // The new server names its prompts and the chats of squad workers itself, so that a repeated request cannot arrive twice.
   // An id the scene gave has to arrive.
   const plain = (item: { path: string; body?: unknown }) => { const { id, ...rest } = item.body as Record<string, Json>; return typeof id === 'string' && id.startsWith('ses_scene') ? item.body as Json : rest; };
@@ -477,7 +484,12 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
-    for (let same = 0; same < 4;) { await Bun.sleep(100); same = Object.keys(filesNow()).length === 0 ? same + 1 : 0; }
+    // An early scene also compares what runs wrote before that, whichever of the two was quicker.
+    const begun: Record<string, Json> = {};
+    for (let same = 0; same < 4;) {
+      await Bun.sleep(100); const fresh = filesNow(); same = Object.keys(fresh).length === 0 ? same + 1 : 0;
+      if (scene.early) for (const [name, text] of Object.entries(fresh)) if (name.startsWith('workflow-')) begun[name] = text as Json;
+    }
     clock.push(Date.now());
     gather.raw.length = 0;
     stub.log.length = 0;
@@ -488,7 +500,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     for (const step of scene.steps) {
       if ('world' in step) { await gatherWorld(); await setWorld(step.world); continue; }
       if ('path' in step && !('socket' in step) && !('stream' in step)) {
-        if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
+        if (step.later) { const later = step.later; waiting.set(later, ask(step).finally(() => answered.add(later))); await Bun.sleep(60); continue; }
         const one = await ask(step);
         await settle();
         if (!step.aside) took.push({ ...one, files: filesNow(false) });
@@ -534,7 +546,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         // A run writes its file while the request goes out. The next step compares it.
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
-      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
+      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: Object.fromEntries(Object.entries({ ...begun, ...filesNow() }).filter(([, text]) => !scene.early || text !== '<removed>')) as never }); for (const name of Object.keys(begun)) delete begun[name]; }
+      else if ('pending' in step) took.push({ at: step.pending, body: answered.has(step.pending) ? 'has its answer' : 'still waits', files: {} });
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
       else if ('load' in step) {

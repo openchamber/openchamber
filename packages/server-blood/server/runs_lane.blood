@@ -183,9 +183,11 @@ priv fn runs_recall(mut q: QueueOwner, i: u64, now: u64, clock: u64) {
 priv fn runs_over(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str)
     needs { occapabilities.Idna, DesktopChannel, PushDisk, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let held: Option<ocrun.Run> = .None
+    let sending: Set<str> = Set.new()
     let (end, left, folder): (Option<RunEnd>, Vec<ocrun.Agent>, str) = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return (.None, [], "")
         held = .Some(q.flows.open[i].run.clone())
+        for w in q.flows.open[i].work { if !w.next_text.is_empty() { let _ = sending.insert(w.key.clone()) } }
         let left: Vec<ocrun.Agent> = []
         for a in q.flows.open[i].run.agents { if a.state == "running" || a.state == "queued" { left.push(a.clone()) } }
         let end = if !q.flows.open[i].stop.is_empty() { RunEnd { state: "stopped", error: q.flows.open[i].stop.clone(), resume: false } } else if q.flows.open[i].end is .Some(own) { own.clone() } else { RunEnd { state: "failed", error: "The workflow ended without a result" } }
@@ -193,7 +195,7 @@ priv fn runs_over(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     }
     let .Some(ending) = end else { return }
     let scope = service_scope(config, folder)
-    for a in left { if a.node.is_some() { if held is .Some(whole) { runs_remote_stop(config, whole, a) } } else if !a.session.is_empty() { let _ = waits_ask(scope, "POST", "/api/session/${service_part(a.session)}/interrupt", .Some("")) } }
+    for a in left { if a.node.is_some() { if held is .Some(whole) { runs_remote_stop(config, whole, a, sending.contains(a.key)) } } else if !a.session.is_empty() { let _ = waits_ask(scope, "POST", "/api/session/${service_part(a.session)}/interrupt", .Some("")) } }
     for a in left {
         let now = machine_time()
         let cost: (str, Option<std.json.Value>) = ("", .None)
@@ -299,13 +301,14 @@ priv fn runs_report(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 // The board and the clock.
 
 priv fn runs_event(mut b: RunBoard, payload: std.json.Value) {
-    if b.open.is_empty() { return }
+    if b.open.is_empty() && b.hosted.is_empty() { return }
     let kind = field_text(payload, "type")
     let data = queue_value(payload, "data")
     if !(kind == "session.idle" || kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted" ||
         kind == "session.status" && field_text(queue_value(data, "status"), "type") == "idle") { return }
     let session = field_text(data, "sessionID")
     if session.is_empty() { return }
+    for h in mut b.hosted { if h.session == session { h.next = 0; b.rang = true } }
     for live in mut b.open {
         for w in mut live.work {
             if !(w.stage is .Watch) { continue }
@@ -325,8 +328,10 @@ priv fn runs_due(mut q: QueueOwner, clock: u64) -> (bool, u64) needs { std.sys.C
     q.flows.joined = q.online
     let next = std.num.min(1000u64, triggers_due(mut q, machine_time(), clock))
     let now = q.online && !q.flows.resume.is_empty() || !q.triggers.turns.is_empty()
+    for h in q.flows.hosted { if !h.busy { if h.next <= clock { now = true } else { next = std.num.min(next, h.next - clock) } } }
     let told: Vec<ocrun.Run> = []
     let shelved: Vec<u64> = []
+    let far = q.flows.far()
     for i in 0..q.flows.open.len() {
         let live = q.flows.open[i].clone_times()
         if live.tell != 0 {
@@ -336,7 +341,7 @@ priv fn runs_due(mut q: QueueOwner, clock: u64) -> (bool, u64) needs { std.sys.C
         if !parkable { q.flows.open[i].park = 0 } else if live.park == 0 { q.flows.open[i].park = clock + RUNS_PARK; next = std.num.min(next, RUNS_PARK) }
             else if live.park > clock { next = std.num.min(next, live.park - clock) }
         if !q.flows.open[i].active && !q.flows.open[i].ending && !q.flows.open[i].delivering && !q.flows.open[i].saving && q.flows.open[i].run.settled() { shelved.push(i) }
-        if q.flows.open[i].turn(clock) is .Some(_) { now = true }
+        if q.flows.open[i].turn(clock, far) is .Some(_) { now = true }
         for w in q.flows.open[i].work { if (w.stage is .Watch || w.stage is .Remote) && !w.busy && w.next > clock { next = std.num.min(next, w.next - clock) } }
         if live.report > clock && !q.flows.open[i].delivering { next = std.num.min(next, live.report - clock) }
     }
@@ -353,8 +358,8 @@ priv fn runs_due(mut q: QueueOwner, clock: u64) -> (bool, u64) needs { std.sys.C
 priv struct RunTimes { tell: u64, park: u64, report: u64 }
 pub fn LiveRun.clone_times(live: LiveRun) -> RunTimes { RunTimes { tell: live.tell, park: live.park, report: live.report } }
 
-/// The next thing a lane may do for this run.
-pub fn LiveRun.turn(live: LiveRun, clock: u64) -> Option<RunTurn> {
+/// The next thing a lane may do for this run. `far`: also ask another machine.
+pub fn LiveRun.turn(live: LiveRun, clock: u64, far: bool) -> Option<RunTurn> {
     let id = live.run.id.clone()
     if live.active {
         if live.ending { return .None }
@@ -364,7 +369,7 @@ pub fn LiveRun.turn(live: LiveRun, clock: u64) -> Option<RunTurn> {
         for w in live.work { if w.slot { slots += 1 } }
         for w in live.work {
             if w.busy { continue }
-            let may = match w.stage { .Start => w.slot || slots < RUNS_AGENTS, .Watch | .Remote => w.next <= clock, _ => true }
+            let may = match w.stage { .Start => w.slot || slots < RUNS_AGENTS, .Watch => w.next <= clock, .Remote => far && w.next <= clock, _ => true }
             if may { return .Some(.Work(id, w.key.clone())) }
         }
         if live.park != 0 && live.park <= clock && live.parkable() { return .Some(.Park(id)) }
@@ -375,17 +380,26 @@ pub fn LiveRun.turn(live: LiveRun, clock: u64) -> Option<RunTurn> {
     .None
 }
 
+/// A machine that sleeps holds a lane until it is given up. The other lanes stay for the rest.
+pub fn RunBoard.far(b: RunBoard) -> bool {
+    let busy: u64 = 0
+    for live in b.open { for w in live.work { if w.busy && w.stage is .Remote { busy += 1 } } }
+    busy < RUNS_FAR
+}
+
 pub fn RunBoard.calls(b: RunBoard, clock: u64) -> bool {
     if b.rang { return true }
-    for live in b.open { if live.tell != 0 && live.tell <= clock || live.turn(clock) is .Some(_) { return true } }
+    let far = b.far()
+    for live in b.open { if live.tell != 0 && live.tell <= clock || live.turn(clock, far) is .Some(_) { return true } }
     false
 }
 
 priv fn runs_take(mut q: QueueOwner, clock: u64) -> RunTurn {
     if !q.flows.loaded { return if q.flows.loading || q.flows.stuck { .Nothing } else { .Load } }
     if q.online { if (try q.flows.resume.remove(0)) is .Ok(id) { return .Resume(id) } }
+    let far = q.flows.far()
     for i in 0..q.flows.open.len() {
-        let .Some(turn) = q.flows.open[i].turn(clock) else { continue }
+        let .Some(turn) = q.flows.open[i].turn(clock, far) else { continue }
         match turn {
             .Advance(_) => { q.flows.open[i].ready = false; q.flows.open[i].advancing = true },
             .End(_) => q.flows.open[i].ending = true,
@@ -395,12 +409,17 @@ priv fn runs_take(mut q: QueueOwner, clock: u64) -> RunTurn {
         }
         return turn.clone()
     }
+    for i in 0..q.flows.hosted.len() {
+        if q.flows.hosted[i].busy || q.flows.hosted[i].next > clock { continue }
+        q.flows.hosted[i].busy = true
+        return .Hosted(q.flows.hosted[i].entry())
+    }
     if (try q.triggers.turns.remove(0)) is .Ok(turn) { return .Trigger(turn.clone()) }
     .Nothing
 }
 
 priv fn runs_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str)
-    needs { ocsatellite.Native, DesktopChannel, PushDisk, FetchNative, std.sys.Random, tls.Tls, occapabilities.Idna, ocforge.Host, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { std.sys.Process, ocsatellite.Native, DesktopChannel, PushDisk, FetchNative, std.sys.Random, tls.Tls, occapabilities.Idna, ocforge.Host, ocrepo.Native, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let found: Option<RunWork> = queue.with_mutex { mut q =>
         let i = q.flows.at(id) ?? return .None
         if q.flows.open[i].job(key) is .Some(n) { .Some(q.flows.open[i].work[n].clone()) } else { .None }
@@ -456,6 +475,7 @@ priv fn runs_lane(config: Access, whole: std.sys.EnvMap, linear: str, pages: std
                 .Resume(id) => runs_again(config, queue, id),
                 .Advance(id) => runs_advance(config, queue, id),
                 .Work(id, key) => runs_hosted(config, whole, linear, pages, queue, id, key),
+                .Hosted(entry) => hosted_look(config, pages, queue, entry),
                 .Trigger(turn) => triggers_work(config, pages, queue, turn),
                 .Park(id) => runs_park(config, queue, id, false),
                 .End(id) => runs_over(config, queue, id),
