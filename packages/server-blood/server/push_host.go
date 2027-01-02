@@ -69,7 +69,7 @@ func relayAwake() bool {
 		return false
 	}
 	if busy {
-		wakeBusy.at = parityNow()
+		wakeBusy.at = time.Now()
 	} else if time.Since(wakeBusy.at) >= wakeIdle {
 		wakeBusy.at = time.Time{}
 	}
@@ -194,7 +194,7 @@ func (c *relayControl) run(ctx context.Context, key *ecdsa.PrivateKey, version s
 	defer clients.close()
 	backoff := time.Second
 	for ctx.Err() == nil && controlAllowed(c.policy) {
-		start := parityNow()
+		start := time.Now()
 		if c.session(ctx, key, version, clients) {
 			backoff = time.Second
 		}
@@ -224,7 +224,7 @@ func (c *relayControl) upgrade(ctx context.Context, key *ecdsa.PrivateKey, versi
 		role = "host-data"
 		q.Set("connectionId", connection)
 	}
-	ts := strconv.FormatInt(parityNow().UnixMilli(), 10)
+	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	raw, err := relaySignature(key, ts+"."+c.id+"."+role+"."+connection)
 	var signature struct{ Sig string }
 	if err != nil || json.Unmarshal(raw, &signature) != nil {
@@ -306,7 +306,7 @@ func (c *relayControl) session(ctx context.Context, key *ecdsa.PrivateKey, versi
 	}
 	defer socket.Close()
 	c.set("connected")
-	start := parityNow()
+	start := time.Now()
 	stop := context.AfterFunc(ctx, func() { socket.Close() })
 	defer stop()
 	frames := make(chan controlFrame)
@@ -366,7 +366,7 @@ func (c *relayControl) session(ctx context.Context, key *ecdsa.PrivateKey, versi
 				}
 				if code == 4001 {
 					control.Lock()
-					c.previous, c.replaced = c.replaced, parityNow()
+					c.previous, c.replaced = c.replaced, time.Now()
 					control.Unlock()
 				}
 				return time.Since(start) >= 30*time.Second

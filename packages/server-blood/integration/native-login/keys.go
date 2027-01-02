@@ -189,7 +189,7 @@ func loginPrepare(account, device string, saved json.RawMessage) *loginDraft {
 	defer clear(plain)
 	ring := append(prefix, pageEncrypt(pageGCM(adk, salt, loginLabel+"keyring"), plain, pageAAD(loginLabel+"keyring", string(prefix), space, inc))...)
 	h := pageSignedHead{V: 1, Keyspace: space, Incarnation: inc, Seq: 1, Generation: 1, Commit: loginCommit(adk, salt, 1),
-		Ring: page64(pageHash(ring)), Devices: []pageMember{{device, "server", enc.Public, sign.Public, 1, nil}}, At: uint64(parityNow().UnixMilli())}
+		Ring: page64(pageHash(ring)), Devices: []pageMember{{device, "server", enc.Public, sign.Public, 1, nil}}, At: uint64(time.Now().UnixMilli())}
 	h.Signer.Type, h.Signer.ID = "device", device
 	h.Recovery.Enc, h.Recovery.Sign, h.Recovery.Since = re.Public, rs.Public, 1
 	raw := pageJSON(h)
@@ -212,7 +212,7 @@ func loginPrepare(account, device string, saved json.RawMessage) *loginDraft {
 	body := pageJSON(map[string]any{"head": map[string]string{"bytes": page64(raw), "signature": page64(sig)}, "keyring": page64(ring),
 		"wrap": wrap, "recoveryWrap": recovery, "recoveryBox": recoveryBox, "recoveryAdmissionHash": admission})
 	keys.Pending = pageJSON(map[string]any{"type": "setup", "keyspace": space, "incarnation": inc, "generation": 1, "head": loginPin{1, digest}, "selfWrap": wrap})
-	return &loginDraft{kit, parityNow().Add(30 * time.Minute), keys, body, false}
+	return &loginDraft{kit, time.Now().Add(30 * time.Minute), keys, body, false}
 }
 
 func loginNewCode() (string, []byte) {

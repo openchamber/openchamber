@@ -47,7 +47,7 @@ func (c *spaceCall) machine(req *http.Request, src *bufio.Reader) {
 	}
 	// Closing over unread bytes would take the answer back from the window.
 	if client, ok := c.client.(*net.TCPConn); ok && client.CloseWrite() == nil {
-		client.SetReadDeadline(parityNow().Add(2 * time.Second))
+		client.SetReadDeadline(time.Now().Add(2 * time.Second))
 		// The transport may still read src for a body the machine did not wait for.
 		io.Copy(io.Discard, client)
 	}
@@ -73,7 +73,7 @@ func (c *spaceCall) machineSocket(req *http.Request, src *bufio.Reader, address 
 	}
 	defer conn.Close()
 	defer context.AfterFunc(c.ctx, func() { conn.Close() })()
-	conn.SetDeadline(parityNow().Add(15 * time.Second))
+	conn.SetDeadline(time.Now().Add(15 * time.Second))
 	var ask bytes.Buffer
 	fmt.Fprintf(&ask, "GET %s HTTP/1.1\r\nHost: %s\r\n", req.URL.RequestURI(), address)
 	req.Header.Write(&ask)
@@ -110,6 +110,6 @@ func (c *spaceCall) machineSocket(req *http.Request, src *bufio.Reader, address 
 	go func() { io.Copy(conn, src); c.cancel() }()
 	io.Copy(c.client, back)
 	// Nothing after a close of the machine counts, so this is for a lost one.
-	c.client.SetWriteDeadline(parityNow().Add(time.Second))
+	c.client.SetWriteDeadline(time.Now().Add(time.Second))
 	io.WriteString(c.client, "\x88\x02\x03\xe8")
 }

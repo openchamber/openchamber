@@ -60,3 +60,4 @@ func (c *syncConsent) changes() (int, bool) {
 	}
 	return 0, false
 }
+

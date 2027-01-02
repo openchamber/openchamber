@@ -118,7 +118,7 @@ func machineOwner(q machineAsk) (*machineAccount, bool) {
 	if q.API != o.api || q.Path != o.files.path || q.Dev != o.files.dev || q.Inode != o.files.ino || !o.files.current() {
 		return nil, false
 	}
-	if o.index < 0 || !machineLease(o.row, parityNow().UnixMilli()) {
+	if o.index < 0 || !machineLease(o.row, time.Now().UnixMilli()) {
 		return nil, true
 	}
 	a := &machineAccount{files: o.files, api: o.api, token: o.row.Token, account: o.row.Account, device: o.row.Device}
@@ -226,7 +226,7 @@ func (a *machineAccount) list(ctx context.Context) ([]machineEntry, string) {
 		}
 		byDevice[i.DeviceID] = i
 	}
-	now := parityNow().Unix()
+	now := time.Now().Unix()
 	entries := []machineEntry{}
 	for _, d := range devices.Devices {
 		if d.ID == "" {
@@ -283,7 +283,7 @@ func (a *machineAccount) grant(ctx context.Context, instance, device string) map
 		!strings.HasPrefix(issued.Grant, "oc_grant_") || len(issued.Grant) > 128 {
 		return map[string]any{"status": "rejected"}
 	}
-	nonce, at := page64(pageRandom(16)), parityNow().UnixMilli()
+	nonce, at := page64(pageRandom(16)), time.Now().UnixMilli()
 	digest := pageHash(pageAAD(loginLabel+"connect", a.keyspace, a.incarnat, issued.Grant, instance, device, a.device, nonce, strconv.FormatInt(at, 10)))
 	sig, ok := a.session.Sign(digest)
 	if !ok {

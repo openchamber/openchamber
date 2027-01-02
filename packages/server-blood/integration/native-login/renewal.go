@@ -70,7 +70,7 @@ func (r *loginRenewal) drop() {
 // Channel loss while a request was in flight can carry a revocation. The
 // answers may predate it, so they cannot replace the lost session.
 func (r *loginRenewal) usable(o *loginOwner) bool {
-	return r != nil && r.token == o.row.Token && o.index >= 0 && parityNow().Before(r.until) && r.session == o.live()
+	return r != nil && r.token == o.row.Token && o.index >= 0 && time.Now().Before(r.until) && r.session == o.live()
 }
 
 func (o *loginOwner) live() *loginSession {
@@ -106,11 +106,11 @@ func loginFetch(api, token string, beat []byte, pending []loginPending, refresh,
 		if err != nil {
 			status, raw = 0, nil
 		}
-		answer := loginAnswer{status, raw, parityNow().UnixMilli()}
+		answer := loginAnswer{status, raw, time.Now().UnixMilli()}
 		r.answers[loginAnswerKey(token, method, path, body)] = answer
 		return answer
 	}
-	defer func() { r.until = parityNow().Add(30 * time.Second) }()
+	defer func() { r.until = time.Now().Add(30 * time.Second) }()
 	if refresh {
 		for _, item := range pending {
 			ask(item.Token, "DELETE", "/v1/devices/self", nil)
@@ -176,7 +176,7 @@ func loginPrepareOnce(q loginWire) bool {
 	}
 	matches := q.API == o.api && q.Relay == o.relay && q.Path == o.files.path && q.Dev == o.files.dev && q.Inode == o.files.ino
 	refresh, keys := q.Input == "refresh" || q.Input == "keys", q.Input == "keys"
-	idle := !refresh && (!o.due(parityNow().UnixMilli()) || o.renewal.usable(o) || q.Managed && q.Op != "background" && o.live() != nil)
+	idle := !refresh && (!o.due(time.Now().UnixMilli()) || o.renewal.usable(o) || q.Managed && q.Op != "background" && o.live() != nil)
 	if !matches || o.index < 0 || o.applying || idle || !o.files.current() {
 		loginMu.Unlock()
 		return true

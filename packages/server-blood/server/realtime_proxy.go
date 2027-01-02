@@ -61,13 +61,13 @@ var realtimeWS = regexp.MustCompile(`^(?:/api/(?:event|global/event|terminal|dic
 // What the window of this moment is connected to. Only the desktop app knows.
 func realtimeWindow(ctx context.Context) *realtimeConfig {
 	ask := []byte(`["runtime",""]`)
-	limit := parityNow().Add(5 * time.Second)
+	limit := time.Now().Add(5 * time.Second)
 	wait := func() bool {
 		select {
 		case <-ctx.Done():
 			return false
 		case <-time.After(2 * time.Millisecond):
-			return parityNow().Before(limit)
+			return time.Now().Before(limit)
 		}
 	}
 	id := C.rt_call(unsafe.Pointer(&ask[0]), C.uint64_t(len(ask)))
@@ -327,10 +327,10 @@ func (c *spaceCall) realtimeSocket(req *http.Request, src *bufio.Reader) {
 	piping := make(chan struct{})
 	close(piping)
 	end := func(code int, reason string) {
-		c.client.SetWriteDeadline(parityNow().Add(time.Second))
+		c.client.SetWriteDeadline(time.Now().Add(time.Second))
 		c.client.Write(append([]byte{0x88, byte(len(reason) + 2), byte(code >> 8), byte(code)}, reason...))
 		if line, ok := c.client.(*net.TCPConn); ok && line.CloseWrite() == nil {
-			line.SetReadDeadline(parityNow().Add(2 * time.Second))
+			line.SetReadDeadline(time.Now().Add(2 * time.Second))
 			<-piping
 			io.Copy(io.Discard, src)
 		}
