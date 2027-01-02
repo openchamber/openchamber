@@ -13,6 +13,7 @@ priv fn web_available(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } 
 }
 
 priv fn remember_browser(mut current: BrowserSession, cookie: str, value: ocuisecret.Session, wall: u64, now: u64) {
+    browser_room(mut current, now)
     current.sequence += 1
     current.active.push(BrowserGrant {
         id: current.sequence, cookie: cookie.clone(), generation: value.generation.clone(),
@@ -85,7 +86,6 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
             return true
         }
         for grant in current.active { if grant.cookie == cookie { return true } }
-        browser_room(mut current, now)
         remember_browser(mut current, cookie, verified, wall, now)
     } else if old is .Some(grant) {
         expire_browsers(mut current, now, grant.id)

@@ -25,7 +25,7 @@ test "nobody gives way while there is room" {
 }
 
 test "a second connect in a row keeps those who wait for the first" {
-    let owner = children_init(Access {})
+    let owner = children_init(Access { port: 4321, upstream: 0, token: "", root: "" })
     children_connected(mut owner)
     let first = owner.stream
     children_connected(mut owner)

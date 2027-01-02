@@ -437,10 +437,10 @@ priv fn issue_session(req: http.Request, config: Access, mut current: BrowserSes
     let now = std.sys.Clock.now()
     expire_browsers(mut current, now)
     if current.blocked { return problem(503, "Session unavailable") }
-    browser_room(mut current, now)
     if config.web_session && !config.open_ui { return issue_web(req, fields, config, mut current, expected) }
     let random = std.sys.Random.bytes(32) ?? return problem(503, "Session unavailable")
     if browser_grant(fields, current, false, now) is .Some(old) && old.client.is_empty() { expire_browsers(mut current, now, old.id) }
+    browser_room(mut current, now)
     current.sequence += 1
     let cookie = "oc_local_${config.port}=${std.enc.hex_str(random)}"
     current.active.push(BrowserGrant { id: current.sequence, cookie: cookie.clone(), until: now + 1800000000000, seen: now })

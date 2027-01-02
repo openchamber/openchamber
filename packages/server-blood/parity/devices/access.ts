@@ -24,11 +24,11 @@ scene({ name: 'access, many sign-ins', steps: async (run) => {
   page.close();
 } });
 
-const sockets = ['/api/event/ws', '/api/global/event/ws', '/api/terminal/ws', '/api/dictation/ws'];
+const sockets = ['/api/event/ws', '/api/global/event/ws', '/api/terminal/ws', '/api/dictation/ws', '/api/terminal/ws?directory=%2Fnodes%2Fbbbbbbbbbbbb%2Fp%2Fproject', '/api/event/ws?directory=%2Fnodes%2Fbbbbbbbbbbbb%2Fp%2Fproject', '/api/dev-tunnel?port=4999'];
 const site = { host: TUNNEL_HOST, 'x-forwarded-proto': 'https', 'cf-connecting-ip': '203.0.113.9', 'x-forwarded-for': '203.0.113.9', origin: `https://${TUNNEL_HOST}`, 'sec-fetch-site': 'same-origin' };
 const open = async (run: Run, label: string, headers: Record<string, string>, query = '') => {
   const said: Record<string, number> = {};
-  for (const path of sockets) { const one = await run.open(path + query, 'none', { socket: true, headers: { ...site, ...headers } }); said[path] = one.status; one.close(); }
+  for (const path of sockets) { const one = await Promise.race([run.open(path.includes('?') ? path + query.replace('?', '&') : path + query, 'none', { socket: true, headers: { ...site, ...headers } }), Bun.sleep(4000)]); said[path] = one?.status ?? 0; one?.close(); }
   run.note(label, said);
 };
 const tunnel = (run: Run, label: string) => run.step(label, post('/api/openchamber/tunnel/start', { provider: 'cloudflare', mode: 'quick' }));
@@ -36,6 +36,7 @@ const look = async (run: Run, label: string, headers: Record<string, string>, qu
   for (const path of ['/auth/session', '/api/client-auth/clients', '/api/client-auth/pairing/transports', '/api/session', '/api/config/settings', '/api/passkeys']) {
     await run.step(`${label}: ${path}`, { path: path + query, as: 'none', headers: { ...site, ...headers } });
   }
+  await run.step(`${label}: agents switch`, { method: 'PATCH', path: `/api/client-auth/clients/client-phone${query}`, as: 'none', body: { agentsOff: true }, headers: { ...site, ...headers } });
   await run.step(`${label}: link`, { ...post('/api/client-auth/pairing/sessions', { label: 'Lab', clientName: 'My phone', allowedClientKinds: ['mobile'] }, 'none'), headers: { ...site, ...headers } });
 };
 const token = async (run: Run, as: string) => `?oc_url_token=${encodeURIComponent((JSON.parse((await run.ask(post('/auth/url-token', {}, as))).body) as { token?: string }).token ?? '')}`;
@@ -48,6 +49,9 @@ scene({ name: 'access, tunnel', steps: async (run) => {
     await open(run, `token of the ${as}`, {}, query);
     await look(run, `token of the ${as}`, {}, query);
   }
+  const phone = { authorization: `Bearer ${run.keys.phone ?? ''}` };
+  await open(run, 'key of the phone', phone);
+  await look(run, 'key of the phone', phone);
   await open(run, 'an invented token', {}, '?oc_url_token=oc_url_invented');
   await open(run, 'nothing', {});
   const elsewhere = await token(run, 'phone');
