@@ -5,7 +5,9 @@ from the same run. Each receipt names one immutable artifact. The native
 jobs check the binaries on the target architecture. The Windows check also
 requires the server to import the transport functions for moves, skills
 and model downloads. Shipping a DLL that exports them is insufficient.
-Each Windows SDK needs `previous.tgz` for the installed rollback test.
+Put the previous native npm archive into each Windows SDK as
+`previous.tgz` for the installed rollback test. The first native release has
+none, and the CLI check then warns that the rollback is unverified.
 
 The npm runner needs Linux x64, Node 24, npm, Bun, jq, Bubblewrap,
 util-linux, iproute2 and nested user and network namespaces. The action

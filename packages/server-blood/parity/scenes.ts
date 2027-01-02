@@ -332,14 +332,24 @@ async function daily(files: string[], mode: string, cases: string, state: string
   const portion = process.env.PARITY_PART ?? '';
   const [part = 0, parts = 1] = portion.includes('/') ? portion.split('/').map(Number) : [];
   const only = process.env.SCENE ? new RegExp(process.env.SCENE) : null;
-  const bare = (key: string) => key.replace(/\/\d+ /, ' ');
+  const names = (keys: string[]) => {
+    const met = new Map<string, number>();
+    return keys.map((key) => {
+      const name = key.replace(/\/\d+ /, ' '), nth = met.get(name) ?? 0;
+      met.set(name, nth + 1);
+      return `${name}#${nth}`;
+    });
+  };
   const took = Date.now();
   let requests = 0;
   if (mode === 'record') {
-    const before = new Map(only && existsSync(cases) ? readFileSync(cases, 'utf8').split('\n').filter(Boolean).map((line) => [bare(readCaseLine(line).key), line]) : []);
+    const kept = only && existsSync(cases) ? readFileSync(cases, 'utf8').split('\n').filter(Boolean) : [];
+    const keptNames = names(kept.map((line) => readCaseLine(line).key));
+    const before = new Map(kept.map((line, i) => [keptNames[i], line]));
+    const listNames = names(list.map((item) => item.key));
     const lines: string[] = [];
-    for (const { key, scene } of list) {
-      const same = before.get(bare(key));
+    for (const [i, { key, scene }] of list.entries()) {
+      const same = before.get(listNames[i]);
       if (only && !only.test(key)) { if (same) lines.push(JSON.stringify({ ...readCaseLine(same), key })); continue; }
       const began = Date.now();
       const [a, b] = await Promise.all(servers.slice(0, 2).map(async (server) => moving(await play(server, scene), began)));

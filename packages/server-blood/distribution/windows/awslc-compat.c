@@ -10,7 +10,9 @@ PVOID WINAPI RtlSecureZeroMemory(PVOID data, SIZE_T size) {
     return data;
 }
 
-/* Division of two 128-bit numbers, which both compilers call by these names. */
+/* Division of two 128-bit numbers, which both compilers call by these names.
+ * ARM64 compiler-rt already provides them; MinGW x64 needs these stubs. */
+#if !defined(__aarch64__) && !defined(_M_ARM64)
 typedef unsigned __int128 wide;
 static wide divide(wide a, wide b, wide *rest) {
     wide q = 0, r = 0;
@@ -30,6 +32,7 @@ wide __umodti3(wide a, wide b) {
     divide(a, b, &rest);
     return rest;
 }
+#endif
 
 /* Only for the text of a failed name lookup inside a BIO nobody here opens. */
 char *gai_strerrorA(int code) {

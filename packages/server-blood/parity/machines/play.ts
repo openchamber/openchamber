@@ -33,6 +33,7 @@ export class Play {
       if (key === 'state' && value === 'connecting') return 'connected';
       if (key === 'reason' && value === 'pressure') return 'only';
       if (value === hostname()) return '<computer>';
+      value = value.replace(`moved to ${hostname()}`, 'moved to <computer>');
       if ((key === 'x' || key === 'y') && /^[\w-]{43}$/.test(value)) return '<key>';
       if (key === 'user-agent') return value.replace(/^Bun\/[\d.]+$/, 'Bun');
       let text = value;

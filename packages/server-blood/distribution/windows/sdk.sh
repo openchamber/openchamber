@@ -60,7 +60,10 @@ for name in git2 "$crypto" libsodium-23 oc_kokoro ocgittransport onnxruntime \
   esac
   {
     printf 'LIBRARY %s.dll\nEXPORTS\n' "$name"
-    sed -nE 's/^  Name: ([a-zA-Z_][a-zA-Z_0-9]*)$/  \1/p' exports | LC_ALL=C sort -u
+    # Zig's MinGW startup objects export these CRT symbols; they are not part
+    # of the library API and must not replace UCRT imports in the import lib.
+    sed -nE 's/^  Name: ([a-zA-Z_][a-zA-Z_0-9]*)$/  \1/p' exports |
+      grep -Ev '^  (_CRT_INIT|__mingw_module_is_dll|atexit)$' | LC_ALL=C sort -u
   } > "$lib.def"
   grep -q '^  ' "$lib.def"
   [[ ! -e link/lib/$lib.lib ]]
