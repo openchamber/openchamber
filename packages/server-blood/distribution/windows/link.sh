@@ -85,6 +85,7 @@ if [[ " $* " == *".c "* ]]; then
     -I"$OC_LINK_TEMP" -I"$OC_STAGE_INCLUDE" "${args[@]}" \
     -isystem "$OC_LINK_ROOT/include" -isystem "$OC_LINK_ROOT/mingw" "${files[@]}"
 fi
+if [[ " $* " != *" -c "* ]]; then set -- "$@" ${OC_LINK_PDB-}; fi
 exec clang-18 "-B$OC_LINK_TEMP" $OC_LINK_FLAGS "-Wl,-libpath:$OC_LINK_ROOT/lib" "$@"
 CC
   else
@@ -111,7 +112,10 @@ printf 'static const unsigned char automation_digest[32] = {%s};\n' "$bytes" > "
 blood build server.main --target "$target" --dev -o "$tmp/bin/server.exe"
 grep -aq '>UTF-8</activeCodePage>' "$tmp/bin/server.exe"
 # JS modules of the npm package call the Blood code through this file.
+# floor.sh names its functions by the PDB, which stays out of the package. Blood leaves it out of a release build.
+export OC_LINK_PDB="-Wl,-debug -Wl,-opt:ref -Wl,-opt:icf -Wl,-pdb:$tmp/openchamber.node.pdb -Wl,-pdbaltpath:openchamber.node.pdb"
 node "$here/../npm/build-native.mjs" "$tmp/bin/openchamber.node" --target "win32-$3" --std "$stage/std"
+if [[ -d $kit/mingw ]]; then mv "$tmp/openchamber.node.pdb" "$tmp/bin/"; fi
 for file in "$tmp"/bin/*.{exe,node}; do
   llvm-readobj-18 --file-headers "$file" | grep -Fx "Format: $machine"
   llvm-readobj-18 --coff-imports "$file" > "$tmp/imports"

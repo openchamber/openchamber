@@ -384,12 +384,16 @@ const settle = async () => {
     })) return;
   }
 };
+const settingsOf = (server: Server) => { const file = path.join(server.dir, 'data/settings.json'); return existsSync(file) ? parse(readFileSync(file, 'utf8')) : undefined; };
 const diffs: Diff[] = [];
 const recorded: { id: string; steps: Saved[] }[] = [];
 let asked = 0;
 const began = performance.now();
 for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
   if (process.env.PARITY_DEBUG) console.error(`[debug] scene ${scene.id}`);
+  const { hear } = scene;
+  const settingsBefore = hear ? pair.map(settingsOf) : [];
+  if (hear) await Promise.all(pair.map((server) => listenTo(server, hear)));
   await settle();
   gitWorld.reset();
   for (const [repo, files] of Object.entries(scene.repos ?? {})) gitWorld.commit(repo, files);
@@ -413,8 +417,11 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
     await takeWorldLog(worldOf(server));
     return { server, before: look(server.dir) };
   }));
-  const { hear } = scene;
-  if (hear) await Promise.all(pair.map((server) => listenTo(server, hear)));
+  if (hear) await Promise.all(pair.map(async (server, i) => {
+    const rows = ears.get(server.name)?.rows ?? [];
+    if (!Bun.deepEquals(settingsBefore[i], settingsOf(server))) await patiently(`${scene.id} news of the reset`, () => rows.some((row) => row.includes('"origin":"external"')));
+    rows.splice(0);
+  }));
   const play: Saved[] = [];
   for (const [i, step] of scene.steps.entries()) {
     if (process.env.PARITY_DEBUG) console.error(`[debug] ${scene.id} step ${i} ${step.method} ${step.target}`);

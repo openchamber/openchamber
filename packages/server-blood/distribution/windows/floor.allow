@@ -38,6 +38,20 @@ server.exe	anomaly_awslc_sha1_block_data_order_avx2
 server.exe	anomaly_awslc_sha256_block_data_order_avx
 server.exe	anomaly_awslc_sha512_block_data_order_avx
 
+# Static VCRUNTIME: memmove checks __isa_available first, nothing calls the two other variants.
+oc-cli-commands.exe	memcpy_avx_ermsb_Intel
+oc-cli-commands.exe	memcpy_avx_ermsb_amd
+oc-cli-commands.exe	memmove
+oc-workflow-vm.exe	memcpy_avx_ermsb_Intel
+oc-workflow-vm.exe	memcpy_avx_ermsb_amd
+oc-workflow-vm.exe	memmove
+server.exe	memcpy_avx_ermsb_Intel
+server.exe	memcpy_avx_ermsb_amd
+server.exe	memmove
+openchamber.node	memcpy_avx_ermsb_Intel
+openchamber.node	memcpy_avx_ermsb_amd
+openchamber.node	memmove
+
 # openchamber.exe: Go runtime, bytealg, GC scan, big and crypto dispatch
 openchamber.exe	cmpbody
 openchamber.exe	countbody

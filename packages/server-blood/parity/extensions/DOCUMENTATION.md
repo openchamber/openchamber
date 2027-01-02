@@ -52,4 +52,6 @@ The player sets the usual mask 022 itself, so files it writes have the recorded 
 
 A busy machine needs longer to start a service than any planned pause. A replay therefore waits up to 20 seconds for what was recorded: the end of `starting`, the lines of a diary, the first picture of a socket and the number of its answers. What is compared stays the same. The log names every such wait.
 
+Before a scene its files are put back, and both servers tell their windows of changed settings one to two seconds later. A scene with `hear` waits for that news and starts with an empty list, otherwise it lands in one of the first steps by chance.
+
 The stand has a network of its own and runs as root there. `sshd` started by root wants a system set up for it, so it gets the user from outside.
