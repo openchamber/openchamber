@@ -237,15 +237,15 @@ priv fn JsonReader.value(mut r: JsonReader, depth: u64) -> Option<std.json.Value
         return .Some(value_list(items))
     }
     if b == 't' {
-        if r.at + 4 <= r.text.len() && r.text[r.at..r.at + 4] == "true" { r.at += 4; return .Some(.Bool(true)) }
+        if r.at + 4 <= r.text.len() && r.text.is_char_boundary(r.at + 4) && r.text[r.at..r.at + 4] == "true" { r.at += 4; return .Some(.Bool(true)) }
         return .None
     }
     if b == 'f' {
-        if r.at + 5 <= r.text.len() && r.text[r.at..r.at + 5] == "false" { r.at += 5; return .Some(.Bool(false)) }
+        if r.at + 5 <= r.text.len() && r.text.is_char_boundary(r.at + 5) && r.text[r.at..r.at + 5] == "false" { r.at += 5; return .Some(.Bool(false)) }
         return .None
     }
     if b == 'n' {
-        if r.at + 4 <= r.text.len() && r.text[r.at..r.at + 4] == "null" { r.at += 4; return .Some(.Null) }
+        if r.at + 4 <= r.text.len() && r.text.is_char_boundary(r.at + 4) && r.text[r.at..r.at + 4] == "null" { r.at += 4; return .Some(.Null) }
         return .None
     }
     if b == '-' || (b >= '0' && b <= '9') { return r.number() }

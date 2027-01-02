@@ -309,7 +309,11 @@ priv fn space_disk_phrase(text: str, phrase: str) -> bool {
     let m = phrase.len()
     if m == 0 || m > n { return false }
     for i in 0..=(n - m) {
-        if text[i..i + m] == phrase {
+        let same = true
+        for j in 0..m {
+            if text.byte(i + j) != phrase.byte(j) { same = false; break }
+        }
+        if same {
             let before = i == 0 || !space_disk_word_byte(std.text.byte(text, i - 1))
             let after = i + m == n || !space_disk_word_byte(std.text.byte(text, i + m))
             if before && after { return true }
@@ -369,26 +373,26 @@ priv fn space_disk_read(docker: SpaceDocker, current: str, pulling: bool, failur
         image_bytes = space_disk_num(image.bytes)
         frees_image = !image.in_use
     }
-    for image in measured.retired { if !image.in_use { free_retired += image.bytes } }
+    for image in measured.retired { if !image.in_use { free_retired = std.u64.saturating_add(free_retired, image.bytes) } }
     let free_tools: Vec<str> = []
     for name in old_tools { if space_disk_links_of(measured.usage, name) == 0 { free_tools.push(name.clone()) } }
     let free_bytes: u64 = 0
-    for name in free_tools { free_bytes += space_disk_size_of(measured.usage, name) }
+    for name in free_tools { free_bytes = std.u64.saturating_add(free_bytes, space_disk_size_of(measured.usage, name)) }
     if frees_image {
-        if measured.image is .Some(image) { free_bytes += image.bytes }
+        if measured.image is .Some(image) { free_bytes = std.u64.saturating_add(free_bytes, image.bytes) }
     }
-    free_bytes += free_retired
+    free_bytes = std.u64.saturating_add(free_bytes, free_retired)
     let tools_bytes: u64 = 0
-    for name in measured.ours.volumes { tools_bytes += space_disk_size_of(measured.usage, name) }
+    for name in measured.ours.volumes { tools_bytes = std.u64.saturating_add(tools_bytes, space_disk_size_of(measured.usage, name)) }
     let spaces_bytes: u64 = 0
     let by_space: Vec<(str, u64)> = []
     for space in measured.spaces {
         let bytes = space_disk_size_of(measured.usage, space.name)
-        spaces_bytes += bytes
+        spaces_bytes = std.u64.saturating_add(spaces_bytes, bytes)
         let found = false
         for i in 0..by_space.len() {
             if by_space[i].0 == space.space_id {
-                by_space[i].1 += bytes
+                by_space[i].1 = std.u64.saturating_add(by_space[i].1, bytes)
                 found = true
                 break
             }

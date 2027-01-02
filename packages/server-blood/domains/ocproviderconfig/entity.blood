@@ -29,7 +29,7 @@ priv fn mime_part(raw: str) -> bool {
     for i in 0..raw.len() {
         let c = raw.byte(i)
         if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
-        if i == 0 || !"!#$&^_.+-".contains(raw[i..i + 1]) { return false }
+        if c >= 128 || i == 0 || !"!#$&^_.+-".contains(raw[i..i + 1]) { return false }
     }
     true
 }

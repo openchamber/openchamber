@@ -238,21 +238,29 @@ priv layer FilesFront(shared: std.sync.Shared<std.sync.Mutex<FilesPlay>>): Front
 @timeout(ms: 600000)
 test "parity files" {
     if !(std.os.target() is .Linux) { return }
-    let here = provide { std.sys.Host } { std.sys.Env.var("PARITY_ROOT") is .Some(_) }
+    let here = provide { std.sys.Host } { std.sys.Env.var("PARITY_ROOT") is .Some(_) || std.sys.Env.var("OC_PARITY_KEEP") is .Some(_) }
     if !here { std.test.skip("run it with parity/daily.sh files"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
             std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
-            std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+            std.sys.Fs.write("$keep.files.args",std.sys.Fs.read("/proc/self/cmdline")?)?
             return
         }
         let recorded = std.sys.Env.var("PARITY_CASES") ?? "parity/cases"
+        // daily.sh runs several copies at once, each with its own share of the scenes and its own folders.
+        let share = (std.sys.Env.var("OC_PARITY_PART") ?? "0/1").split("/")
+        let part = std.num.parse_u64(share[0])?
+        let parts = std.num.parse_u64(share[1])?
+        let scene: u64 = 0
         let play = FilesPlay {}
         for line in std.sys.Fs.read_text("$recorded/files.jsonl")?.lines() {
             if line.is_empty() { continue }
             let value = std.json.Value.parse(line)?
-            if value.get_view("fixture").is_some() { play.fixture = field_text(value,"fixture"); play.tree = field_text(value,"tree") } else { play.cases.push(value) }
+            if value.get_view("fixture").is_some() { play.fixture = field_text(value,"fixture"); play.tree = field_text(value,"tree"); continue }
+            // This scene also gets the failed listing the server still keeps from the scene before it.
+            if field_text(value,"id") != "by-name-git" { scene += 1 }
+            if scene % parts == part { play.cases.push(value) }
         }
         for line in (std.sys.Fs.read_text("$recorded/files.accepted.tsv") ?? "").lines() {
             let parts = line.split("\t")

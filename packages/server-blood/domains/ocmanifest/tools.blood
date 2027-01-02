@@ -19,7 +19,7 @@ pub fn tool_holes(template: str, roots: [str]) -> Vec<ToolHole> {
         let matched = false
         for ri in 0..roots.len() {
             let root = roots[ri].clone()
-            if template.len() - (start + 1) < root.len() { continue }
+            if template.len() - (start + 1) < root.len() || !template.is_char_boundary(start + 1) || !template.is_char_boundary(start + 1 + root.len()) { continue }
             if template[(start + 1)..(start + 1 + root.len())].clone() != root { continue }
             let j = start + 1 + root.len()
             let path_start = j
@@ -156,10 +156,10 @@ priv fn card_link_url_schema(v: Option<std.json.Value>, path: Vec<Segment>, mut 
     for hole in holes.clone() {
         if hole.start < 8 || hole.end > stop { continue }
         let rel = hole.start - 8
-        let left = if rel > 0 { host[rel - 1..rel].clone() } else { ".".clone() }
+        let left_ok = if rel > 0 { host.byte(rel - 1) == '.' } else { true }
         let right_rel = rel + hole.text.len()
-        let right = if right_rel < host.len() { host[right_rel..right_rel + 1].clone() } else { ".".clone() }
-        if left != "." || right != "." {
+        let right_ok = if right_rel < host.len() { host.byte(right_rel) == '.' } else { true }
+        if !left_ok || !right_ok {
             add_issue(mut issues, path, "custom", "in the host ${hole.text.clone()} stands between dots or at either end, like https://{settings.site}/… or https://{output.team}.tracker.example/…; start the path with / before a placeholder.", false)
             return .None
         }

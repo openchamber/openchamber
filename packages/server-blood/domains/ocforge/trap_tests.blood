@@ -1,0 +1,59 @@
+namespace ocforge
+
+priv fn of_set(files: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, key: str, value: str) {
+    files.with_mutex { mut m => m.insert(key.clone(), value.clone()); () }
+}
+
+test "cut and tail clamp to character boundaries" {
+    assert cut("éé", 0, 1) == ""
+    assert tail("éé", 1) == "éé"
+    assert cut("abc", 0, 2) == "ab" && tail("abc", 1) == "bc"
+    assert lab_normalize_project_path("ééa").is_none()
+    assert gerrit_project_of_path("ééa").is_none()
+}
+
+test "github hub search page arithmetic saturates" {
+    let files: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer files.release_mutex()
+    of_set(files, "body", r#"{"total_count":0,"items":[]}"#)
+    provide { Host.Fake(files) } {
+        let hub = Hub { host: "github.com", token: "t" }
+        let (rows, more) = hub_found(hub, [], "q", std.u64.MAX, "issue")?
+        assert rows.is_empty() && !more
+    }
+}
+
+test "gitea page arithmetic saturates" {
+    let files: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer files.release_mutex()
+    of_set(files, "body", "[]")
+    of_set(files, "total", "18446744073709551615")
+    provide { Host.Fake(files) } {
+        let api = Api { provider: "gitea", origin: "https://forge.example.com" }
+        let page = gitea_page(api.clone(), "/repos/a/b/issues", [], std.u64.MAX, 50)?
+        assert !page.more && page.total == .Some(std.u64.MAX)
+        let project = obj([("owner", s("a")), ("name", s("b"))])
+        assert references(api, project, 1).is_empty()
+    }
+}
+
+test "gitlab hunk numbers refuse integer overflow" {
+    assert lab_parse_uint_at("99999999999999999999999999999", 0).is_none()
+    assert lab_parse_uint_at("123", 0) == .Some((123, 3))
+    let patch = "@@ -18446744073709551615 +1 @@\n-a\n"
+    assert lab_paired_line(patch, "new", 1).is_none()
+}
+
+test "gerrit page start arithmetic saturates" {
+    assert gerrit_page_start(0) == 0
+    assert gerrit_page_start(std.u64.MAX) == std.u64.MAX
+}
+
+test "gitlab expiry difference saturates on a saved extreme value" {
+    let row = std.json.Value.parse(r#"{"status":"valid","source":"oauth","refreshToken":"r","expiresAt":-9223372036854775808}"#) ?? fail Fail { message: "bad json" }
+    assert lab_needs_renewal(row, 1000)
+}
+
+test "repository hosts accept multi-byte repository paths only as text" {
+    assert parse_url("https://host.example/ééa") is .Some(_)
+}

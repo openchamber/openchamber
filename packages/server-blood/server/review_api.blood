@@ -56,7 +56,7 @@ priv fn review_failure(method: str, path: str, reply: http.ClientResponse) -> Re
         return ReviewPost { status: 0, detail: "OpenCode $method $path failed: runtime returned HTML instead of an API response" }
     }
     let raw = std.text.from_utf8_slice(reply.body) ?? ""
-    let detail = if raw.len() > 200 { raw[0..200].clone() } else { raw.clone() }
+    let detail = ocforge.first_units(raw, 200)
     let suffix = if detail.is_empty() { "" } else { ": $detail" }
     ReviewPost { status: reply.status, detail: "OpenCode $method $path failed with ${reply.status}$suffix" }
 }
