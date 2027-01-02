@@ -4,7 +4,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 PACKAGE=$(realpath -e "${1:?unpacked @openchamber/web package}") LIBEXEC=$(realpath -e "${2:?libexec folder of the build}")
-OPENCODE=$(realpath -e "${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode}")
+# Without an installed one only the bundled one is played.
+OPENCODE=$(realpath -e "${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode}" 2>/dev/null) || OPENCODE=
 export PACKAGE LIBEXEC OPENCODE
 shift 2
 cd "$here"

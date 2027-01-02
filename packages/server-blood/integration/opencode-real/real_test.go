@@ -266,7 +266,12 @@ func put(t *testing.T, name, text string, mode os.FileMode) {
 	}
 }
 
-func TestInstalledOpenCode(t *testing.T) { lives(t, os.Getenv("OPENCODE")) }
+func TestInstalledOpenCode(t *testing.T) {
+	if os.Getenv("OPENCODE") == "" {
+		t.Skip("no installed OpenCode here")
+	}
+	lives(t, os.Getenv("OPENCODE"))
+}
 
 // The package brings this one and runs it with Node. It loses its command line.
 func TestBundledOpenCode(t *testing.T) { lives(t, "") }
