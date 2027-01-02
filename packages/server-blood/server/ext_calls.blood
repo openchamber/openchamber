@@ -61,10 +61,6 @@ priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exch
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { pages.with_mutex { mut p => let _ = p.extensions.services.piped.remove(meta.conn_id.raw()) } }
 }
 
-priv layer ExtCallTicks(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Ticker {
-    fn on_tick(_now: u64) -> http.TickAction { if pages.with_mutex({ mut p => p.extensions.services.closed }) { .Stop } else { .Continue } }
-}
-
 priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap): http.WorkerHandler
     needs { occrypt.Crypto, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -77,6 +73,7 @@ priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         if forge_outbound_route(req.route_id) { return .Reply(forge_outbound(pages, ext_call_bearer(req), req.route_id == TRACKER_OUTBOUND, body)) }
         provide { std.sys.Env.Fixed(env.clone()), ExtHost(config, pages, env) } {
             let done = ext_call(config, pages, queue, ext_call_bearer(req), body)
+            turn_over()
             .Reply(ext_call_text(done.status, done.body))
         }
     }
@@ -84,15 +81,18 @@ priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 // Runs until the services are closed.
 priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, pool: http.WorkerPool,
-    jobs: std.sync.Shared<std.sync.Semaphore>)
+    jobs: std.sync.Shared<std.sync.Semaphore>, over: std.sync.Mutex<Vec<http.ServerHandle>>)
     needs { std.sys.Dns, occrypt.Crypto, tls.Tls, std.sys.TlsRoots, std.sys.Stdio, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks, occapabilities.Idna } {
-    let (listener, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0, drain_ms: 500, tick_ms: .Some(50) }) ?? {
+    let (listener, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0, drain_ms: 500 }) ?? {
         std.sys.Stdio.eprintln("No listener for extension services")
         return
     }
     defer handle.release()
     pages.with_mutex { mut p => p.extensions.services.callback = handle.port() }
-    provide { http.DnsLookup, ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }), ExtCallTicks(pages) } {
+    // The end of the server shuts it down through `over`, or came before.
+    over.with { mut list => list.push_linear(handle.share()) }
+    if pages.with_mutex({ mut p => p.extensions.services.closed }) { handle.shutdown() }
+    provide { http.DnsLookup, ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }), http.Ticker.None } {
         // The hub belongs to the main listener, and a hub serves one.
         provide { http.SseHub.None } { scope {
             let workers = fork { jobs.with { budget => pool.run_within(budget, KEPT_JOBS) } }

@@ -575,6 +575,6 @@ priv fn chat_cleanup_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<
             cl_refresh(config, pages, mut state, why, random)
         }
         let quiet = !pages.with_mutex({ mut p => chat_cleanup_calls(p) })
-        bells_rest(bells, .Chat, quiet, 50000000)
+        bells_rest(bells, .Chat, quiet, 50000000, if state.retry { BELL_LOOK_NS } else { BELL_NS })
     }
 }

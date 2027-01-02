@@ -427,7 +427,7 @@ priv fn node_satellite_cloning(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id
 priv fn node_satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
     needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     loop {
-        match move stop.recv_timeout(1000000000) {
+        match move turn_wait(stop,1000000000) {
             .Err(.Timeout) => (),
             _ => return,
         }

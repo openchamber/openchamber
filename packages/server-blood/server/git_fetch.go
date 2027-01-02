@@ -1076,6 +1076,7 @@ func ocfetch_outside(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
 	ctx, cancel := context.WithCancel(modelsLife)
 	job, raw := &modelsJob{done: make(chan struct{}), cancel: cancel}, C.GoBytes(input, C.int(n))
 	go func() {
+		defer ocfetch_outside_stir()
 		defer close(job.done)
 		defer cancel()
 		reply := outsideReply{Error: "failed"}
@@ -1093,6 +1094,33 @@ func ocfetch_outside(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
 		job.body = append(job.body, body...)
 	}()
 	return C.uint64_t(cgo.NewHandle(job))
+}
+
+// How many outside requests have ended, so that one thread can wait for all of them.
+var outsideTurn = struct {
+	sync.Mutex
+	*sync.Cond
+	ended uint64
+}{}
+
+func init() { outsideTurn.Cond = sync.NewCond(&outsideTurn.Mutex) }
+
+//export ocfetch_outside_stir
+func ocfetch_outside_stir() {
+	outsideTurn.Lock()
+	outsideTurn.ended++
+	outsideTurn.Unlock()
+	outsideTurn.Broadcast()
+}
+
+//export ocfetch_outside_wait
+func ocfetch_outside_wait(seen C.uint64_t) C.uint64_t {
+	outsideTurn.Lock()
+	defer outsideTurn.Unlock()
+	for outsideTurn.ended <= uint64(seen) {
+		outsideTurn.Wait()
+	}
+	return C.uint64_t(outsideTurn.ended)
 }
 
 // Its caller still reads the end of the job, which is now near.

@@ -118,7 +118,7 @@ priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     access.writer_pin = pin.clone()
     access.writer_generation = generation.clone()
     let poll = PagePoll {}
-    while stop.recv_timeout(1000000000) is .Err(.Timeout) {
+    while turn_wait(stop,1000000000) is .Err(.Timeout) {
         let current = opencode_here(access,pages)
         if current.upstream == 0 { continue }
         provide { ShareGate(current,pages) } {

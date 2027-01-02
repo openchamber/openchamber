@@ -205,7 +205,7 @@ priv layer OwnedRoutes(config: Access,
         .None
     }
     fn on_tick(_now: u64) -> http.TickAction {
-        if pages.with_mutex({ mut p => voices_called(p) }) { bells_ring(bells,.Voices) }
+        if pages.with_mutex({ mut p => voices_called(p) || voice_engines_late(p,std.sys.Clock.now()) }) { bells_ring(bells,.Voices) }
         if !sockets.with({ mut list => list.is_empty() }) || voice.with_mutex({ mut h => !h.streams.is_empty() }) {
             if owned_live(gate) && managed_voice_current(config) {
                 voice_tick(voice,sockets,std.sys.Clock.now(),config,pages)
@@ -219,14 +219,14 @@ priv layer OwnedRoutes(config: Access,
     // The tick looks only for the end of the lease, and every request checks the
     // lease itself. The descriptor reports that end at once, so a slow tick is
     // left with replaced files. A worker or the timer can close the gate too.
-    fn moved(_now_ms: u64) -> bool { gate.with_mutex({ mut g => g.closed }) || ochandoff.stirred() }
-    fn rest(_now_ms: u64) -> http.TickRest {
-        if !sockets.with({ mut list => list.is_empty() }) || voice.with_mutex({ mut h => !h.streams.is_empty() }) {
+    fn moved(now_ms: u64, _connection: bool) -> u64 { if gate.with_mutex({ mut g => g.closed }) || ochandoff.stirred() { now_ms } else { 0 } }
+    fn rest(_now_ms: u64, working: u64) -> http.TickRest {
+        if working != 0 || !sockets.with({ mut list => list.is_empty() }) || voice.with_mutex({ mut h => !h.streams.is_empty() }) {
             return http.TickRest {}
         }
         let socket = ochandoff.watch()
         if socket < 0 || gate.with_mutex({ mut g => g.closed }) { return http.TickRest {} }
-        http.TickRest { extra_ms: PACE_CALM_MS, socket }
+        http.TickRest { extra_ms: PACE_CALM_MS, sockets: [socket] }
     }
 }
 
@@ -436,7 +436,7 @@ priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmis
     }
     let voice = std.sync.Shared.new_mutex(VoiceHost {})
     defer voice.release_mutex()
-    let bells = bells_new(.None)
+    let bells = bells_new()
     defer bells_release(move bells)
     let sends = writer.with_mutex { mut host => push_line(host.queue) }
     defer push_line_release(move sends)

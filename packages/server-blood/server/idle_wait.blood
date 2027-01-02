@@ -4,13 +4,19 @@ namespace server
 // kept an idle server busy. Now a loop that finds nothing parks here, and the
 // reactor tick rings it as soon as its work is due. The loop decides and the
 // tick asks with the same condition, so a ring cannot be lost: it repeats every
-// tick until the loop has taken the work. The limit covers a missed condition.
-priv const BELL_NS: u64 = 1000000000
+// tick until the loop has taken the work. Whatever else a loop waits for, a
+// moment or a file, it says in the limit it passes.
+priv const BELL_NS: u64 = 60000000000
+// For a moment on the wall clock, which a sleeping computer moves past a timer.
+priv const BELL_LOOK_NS: u64 = 1000000000
+
+// How long until this moment of std.sys.Clock.now(), 0 when there is none.
+priv fn bell_left(due: u64, now: u64) -> u64 { if due == 0 { BELL_NS } else if due > now { std.num.min(due - now,BELL_NS) } else { 1 } }
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves, Heard, Voices, Asks, Satellites, Usage, Machines, Spaces, Nodes }
 
-priv const BELL_COUNT: u64 = 36
+priv const BELL_COUNT: u64 = 42
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -50,34 +56,72 @@ priv fn bell_index(at: Bell) -> u64 {
         .Moves => 33,
         .Heard => 34,
         .Voices => 35,
+        .Asks => 36,
+        .Satellites => 37,
+        .Usage => 38,
+        .Machines => 39,
+        .Spaces => 40,
+        .Nodes => 41,
     }
 }
+
+priv fn bell_bit(at: Bell) -> u64 { 1 << bell_index(at) }
 
 priv struct Bells {
     priv rings: Vec<std.sync.Channel<u8>>
     // One bit for each loop that was rung and has not come back to rest.
     priv busy: std.sync.Atomic<u64>
-    priv server: Option<http.ServerHandle>
+    // One each while the listener runs, see bells_open.
+    priv server: std.sync.Mutex<Vec<http.ServerHandle>>
+    priv view: std.sync.Mutex<Vec<BellView>>
+    priv closed: std.sync.Atomic<u64>
 }
 
-priv fn bells_new(move server: Option<http.ServerHandle>) -> std.sync.Shared<Bells> {
+priv fn bells_new() -> std.sync.Shared<Bells> {
     let rings = Vec.new_linear<std.sync.Channel<u8>>()
     for _ in 0..BELL_COUNT { rings.push_linear(std.sync.Channel.new<u8>(1)) }
-    std.sync.Shared.new(Bells { rings: move rings, busy: std.sync.Atomic.new(0), server: move server })
+    std.sync.Shared.new(Bells { rings: move rings, busy: std.sync.Atomic.new(0),
+        server: std.sync.Mutex.new(Vec.new_linear<http.ServerHandle>()), view: std.sync.Mutex.new(Vec.new_linear<BellView>()), closed: std.sync.Atomic.new(0) })
+}
+
+// From here loops can wake the reactor, and its tick knows what they wait for.
+priv fn bells_open(bells: std.sync.Shared<Bells>, move server: http.ServerHandle, move view: BellView) {
+    let servers = Vec.new_linear<http.ServerHandle>()
+    servers.push_linear(move server)
+    let views = Vec.new_linear<BellView>()
+    views.push_linear(move view)
+    bells.with { b =>
+        b.server.with { mut list => std.mem.swap(mut list, mut servers) }
+        b.view.with { mut list => std.mem.swap(mut list, mut views) }
+    }
+    servers.drain_with { move handle => handle.release() }
+    views.drain_with { move one => bell_view_drop(move one) }
+}
+
+priv fn bells_leave(bells: std.sync.Shared<Bells>) {
+    bells.with { b =>
+        let servers = b.server.with { mut list => std.mem.replace(mut list, Vec.new_linear<http.ServerHandle>()) }
+        servers.drain_with { move handle => handle.release() }
+        let views = b.view.with { mut list => std.mem.replace(mut list, Vec.new_linear<BellView>()) }
+        views.drain_with { move view => bell_view_drop(move view) }
+    }
 }
 
 priv fn bells_release(move bells: std.sync.Shared<Bells>) {
+    bells_leave(bells)
     bells.release_with { move own =>
-        let Bells { rings, busy, server } = move own
+        let Bells { rings, busy, server, view, closed } = move own
+        let _ = std.sync.Atomic.into_inner(move closed)
+        std.sync.Mutex.into_inner(move server).drain_with { move handle => handle.release() }
+        std.sync.Mutex.into_inner(move view).drain_with { move one => bell_view_drop(move one) }
         let _ = std.sync.Atomic.into_inner(move busy)
         rings.drain_with { move ring => std.sync.Channel.release(move ring) }
-        if move server is .Some(handle) { handle.release() }
     }
 }
 
 /// Ends the server as SIGTERM does. Answers already being written still go out.
 priv fn bells_shutdown(bells: std.sync.Shared<Bells>) {
-    bells.with { b => if b.server is .Some(handle) { handle.shutdown() } }
+    bells.with { b => b.server.with { mut list => for handle in list { handle.shutdown() } } }
 }
 
 // A ring that nobody has heard yet stays, so a full channel is enough.
@@ -86,7 +130,7 @@ priv fn bells_ring(bells: std.sync.Shared<Bells>, at: Bell) {
 }
 
 // An answer is ready that no worker carries to the reactor.
-priv fn bells_wake(bells: std.sync.Shared<Bells>) { bells.with { b => if b.server is .Some(handle) { handle.wake() } } }
+priv fn bells_wake(bells: std.sync.Shared<Bells>) { bells.with { b => b.server.with { mut list => for handle in list { handle.wake() } } } }
 
 priv fn bells_ring_all(bells: std.sync.Shared<Bells>) {
     bells.with { b => for i in 0..BELL_COUNT { let _ = b.rings[i].try_send(1) } }
@@ -94,8 +138,13 @@ priv fn bells_ring_all(bells: std.sync.Shared<Bells>) {
 
 // Only after every loop has been told to stop: a closed bell no longer waits.
 priv fn bells_close(bells: std.sync.Shared<Bells>) {
-    bells.with { b => for i in 0..BELL_COUNT { b.rings[i].close() } }
+    bells.with { b =>
+        b.closed.store(1,.Release)
+        for i in 0..BELL_COUNT { b.rings[i].close() }
+    }
 }
+
+priv fn bells_over(bells: std.sync.Shared<Bells>) -> bool { bells.with { b => b.closed.load(.Acquire) != 0 } }
 
 priv fn bells_working(bells: std.sync.Shared<Bells>) -> bool { bells.with { b => b.busy.load(.Acquire) != 0 } }
 
@@ -105,33 +154,40 @@ priv fn bells_rest(bells: std.sync.Shared<Bells>, at: Bell, quiet: bool, step: u
     let bit: u64 = 1 << bell_index(at)
     // The index keeps its own pace for as long as search is on, and nothing it
     // does goes through the reactor.
-    let counted = !(at is .Search)
+    let counted = (bell_index(at) < 64 && (bells_own_pace() & bit) == 0)
     if !quiet {
         if counted { bells.with { b => let _ = b.busy.fetch_or(bit,.AcqRel) } }
         std.sys.Clock.sleep(std.time.Duration { ns: step.to_i64() })
         return
     }
     bells.with { b =>
-        if (b.busy.fetch_and(~bit,.AcqRel) & bit) != 0 { if b.server is .Some(handle) { handle.wake() } }
+        if (b.busy.fetch_and(~bit,.AcqRel) & bit) != 0 { bells_wake(bells) } else { bells_told(bells) }
         if limit == 0 { return }
-        if b.rings[bell_index(at)].recv_timeout(std.num.min(limit,BELL_NS)) is .Ok(_) && counted { let _ = b.busy.fetch_or(bit,.AcqRel) }
+        if b.rings[bell_index(at)].recv_timeout(limit) is .Ok(_) && counted { let _ = b.busy.fetch_or(bit,.AcqRel) }
     }
 }
 
-// The reactor ticks every 10 ms while anything goes on and every 50 ms after a
-// calm second. Whatever ends its wait early brings the short tick back at once.
+// The reactor ticks every 10 ms while anything goes on and for a second after a
+// request or a change, and every 50 ms until five seconds have passed. Then it
+// sleeps up to a second, unless something falls due sooner. Whatever ends its
+// wait early brings a tick at once.
 priv const PACE_HOT_MS: u64 = 1000
+priv const PACE_AWAKE_MS: u64 = 5000
+priv const PACE_TICK_MS: u64 = 10
 priv const PACE_CALM_MS: u64 = 40
+priv const PACE_DEEP_MS: u64 = 1000
 
 priv struct Pace {
-    until: u64 = 0,
+    // Until then every tick is short, and until then none is long.
+    hot: u64 = 0,
+    awake: u64 = 0,
+    last: u64 = 0,
+    // The last tick left nothing for the next one.
     calm: bool = false,
     slow: bool = false,
-    // The socket of the OpenCode event stream, or -1.
-    socket: i32 = -1,
 }
 
-priv fn pace_hot(pace: std.sync.Mutex<Pace>, now: u64) { pace.with { mut p => p.until = now + PACE_HOT_MS } }
+priv fn pace_hot(mut p: Pace, now: u64) { p.hot = now + PACE_HOT_MS; p.awake = now + PACE_AWAKE_MS }
 
 // Remembers the socket the event stream uses, so that the reactor can wait for
 // it too. The feed itself is still read only by the tick.
@@ -168,13 +224,23 @@ priv fn feed_open(mut core: http.ClientReactorCore, socket: std.sync.Atomic<i32>
     provide { FeedPoll(socket) } { (try core.submit_open(move request, now)).is_ok() }
 }
 
+// Bytes on any of these end the rest of the reactor.
+priv fn feed_sockets(e: Events, mut out: Vec<i32>) {
+    if e.socket >= 0 { out.push(e.socket) }
+    for peer in e.sockets { out.push(peer_socket(peer)) }
+}
+
+priv fn peer_socket(peer: Peer) -> i32 { peer.fd.borrow().raw_fd() }
+
 // An open stream wakes the reactor, and a pause before the next attempt is long.
-priv fn feed_calm(e: Events, now: u64) -> bool {
+// True when nothing of the feed falls due within `ahead` nanoseconds.
+priv fn feed_calm(e: Events, now: u64, ahead: u64) -> bool {
     if !e.recovery.is_empty_linear() || !e.desk.reads.is_empty_linear() { return false }
     // The next attempt may be 15 seconds away while OpenCode does not answer.
-    if e.refresh_at != 0 && now + PACE_CALM_MS * 2000000 >= e.refresh_at { return false }
-    for peer in e.sockets { if !peer.tx.is_empty() || !peer.batch.is_empty() || peer.deltas.deadline() != 0 { return false } }
-    if !e.running || now < e.retry { return true }
+    if e.refresh_at != 0 && now + ahead >= e.refresh_at { return false }
+    for peer in e.sockets { if peer.closing || !peer.tx.is_empty() || !peer.batch.is_empty() || peer.deltas.deadline() != 0 { return false } }
+    if !e.running { return true }
+    if now < e.retry { return now + ahead < e.retry }
     e.seeded && !e.opening && !e.fed && !e.handles.is_empty_linear() && e.socket >= 0
 }
 
@@ -238,56 +304,171 @@ priv fn places_asked(config: Access) -> bool { config.managed && config.supervis
 
 priv fn places_calls(config: Access, p: Pages) -> bool { places_asked(config) && p.places.wanted.len() != 0 }
 
-priv fn search_calls(p: Pages) -> bool { p.connected && p.indexing.generation != 0 }
+// The index also has pauses of its own, which search_loop waits for itself.
+priv fn search_calls(p: Pages) -> bool {
+    p.connected && p.indexing.generation != 0 && (!p.indexing.events.is_empty() || p.indexing.seen != p.indexing.stream)
+}
 
-// Runs on every reactor tick, so it only compares fields under locks that the
-// tick takes anyway. Skills are read under their own lock: when it is taken,
-// that loop is already at work.
-priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
-    voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>)
-    -> bool needs { std.sys.Clock } {
-    let rung = false
-    let clock = std.sys.Clock.now()
-    let now = machine_time()
-    queue.with_mutex { mut q =>
-        if queue_calls(q,queue_now()) || lanes_call(q,clock / 1000000) { bells_ring(bells,.Queue); rung = true }
-        if !q.push_jobs.is_empty() { bells_ring(bells,.Push); rung = true }
-        if via_calls(q,now) { bells_ring(bells,.Via); rung = true }
-        if via_away(q) { bells_ring(bells,.ViaHub); rung = true }
-        if notice_calls(q,now) { bells_ring(bells,.Notice); rung = true }
-        if !q.channel_notes.is_empty() { bells_ring(bells,.Duties); rung = true }
-        if assist_calls(q,clock / 1000000) { bells_ring(bells,.Assist); rung = true }
-        if context_calls(config,q) { bells_ring(bells,.Context); rung = true }
-        if turn_calls(q.turns,now) { bells_ring(bells,.Turns); rung = true }
+// The state the predicates below look at, so that any loop can ask them too.
+priv struct BellView {
+    config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
+    voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
+    skills: std.sync.Shared<std.sync.Mutex<Skills>>,
+    spaces: std.sync.Shared<std.sync.Mutex<SpaceShared>>,
+}
+
+priv fn bell_view_drop(move view: BellView) {
+    let BellView { pages, queue, links, voice, skills, spaces, .. } = move view
+    std.sync.Shared.release_mutex(move pages)
+    std.sync.Shared.release_mutex(move queue)
+    std.sync.Shared.release_mutex(move links)
+    std.sync.Shared.release_mutex(move voice)
+    std.sync.Shared.release_mutex(move skills)
+    std.sync.Shared.release_mutex(move spaces)
+}
+
+// The loops that have work, or will have it `ahead` milliseconds from now: one bit each.
+// It runs on every reactor tick, so it only compares fields under locks that the tick
+// takes anyway. Skills are read under their own lock: when it is taken, that loop is
+// already at work.
+priv fn bells_due(view: BellView, ahead: u64) -> u64 needs { std.sys.Clock } {
+    let due: u64 = 0
+    let config = view.config
+    let clock = std.sys.Clock.now() + ahead * 1000000
+    let now = machine_time() + ahead
+    view.queue.with_mutex { mut q =>
+        if queue_calls(q,queue_now() + ahead) || lanes_call(q,clock / 1000000) { due = due | bell_bit(.Queue) }
+        if !q.push_jobs.is_empty() { due = due | bell_bit(.Push) }
+        if via_calls(q,now) { due = due | bell_bit(.Via) }
+        if via_away(q) { due = due | bell_bit(.ViaHub) }
+        if notice_calls(q,now) { due = due | bell_bit(.Notice) }
+        if !q.channel_notes.is_empty() { due = due | bell_bit(.Duties) }
+        if assist_calls(q,clock / 1000000) { due = due | bell_bit(.Assist) }
+        if context_calls(config,q) { due = due | bell_bit(.Context) }
+        if turn_calls(q.turns,now) { due = due | bell_bit(.Turns) }
     }
-    pages.with_mutex { mut p =>
-        if !p.preview.pending.is_empty() { bells_ring(bells,.Preview); rung = true }
-        if !p.environment.stale.is_empty() { bells_ring(bells,.Environment); rung = true }
-        if p.opencode.wanted || resume_calls(p,now) { bells_ring(bells,.Opencode); rung = true }
-        if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { bells_ring(bells,.Apps); rung = true }
-        if !p.shell_orders.is_empty() { bells_ring(bells,.Shells); rung = true }
-        if via_writes(p,now) { bells_ring(bells,.Via); rung = true }
-        if !p.via.ends.is_empty() { bells_ring(bells,.ViaHub); rung = true }
-        if ext_duties_calls(p) { bells_ring(bells,.Duties); rung = true }
-        if ext_events_calls(p) { bells_ring(bells,.Heard); rung = true }
-        if !p.goal_signals.is_empty() { bells_ring(bells,.Goals); rung = true }
-        if !p.space_chats.is_empty() { bells_ring(bells,.Space); rung = true }
-        if cards_calls(p) { bells_ring(bells,.Cards); rung = true }
-        if !p.tree_jobs.is_empty() { bells_ring(bells,.Trees); rung = true }
-        if !p.chat_renames.is_empty() { bells_ring(bells,.Renames); rung = true }
-        if ext_calls(p.extensions.services) { bells_ring(bells,.Extensions); rung = true }
-        if places_calls(config,p) { bells_ring(bells,.Places); rung = true }
-        if warming_calls(p,now) { bells_ring(bells,.Warming); rung = true }
-        if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { bells_ring(bells,.Modes); rung = true }
-        if page_calls(p.page_work,now) { bells_ring(bells,.Pages); rung = true }
-        if search_calls(p) { bells_ring(bells,.Search) }
-        if chat_cleanup_calls(p) { bells_ring(bells,.Chat); rung = true }
-        if voices_called(p) { bells_ring(bells,.Voices); rung = true }
-        if session_recovery_calls(p) { bells_ring(bells,.Recovery); rung = true }
+    view.pages.with_mutex { mut p =>
+        if !p.preview.pending.is_empty() { due = due | bell_bit(.Preview) }
+        if !p.environment.stale.is_empty() { due = due | bell_bit(.Environment) }
+        if p.opencode.wanted || resume_calls(p,now) { due = due | bell_bit(.Opencode) }
+        if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { due = due | bell_bit(.Apps) }
+        if !p.shell_orders.is_empty() { due = due | bell_bit(.Shells) }
+        if via_writes(p,now) { due = due | bell_bit(.Via) }
+        if !p.via.ends.is_empty() { due = due | bell_bit(.ViaHub) }
+        if ext_duties_calls(p) { due = due | bell_bit(.Duties) }
+        if ext_events_calls(p) { due = due | bell_bit(.Heard) }
+        if ext_panels_calls(p,clock) { due = due | bell_bit(.Panels) }
+        if !p.goal_signals.is_empty() || goal_line_moved(p) { due = due | bell_bit(.Goals) }
+        if !p.space_chats.is_empty() { due = due | bell_bit(.Space) }
+        if !p.space_jobs.is_empty() { due = due | bell_bit(.Spaces) }
+        if cards_calls(p) { due = due | bell_bit(.Cards) }
+        if !p.tree_jobs.is_empty() { due = due | bell_bit(.Trees) }
+        if !p.chat_renames.is_empty() { due = due | bell_bit(.Renames) }
+        if ext_supervised(p,clock) { due = due | bell_bit(.Extensions) }
+        if places_calls(config,p) { due = due | bell_bit(.Places) }
+        if warming_calls(p,now) { due = due | bell_bit(.Warming) }
+        if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { due = due | bell_bit(.Modes) }
+        if page_calls(p.page_work,now) { due = due | bell_bit(.Pages) }
+        if search_calls(p) { due = due | bell_bit(.Search) }
+        if chat_cleanup_calls(p) { due = due | bell_bit(.Chat) }
+        if voices_called(p) || voice_engines_late(p,clock) { due = due | bell_bit(.Voices) }
+        if session_recovery_calls(p) { due = due | bell_bit(.Recovery) }
+        if asks_called(p) { due = due | bell_bit(.Asks) }
+        if p.satellites.calls(now) { due = due | bell_bit(.Satellites) }
+        if !p.usage_events.is_empty() { due = due | bell_bit(.Usage) }
+        if !p.node_events.hurry.is_empty() { due = due | bell_bit(.Machines) }
+        if p.node_events.reload { due = due | bell_bit(.Nodes) }
     }
-    if links.with_mutex({ mut owner => !owner.index.idle(clock / 1000000) }) { bells_ring(bells,.Children); rung = true }
-    if config.native_voice && voice.with_mutex({ mut h => voice_calls(h) }) { bells_ring(bells,.Voice); rung = true }
-    let _ = skills.try_with_mutex { mut s => if skills_asked(s) { bells_ring(bells,.Skills); rung = true } }
-    rung
+    if view.spaces.with_mutex({ mut s => s.on || s.changed || !s.jobs.is_empty() || !s.events.is_empty() }) { due = due | bell_bit(.Spaces) }
+    if view.links.with_mutex({ mut owner => !owner.index.idle(clock / 1000000) }) { due = due | bell_bit(.Children) }
+    if config.native_voice && (view.voice.try_with_mutex({ mut h => voice_calls(h) }) ?? true) { due = due | bell_bit(.Voice) }
+    let _ = view.skills.try_with_mutex { mut s => if skills_asked(s) { due = due | bell_bit(.Skills) } }
+    due
+}
+
+// These loops keep their own pace once rung, and nothing they do waits for the reactor.
+priv fn bells_own_pace() -> u64 { (1 << bell_index(.Search)) | (1 << bell_index(.Usage)) | (1 << bell_index(.Spaces)) | (1 << bell_index(.Satellites)) }
+
+// Rings the loops that have work. True while one of them should be looked after soon.
+priv fn bells_tick(bells: std.sync.Shared<Bells>) -> bool needs { std.sys.Clock } {
+    bells.with { b => b.view.with { mut views =>
+        let soon = false
+        for view in views {
+            let due = bells_due(view,0)
+            for i in 0..BELL_COUNT { if (due & (1 << i)) != 0 { let _ = b.rings[i].try_send(1) } }
+            soon = (due & ~bells_own_pace()) != 0
+        }
+        soon
+    } }
+}
+
+// Nothing waits for the tick, and nothing falls due within `ahead` milliseconds.
+priv fn bells_calm(bells: std.sync.Shared<Bells>, ahead: u64) -> bool needs { std.sys.Clock } {
+    bells.with { b => b.view.with { mut views =>
+        for view in views {
+            if view.queue.with_mutex({ mut q => queue_told(q) }) || view.pages.with_mutex({ mut p => pages_told(p) }) ||
+                view.links.with_mutex({ mut owner => !owner.learned.is_empty() }) || (bells_due(view,ahead) & ~bells_own_pace()) != 0 { return false }
+        }
+        true
+    } }
+}
+
+// What the next tick passes on to windows, or hands to another loop.
+priv fn pages_told(p: Pages) -> bool {
+    if !p.ended_clients.is_empty() || !p.review_events.is_empty() || !p.routing_events.is_empty() || p.global_memory_changed || p.guests_changed ||
+        !p.merge_notices.is_empty() || !p.notice_frames.is_empty() || !p.socket_events.is_empty() || !p.control_events.is_empty() ||
+        !p.folder_events.is_empty() || !p.live_notices.is_empty() || !p.node_events.notices.is_empty() || !p.action_chats.is_empty() ||
+        p.browser_commands.context_pending || p.warming.changed || p.admission.closed || p.cards_changed || !p.extensions.room.replies.is_empty() ||
+        !p.forge.touched.is_empty() || p.forge.follows.is_some() || p.forge.watching.is_some() || p.forge.trackers || p.forge.hosts ||
+        !p.agent_asks.is_empty() || !p.desktop_notices.out.is_empty() || ext_sights_told(p) { return true }
+    if p.card_job is .Some(job) && job.done { return true }
+    for beat in p.browser_commands.beats.values_view() { if !beat.files.is_empty() { return true } }
+    for stream in p.notice_streams.values_view() { if !stream.pending.is_empty() { return true } }
+    for stream in p.tool_streams.values_view() { if !stream.pending.is_empty() { return true } }
+    for stream in p.node_events.exports.values_view() { if !stream.pending.is_empty() { return true } }
+    for stream in p.node_events.scoped.values_view() { if !stream.pending.is_empty() { return true } }
+    false
+}
+
+priv fn queue_told(q: QueueOwner) -> bool {
+    if !q.events.is_empty() || !q.schedule_notices.is_empty() || !q.agent.frames.is_empty() || !q.chat_events.is_empty() { return true }
+    for child in q.projects { if !child.events.is_empty() { return true } }
+    false
+}
+
+// Wakes the reactor when something waits for its tick. The caller may hold a lock
+// of the view itself, so a lock that is taken counts as news instead of a wait.
+priv fn bells_told(bells: std.sync.Shared<Bells>) needs { std.sys.Clock } {
+    let calm = bells.with { b => b.view.try_with { mut views =>
+        for view in views {
+            if (view.queue.try_with_mutex({ mut q => queue_told(q) }) ?? true) || (view.pages.try_with_mutex({ mut p => pages_told(p) }) ?? true) ||
+                (view.links.try_with_mutex({ mut owner => !owner.learned.is_empty() }) ?? true) { return false }
+            if (bells_due(view,0) & ~bells_own_pace()) != 0 { return false }
+        }
+        true
+    } ?? false }
+    if !calm { bells_wake(bells) }
+}
+
+// Inside the server every pause first tells the reactor what this thread has left
+// for it, because the reactor sleeps until it is told. Without it a notice written
+// before the pause would reach the windows up to a second late.
+priv layer Telling(bells: std.sync.Shared<Bells>): std.sys.Clock needs { std.sys.Clock } {
+    fn sleep(d: std.time.Duration) {
+        bells_told(bells)
+        if d.ns > 0 { std.sys.Clock.sleep(d) }
+    }
+    ..
+}
+
+// For a loop that waits on a channel instead of a pause: call it after every turn.
+priv fn turn_over() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: 0 }) }
+
+// The pause of a loop that ends when `stop` closes.
+priv fn turn_wait(stop: std.sync.Channel<u8>, ns: u64) -> Result<u8, std.sync.RecvTimeoutError> needs { std.sys.Clock } {
+    turn_over()
+    stop.recv_timeout(ns)
 }

@@ -559,7 +559,7 @@ priv fn machine_spread(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 }
 
 priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let seeded = false
     let icon = ""
@@ -589,11 +589,10 @@ priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             for key in expired { let _ = p.machine_live.started.remove(key) }
         }
         // A machine that told of a change is read at once.
-        for _ in 0..25 {
-            match move ready.recv_timeout(200000000) {
-                .Err(.Timeout) => (),
-                _ => return,
-            }
+        let round = std.sys.Clock.now() + 5000000000
+        while std.sys.Clock.now() < round {
+            bells_rest(bells, .Machines, pages.with_mutex({ mut p => p.node_events.hurry.is_empty() }), 1000000, bell_left(round, std.sys.Clock.now()))
+            if bells_over(bells) { return }
             let hurry = pages.with_mutex { mut p => std.mem.replace(mut p.node_events.hurry,Set.new<str>()).items_view().to_vec() }
             if hurry.is_empty() { continue }
             let book = machine_book(config) ?? continue

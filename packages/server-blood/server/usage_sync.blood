@@ -232,15 +232,19 @@ priv fn usage_sync(reports: std.sync.Shared<std.sync.Mutex<Reports>>, meta: http
 }
 
 // A minute after the start, then every hour, and three seconds after a chat spent something.
-priv fn usage_loop(config: Access, reports: std.sync.Shared<std.sync.Mutex<Reports>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+priv fn usage_loop(config: Access, reports: std.sync.Shared<std.sync.Mutex<Reports>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.sys.Stdio, ocusage.Native, tls.Tls } {
     if !valid_profile(config) { return }
-    while stop.recv_timeout(250000000) is .Err(.Timeout) {
+    while !bells_over(bells) {
         usage_listen(reports, pages)
         let step = reports.with_mutex { mut state => state.history.tick(machine_time().to_i64()) }
         if step is .Fetch(_) {
             let done = usage_drive(reports, move step, config, pages)
             if done is .Done(reply) && reply.status != 200 { std.sys.Stdio.eprintln("[usage-history] sync failed") }
         }
+        let now = machine_time().to_i64()
+        let due = reports.with_mutex { mut state => state.history.due() }
+        let left = if due <= now { 250000000 } else { std.num.min((due - now).to_u64() * 1000000,BELL_LOOK_NS * 10) }
+        bells_rest(bells,.Usage,pages.with_mutex({ mut p => p.usage_events.is_empty() }),250000000,left)
     }
 }

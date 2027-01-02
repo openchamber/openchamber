@@ -763,6 +763,13 @@ priv fn ext_end_idle(mut s: ExtServices, now: u64) {
     }
 }
 
+// What ext_supervise has to do, `now` on the clock that never jumps.
+priv fn ext_supervised(p: Pages, now: u64) -> bool {
+    if p.extensions.stale || ext_calls(p.extensions.services) || (p.extensions.reload_at != 0 && p.extensions.reload_at <= now) { return true }
+    for row in p.extensions.services.idle.values_view() { if row.due != 0 && row.due <= now { return true } }
+    false
+}
+
 priv fn ext_supervise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
     needs { occrypt.Crypto, FetchNative, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
     ext_sweep(config, pages)
@@ -819,7 +826,7 @@ priv fn ext_supervise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         }
         if closed && children.is_empty_linear() { break }
         if closed { std.sys.Clock.sleep(EXT_LOOK); continue }
-        let quiet = !(pages.with_mutex { mut p => p.extensions.stale || ext_calls(p.extensions.services) })
+        let quiet = !(pages.with_mutex { mut p => ext_supervised(p, std.sys.Clock.now()) })
         bells_rest(bells, .Extensions, quiet, 1000000, if children.is_empty_linear() { BELL_NS } else if brisk { 10000000 } else { 100000000 })
     }
 }

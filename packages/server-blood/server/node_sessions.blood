@@ -154,6 +154,7 @@ priv fn node_claims_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
 priv fn node_list_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, asked: std.sync.Channel<u8>)
     needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     loop {
+        turn_over()
         let _ = asked.recv() ?? return
         loop {
             let next: Option<str> = pages.with_mutex { mut p =>

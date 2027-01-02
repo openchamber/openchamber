@@ -545,7 +545,7 @@ priv fn lead_sleep_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     if !schedule_core(config) || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
     loop {
-        match move stop.recv_timeout(1000000000) {
+        match move turn_wait(stop,1000000000) {
             .Err(.Timeout) => (),
             _ => return,
         }

@@ -249,6 +249,11 @@ priv fn ext_events_calls(p: Pages) -> bool { p.extensions.duties.renewed || !p.e
 
 // ---- The loop that decides, and the workers that ask the services
 
+// Milliseconds of the wall clock to a limit for bells_rest. The largest number means never.
+priv fn ext_until(until: u64, now: u64) -> u64 {
+    if until == std.u64.MAX { BELL_NS } else if until <= now { 1000000 } else { std.num.min((until - now) * 1000000, BELL_LOOK_NS) }
+}
+
 // Session events ask OpenCode about the chat first, so they have a lane of their own: a slow OpenCode holds up nothing else.
 priv fn ext_events(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
     needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
@@ -283,7 +288,7 @@ priv fn ext_events(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 let now = machine_time()
                 let until = events.next_due() ?? std.u64.MAX
                 let quiet = !pages.with_mutex({ mut p => ext_events_calls(p) })
-                bells_rest(bells, .Heard, quiet, 1000000, if until <= now { 1000000 } else { std.num.min(until - now, 1000) * 1000000 })
+                bells_rest(bells, .Heard, quiet, 1000000, ext_until(until, now))
             }
             events.stop()
         }
@@ -321,7 +326,7 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 let now = machine_time()
                 let until = std.num.min(look, if watch.at == 0 { std.u64.MAX } else { watch.at })
                 let quiet = !pages.with_mutex({ mut p => ext_duties_calls(p) })
-                bells_rest(bells, .Duties, quiet, 1000000, if until <= now { 1000000 } else { std.num.min(until - now, 1000) * 1000000 })
+                bells_rest(bells, .Duties, quiet, 1000000, ext_until(until, now))
             }
     }
 }

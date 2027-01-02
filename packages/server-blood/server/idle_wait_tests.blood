@@ -2,7 +2,7 @@ namespace server
 
 test "a ring before the rest is heard at once" {
     provide { std.sys.Host } {
-        let bells = bells_new(.None)
+        let bells = bells_new()
         defer bells_release(move bells)
         bells_ring(bells,.Push)
         bells_ring(bells,.Push)
@@ -21,7 +21,7 @@ test "a ring before the rest is heard at once" {
 
 test "a ring reaches only its own loop, a close reaches all" {
     provide { std.sys.Host } {
-        let bells = bells_new(.None)
+        let bells = bells_new()
         defer bells_release(move bells)
         bells_ring(bells,.Queue)
         let start = std.sys.Clock.now()
@@ -37,7 +37,7 @@ test "a ring reaches only its own loop, a close reaches all" {
 
 test "a loop with work keeps the reactor quick, the search index does not" {
     provide { std.sys.Host } {
-        let bells = bells_new(.None)
+        let bells = bells_new()
         defer bells_release(move bells)
         bells_rest(bells,.Search,false,1000000)
         assert !bells_working(bells)

@@ -117,6 +117,8 @@ priv struct Pages {
     priv review_watching: bool = false,
     priv goal_signals: Vec<GoalSignal> = [],
     priv goal_watching: bool = false,
+    // See goal_feed.
+    priv goal_line: GoalFeed = GoalFeed {},
     // A goal waits for its next check or is being checked.
     priv goal_busy: bool = false,
     // Unlike review events these also go to /api/openchamber/events.
