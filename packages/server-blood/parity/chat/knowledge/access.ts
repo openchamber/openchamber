@@ -1,4 +1,3 @@
-// Every address of the group as every kind of caller, with a good request and with a broken one.
 import type { Json } from '../../model.ts';
 import type { Ask, Role, Scene, Step } from '../play.ts';
 
@@ -32,14 +31,19 @@ const writes: Row[] = [
   ['POST', '/api/tracked-items/interest', { directory: '/p/project', items: [] }], ['POST', '/api/tracked-items/presence', { visible: true }], ['POST', '/api/tracked-items/refresh', { directory: '/p/project' }],
   ['POST', '/api/walkthrough/cancel', { directory: '/p/project' }], ['POST', '/api/walkthrough/generate', { directory: '/p/project' }],
 ];
-const files: Record<string, Json> = {
+interface Files { [path: string]: Json }
+const files: Files = {
   'data/memory.json': { version: 1, entries: ['m1', 'm2'].map((id) => ({ id, title: id, body: id, type: 'fact', createdAt: 1, updatedAt: 1 })) },
   [`data/projects/${P}/context.json`]: { version: 1, notes: ['n1', 'n2'].map((id) => ({ id, body: id, createdAt: 1, updatedAt: 1, source: 'manual', pinned: false })),
     todos: ['t1', 't2'].map((id) => ({ id, text: id, completed: false, createdAt: 1 })), plans: ['p1', 'p2'].map((id) => ({ id, file: `${id}.md`, title: id, createdAt: 1, pinned: false })) },
   [`data/projects/${P}/plans/p1.md`]: '# One\n', [`data/projects/${P}/plans/p2.md`]: '# Two\n',
 };
 const roles: Role[] = ['owner', 'none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'];
-const ask = ([method, path, body]: Row, as: Role): Ask => ({ method, path, as, ...(body === undefined ? {} : { body }) });
+const ask = ([method, path, body]: Row, as: Role): Ask => {
+  const ask: Ask = { method, path, as };
+  if (body !== undefined) ask.body = body;
+  return ask;
+};
 const broken = ([method, path]: Row, as: Role): Ask => ({ method, path, as, raw: '{"a"', type: 'application/json' });
 const scene = (id: string, steps: Step[]): Scene => ({ id: `access-${id}`, steps, files, settings: { agentMemoryToolEnabled: true }, watch: ['^projects/', '^memory'] });
 

@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { CheckedOutBranchChangedError, pinCheckedOutBranch } from './checked-out-branch.js';
@@ -20,25 +20,25 @@ export const createWorkingTreeRangeDiff = (create: Parameters<Factory>[0]) => as
         return { output, mergeBase };
       };
       if (!untracked) return await compare(git);
-      const dir = await mkdtemp(join(os.tmpdir(), 'openchamber-branch-diff-'));
+      const dir = await fsp.mkdtemp(join(os.tmpdir(), 'openchamber-branch-diff-'));
       try {
         const index = join(dir, 'index');
         const list = join(dir, 'paths');
         const original = (await git.raw(['rev-parse', '--git-path', 'index'])).trim();
-        await copyFile(resolve(repoRoot, original), index);
-        await writeFile(list, untracked);
+        await fsp.copyFile(resolve(repoRoot, original), index);
+        await fsp.writeFile(list, untracked);
         const client = await create(repoRoot, { extraEnv: { GIT_INDEX_FILE: index, GIT_LITERAL_PATHSPECS: '1' } });
         try { await client.raw(['add', '--intent-to-add', `--pathspec-from-file=${list}`, '--pathspec-file-nul']); }
         catch (cause) {
           for (const name of untracked.split('\0').filter(Boolean)) {
-            if (!await lstat(join(repoRoot, name)).catch(() => null)) {
+            if (!await fsp.lstat(join(repoRoot, name)).catch(() => null)) {
               throw new MissingDuringDiff('An untracked file disappeared during comparison. Refresh and try again.', { cause });
             }
           }
           throw cause;
         }
         return await compare(client);
-      } finally { await rm(dir, { recursive: true, force: true }); }
+      } finally { await fsp.rm(dir, { recursive: true, force: true }); }
     } catch (error) {
       if (attempt >= 4 || !(error instanceof MissingDuringDiff || error instanceof CheckedOutBranchChangedError)) throw error;
     }

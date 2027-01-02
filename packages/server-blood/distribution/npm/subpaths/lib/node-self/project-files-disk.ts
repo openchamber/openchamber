@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, realpath, rename, statfs, unlink, type FileHandle } from 'node:fs/promises';
+import fsp from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as API from '../../../contracts/lib/node-self/project-files-disk.js';
 
 export class ProjectFilePathError extends Error {}
 type Identity = { dev: bigint; ino: bigint };
 const matches = (left: Identity, right: Identity) => left.ino === right.ino && left.dev === right.dev;
-const inspect = (path: string) => lstat(path, { bigint: true });
+const inspect = (path: string) => fsp.lstat(path, { bigint: true });
 const missing = (error: NodeJS.ErrnoException) => {
   if (error.code === 'ENOENT') return null;
   throw error;
@@ -20,17 +21,17 @@ function contains(root: string, child: string) {
 }
 async function removeOwned(file: string, id: Identity) {
   const actual = await inspect(file).catch(() => null);
-  if (actual?.isFile() && matches(actual, id)) await unlink(file).catch(() => undefined);
+  if (actual?.isFile() && matches(actual, id)) await fsp.unlink(file).catch(() => undefined);
 }
 type Location = { file: string; check: (id?: Identity) => Promise<void> };
 async function withParent<T>(root: string, path: string, excluded: readonly string[], create: boolean,
   run: (location: Location) => Promise<T>) {
-  const proc = process.platform === 'linux' ? await statfs('/proc/self/fd').catch(() => null) : null;
+  const proc = process.platform === 'linux' ? await fsp.statfs('/proc/self/fd').catch(() => null) : null;
   const handles: FileHandle[] = [];
   const parts = path.split('/');
   const leaf = parts.pop() ?? '';
   async function check(path: string, id: Identity) {
-    const resolved = await realpath(path).catch(() => null);
+    const resolved = await fsp.realpath(path).catch(() => null);
     const current = resolved === path && !excluded.some(base => contains(base, path)) ? await inspect(path).catch(() => null) : null;
     if (!current || !matches(id, current)) throw new ProjectFilePathError('The file path changed or points to Git metadata');
   }
@@ -42,14 +43,14 @@ async function withParent<T>(root: string, path: string, excluded: readonly stri
       canonical = join(canonical, part);
       base = join(base, part);
       if (create && part) {
-        await mkdir(base, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+        await fsp.mkdir(base, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'EEXIST') throw error;
         });
       }
       const before = await inspect(base);
       if (!before.isDirectory()) throw new ProjectFilePathError('The file has a parent that is not a plain directory');
       if (process.platform !== 'win32') {
-        const handle = await open(base, directory);
+        const handle = await fsp.open(base, directory);
         handles.push(handle);
         if (!matches(before, await handle.stat({ bigint: true }))) throw new ProjectFilePathError('The directory changed');
         if (proc?.type === 0x9fa0) base = `/proc/self/fd/${handle.fd}`;
@@ -64,7 +65,7 @@ async function withParent<T>(root: string, path: string, excluded: readonly stri
 }
 export const readProjectFile: typeof API.readProjectFile = (root, path, limit, excluded) =>
   withParent(root, path, excluded, false, async ({ file, check }) => {
-    const handle = await open(file, readable);
+    const handle = await fsp.open(file, readable);
     try {
       const stat = await handle.stat({ bigint: true });
       if (!stat.isFile() || stat.nlink !== 1n || stat.size > limit) return null;
@@ -85,11 +86,11 @@ export const readProjectFile: typeof API.readProjectFile = (root, path, limit, e
 
 export const stageProjectFile: typeof API.stageProjectFile = (root, path, excluded, content, mode, replace) =>
   withParent<'written' | 'kept'>(root, path, excluded, true, async ({ file, check }) => {
-    const prior = await lstat(file).catch(missing);
+    const prior = await fsp.lstat(file).catch(missing);
     if (prior && !prior.isFile()) throw new ProjectFilePathError('The destination is not a plain project file');
     if (prior && !replace) return 'kept';
     const temp = join(dirname(file), `.openchamber-${randomBytes(12).toString('hex')}.tmp`);
-    const handle = await open(temp, 'wx', 0o600);
+    const handle = await fsp.open(temp, 'wx', 0o600);
     let id: Identity | undefined;
     let published = false;
     try {
@@ -97,9 +98,9 @@ export const stageProjectFile: typeof API.stageProjectFile = (root, path, exclud
       await handle.writeFile(content);
       await handle.chmod(mode);
       await check();
-      if (replace) await rename(temp, file);
+      if (replace) await fsp.rename(temp, file);
       else {
-        const linked = await link(temp, file).then(() => true, (error: NodeJS.ErrnoException) => {
+        const linked = await fsp.link(temp, file).then(() => true, (error: NodeJS.ErrnoException) => {
           if (error.code !== 'EEXIST') throw error;
           return false;
         });

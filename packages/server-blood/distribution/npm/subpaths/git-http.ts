@@ -45,6 +45,9 @@ function fail<T>(res: Response, cause: T, key: string, fallback: string) {
   const { message, code, status, statusCode, applied } = fields(cause);
   const output = { error: message || `Failed to ${fallback}` };
   if (cause instanceof RequestFailure) return res.status(cause.status).json(cause.code ? { ...output, code } : output);
+  if (!(key === 'log' && code === 'revision_not_found') && !(fallback === 'delete branch' && statusCode === 400)) {
+    console.error(`Failed to ${key === 'log' ? 'get log' : fallback}:`, cause);
+  }
   if (cause instanceof WorktreeCreationError) {
     const body: CreationFailure = { error: cause.message, code: cause.code };
     if (key === 'worktrees' && cause.remoteName !== undefined) body.remoteName = cause.remoteName;
@@ -80,7 +83,8 @@ function fail<T>(res: Response, cause: T, key: string, fallback: string) {
   }
   const httpStatus = Number.isInteger(status) ? status : 500;
   if (fallback === 'create worktree') return res.status(httpStatus).json({ ...output, code });
-  return res.status(key === 'worktrees/title' || key === 'worktrees/pin' ? httpStatus : 500).json(output);
+  const responseStatus = key === 'worktrees/title' || key === 'worktrees/pin' ? httpStatus : 500;
+  return res.status(responseStatus).json(output);
 }
 type Run<Result> = (git: Git, directory: string, body: Input, query: Request['query'], req: Request, res: Response) => Promise<Result>;
 type Flags = { user?: boolean; normalize?: boolean; fromBody?: boolean; required?: boolean };

@@ -1,0 +1,22 @@
+namespace http
+
+test "a body above the general limit is read in large pieces when its route allows it" {
+    let cfg = Config { max_body: 1048576 }
+    let c = Conn.open(cfg, 0)
+    let head = "POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 50000000\r\n\r\n"
+    c.rx.push_str(head)
+    c.rx.push_str("x")
+    c.scan = head.len() - 4
+    let scan: u64 = 0
+    match next_head(c.rx.view_of(), mut scan, c.limits()) {
+        .Whole { head: parsed, end } => {
+            c.req_state.flags |= REQ_HEAD_CHECKED
+            assert read_body_with_policy(mut c, cfg, parsed, end, 0, .Some(52428800)) is .More
+        },
+        _ => assert false,
+    }
+    // Two megabytes arrived, more than the general limit.
+    for _i in 0..2048 { c.rx.push_str("x".repeat(1024)) }
+    assert prepare_rx_for_body(mut c) > SERVE_READ
+    assert rx_body_bounds(c) is .Some(_)
+}

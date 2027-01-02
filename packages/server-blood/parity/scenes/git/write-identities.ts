@@ -1,0 +1,105 @@
+import type { Scene } from '../types.ts';
+import { repoSteps } from './steps.ts';
+import { PROFILE } from './write-shared.ts';
+
+const { get, post, put, del, sh } = repoSteps('{{repo}}');
+
+export const writeIdentitiesScenes: Scene[] = [
+  {
+    id: 'write_identities_crud',
+    repo: 'write_base',
+    steps: [
+      sh('rm -f /p/data/git-identities.json'),
+      get('/api/git/identities'),
+      post('/api/git/identities', PROFILE),
+      post('/api/git/identities', {
+        id: 'author-two', name: 'Account', userName: 'Two', userEmail: 'two@example.test',
+        account: { provider: 'github', instance: 'github.com', accountId: 'occred:v1:github:one:r1' }, transport: 'account',
+      }),
+      post('/api/git/identities', {
+        id: 'author-ssh', name: 'Deploy', userName: 'Deploy', userEmail: 'deploy@example.test',
+        account: { provider: 'github', instance: 'github.com', accountId: 'occred:v1:github:one:r1' },
+        transport: 'ssh', sshCredentialId: 'ocgit:v1:ssh:key-one',
+      }),
+      post('/api/git/identities', {
+        id: 'author-ext', name: 'Forge', userName: 'Forge', userEmail: 'forge@example.test',
+        account: { provider: 'sourcehut', instance: 'https://forge.example.com', accountId: 'occred:v1:sourcehut:one:r1' },
+        transport: 'account', color: 'blue', icon: 'briefcase', signCommits: true, signingKey: '/tmp/sign.pub',
+      }),
+      get('/api/git/identities'),
+      post('/api/git/identities', PROFILE),
+      post('/api/git/identities', { ...PROFILE, id: 'legacy', sshKey: '/client/key' }),
+      post('/api/git/identities', { id: 'no-account', name: 'X', userName: 'X', userEmail: 'x@example.test', transport: 'account' }),
+      post('/api/git/identities', { id: 'no-key', name: 'X', userName: 'X', userEmail: 'x@example.test', transport: 'ssh' }),
+      post('/api/git/identities', { id: 'bad-transport', name: 'X', userName: 'X', userEmail: 'x@example.test', transport: 'made-up' }),
+      post('/api/git/identities', { ...PROFILE, id: 'extra-field', extra: true }),
+      put('/api/git/identities/author-one', {
+        ...PROFILE, name: 'Work Edited', userEmail: 'edited@example.test',
+        signCommits: true, signingKey: '/tmp/key.pub', color: null, icon: 'briefcase',
+      }),
+      get('/api/git/identities'),
+      put('/api/git/identities/author-one', { ...PROFILE, id: 'other' }),
+      put('/api/git/identities/missing', { ...PROFILE, id: 'missing' }),
+      put('/api/git/identities/author-one', { ...PROFILE, color: 7 }),
+      del('/api/git/identities/author-ssh', {}),
+      del('/api/git/identities/author-ssh', {}),
+      get('/api/git/identities'),
+    ],
+  },
+  {
+    id: 'write_set_identity',
+    repo: 'write_base',
+    steps: [
+      sh('rm -f /p/data/git-identities.json /p/home/.gitconfig'),
+      post('/api/git/identities', { ...PROFILE, id: 'write-set-work', name: 'Work', signCommits: true, signingKey: '/tmp/sign.pub', color: 'blue', icon: 'briefcase' }),
+      get('/api/git/global-identity'),
+      get('/api/git/current-identity'),
+      get('/api/git/has-local-identity'),
+      sh('git config --unset user.name && git config --unset user.email'),
+      get('/api/git/current-identity'),
+      post('/api/git/set-identity', { profileId: 'write-set-work' }),
+      get('/api/git/current-identity'),
+      get('/api/git/has-local-identity'),
+      sh('git config --get user.name && git config --get user.email && git config --get commit.gpgsign && git config --get user.signingkey'),
+      post('/api/git/set-identity', { profileId: 'global' }),
+      get('/api/git/current-identity'),
+      get('/api/git/has-local-identity'),
+      post('/api/git/set-identity', { profileId: 'missing' }),
+      post('/api/git/set-identity', {}),
+      post('/api/git/set-identity', { profileId: 'write-set-work', extra: true }),
+      get('/api/git/current-identity', {}, { query: {} }),
+      get('/api/git/has-local-identity', {}, { query: {} }),
+      post('/api/git/set-identity', { profileId: 'write-set-work' }, {}, { query: {} }),
+    ],
+  },
+  {
+    id: 'write_set_identity_global',
+    repo: 'write_base',
+    steps: [
+      sh('rm -f /p/home/.gitconfig && git config --global user.name "Global Machine" && git config --global user.email "global@example.test"'),
+      get('/api/git/global-identity'),
+      get('/api/git/current-identity'),
+      get('/api/git/has-local-identity'),
+      sh('git config --unset user.name && git config --unset user.email'),
+      get('/api/git/current-identity'),
+      get('/api/git/has-local-identity'),
+      post('/api/git/set-identity', { profileId: 'global' }),
+      get('/api/git/current-identity'),
+      get('/api/git/has-local-identity'),
+      sh('rm -f /p/home/.gitconfig'),
+    ],
+  },
+  {
+    id: 'write_remotes_delete',
+    repo: 'write_remotes',
+    steps: [
+      del('/api/git/remotes', { remote: 'mirror' }),
+      del('/api/git/remotes', { remote: 'origin' }),
+      del('/api/git/remotes', { remote: 'missing' }),
+      del('/api/git/remotes', { remote: '   ' }),
+      del('/api/git/remotes', {}),
+      { method: 'DELETE', path: '/api/git/remotes', body: { remote: 'mirror' } },
+      del('/api/git/remotes', { remote: 123 }),
+    ],
+  },
+];

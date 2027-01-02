@@ -1,11 +1,9 @@
-// Handing work to sessions: reports, questions, failures, missing results, wakes and waits.
 import { A, B, BRIEF, L, chat, end, lead, report, scene, sent, start, tool, user, worker } from './kit.ts';
 
 const files = { [`data/leads/${L}.md`]: BRIEF };
 const give = { outcome: 'The parser reads files', authority: 'You choose the library' };
 const create = (more = {}, rest = {}) => tool(L, 'session.create', { title: 'Parser', ownWork: true, ...give, ...more }, { keep: { child: 'data.sessionId', made: 'sessionId', other: 'result.sessionId' }, ...rest });
 const board = tool(L, 'lead.board');
-// The first chat the stand-in makes.
 const N = 'ses_stub00000001';
 
 export const scenes = [

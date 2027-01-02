@@ -1,5 +1,3 @@
-// Files attached to a pull request go through the server as they come: whole, in part, asked for their size only,
-// broken off on the way, and larger than the server wants to hold.
 import type { Answer, Scene, Step, World } from '../scm/build.ts';
 import github from './scm-github.ts';
 import gitlab from './scm-gitlab.ts';
@@ -27,4 +25,4 @@ export default [
   ...made(gitlab, 'gitlab: an upload', 'gitlab', (target) => target, (answer) => ({ 'GET https://gitlab.com/api/v4/projects/10/uploads/0123456789abcdef/a.png': answer })),
   ...made(github, 'github: an upload', 'github', to(asset), (answer) => ({ [`GET ${asset}`]: { status: 302, headers: { location: 'https://raw.githubusercontent.com/signed/a.png?token=x' } }, 'GET https://raw.githubusercontent.com/signed/a.png?token=x': answer })),
   ...made(github, 'github: an upload', 'github, by its path', to(raw), (answer) => ({ 'GET https://api.github.com/repos/acme/widget/contents/docs/a.png?ref=main': { ...answer, headers: { ...answer.headers, 'content-type': 'application/vnd.github.raw' } } })),
-] as Scene[];
+];
