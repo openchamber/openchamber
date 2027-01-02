@@ -565,6 +565,9 @@ func (s launch) environment(i installation) []string {
 	if s.Password != "" {
 		values["OPENCHAMBER_LOCAL_UI_PASSWORD"] = s.Password
 	}
+	if s.Foreground {
+		values["OPENCHAMBER_CLI_FOREGROUND"] = "1"
+	}
 	for _, name := range localSettings {
 		if v, ok := s.Settings[name]; ok {
 			values[name] = v
@@ -576,7 +579,7 @@ func (s launch) environment(i installation) []string {
 		key = strings.ToUpper(key)
 		if _, ok := values[key]; ok || slices.Contains(localSettings, key) || key == "OPENCHAMBER_UI_PASSWORD" ||
 			key == "OPENCHAMBER_UI_PASSWORD_FILE" || key == "OPENCHAMBER_LOCAL_UI_PASSWORD" || key == "OPENCHAMBER_VERSION" ||
-			key == "OPENCHAMBER_API_ONLY" {
+			key == "OPENCHAMBER_API_ONLY" || key == "OPENCHAMBER_CLI_FOREGROUND" {
 			continue
 		}
 		env = append(env, entry)
@@ -700,6 +703,7 @@ func createKillJob() (windows.Handle, error) {
 }
 
 func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, locator, error) {
+	s.Foreground = true
 	host := s.Host
 	if host == "" {
 		host = "127.0.0.1"

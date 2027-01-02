@@ -254,7 +254,7 @@ priv fn environment_sealed(list: Vec<occapabilities.Variable>) -> Vec<occapabili
     let out = list.clone()
     out.retain { item =>
         let name = std.text.ascii_lower_str(item.name)
-        name != "openchamber_ui_password" && name != "openchamber_ui_password_file"
+        name != "openchamber_ui_password" && name != "openchamber_ui_password_file" && name != "opencode_ui_password"
     }
     out
 }

@@ -1,0 +1,71 @@
+namespace server
+
+test "the UI password env keeps the old order and the legacy fallback" {
+    let cases: Vec<(Vec<(str, str)>, str)> = [
+        ([], ""),
+        ([("OPENCHAMBER_LOCAL_UI_PASSWORD", "local")], "local"),
+        ([("OPENCHAMBER_LOCAL_UI_PASSWORD", "local"), ("OPENCHAMBER_UI_PASSWORD", "canonical"), ("OPENCODE_UI_PASSWORD", "legacy")], "local"),
+        ([("OPENCHAMBER_UI_PASSWORD", "canonical"), ("OPENCODE_UI_PASSWORD", "legacy")], "canonical"),
+        ([("OPENCHAMBER_UI_PASSWORD", ""), ("OPENCODE_UI_PASSWORD", "legacy")], "legacy"),
+        ([("OPENCODE_UI_PASSWORD", "legacy")], "legacy"),
+        ([("OPENCODE_UI_PASSWORD", "")], ""),
+        ([("OPENCHAMBER_LOCAL_UI_PASSWORD", ""), ("OPENCODE_UI_PASSWORD", "legacy")], ""),
+    ]
+    for (env, expected) in cases {
+        let map = std.sys.EnvMap.empty()
+        for (name, value) in env { map = map.set(name, value) ?? std.sys.EnvMap.empty() }
+        provide { std.sys.Env.Fixed(map) } {
+            assert ui_password_env() == expected
+        }
+    }
+}
+
+test "TRY_CF_TUNNEL starts a quick tunnel only when no tunnel setting is named" {
+    assert tunnel_env_choice("", "", "", "", "", false).is_none()
+    assert tunnel_env_choice("", "", "", "", "", true) == .Some(("cloudflare", "quick"))
+    assert tunnel_env_choice("ngrok", "", "", "", "", true) == .Some(("ngrok", ""))
+    assert tunnel_env_choice("", "managed-local", "/config.yml", "", "", true) == .Some(("cloudflare", "managed-local"))
+    assert tunnel_env_choice("", "", "", "token", "", true) == .Some(("cloudflare", ""))
+    assert tunnel_env_choice("cloudflare", "quick", "", "", "host.example", true) == .Some(("cloudflare", "quick"))
+}
+
+priv layer Captured(out: std.sync.Shared<std.sync.Mutex<str>>, err: std.sync.Shared<std.sync.Mutex<str>>): std.sys.Stdio {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 { 0 }
+    fn write_out(bytes: [u8]) { out.with_mutex { mut text => text.push(std.text.from_utf8_slice(bytes) ?? "?") } }
+    fn write_err_bytes(bytes: [u8]) { err.with_mutex { mut text => text.push(std.text.from_utf8_slice(bytes) ?? "?") } }
+    fn eprintln(s: str) { err.with_mutex { mut text => text.push(s); text.push("\n") } }
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+test "memory dreaming and failed Git routes write their log lines" {
+    let out = std.sync.Shared.new_mutex("")
+    let err = std.sync.Shared.new_mutex("")
+    defer out.release_mutex()
+    defer err.release_mutex()
+    provide { Captured(out, err) } {
+        dream_log("pass in /p/project done")
+        git_log_failure("Failed to get git diff:", json(500, "{\"error\":\"permission denied\"}"))
+        git_log_failure("Failed to get log:", json(500, "{\"error\":\"Git failed\"}"))
+        git_log_failure("Failed to get git diff:", json(404, "{\"error\":\"Path unavailable\"}"))
+    }
+    assert out.with_mutex { mut text => text.clone() } == "[memory-dreaming] pass in /p/project done\n"
+    assert err.with_mutex { mut text => text.clone() } == "Failed to get git diff: permission denied\nFailed to get log: Git failed\n"
+}
+
+test "stale v8 compile cache folders of other versions are removed and the current one stays" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-v8-cache")?
+        defer tmp.close_quiet()
+        let root = "${tmp.path()}/v8-compile-cache/server"
+        std.sys.Fs.make_dir_all("$root/2.11.0/node-24.1.0")?
+        std.sys.Fs.make_dir_all("$root/2.12.1")?
+        std.sys.Fs.make_dir_all("$root/2.13.0")?
+        std.sys.write_text("$root/2.11.0/node-24.1.0/code", "old")?
+        std.sys.write_text("$root/keep.txt", "file")?
+        compile_cache_clean(root.clone(), "2.13.0")
+        assert !(std.sys.Fs.exists("$root/2.11.0") ?? false)
+        assert !(std.sys.Fs.exists("$root/2.12.1") ?? false)
+        assert (std.sys.Fs.exists("$root/2.13.0") ?? false)
+        assert (std.sys.Fs.exists("$root/keep.txt") ?? false)
+    }
+}

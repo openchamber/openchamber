@@ -66,12 +66,27 @@ priv fn git_folder_fault(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
     "fatal: not a git repository (or any of the parent directories): .git\n"
 }
 
+priv fn git_trouble_prefix(id: u32) -> str {
+    match id {
+        80 => "Failed to get git diff:",
+        81 => "Failed to get git file diff:",
+        82 => "Failed to get git diffs:",
+        90 => "Failed to get log:",
+        _ => "",
+    }
+}
+
+priv fn git_trouble_log(id: u32, answer: http.Response) needs { std.sys.Stdio } {
+    let prefix = git_trouble_prefix(id)
+    if !prefix.is_empty() { git_log_failure(prefix, answer) }
+}
+
 priv fn git_trouble_code(status: u16, message: str, code: str) -> http.Response {
     json(status, "{\"error\":${std.json.encode(message)},\"code\":\"$code\"}")
 }
 
 // The old server starts Git in whatever folder it was given. These are its answers when that is no repository.
-priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Stdio } {
     let id = req.route_id
     if !(id == 4 || id == 13 || id == 23 || id == 24 || (id >= 80 && id <= 93) || (id >= 143 && id <= 146) || (id >= 270 && id <= 275) || id == 394) { return .None }
     let query = std.text.from_utf8_slice(req.query()) ?? return .None
@@ -116,7 +131,12 @@ priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> 
     let fault = git_folder_fault(config.root)
     if fault.is_empty() {
         let plain = (id >= 80 && id <= 86) || (id >= 89 && id <= 93) || id == 145 || id == 394
-        return if plain && git_treeless(config.root) { .Some(problem(500, GIT_NO_TREE)) } else { .None }
+        if plain && git_treeless(config.root) {
+            let answer = problem(500, GIT_NO_TREE)
+            git_trouble_log(id, answer)
+            return .Some(answer)
+        }
+        return .None
     }
     let file = fault.ends_with("Not a directory\n")
     let lost = fault.starts_with("fatal: cannot change to")
@@ -124,8 +144,17 @@ priv fn git_trouble(req: http.Request, config: Access) -> Option<http.Response> 
         4 | 23 => .Some(if file { git_trouble_code(500, fault.trim(), "GIT_REPOSITORY_UNREADABLE") }
             else if id == 4 { json(200, ocgit.non_repository_status().body.clone()) } else { json(200, r#"{"isGitRepository":false}"#) }),
         24 | 144 => .Some(json(200, "{\"root\":${std.json.encode(raw)}}")),
-        80 | 81 => .Some(if lost { problem(500, fault) } else { git_trouble_code(409, "This directory is not a Git repository.", "not_repository") }),
-        13 | 83 | 84 | 85 | 86 | 89 | 90 | 91 | 92 | 93 | 145 => .Some(problem(500, fault)),
+        80 | 81 => {
+            if !lost { return .Some(git_trouble_code(409, "This directory is not a Git repository.", "not_repository")) }
+            let answer = problem(500, fault)
+            git_trouble_log(id, answer)
+            .Some(answer)
+        },
+        13 | 83 | 84 | 85 | 86 | 89 | 90 | 91 | 92 | 93 | 145 => {
+            let answer = problem(500, fault)
+            git_trouble_log(id, answer)
+            .Some(answer)
+        },
         394 => {
             if (body.get("branches") ?? .Null).is_array() { .Some(problem(500, fault)) } else { .None }
         },
