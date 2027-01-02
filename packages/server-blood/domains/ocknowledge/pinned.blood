@@ -123,5 +123,10 @@ pub fn sync_writes(pinned: Option<str>, style: Option<str>, held: Vec<Entry>, to
 
 /// The name `environment.json` keeps a project under.
 pub fn environment_key(src: Sources) -> Option<str> needs { std.sys.Fs } {
-    try storage_key(src, project_id(src.root))
+    environment_key_of(src, project_id(src.root))
+}
+
+/// The same for a project that is known by its ID alone.
+pub fn environment_key_of(src: Sources, id: str) -> Option<str> needs { std.sys.Fs } {
+    try storage_key(src, id)
 }

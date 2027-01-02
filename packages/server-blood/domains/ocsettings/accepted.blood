@@ -13,6 +13,8 @@ priv fn usable(key: str, value: std.json.Value, registered: str -> bool) -> bool
             false
         },
         "desktopUiPassword" => value.is_str(),
+        // Nobody's option: it is saved together with the list of projects.
+        "activeProjectId" => valid(key, value),
         "lastDirectory" => value.as_str() == .Some("") || !trim(value.as_str() ?? "").is_empty(),
         "managedRemoteTunnelToken" => value.is_str() || value.is_null(),
         _ => (registered(key) || instance_option(key)) && valid(key, value),

@@ -47,7 +47,7 @@ priv fn icon_change(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return bad
     defer dir.close_quiet()
     if !writer_dir(config, dir) { return bad }
-    let lock = icon_exclusive(dir, "settings.json.lock") ?? return bad
+    let lock = icon_settings_lock(dir) ?? return bad
     defer std.os.close_quiet(move lock)
     defer {
         if (try lock.fstat()) is .Ok(st) && agent_owned(dir, "settings.json.lock", std.sys.stat_ino(st)) {

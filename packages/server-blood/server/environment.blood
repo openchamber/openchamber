@@ -45,6 +45,8 @@ priv struct EnvironmentRuns {
     priv status: Map<str, str> = Map.new()
     priv stale: Vec<EnvironmentJob> = []
     priv edition: u64 = 0
+    // Edits of one project. They leave the runs of the others alone.
+    priv editions: Map<str, u64> = Map.new()
 }
 
 priv struct EnvironmentRun {
@@ -90,6 +92,17 @@ priv fn environment_projects(config: Access, folders: Vec<str>) -> Vec<str> need
     for i in 0..rows.len() {
         let path = ocdirlock.clean(field_text(rows.at(i) ?? continue, "path"))
         if !list.contains(path) && (folders.find_index { root => environment_inside(path, root) }).is_some() { list.push(path) }
+    }
+    list
+}
+
+// The launch folder, then every saved project, also one whose folder is gone.
+priv fn environment_listed(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let list: Vec<str> = [config.root.clone()]
+    let rows = limit_settings(config).get("projects") ?? .Null
+    for i in 0..rows.len() {
+        let path = ocdirlock.clean(field_text(rows.at(i) ?? .Null, "path"))
+        if !path.is_empty() && !list.contains(path) { list.push(path) }
     }
     list
 }
@@ -246,6 +259,8 @@ priv fn environment_sealed(list: Vec<occapabilities.Variable>) -> Vec<occapabili
     out
 }
 
+priv fn environment_edition(runs: EnvironmentRuns, path: str) -> u64 { runs.edition + (runs.editions.lookup(path) ?? 0) }
+
 // One run per checkout at a time. Others wait for it and share its result.
 priv fn environment_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: EnvironmentJob, again: bool)
     -> Vec<occapabilities.Variable> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
@@ -257,7 +272,7 @@ priv fn environment_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             if !again && p.environment.kept.get_view(key) is .Some(run) { return (2, 0, run.variables.clone()) }
             if p.admission.closed || p.dispatch_closed { return (2, 0, []) }
             if !p.environment.running.insert(key.clone()) { return (0, 0, []) }
-            (1, p.environment.edition, [])
+            (1, environment_edition(p.environment, job.spot.path), [])
         }
         if step == 2 { return held }
         edition = value
@@ -269,7 +284,7 @@ priv fn environment_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     let (status, found) = environment_spawn(job.spot.root, job.command, environment_sealed(occapabilities.overlay(config.shell_env, user)), pages)
     pages.with_mutex { mut p =>
         let _ = p.environment.running.remove(key)
-        if p.environment.edition == edition {
+        if environment_edition(p.environment, job.spot.path) == edition {
             p.environment.status.insert(job.spot.path.clone(), status.clone())
             p.environment.kept.insert(key.clone(), EnvironmentRun { at: environment_now(), variables: found.clone() })
             while p.environment.kept.len() > 500 { let _ = p.environment.kept.shift_remove(p.environment.kept.keys_view()[0].clone()) }
@@ -490,13 +505,32 @@ priv fn environment_forget(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
     }
 }
 
+// Folders of one repository share what is saved, so all of them forget.
+priv fn environment_forget_project(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: EnvironmentProject)
+    needs { std.sys.Fs, std.os.Libc } {
+    let paths: Vec<str> = []
+    for path in environment_listed(config) {
+        let key = ocknowledge.environment_key(ocknowledge.Sources { profile: config.profile.path.clone(), root: path.clone(), now_ms: 0 })
+        if key == .Some(project.key.clone()) { paths.push(path.clone()) }
+    }
+    pages.with_mutex { mut p =>
+        for path in paths {
+            p.environment.editions.insert(path.clone(), (p.environment.editions.lookup(path) ?? 0) + 1)
+            let _ = p.environment.status.remove(path)
+            p.environment.kept.retain { key, _ => !key.starts_with("$path\0") }
+            p.environment.stale.retain { job => job.spot.path != path }
+        }
+    }
+}
+
 priv fn environment_reload(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
-    environment_forget(pages)
+    let project = match environment_project(req, config) { .Ok(found) => found, .Err(answer) => return answer }
+    if project.path.is_empty() { return problem(404, "Project not found") }
+    environment_forget_project(config, pages, project)
     let .Some(file) = environment_load(config) else { return project_environment_view(req, meta, config, pages) }
-    if file.project(key).command is .Some(command) {
-        let spot = EnvironmentSpot { path: config.root.clone(), root: config.root.clone() }
+    if file.project(project.key).command is .Some(command) {
+        let spot = EnvironmentSpot { path: project.path.clone(), root: project.path.clone() }
         let _ = environment_run(config, pages, EnvironmentJob { spot, command: command.clone() }, true)
     }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
@@ -522,7 +556,9 @@ priv fn environment_writes_secret(value: std.json.Value) -> bool {
 priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let own = req.route_id == 1749
-    let key = if own { "" } else { match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer } }
+    let project = if own { EnvironmentProject { key: "", path: "" } }
+        else { match environment_project(req, config) { .Ok(found) => found, .Err(answer) => return answer } }
+    let key = project.key.clone()
     let home = if own { claude_home(config) } else { "" }
     let body = if session_project_json(req) { std.text.from_utf8_slice(req.body_bytes()) ?? "" } else { "" }
     // Web refuses a typed secret over a plain connection before judging the update.
@@ -549,7 +585,7 @@ priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Acce
                 if claude_home(config) != home { pages.with_mutex { mut p => p.routing_events.push(r#"{"type":"openchamber:quota-credentials-changed","properties":{}}"#) } }
                 return user_environment_view(req, meta, config, pages)
             }
-            if touches { environment_forget(pages) }
+            if touches { environment_forget_project(config, pages, project) }
             return project_environment_view(req, meta, config, pages)
         }
         // Another writer won. Anything else is a real failure.

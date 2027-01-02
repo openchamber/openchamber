@@ -162,6 +162,22 @@ priv fn exclusive(dir: std.os.DirFd, name: str) -> std.os.Fd needs { std.os.Libc
     dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600)?
 }
 
+// Every writer keeps the lock file only while it saves. The old server saved
+// in turn within one process, so a save that meets another one waits for it.
+priv fn settings_lock(dir: std.os.DirFd) -> std.os.Fd needs { std.os.Libc, std.sys.Clock } fails { std.os.Errno } {
+    let until = std.sys.Clock.now() + 2000000000
+    loop {
+        let fd = exclusive(dir, SETTINGS_LOCK) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EEXIST || std.sys.Clock.now() >= until { fail std.os.Errno { code } }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                continue
+            }
+        }
+        return fd
+    }
+}
+
 priv fn owned(dir: std.os.DirFd, name: str, fd: std.os.Fd) -> bool needs { std.os.Libc } {
     let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false
     std.sys.stat_nlink(st) == 1 && ocdirlock.same(st, fd.fstat() ?? return false)
@@ -172,10 +188,10 @@ priv fn unlink_owned(dir: std.os.DirFd, name: str, fd: std.os.Fd) needs { std.os
 }
 
 priv fn commit_patch(path: str, dev: u64, inode: u64, expected: std.json.Value, pending: str, safety: bool) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
     let dir = profile_dir(path, dev, inode)?
     defer dir.close_quiet()
-    let lock = exclusive(dir, SETTINGS_LOCK)?
+    let lock = settings_lock(dir)?
     defer std.os.close_quiet(move lock)
     errdefer unlink_owned(dir, SETTINGS_LOCK, lock)
     let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
@@ -209,7 +225,7 @@ priv fn commit_patch(path: str, dev: u64, inode: u64, expected: std.json.Value, 
 /// Run inside the profile's shared reader mutex. Only acknowledge Stored.pending()
 /// after true. On false reload from disk before planning another migration.
 pub fn Reader.permission_patch(mut reader: Reader, dev: u64, inode: u64, expected: std.json.Value, pending: str, safety: bool) -> bool
-    needs { std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let updated = commit_patch(reader.directory, dev, inode, expected, pending, safety) ?? return false
     reader.instance = updated
     true
