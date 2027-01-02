@@ -98,6 +98,8 @@ func main() {
 	case "owner":
 		id := identify(a[0], false)
 		fmt.Printf("-DOC_OWNER_IMAGE=%q\n-DOC_OWNER_SHA256=\"%x\"\n-DOC_OWNER_CDHASH=\"%x\"\n", a[0], id.digest, id.cdhash)
+	case "floor":
+		systemFloor(a[0])
 	case "workflow":
 		dest := a[0] + "/server"
 		if len(a) == 2 {
@@ -107,6 +109,6 @@ func main() {
 	case "assemble":
 		assemble(a[0], a[1], a[2])
 	default:
-		panic("expected collect, libraries, native, install, inventory, accept, owner, workflow or assemble")
+		panic("expected collect, libraries, native, install, inventory, accept, owner, floor, workflow or assemble")
 	}
 }

@@ -4,17 +4,27 @@
 silicon build host with Xcode 16.3 or newer selected, Go 1.27.0, Blood 0.0.30, Bun 1.4.5,
 Node, GNU tar and GNU coreutils on PATH. Intel is a cross target. Use a clean
 checkout with the locked Bun dependencies and `packages/sdk/dist` built.
-The deployment target is the maximum of macOS 15 and the native libraries'
-minimum versions. Check it against the release floor before shipping.
+
+Every file of the package starts on macOS 13, like the app itself. Blood builds
+for macOS 14.4 or newer, because its threads wait with `os_sync_wait_on_address`.
+`cc/clang` is the compiler Blood gets here: it names macOS 13 as the target and
+links `cc.c`, which has the same calls for older systems. The native libraries
+come from `../libs.sh` and need macOS 11. `mac-deps floor` reads the finished
+package and refuses it when a file names a newer macOS, or when one of our
+programs takes a symbol that is not in `system-symbols.txt`. Add a symbol only
+after checking that macOS 13.0 has it: in the headers it is marked
+`macos(13.0)` or lower, or it is in the `.tbd` files of the macOS 12 SDK.
+Raising the limit stops self-updating copies on older Macs, so it is a product
+decision.
 
 Prepare each approved kit separately. `ARCH` is `x64` or `arm64`. Supply the
-target Homebrew prefix, original `sherpa-onnx-darwin-$ARCH` npm tarball, the
+libraries of the target from `../libs.sh darwin-$ARCH NEW-DIRECTORY` (on Linux), original `sherpa-onnx-darwin-$ARCH` npm tarball, the
 voice sources described below and a thin target Bun 1.4.5. From the repo root:
 
 ```sh
 mac=packages/server-blood/distribution/macos
 OC_MAC_ARCH="$ARCH" go -C "$mac/overlay/integration/mac-deps" run . libraries \
-  "$KIT" --archives "$ARCHIVES" --brew "$BREW_PREFIX" --voice "$VOICE" --target-bun "$TARGET_BUN"
+  "$KIT" --archives "$ARCHIVES" --libs "$LIBS" --voice "$VOICE" --target-bun "$TARGET_BUN"
 mkdir "$KIT/blood"
 cp -R "$BLOOD_PACKAGES" "$KIT/blood/pkgs"
 ```
@@ -33,7 +43,7 @@ bash "$mac/kit.sh" finish "$IN/x64" "$LIBS"
 `finish` prints the JSON entry with every digest. Only `url` is left to fill in.
 Core carries the fingerprint of its sources, so make the kits from the commit
 that is released. The Intel target uses the baseline Bun, which needs no AVX2.
-`finish` needs `mac-deps libraries --libs` and has not run on a Mac yet.
+`finish` has not run on a Mac yet.
 
 Use the corresponding offline Blood package receipts. The native receipt
 covers the target Bun, headers and complete dylib closure. Stage the matching

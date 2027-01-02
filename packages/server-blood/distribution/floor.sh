@@ -5,8 +5,15 @@
 # copy updates itself, so it is a product decision.
 #
 #   floor.sh UNPACKED-PACKAGE
+#
+# OC_THIS_MACHINE_ONLY=1 lets a package through that was built without a release
+# kit, to try it on the machine that built it. Releases never set it.
 set -euo pipefail
 export LC_ALL=C
+if [[ ${OC_THIS_MACHINE_ONLY:-} == 1 ]]; then
+  echo 'System floor not checked: this package is for the machine that built it' >&2
+  exit
+fi
 cd "${1:?unpacked package}"
 failed=0
 count=0

@@ -26,7 +26,7 @@ func compile(path, options string, args ...string) string {
 	if sim {
 		flags = append(flags, "-I"+fixtures+"sim", "-D_GNU_SOURCE", "-Wno-deprecated-declarations")
 	} else {
-		flags = append(flags, "-I..", "-arch", "arm64", "-mmacosx-version-min=15.0")
+		flags = append(flags, "-I..", "-arch", "arm64", "-mmacosx-version-min=13.0")
 	}
 	flags = append(flags, args...)
 	flags = append(flags, "-pthread")

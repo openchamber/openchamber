@@ -63,8 +63,11 @@ if [[ -n ${OC_NATIVE_PREFIX:-} && -x $kit/toolchain/bin/clang ]]; then
   export BLOOD_NO_RELR=1
 fi
 pack_install() {
-  oc_mark "system floor"
-  bash "$here/floor.sh" "$work/install"
+  # Nix brings its own C library.
+  if [[ ${install_store:-false} != true ]]; then
+    oc_mark "system floor"
+    bash "$here/floor.sh" "$work/install"
+  fi
   oc_mark archive
   TIMEFORMAT='Archive creation and reproducibility check: %3R seconds'
   local flags=(-C "$work/install" --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX)

@@ -143,9 +143,9 @@ Run `bash distribution/scratch-test.sh` for the small Linux cleanup check.
 ## Linux release runners
 
 Use an ephemeral native runner with the toolchain below. `runner-kit.sh`
-checks `OC_BLOOD_KIT` or `~/.local/share/openchamber-build/linux-ARCH-v4`,
-where `ARCH` is `x64` or `arm64`. Supply `SHA256SUMS`, `blood/pkgs`, `sdk`
-and `sysroot/usr` with libraries under `lib/x86_64-linux-gnu` or
+checks `OC_BLOOD_KIT` or `~/.local/share/openchamber-build/linux-ARCH-v5`,
+where `ARCH` is `x64` or `arm64`. Supply `SHA256SUMS`, `blood/pkgs`, `sdk`,
+`toolchain` and `sysroot/usr` with libraries under `lib/x86_64-linux-gnu` or
 `lib/aarch64-linux-gnu`. The host needs `/usr/bin/node` 24 for the installed
 server, npm, Go 1.27, Blood 0.0.30 and Bun 1.4.5 on PATH.
 
@@ -156,48 +156,56 @@ tar.gz and its trusted SHA256. Include the same kit at archive root, plus
 Node and npm. The job verifies the archive before extraction. It selects
 that Node for `/usr/bin/node` on disposable GitHub hosts only.
 
-For arm64, pin `OPENCHAMBER_LINUX_ARM64_VOICE_SHA256` separately. On a
-trusted native build, run the following from the SDK root with `manifest`
-pointing to the checkout's `distribution/voice.sha256`. Set
-`OC_VOICE_ARM64_SHA256` to the resulting hex digest for local builds.
+### What a Linux package must start on
 
-```bash
-awk '$2 ~ /^lib\// {print $2}' "$manifest" | xargs sha256sum | sha256sum
-```
+The app replaced a server that Node 24 ran, so it has to start wherever Node 24
+did: glibc 2.28 (Debian 10, Ubuntu 20.04, RHEL 8), kernel 4.18, any 64-bit Intel
+or AMD processor, and ARMv8.0 such as a Raspberry Pi 4. `floor.sh` reads every
+program and library of the finished package and refuses it when one needs a
+newer glibc or was compiled for a newer processor. Copies of the app update
+themselves, so raising a limit stops them for good on older systems. That is a
+product decision, not a way to get a build through.
 
-The headers and data use the same pins on both architectures. The x64
-library pins do not apply to arm64. A native arm64 kit and release run
-are required to validate this target.
+What keeps the limit:
 
-### Assemble the arm64 runner kit on Ubuntu 24.04 x64
+* `BLOOD_CPU=generic` in `build.sh`. The compiler's own choice needs AVX2.
+* The `toolchain` of a release kit: Clang of the host with the headers and the C
+  library of RHEL 8. Blood would otherwise take the newest symbols of the host.
+* Libraries from conda-forge, pinned in `libs.lock` and built for glibc 2.17.
+* `integration/linux-floor.h` with a fallback for every system call newer than
+  Linux 4.18. Add one there before using a new call.
 
-Use Ubuntu Clang and Clang++ 18.1.3, `dpkg-deb`, `readelf`, `curl`,
-`unzip` and GNU tar. Pass the verified v4 offline inputs below. The builder
+The workflow engine is Bun, whose baseline build needs SSE4.2, a processor from
+2009. Everything else starts without it. One prebuilt module of OpenCode needs
+glibc 2.30. OpenCode starts without it, as it did in older packages.
+
+The development kit `linux-x64-v4` has no such toolchain, so its packages are
+refused. To try one on the machine that built it, set `OC_THIS_MACHINE_ONLY=1`.
+
+### Assemble the release kits on Ubuntu 24.04 x64
+
+Use Ubuntu Clang and Clang++ 18.1.3, `patchelf`, `readelf`, `curl`, `unzip`,
+`zstd` and GNU tar. Pass the verified v4 offline inputs below. `linux-kit.sh`
 uses only `blood/pkgs` with receipts and the architecture-independent voice
-sources and data. It checks their manifests and downloads the toolchains,
-Sherpa and Ubuntu packages in `arm64-kit.lock`. The cross compiler uses
-a temporary libc and C++ sysroot. The runner receives the native Git and
-sodium development prefix and the four ARM voice libraries.
+sources and data. It checks their manifests and downloads what `linux-kit.lock`
+and `libs.lock` pin. Both kits are made on x64, the arm64 one too.
 
 ```bash
-kit="$HOME/.local/share/openchamber-build/linux-arm64-v4"
-bash packages/server-blood/distribution/arm64-kit.sh "$inputs" "$kit"
-set -o pipefail
-LC_ALL=C tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-  --mode='u+rwX,go-rwx' -C "$kit" -cf - . | gzip -n > linux-arm64-v4.tar.gz
-sha256sum linux-arm64-v4.tar.gz
+for arch in x64 arm64; do
+  kit="$HOME/.local/share/openchamber-build/linux-$arch-v5"
+  bash packages/server-blood/distribution/linux-kit.sh "$arch" "$inputs" "$kit"
+  LC_ALL=C tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    --mode='u+rwX,go-rwx' -C "$kit" -cf - . | gzip -n > "linux-$arch-v5.tar.gz"
+  sha256sum "linux-$arch-v5.tar.gz"
+done
 ```
 
-The cross-built SDK pin for `OPENCHAMBER_LINUX_ARM64_VOICE_SHA256` is
-`b03ab37779b3f76860915b6cb948f50916c06feba3512eb1cd67fdd4f184dc74`.
-Run the release checks on native Ubuntu 24.04 arm64 before distribution.
-The host still supplies the build tools below, OpenSSL 3, ICU and SQLite
-development files, zlib, `libgssapi-krb5-2` and `libpcre2-8-0`. Blood
-0.0.30 requires a Graviton2 or Raspberry Pi 5 class processor or newer.
-For lock updates, verify Ubuntu Noble and Noble Updates `InRelease` with
-the Ubuntu archive keyring and match package SHA256 entries in the signed
-indexes. Match the Sherpa tarball to the SHA512 in `bun.lock`. Use the
-release checksums for Blood, Go, Node and Bun.
+The host that builds a release supplies only Clang 18 or newer, binutils and the
+usual shell tools. Headers and libraries come from the kit. The voice libraries
+of both kits are pinned in `voice-release.sha256`. Update them together with the
+toolchain. For lock updates match the packages of `libs.lock` to the SHA256 in
+the `repodata.json` of conda-forge, the Sherpa tarball to the SHA512 in
+`bun.lock`, and use the release checksums for Blood, Go, Node and Bun.
 
 ## Build from a clean source export
 
@@ -501,8 +509,8 @@ private `XDG_STATE_HOME` outside the project and profile for the guest cursor.
 Keep the cursor under `XDG_STATE_HOME` (or `HOME` when unset). Changing
 the catalog or moving installed SDKs requires a profile migration.
 
-The archive targets the build host's Linux x86_64 CPU and glibc ABI. The host
-supplies glibc, `/lib64/ld-linux-x86-64.so.2` and `/bin/sh`. The launcher works
+The archive starts on the systems listed in "What a Linux package must start
+on". The host supplies glibc, `/lib64/ld-linux-x86-64.so.2` and `/bin/sh`. The launcher works
 with an empty `PATH` and preserves the caller's `PATH` for discovery and the server.
 The launcher sets `LD_LIBRARY_PATH` for the server and executes it directly
 so `/proc/self/exe` resolves to the server rather than the loader. No

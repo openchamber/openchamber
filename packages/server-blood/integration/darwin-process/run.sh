@@ -27,7 +27,7 @@ case "$(uname -s)" in
                 grep -A 6 -E 'AbandonProcessGroup|NOTE_FORK|NOTE_TRACK|EVFILT_PROC' ||
                 echo "No matching local manual excerpt"
         done
-        export MACOSX_DEPLOYMENT_TARGET=15.0
+        export MACOSX_DEPLOYMENT_TARGET=13.0
         xcrun clang -arch arm64 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror probe.c -o probe
         xcrun clang -arch arm64 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror guest.c -o guest
         shasum -a 256 probe guest
