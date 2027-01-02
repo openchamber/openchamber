@@ -3,6 +3,7 @@ import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import type { FormField } from '@/lib/opencode/model';
 import { useInputStore } from '@/sync/input-store';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useChatColumnActions, useChatSessionSelection } from './chatColumnSession';
 import { type FormValues, valueOf, visibleFields } from './formCardState';
 
@@ -16,6 +17,19 @@ const typedText = (fields: readonly FormField[], values: FormValues): string => 
     }).join('\n\n')
 );
 
+const putInMessageBox = (text: string, sessionId: string | null, pinned: boolean) => {
+    const put = () => useInputStore.getState().setPendingInputText(text, 'append', pinned ? sessionId : null);
+    if (pinned || useSessionUIStore.getState().currentSessionId === sessionId) {
+        put();
+        return;
+    }
+    const stop = useSessionUIStore.subscribe((state) => {
+        if (state.currentSessionId !== sessionId) return;
+        stop();
+        put();
+    });
+};
+
 export function useReportLostFormAnswer() {
     const { t } = useI18n();
     const { sessionId } = useChatSessionSelection();
@@ -23,6 +37,6 @@ export function useReportLostFormAnswer() {
     return React.useCallback((fields: readonly FormField[], values: FormValues) => {
         toast.error(t('overview.toast.answerGone'));
         const text = typedText(fields, values);
-        if (text) useInputStore.getState().setPendingInputText(text, 'append', pinned ? sessionId : null);
+        if (text) putInMessageBox(text, sessionId, pinned);
     }, [pinned, sessionId, t]);
 }

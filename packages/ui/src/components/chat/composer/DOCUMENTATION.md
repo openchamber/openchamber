@@ -236,7 +236,8 @@ A reply or cancel that ends after such a replacement leaves the new form and its
 draft alone, and one still waiting to be sent is not sent (`watchFormReplacement`).
 A reply the dock or the card gets not-found for, as after an OpenCode restart,
 shows "Already answered or no longer there" and appends what was typed to the
-message box (`useReportLostFormAnswer`). A form that a reconnect drops before
+message box (`useReportLostFormAnswer`). If another session is shown by then,
+the text waits for the one it was typed in. A form that a reconnect drops before
 anyone submits it still goes without a notice.
 
 With Settings → Chat → Composer → Questions set to "In the chat"

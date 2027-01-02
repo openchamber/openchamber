@@ -24,6 +24,8 @@ let calls: Call[] = [];
 let permissionsAnswered: string[] = [];
 // When set, the next replies reject with it, as the server's refusal would.
 let replyFailure: Error | null = null;
+// A reply waits for this before it ends.
+let replyGate: Promise<void> | null = null;
 let pendingForms: FormRequest[] = [];
 // When set, the recovery view the chat derives its recovered questions from; `closeOnSend` makes a send record its outcome.
 let recoveredView: import('@/sync/recoverable-questions').RecoverableQuestionStoreView | null = null;
@@ -45,7 +47,9 @@ mock.module('@/sync/session-actions', () => ({
   respondToPermission: async (_sessionID: string, _requestID: string, choice: string) => { permissionsAnswered.push(choice); },
   replyToForm: async (sessionID: string, formID: string, answer: FormAnswer) => {
     calls.push({ kind: 'reply', sessionID, formID, answer });
-    if (replyFailure) throw replyFailure;
+    const failure = replyFailure;
+    await replyGate;
+    if (failure) throw failure;
   },
   cancelForm: async (sessionID: string, formID: string) => { calls.push({ kind: 'cancel', sessionID, formID }); },
   sendRecoveredFormAnswer: async (question: RecoveredQuestion) => {
@@ -95,6 +99,7 @@ const { formDraftScope, loadFormDraft, resetFormDrafts } = await import('./formD
 const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { toast } = await import('@/components/ui');
 const { useInputStore } = await import('@/sync/input-store');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
 
 const DOM_GLOBAL_NAMES = ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'HTMLTextAreaElement', 'Event', 'CustomEvent', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const;
 
@@ -172,6 +177,7 @@ describe('questions in the chat', () => {
   beforeEach(() => {
     calls = [];
     replyFailure = null;
+    replyGate = null;
     permissionsAnswered = [];
     pendingForms = [question('form-1', 'Pick a color')];
     recoveredView = null;
@@ -239,6 +245,32 @@ describe('questions in the chat', () => {
         expect(useInputStore.getState().consumePendingInputText()).toEqual({ text: 'Keep the old schema', mode: 'append' });
       } finally {
         errors.mockRestore();
+      }
+    });
+
+    test(`text from a lost answer waits for the session it was typed in (${surface})`, async () => {
+      const form: FormRequest = { id: `form-away-${surface}`, sessionID: 'session-1', title: 'Away', fields: [{ key: 'note', type: 'string', title: 'Note' }] };
+      const errors = spyOn(toast, 'error');
+      const before = useSessionUIStore.getState().currentSessionId;
+      const show = (sessionId: string) => act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      try {
+        pendingForms = [form];
+        replyFailure = notFound();
+        let end = () => {};
+        replyGate = new Promise<void>((resolve) => { end = resolve; });
+        await show('session-1');
+        await render(node(form));
+        await type(dom.container, 'Keep it here');
+        await click(button(dom.container, en['chat.formCard.submit']));
+        await show('session-2');
+        await act(async () => end());
+        expect(errors.mock.calls.length).toBe(1);
+        expect(useInputStore.getState().consumePendingInputText()).toBe(null);
+        await show('session-1');
+        expect(useInputStore.getState().consumePendingInputText()).toEqual({ text: 'Keep it here', mode: 'append' });
+      } finally {
+        errors.mockRestore();
+        useSessionUIStore.setState({ currentSessionId: before });
       }
     });
 
