@@ -38,7 +38,12 @@ for dir in "$src"/{um,ucrt,vc}/"$1"; do
 done
 for lib in kernel32 ntdll msvcrt ucrt vcruntime oldnames legacy_stdio_definitions icu; do
   llvm-readobj-18 --file-headers "link/lib/$lib.lib" > headers
-  grep -Eq "^Format: COFF-(import-file-)?${machine#COFF-}$" headers
+  if [[ $lib == oldnames ]]; then
+    # MSVC ships oldnames as import objects without a machine in their COFF header.
+    grep -Eq '^Format: (COFF-x86-64|COFF-<unknown arch>)$' headers
+  else
+    grep -Eq "^Format: COFF-(import-file-)?${machine#COFF-}$" headers
+  fi
 done
 cp link/lib/icu.lib link/lib/icuuc.lib
 cp link/lib/icu.lib link/lib/icui18n.lib
