@@ -50,9 +50,9 @@ And back: the **new** command starts a server, the old version is installed agai
 5. Between `npm install` and the restart the running server has no page, `/` answers 404. The folder of the page differs between the versions. Everything else answers, the restart brings the page.
 6. The old server stays down. The new one is back on its port and address with its password within seconds, and `status`, `restart`, `update` and `stop` know it. After `kill -9` and after every ordinary stop it stays down like the old one, apart from the startup service, which systemd starts again in both.
 7. With pnpm 10 the file of the service names the folder of one version. The old `update` ends with `The startup service is not running N` and leaves the service on the old version, and so does the step from the old command to the new one. From then on `update` points the service at the new version itself. With pnpm 12 the old command starts the background servers again from the old version, and the new service moves them to its own version when it starts.
-   The button of the old server does the same with pnpm 10 and 12: the new package is there, the old server runs on with its password, in old against old as well. `openchamber restart` then starts the new one.
+   The button of the old server does the same with pnpm 10 and 12: the new package is there, the old server runs on with its password, in old against old as well. `openchamber restart` then starts the new one. Seen with the published 2.12.0 and 2.12.1 from npmjs and pnpm 10.34.11 and 12.31.0: after the button 2.12.1 is installed and 2.12.0 runs. With pnpm 10 and the startup service `update` from 2.12.0 to 2.12.1 ends with the same error.
 8. `startup enable` without a password over a service that has one: the old command opened the server to everybody, and its own advice after an update led there. The new one keeps the password. `--ui-password ""` or `startup disable` takes it away.
-9. The Update button under somebody else's systemd unit or Supervisor: the old server could hand the update to that manager, the new one answers 409 and says to update there. In a container both answer 409.
+9. The Update button of a server that somebody else's service manager runs: a unit of the user, a unit of root, `openchamber.service` written by hand, Supervisor. Both install beside the running version, restart only that service and give the same answers, also for a second press, a password in a file, a unit of the system without the right to restart it (409), another update at work (409) and a unit whose name nobody gave (`UPDATE_RESTART_FAILED`). When the install fails or is killed halfway, both bring the version before back, the new one under Supervisor as well.
 
 `openchamber status` of the new command also lists a server started directly as `node build/server/index.js`.
 
@@ -71,5 +71,5 @@ No file or folder the old server had is more open than before. An existing folde
 ## Not checked
 
 - macOS and Windows.
-- The Update button while the startup service runs a command, and a failing install after the button.
+- The Update button while the service runs a command, in a container, and under a service of somebody else with pnpm, Yarn or Bun: played with npm only.
 - The size limit of a registry: the archive of `web-linux-x64` has about 260 MB.

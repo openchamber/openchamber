@@ -97,7 +97,7 @@ const hook __pfnDliNotifyHook2 = host;
     execFileSync(compiler, [`--target=${triple}`, '-O1', '-c', '-o', object, join(work, 'host.c')], { stdio: 'inherit' });
     link = [object, lib, '-ldelayimp', '-Wl,-delayload:node.exe'];
   }
-  const cc = join(work, 'cc');
+  const cc = join(work, 'clang');
   writeFileSync(cc, `#!/bin/sh
 for arg in "$@"; do
   case $arg in -c|-E|-S|--version) exec '${compiler}' "$@" ;; esac

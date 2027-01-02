@@ -127,6 +127,8 @@ ___udivti3
 ___ulock_wait2
 ___ulock_wake
 __exit
+__longjmp
+__setjmp
 __tlv_atexit
 __tlv_bootstrap
 _abort

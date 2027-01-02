@@ -41,12 +41,15 @@ for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) proce
 });
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 for (const [name, text] of Object.entries({ 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
+// A machine without network: its name server is known and does not answer. Nobody listens at this address,
+// while the DNS trap of netns.sh at 127.53.0.1 does answer, that there is no such name.
+for (const [name, text] of Object.entries({ 'lost-resolv.conf': 'nameserver 127.53.0.9\noptions timeout:1 attempts:1\n', 'lost-nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files dns\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
 const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version: string }).version;
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
 type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; synthetic?: number[]; chatty?: boolean; hush?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean; answers?: Record<string, unknown> };
-type Life = { name: string; files?: Record<string, string | { text: string; mode?: number }>; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
+type Life = { name: string; files?: Record<string, string | { text: string; mode?: number }>; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; lost?: boolean; steps: (run: Run) => Promise<void> };
 type Row = { secrets?: unknown; name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; passwords?: (string | null)[]; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
   chats: () => unknown; leftovers: () => string[];  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
@@ -447,6 +450,14 @@ const lives: Life[] = [
   { name: 'own settings broken', env: { OPENCODE_CONFIG: '/p/home/mine.jsonc', OPENCODE_CONFIG_CONTENT: '{ broken' }, steps: failed },
   { name: 'own settings of a wrong kind', env: { OPENCODE_CONFIG: '/p/home/mine.jsonc', OPENCODE_CONFIG_CONTENT: '{"plugins":{}}' }, steps: failed },
   { name: 'login shell', env: { SHELL: '/bin/bash', BOTH: 'server' }, shell: 'export FROM_SHELL=one BOTH=shell HTTPS_PROXY=http://127.0.0.1:9 PATH=/p/other:$PATH\n', steps: own },
+  { name: 'no network for a list of models', lost: true, steps: async (run) => {
+    await run.until(run.up);
+    run.note('models', await run.post('/api/provider/discover-models', { providerID: 'lab', baseURL: 'http://lab.example/v1' }));
+  } },
+  { name: 'unknown name for a list of models', steps: async (run) => {
+    await run.until(run.up);
+    run.note('models', await run.post('/api/provider/discover-models', { providerID: 'lab', baseURL: 'http://lab.example/v1' }));
+  } },
   { name: 'saved variables', env: { BOTH: 'server' }, variables: { SAVED: 'two', BOTH: 'saved', PATH: '/p/own/bin' }, steps: own },
   { name: 'port is set', env: { OPENCODE_PORT: '45631', ASKED_PORT: '45631' }, steps: async (run) => { await own(run); run.note('port asked', run.started().at(-1)?.asked); } },
   { name: 'external by host', service: '2.9.0', fixed: '45633', env: { OPENCODE_HOST: 'http://127.0.0.1:45633', OPENCODE_SERVER_PASSWORD: 'outside' }, steps: async (run) => { await outside(run); await plugin(run); } },
@@ -611,7 +622,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   // The space of processes ends with the scene, also when somebody kills the scene halfway.
   ordinaryFolders(dir);
   const child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
-    ...['resolv.conf', 'nsswitch.conf'].flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
+    ...['resolv.conf', 'nsswitch.conf'].flatMap((name) => ['--ro-bind', path.join(root, life.lost ? `lost-${name}` : name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', ...clockMount(), '--ro-bind', old, old,
     // The machine may have an OpenCode of its own there.
     '--tmpfs', '/usr/local/bin', '--ro-bind', realpathSync('/usr/bin/node'), '/usr/local/bin/node',

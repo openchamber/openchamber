@@ -1,0 +1,23 @@
+namespace server
+
+priv layer DeadNames: std.sys.Dns {
+    fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } {
+        if host == "away.example" { fail std.sys.DnsError.TemporaryFailure { host: host.clone() } }
+        fail std.sys.DnsError.NotFound { host: host.clone() }
+    }
+}
+
+test "a resolver that does not answer is told from a name that does not exist" {
+    provide { DeadNames } {
+        for (host, wanted) in [("away.example", "EAI_AGAIN"), ("none.example", "ENOTFOUND")] {
+            let word = std.sync.Shared.new_mutex("")
+            defer word.release_mutex()
+            let found = provide { DiscoverLookup(word) } { (http.HostLookup.resolve(host) ?? []).len() }
+            assert found == 0 && word.with_mutex({ mut w => w.clone() }) == wanted
+        }
+        let word = std.sync.Shared.new_mutex("")
+        defer word.release_mutex()
+        let found = provide { DiscoverLookup(word) } { http.HostLookup.resolve("[::1]") ?? [] }
+        assert found.len() == 1 && word.with_mutex({ mut w => w.is_empty() })
+    }
+}

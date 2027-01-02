@@ -28,6 +28,34 @@ test "registry installs use the server channel and enforce the Core floor" {
     }
 }
 
+priv layer WebPin: UpdateInstaller {
+    fn run(args: Vec<str>) -> str {
+        assert(args[args.len() - 1] == "@openchamber/web@1.2.0")
+        ""
+    }
+}
+
+test "a server under systemd or Supervisor answers how its service restarts" {
+    let feed = std.json.Value.parse(r#"{"tags":{"latest":"1.2.0"}}"#) ?? .Null
+    let query = std.json.Value.parse("{}") ?? .Null
+    let host = UpdateRuntime { version:"1.0.0" }
+    provide { WebPin } {
+        host.unit = "my.service"
+        host.manager = "system-unit"
+        assert(update_dispatch(host,feed,803,query).body.contains("systemctl restart my.service"))
+        host.manager = "systemd"
+        host.job = "openchamber-update-7"
+        host.user_unit = true
+        let queued = update_dispatch(host,feed,803,query).body
+        assert(queued.contains("\"restartManager\":\"systemd\",\"jobId\":\"openchamber-update-7\",\"logPath\":\"journalctl --user-unit openchamber-update-7.service\""))
+        host.pending = true
+        assert(update_dispatch(host,feed,803,query).body == "{\"error\":\"An update is already running.\"}")
+        host.pending = false
+        host.manager = "supervisor"
+        assert(update_dispatch(host,feed,803,query).body.contains("\"restartManager\":\"supervisor\""))
+    }
+}
+
 test "only the selected native release reaches the installer" {
     let feed = std.json.Value.parse(r#"{"tags":{"latest":"1.2.0"},"file":"/untrusted"}"#) ?? .Null
     let query = std.json.Value.parse(r#"{"currentVersion":"9.9.9","version":"2.0.0"}"#) ?? .Null

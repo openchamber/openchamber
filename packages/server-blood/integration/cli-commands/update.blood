@@ -1695,7 +1695,92 @@ priv fn older_servers() -> Vec<i64> needs { std.sys.Env, std.sys.Process } {
     pids
 }
 
+// The Update button of a server that systemd or Supervisor watches. The new version is installed beside the running one, and
+// only that service restarts. Exit 1: nothing changed. 3: installed, the restart failed. 4 and 5: installed, and a command
+// runs, or nobody can say whether one does. 6: another update works. 7: installed, but not put in place. update_owner.h
+// reads them. `check` only says why an update cannot start now.
+priv fn update_under_service(service: str, move options: Options) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Random } fails { CliError } {
+    if service == "check" {
+        let installed = open_retained_release(evaluate_current_package_root(), detect_package_manager())
+        let free = release_lock_acquire(mut installed.lock) catch { CliError { message, .. } => { write_out(message); return 0 } }
+        if free { release_release_lock(mut installed) } else { write_out("An update is already running.") }
+        return 0
+    }
+    let target = std.sys.Env.var("OPENCHAMBER_UPDATE_TARGET") ?? ""
+    let restart = std.sys.Env.var("OPENCHAMBER_UPDATE_RESTART") ?? ""
+    let server = std.num.parse_i64(std.sys.Env.var("OPENCHAMBER_UPDATE_PID") ?? "") ?? 0
+    let port = std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_UPDATE_PORT") ?? "") ?? 0
+    if target.is_empty() || restart.is_empty() || server <= 1 { fail CliError { message: "The update of the service is incomplete", exit_code: 1 } }
+    let pm = detect_package_manager()
+    let release = open_retained_release(evaluate_current_package_root(), pm)
+    if !release_lock_acquire(mut release.lock)? { fail CliError { message: "An update is already running.", exit_code: 6 } }
+    let password = std.sys.Env.var("OPENCHAMBER_UPDATE_PASSWORD_FILE") ?? ""
+    if !password.is_empty() {
+        options.ui_password = .Some((oc_read_text(password) ?? "").trim().clone())
+        options.explicit_ui_password = true
+    }
+    let code = install_under_service(service, options, pm, target, restart, server, port, release.clone()) catch {
+        CliError { message, exit_code } => {
+            release_release_lock(mut release)
+            fail CliError { message, exit_code }
+        }
+    }
+    release_release_lock(mut release)
+    code
+}
+
+priv fn install_under_service(service: str, options: Options, pm: str, target: str, restart: str, server: i64, port: u64, release: RetainedRelease) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Random } fails { CliError } {
+    release_discard_stale_previous(release.clone())
+    if !release_is_ready(release.clone(), target.clone()) {
+        let recovery = std.sys.Env.var("OPENCHAMBER_UPDATE_RECOVER") ?? ""
+        if !recovery.is_empty() { write_file(recovery, release_recovery(release.clone()), 0o600)? }
+        if !release_retain(release.clone()) {
+            fail CliError { message: "Could not keep a copy of the running version. Check the free disk space and retry the update.", exit_code: 1 }
+        }
+        let result = execute_update(pm, .Some(target.clone()), true) catch {
+            CliError { message, .. } => {
+                let _ = release_restore(release.clone())
+                fail CliError { message, exit_code: 1 }
+            }
+        }
+        if !result.success {
+            let _ = release_restore(release.clone())
+            fail CliError { message: result.error ?? "Update failed", exit_code: 1 }
+        }
+        // The shell that started this command plays the recovery.
+        if !release_stash(release.clone(), target.clone()) {
+            fail CliError { message: "Could not set the new version aside for the restart", exit_code: 1 }
+        }
+        if !recovery.is_empty() { std.sys.Fs.remove(recovery) ?? () }
+    }
+    if service == "systemd" {
+        let state = "unknown"
+        for instance in discover_running_instances(.None, false) {
+            if instance.port != port { continue }
+            state = read_service_shells(instance.clone(), true, options)?.state catch { CliError { message, .. } => fail CliError { message, exit_code: 5 } }
+        }
+        if shell_update_error(state) is .Some(message) { fail CliError { message, exit_code: if state == "busy" { 4 } else { 5 } } }
+    }
+    if !release_activate(release.clone(), target.clone()) { fail CliError { message: "Could not activate the new version", exit_code: 7 } }
+    let own = restart.contains("'openchamber.service'")
+    let unit_before: Option<str> = .None
+    if own { unit_before = repoint_startup_service(target.clone()) catch { CliError { .. } => .None } }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", restart.clone()]
+    let output = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" } }
+    let asked = match output.status { .Code { code } => code == 0, _ => false }
+    if asked && !is_process_running(.Some(server)) {
+        let _ = release_discard_previous(release)
+        return 0
+    }
+    let _ = release_deactivate(release, target)
+    if unit_before is .Some(text) { let _ = try write_startup_program_file(text) }
+    fail CliError { message: "Update installed. Could not restart the service. ${output.stderr.trim()}", exit_code: 3 }
+}
+
 pub fn update_command(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { CliError } {
+    let service = std.sys.Env.var("OPENCHAMBER_UPDATE_SERVICE") ?? ""
+    if !service.is_empty() { return update_under_service(service, options.clone())? }
     let show_output = !options.json && !options.quiet
     let current_version = version()
     let running = discover_running_instances(.None, false)

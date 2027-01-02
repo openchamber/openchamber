@@ -35,7 +35,8 @@ selects the compiler with the system headers and libraries of the target.
 The program that loads the addon defines the functions of Node-API. On
 Windows an import names `node.exe`, but that program may be `bun.exe` or an
 Electron app, so the import is delayed and its hook returns the running
-program. `BLOOD_CPU=generic` keeps the addon off AVX2 and ARMv8.2, which the
+program. The link wrapper must be called `clang`: for macOS, Blood 0.0.30 links
+with the system compiler unless `BLOOD_CC` has that name. `BLOOD_CPU=generic` keeps the addon off AVX2 and ARMv8.2, which the
 compiler would choose by itself. Every Apple silicon runs the default.
 
 To exercise the additional test-only bindings in a clean environment:
