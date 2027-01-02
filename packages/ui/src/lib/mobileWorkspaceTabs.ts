@@ -116,7 +116,7 @@ export const connectMobileWorkspaceOpener = (opener: MobileWorkspaceOpener): (()
   };
 };
 
-export type MobileUncover = (target: 'page' | 'workspace') => void;
+export type MobileUncover = (target: 'chat' | 'page' | 'workspace') => void;
 
 let uncoverMobile: MobileUncover | null = null;
 
