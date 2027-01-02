@@ -113,25 +113,16 @@ priv fn machine_satellites(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec
     out
 }
 
-priv fn proc_facts() -> (str, u64, u64) needs { std.sys.Fs } {
+// The kernel also lists processors a virtual machine could get later, so they are counted by what may run now.
+priv fn proc_facts() -> (str, u64, u64) needs { std.sys.Fs, std.os.Libc } {
     let name = (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "").trim()
-    let cores: u64 = 0
-    for line in (std.sys.Fs.read_text("/proc/self/status") ?? "").lines() {
-        if !line.starts_with("Cpus_allowed_list:") { continue }
-        for range in line.split(":")[1].trim().split(",") {
-            let parts = range.split("-")
-            let first = std.num.parse_u64(parts[0]) ?? continue
-            let last = std.num.parse_u64(parts[parts.len() - 1]) ?? continue
-            if last >= first && last < 1048576 { cores += last - first + 1 }
-        }
-    }
     let memory: u64 = 0
     for line in (std.sys.Fs.read_text("/proc/meminfo") ?? "").lines() {
         if line.starts_with("MemTotal:") {
             memory = (std.num.parse_u64(line.split(":")[1].trim().split(" ")[0]) ?? 0) * 1024
         }
     }
-    (name, cores, memory)
+    (name, std.os.cpu_count(), memory)
 }
 
 priv fn local_machine(name: str, cores: u64, memory: u64, platform: str) -> ocnodes.Local needs { std.sys.Clock } {

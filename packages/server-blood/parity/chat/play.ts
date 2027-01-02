@@ -316,7 +316,7 @@ async function playIn(root: string, scene: Scene, old: string, binary: string, o
   };
   const clean = (text: string) => text.replaceAll(url, '<server>').replaceAll(`127.0.0.1:${port}`, '<host>').replaceAll(`127.0.0.1:${stub.port}`, '<opencode>').replace(new RegExp(`(?<!\\d)${port}(?!\\d)`, 'g'), '<port>');
   const frame = (text: string, into: (line: string) => void) => {
-    const value = parse(clean(text).replace(/"uiToken":"[^"]*"/, '"uiToken":"<token>"').replace(/(openchamber:routing\.decision".*"ms":)[1-9]\d*/, '$1"<ms>"'));
+    const value = parse(clean(text).replace(/"uiToken":"[^"]*"/, '"uiToken":"<token>"').replace(/(openchamber:routing\.decision".*"reason":"(?:routed|low-confidence|unknown-category)".*"ms":)\d+/, '$1"<ms>"'));
     if (isDoc(value)) {
       const payload = value.payload ?? value;
       const type = String(fieldOf(payload, 'type') ?? value.type ?? '');

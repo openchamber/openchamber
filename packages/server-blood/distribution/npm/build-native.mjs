@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const { positionals: [file], values: { test, target = `${process.platform}-${process.arch}` } } = parseArgs({
-  allowPositionals: true, options: { test: { type: 'boolean' }, target: { type: 'string' } },
+const { positionals: [file], values: { test, std, target = `${process.platform}-${process.arch}` } } = parseArgs({
+  allowPositionals: true, options: { test: { type: 'boolean' }, target: { type: 'string' }, std: { type: 'string' } },
 });
 const triple = {
   'linux-x64': 'linux-x64', 'linux-arm64': 'linux-arm64',
@@ -35,7 +35,9 @@ function register(root) {
 
 try {
   mkdirSync(cwd, { recursive: true });
-  writeFileSync(join(workspace, 'workspace.blood'), 'Workspace { members: ["core", "ocquota"] }\n');
+  writeFileSync(join(workspace, 'workspace.blood'), `Workspace { members: [${std ? '"std", ' : ''}"core", "ocquota"] }\n`);
+  // A kit compiler has no standard library of its own.
+  if (std) cpSync(std, join(workspace, 'std'), { recursive: true });
   cpSync(resolve(import.meta.dirname, '../../domains/ocquota'), join(workspace, 'ocquota'), {
     recursive: true,
     filter: path => !path.endsWith('_tests.blood') && basename(path) !== '.blood',
@@ -82,7 +84,7 @@ ${methods.map(({ id, fn, mode }) => `        ${id} => ${mode === 'text' ? `c.str
     const names = readFileSync(join(cwd, 'napi/napi.blood'), 'utf8').match(/"(?:napi|node_api)_\w+"/g);
     writeFileSync(join(work, 'node.def'), `LIBRARY node.exe\nEXPORTS\n${[...new Set(names)].map(name => JSON.parse(name)).join('\n')}\n`);
     const lib = join(work, 'node.lib');
-    execFileSync('llvm-dlltool-18', ['-m', target.endsWith('arm64') ? 'arm64' : 'i386:x86-64', '-d', join(work, 'node.def'), '-l', lib]);
+    execFileSync('rust-lld', ['-flavor', 'link', '/lib', `/machine:${target.slice(6)}`, `/def:${join(work, 'node.def')}`, `/out:${lib}`]);
     // An import names a file, but that program may be bun.exe or an Electron app.
     writeFileSync(join(work, 'host.c'), `struct info { unsigned size; const void *descriptor; void **entry; const char *dll; };
 typedef void *(*hook)(unsigned, struct info *);
@@ -110,8 +112,10 @@ exec '${compiler}' "$@" ${link.map(arg => `'${arg}'`).join(' ')}
   // The compiler's own choice needs AVX2, or ARMv8.2 on Linux. Every Apple silicon runs the default.
   if (target !== 'darwin-arm64') env.BLOOD_CPU = 'generic';
   const run = (...args) => execFileSync(process.env.BLOOD || 'blood', args, { env, cwd, stdio: 'inherit' });
-  run('check');
-  run('lint');
+  if (!std) {
+    run('check');
+    run('lint');
+  }
   run('build', 'core', '--release', '--emit', 'cdylib', '--target', triple, '-o', output);
   console.log(`Built ${registry.size} native bindings: ${output}`);
 } finally {

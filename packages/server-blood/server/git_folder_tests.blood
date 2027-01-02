@@ -187,3 +187,8 @@ ln -s ../closed launch/link"#]
         }
     }
 }
+
+test "history writes UTC as the installed Git does" {
+    for said in ["git version 2.45.0\n", "git version 2.55.0", "git version 3.0.1", "git version 2.50.1 (Apple Git-155)", "git version 2.47.1.windows.2", ""] { assert gitlog_zulu(said) }
+    for said in ["git version 2.43.0\n", "git version 2.39.5 (Apple Git-154)", "git version 1.9.1"] { assert !gitlog_zulu(said) }
+}

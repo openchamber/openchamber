@@ -852,10 +852,12 @@ test "parity git" {
         let spoken = std.sys.Fs.read_text("$here/parity/cases/git.version.txt")?.lines()
         let asked = std.sys.command("git")
         asked.args = ["--version"]
-        let other = !std.sys.Process.run_status(asked)?.stdout.starts_with("${spoken[1]}.")
+        let said = std.sys.Process.run_status(asked)?.stdout
+        let other = !said.starts_with("${spoken[1]}.")
+        let zulu = gitlog_zulu(said)
         for i in 1..lines.len() {
             if lines[i].is_empty() || i % parts != part { continue }
-            let scene = std.json.Value.parse(lines[i])?
+            let scene = std.json.Value.parse(if zulu { lines[i].replace("+00:00\"", "Z\"") } else { lines[i].clone() })?
             let id = field_text(scene, "id")
             let named = if id.starts_with("d") && id.contains("_") && git_digits(id[1..id.split("_")[0].len()]) { id[id.split("_")[0].len() + 1..id.len()].clone() } else { id.clone() }
             if other && spoken.contains(named) { play.skipped += 1; continue }
