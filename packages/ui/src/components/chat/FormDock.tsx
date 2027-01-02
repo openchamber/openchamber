@@ -25,6 +25,7 @@ import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight
 import { FormDockModeContext, formWaitingBlockId } from './formsInChat';
 import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
+import { useReportLostFormAnswer } from './useReportLostFormAnswer';
 import { WebSearchConsentDock } from './WebSearchConsent';
 import { FormMarkdown } from './FormMarkdown';
 import { serializeFormAnswerAsMarkdown } from './formSerializers';
@@ -160,6 +161,7 @@ const FormDockPanel: React.FC<{
     recovered?: RecoveredQuestion;
 }> = ({ form, forms, directory, runtimeKey, readingHistory, recovered }) => {
     const { t } = useI18n();
+    const reportLostAnswer = useReportLostFormAnswer();
     const isMobile = useUIStore((state) => state.isMobile);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -281,6 +283,7 @@ const FormDockPanel: React.FC<{
             dropFormDraft(draftScope, fieldsSignature);
         } catch (error) {
             if (!recovered && isFormRequestNotFoundError(error)) {
+                reportLostAnswer(fields, nextValues);
                 dropFormDraft(draftScope, fieldsSignature);
                 return;
             }
@@ -299,7 +302,7 @@ const FormDockPanel: React.FC<{
             respondingRef.current = false;
             setResponding(null);
         }
-    }, [canSubmit, draftScope, fields, fieldsSignature, form, missing, recovered, shown, t, values]);
+    }, [canSubmit, draftScope, fields, fieldsSignature, form, missing, recovered, reportLostAnswer, shown, t, values]);
 
     const handleDismiss = React.useCallback(async () => {
         if (respondingRef.current || (!recovered && isChatActionUnavailable())) return;
