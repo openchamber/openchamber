@@ -352,7 +352,7 @@ esac
 	s.ready("first start")
 	before := s.one("first start")
 	if name := words(before, "cmdline"); binary == "" && len(name) != 1 {
-		t.Logf("the bundled OpenCode kept its command line: %q", name)
+		t.Fatalf("the bundled OpenCode kept its command line, so this proves nothing: %q", name)
 	}
 
 	chat := s.ask()

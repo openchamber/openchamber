@@ -152,6 +152,8 @@ priv fn proc_env(pid: u64) -> Vec<(str, str)> needs { std.sys.Fs } {
 // port of the record. The arguments only find a program that has neither yet.
 priv fn proc_recorded(pid: u64, profile: str, owner: Owner) -> bool needs { occrypt.Crypto, std.sys.Fs } {
     if !proc_secret(proc_env(pid), owner) { return false }
+    // The server died before it wrote the number. The password is all there is, and whoever started the others leads.
+    if owner.pid == 0 && owner.port == 0 { return true }
     if pid == owner.pid { return owner.born.is_empty() || identity(pid) == owner.born }
     (owner.port != 0 && proc_ports(pid).contains(owner.port)) || proc_ours(pid, profile, owner.pid)
 }
@@ -183,6 +185,11 @@ priv fn proc_links(pid: u64) -> Vec<str> needs { std.sys.Fs } {
         out.push(move link)
     }
     out
+}
+
+priv fn proc_holds(pid: u64, database: str) -> bool needs { std.sys.Fs } {
+    for link in proc_links(pid) { if link.starts_with(database) && link.contains(".db") { return true } }
+    false
 }
 
 priv fn proc_uid(pid: u64) -> bool needs { std.os.Libc } {
@@ -217,6 +224,7 @@ priv struct Seen { ours: Vec<u64>, strange: Vec<u64> }
 
 priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     let seen = Seen { ours: [], strange: [] }
+    let orphans: Vec<u64> = []
     let database = "$profile/data/opencode/opencode"
     let started = if owner is .Some(o) { o.pid } else { 0 }
     let search = home && (std.sys.Fs.exists("$profile/data/opencode") ?? false)
@@ -225,15 +233,17 @@ priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs 
         if !proc_uid(pid) { continue }
         if owner is .Some(o) {
             if proc_recorded(pid, profile, o) { seen.ours.push(pid); continue }
-            // A command OpenCode started. It ends with the group.
-            if proc_secret(proc_env(pid), o) { continue }
+            // A command OpenCode started. It ends with the group, but without OpenCode it may hold the history alone.
+            if proc_secret(proc_env(pid), o) {
+                if search && proc_holds(pid, database) { orphans.push(pid) }
+                continue
+            }
         }
         if proc_ours(pid, profile, started) {
             seen.strange.push(pid)
-        } else if search {
-            for link in proc_links(pid) { if link.starts_with(database) && link.contains(".db") { seen.strange.push(pid); break } }
-        }
+        } else if search && proc_holds(pid, database) { seen.strange.push(pid) }
     }
+    if seen.ours.is_empty() { for pid in orphans { seen.strange.push(pid) } }
     seen
 }
 
