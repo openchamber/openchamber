@@ -1,0 +1,45 @@
+namespace ocbrowser
+
+/// The actions a browser of an extension answers.
+pub fn provider_actions() -> Vec<str> {
+    "open snapshot click type select scroll back forward inspect capture resize close".split(" ").map { name => "browser.$name" }
+}
+
+pub fn provider_context(command: Command) -> std.json.Value {
+    let context = std.json.object()
+    context.push("directory",nullable(command.directory.trim()))
+    context.push("sessionId",nullable(command.session.trim()))
+    context.finish()
+}
+
+/// What the service of an extension answered over HTTP, as the result of the action.
+pub fn provider_result(command: Command, name: str, status: u16, answer: str) -> Outcome needs { Files } {
+    if status != 200 {
+        return failure(502,"The browser provider \"$name\" answered HTTP $status instead of a result. Nothing is known about the page.")
+    }
+    let wrong = failure(502,"The browser provider \"$name\" answered something that is not a browser result. Nothing is known about the page.")
+    let body = std.json.Value.parse(answer) ?? return wrong
+    let .Some(ok) = field(body,"ok").as_bool() else { return wrong }
+    if !ok {
+        let error = raw(body,"error")
+        let size = units(error)
+        return if size == 0 || size > 2000 { wrong } else { bad(error) }
+    }
+    let data = field(body,"data")
+    if !data.is_object() { return wrong }
+    if command.action != "browser.capture" { return Outcome { status: 200, data } }
+    capture(Pending { session: command.session.trim(), action: command.action.clone(), deadline: 0, seconds: 0, directory: command.directory.trim(),
+        target: text(command.input,"directory"), label: raw(command.input,"label") },data,false)
+}
+
+/// A request the service did not answer. `code` is the one of the old server.
+pub fn provider_failure(name: str, code: str, message: str) -> Outcome {
+    if code.is_empty() { return failure(500,message) }
+    let after = match code {
+        "RESPONSE_TOO_LARGE" => "The action ran, but its answer was too large to read; read the page before repeating it.",
+        "REQUEST_FAILED" | "CANCELLED" => "The action was sent but no answer came back, so it may or may not have run; read the page before repeating it.",
+        _ => "Nothing was changed.",
+    }
+    let status: u16 = match code { "REQUEST_FAILED" => 504, "RESPONSE_TOO_LARGE" => 502, _ => 503 }
+    failure(status,"The browser provider \"$name\" could not complete this action ($code): $message $after")
+}

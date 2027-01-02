@@ -1,4 +1,3 @@
-// Agent memory stores, edits and dream undo.
 import { createHash } from 'node:crypto';
 import type { Json } from '../../model.ts';
 import type { Ask, Role, Scene, Step } from '../play.ts';
@@ -16,9 +15,11 @@ const qP = `?scope=project&projectId=${P}`;
 const qO = `?scope=project&projectId=${O}`;
 const settings = { agentMemoryToolEnabled: true };
 const get = (path: string, more: Partial<Ask> = {}): Ask => ({ path, ...more });
-const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({
-  method, path, ...(body === undefined ? {} : { body }), ...more,
-});
+const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method, path };
+  if (body !== undefined) ask.body = body;
+  return { ...ask, ...more };
+};
 const raw = (method: string, path: string, text: string, type = 'application/json'): Ask => send(method, path, undefined, { raw: text, type });
 const head = (path: string, more: Partial<Ask> = {}): Ask => send('HEAD', path, undefined, more);
 const patch = (id: string, body: Json, query = qG, more: Partial<Ask> = {}): Ask => send('PATCH', `${api}/${id}${query}`, body, more);
@@ -132,7 +133,7 @@ export const scenes: Scene[] = [
     ...([
       '{ broken', '{}', '{"entries":null}', '{"entries":{}}', '{"entries":"invalid"}', '{"entries":1}',
       '{"entries":false}', '[]', 'null', '1', '"x"', '{"entries":[]}', '{"version":99,"entries":[]}',
-    ] as string[]).flatMap((text): Step[] => [
+    ] satisfies string[]).flatMap((text): Step[] => [
       { file: fdGlobal, text }, get(`${api}${qG}`),
     ]),
     { file: fdGlobal, text: '{ broken' },
@@ -144,7 +145,7 @@ export const scenes: Scene[] = [
   scene('read-malformed-project', [
     ...([
       '{ broken', '[]', '{}', '{"entries":null}', '{"entries":{}}', '{"version":1,"entries":[]}',
-    ] as string[]).flatMap((text): Step[] => [
+    ] satisfies string[]).flatMap((text): Step[] => [
       { file: fdMemP, text }, get(`${api}${qP}`),
     ]),
     { file: fdMemP, text: '{ broken' },
@@ -167,7 +168,7 @@ export const scenes: Scene[] = [
     { file: fdDream, json: dream(abs(dGlobal), { record: { finishedAt: -1 }, snapshot: [ent('a', 1)], after: [] }) }, get(all(`?projectId=${P}`)),
     { file: fdDream, json: dream(abs(dGlobal), { record: rec({ status: 'weird', merged: -1, removed: 'x', rewritten: 1.5, undone: 'yes', error: '', toDocs: ['', 'x'] }) }) }, get(all(`?projectId=${P}`)),
     { file: fdDream, json: dream(abs(dGlobal), { record: rec({ status: 'failed', error: 'e'.repeat(600), toDocs: list(201, (i) => `d${i}`) }) }) }, get(all(`?projectId=${P}`)),
-    { file: fdDream, json: dream(abs(dGlobal), { snapshot: { id: 'a' } as Json }) }, get(all(`?projectId=${P}`)),
+    { file: fdDream, json: dream(abs(dGlobal), { snapshot: { id: 'a' } }) }, get(all(`?projectId=${P}`)),
     { file: fdDream, json: dream(abs(dGlobal), { snapshot: 'x', after: [{ id: '', updatedAt: 1 }] }) }, get(all(`?projectId=${P}`)),
     { file: fdDream, json: dream(abs(dGlobal), { lastRunAt: 'x', snapshot: [ent('a', 1)], after: [{ id: 'a', updatedAt: 'x' }] }) }, get(all(`?projectId=${P}`)),
     { file: fdDream, text: '{ broken' }, get(all(`?projectId=${P}`)),
@@ -176,7 +177,7 @@ export const scenes: Scene[] = [
     { file: fdDream, json: { version: 1, entries: [], memoryFile: abs(dGlobal), lastRunAt: 5, record: rec() } }, get(all(`?projectId=${P}`)),
     { file: fdDream, json: { version: 1, entries: [], notes: 'x', memoryFile: abs(dGlobal) } }, get(all(`?projectId=${P}`)),
     { file: fdDream, json: dream(abs(dGlobal)) }, get(all(`?projectId=${P}`)),
-    { file: fdDream, json: dream(abs(dGlobal), { memoryFile: 7 as Json }) }, get(all(`?projectId=${P}`)),
+    { file: fdDream, json: dream(abs(dGlobal), { memoryFile: 7 }) }, get(all(`?projectId=${P}`)),
     { file: fdDream, json: dream(abs(dMemO)) }, get(all(`?projectId=${P}`)),
     { file: fdDreamP, json: dream(abs(dMemO)) }, get(all(`?projectId=${P}`)),
   ], { files: { [dGlobal]: doc([ent('a', 1)]), [dMemP]: doc([ent('p', 1)]) } }),

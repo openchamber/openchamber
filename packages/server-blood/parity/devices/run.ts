@@ -48,7 +48,7 @@ LD_LIBRARY_PATH="$base/lib:${kit}" exec "$base/libexec/server" "$@"\n`, { mode: 
 }
 const play = async (kind: string, name: string, number: number): Promise<Played> => {
   const out = path.join(work, `${number}.json`);
-  const child = spawn(['unshare', '-rn', 'sh', '-c', 'ip link set lo up; exec bun "$@"', 'sh', path.join(import.meta.dir, 'play.ts'), kind, kind === 'old' ? old : blood, name, out],
+  const child = spawn(['bash', path.join(here, 'netns.sh'), process.execPath, path.join(import.meta.dir, 'play.ts'), kind, kind === 'old' ? old : blood, name, out],
     { env: { ...process.env, OLD_CHECKOUT: old, PATH: `${path.join(work, 'sbin')}:${process.env.PATH ?? ''}` }, stdout: 'ignore', stderr: 'pipe' });
   const timer = setTimeout(() => child.kill('SIGKILL'), Number(process.env.PATIENCE ?? 400) * 1000);
   const said = new Response(child.stderr).text();

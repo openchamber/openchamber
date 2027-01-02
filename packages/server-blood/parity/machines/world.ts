@@ -207,6 +207,8 @@ const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
 // A run that only starts others never opens a server, so nothing else removes its folder.
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+// A stopped run ends the same way, so its folder goes too.
+for (const [signal, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => process.exit(code));
 export const standRoot = root;
 
 // Programs the server starts. Each writes down its arguments and input, then answers from a table.
@@ -278,7 +280,10 @@ export async function startServer(name: string, kind: 'old' | 'blood', options: 
     env.OPENCHAMBER_UI_PASSWORD = password;
   }
   ordinaryFolders(dir);
+  writeFileSync(path.join(root, 'resolv.conf'), 'nameserver 127.53.0.1\noptions timeout:1 attempts:1\n', { mode: 0o644 });
+  writeFileSync(path.join(root, 'nsswitch.conf'), 'passwd: files\ngroup: files\nhosts: files dns\n', { mode: 0o644 });
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
+    '--ro-bind', path.join(root, 'resolv.conf'), '/etc/resolv.conf', '--ro-bind', path.join(root, 'nsswitch.conf'), '/etc/nsswitch.conf',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     ...clockMount(), '--ro-bind', checkout, checkout, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     '--ro-bind', root, root, '--bind', dir, '/p', ...(real ? ['--ro-bind', program, '/oc/opencode'] : []), ...binds, '--chdir', '/p/project', '--clearenv',

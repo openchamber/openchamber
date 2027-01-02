@@ -1,61 +1,69 @@
-// Tracked items: interest over the event stream, GitHub live summaries, events and the saved cache.
 import type { Json } from '../../model.ts';
-import type { Ask, Scene, Step } from '../play.ts';
+import type { Ask, Role, Scene, Step } from '../play.ts';
 
 const trackedConnections = new Map<string, string>();
-const FETCH_PATCHED = Symbol.for('parity.trackedConnFetch');
-if (!(globalThis as unknown as Record<symbol, boolean>)[FETCH_PATCHED]) {
-  (globalThis as unknown as Record<symbol, boolean>)[FETCH_PATCHED] = true;
-  const originalFetch = globalThis.fetch;
-  const resolvePlaceholders = (text: string) => text.replace(/__TRACKED_CONN_([A-Za-z0-9_-]+)__/g, (_all, key: string) => trackedConnections.get(key) ?? `missing-${key}`);
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    let nextInput: RequestInfo | URL = input;
-    if (url.includes('__TRACKED_CONN_')) {
-      url = resolvePlaceholders(url);
-      nextInput = url;
-    }
-    let nextInit = init;
-    if (init && typeof init.body === 'string' && init.body.includes('__TRACKED_CONN_')) {
-      nextInit = { ...init, body: resolvePlaceholders(init.body) };
-    }
-    const response = await originalFetch(nextInput, nextInit);
-    try {
-      const parsed = new URL(url, 'http://localhost');
-      const marker = parsed.searchParams.get('trackedconn');
-      if (marker && parsed.pathname === '/api/openchamber/events') {
-        const copy = response.clone();
-        const reader = copy.body?.getReader();
-        if (reader) {
-          void (async () => {
-            const decoder = new TextDecoder();
-            let text = '';
-            try {
-              for (;;) {
-                const chunk = await reader.read();
-                if (chunk.done) break;
-                text += decoder.decode(chunk.value, { stream: true });
-                const match = /"connectionId":"([^"]+)"/.exec(text);
-                if (match?.[1]) {
-                  trackedConnections.set(marker, match[1]);
-                  await reader.cancel().catch(() => {});
-                  return;
-                }
-                if (text.length > 8192) text = text.slice(-4096);
+const originalFetch = globalThis.fetch;
+const resolvePlaceholders = (text: string) => text.replace(/__TRACKED_CONN_([A-Za-z0-9_-]+)__/g, (_all, key: string) => trackedConnections.get(key) ?? `missing-${key}`);
+globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+  let url = input instanceof Request ? input.url : String(input);
+  let nextInput: RequestInfo | URL = input;
+  if (url.includes('__TRACKED_CONN_')) {
+    url = resolvePlaceholders(url);
+    nextInput = url;
+  }
+  let nextInit = init;
+  const body = String(init?.body ?? '');
+  if (body.includes('__TRACKED_CONN_')) {
+    nextInit = { ...init, body: resolvePlaceholders(body) };
+  }
+  const response = await originalFetch(nextInput, nextInit);
+  try {
+    const parsed = new URL(url, 'http://localhost');
+    const marker = parsed.searchParams.get('trackedconn');
+    if (marker && parsed.pathname === '/api/openchamber/events') {
+      const copy = response.clone();
+      const reader = copy.body?.getReader();
+      if (reader) {
+        void (async () => {
+          const decoder = new TextDecoder();
+          let text = '';
+          try {
+            for (;;) {
+              const chunk = await reader.read();
+              if (chunk.done) break;
+              text += decoder.decode(chunk.value, { stream: true });
+              const match = /"connectionId":"([^"]+)"/.exec(text);
+              if (match?.[1]) {
+                trackedConnections.set(marker, match[1]);
+                await reader.cancel().catch(() => {});
+                return;
               }
-            } catch { /* stream closed */ }
-          })();
-        }
+              if (text.length > 8192) text = text.slice(-4096);
+            }
+          } catch {
+            return;
+          }
+        })();
       }
-    } catch { /* not a tracked stream */ }
+    }
+  } catch {
     return response;
-  }) as typeof fetch;
-}
+  }
+  return response;
+};
 
 const get = (path: string, more: Partial<Ask> = {}): Ask => ({ path, ...more });
-const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => ({ method, path, ...(body === undefined ? {} : { body }), ...more });
+const send = (method: string, path: string, body?: Json, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method, path };
+  if (body !== undefined) ask.body = body;
+  return { ...ask, ...more };
+};
 const post = (path: string, body?: Json, more: Partial<Ask> = {}): Ask => send('POST', path, body, more);
-const raw = (method: string, path: string, text: string, type?: string, more: Partial<Ask> = {}): Ask => ({ method, path, raw: text, ...(type === undefined ? {} : { type }), ...more });
+const raw = (method: string, path: string, text: string, type?: string, more: Partial<Ask> = {}): Ask => {
+  const ask: Ask = { method, path, raw: text };
+  if (type !== undefined) ask.type = type;
+  return { ...ask, ...more };
+};
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({ id, steps, counted: true, ...more });
 
 const auth = {
@@ -82,7 +90,7 @@ const connection = (name: string) => `__TRACKED_CONN_${name}__`;
 const streamStep = (name: string, as: 'owner' | 'device' | 'hub' = 'owner'): Step => ({ stream: name, path: `/api/openchamber/events?trackedconn=${name}`, as });
 const conn = (name: string) => connection(name);
 const recent = Date.now() - 60_000;
-const roles = ['none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'] as const;
+const roles: Role[] = ['none', 'wrong cookie', 'foreign origin', 'no origin', 'device', 'hub', 'revoked'];
 const savedRecord = (item: Json, state: Json, fetchedAt = recent): Json => ({ key: trackedKey(item), item, state, fetchedAt });
 const trackedKey = (item: Record<string, Json>): string => {
   if (item.kind === 'work-item') return `${item.provider}|${String(item.identifier).toUpperCase()}`;
@@ -92,7 +100,6 @@ const manyItems = (count: number, item: Json = pull()): Json[] => Array.from({ l
 const bigPad = 'A'.repeat(140_000);
 const interest = (body: Json, more: Partial<Ask> = {}): Ask => post('/api/tracked-items/interest', body, more);
 
-// Scene ids follow the tracked- prefix; scenes push below so helpers stay above.
 export const scenes: Scene[] = [
   scene('tracked-issue-and-pull-state', [
     streamStep('good'), { sleep: 200 },

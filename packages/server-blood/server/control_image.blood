@@ -121,9 +121,7 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         return call_error(call, 403, disabled)
     }
     if browser {
-        let provider = field_text(doc,"browserProvider").trim()
-        if !provider.is_empty() && provider != "builtin" { return call_error(call,503,"Browser provider unavailable") }
-        return browser_call(call,meta,config,pages)
+        return browser_call(call,field_text(doc,"browserProvider"),meta,config,pages)
     }
     if call.action == "projects.list" && config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() {
         let listing = std.json.object()

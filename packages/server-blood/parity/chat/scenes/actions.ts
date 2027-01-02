@@ -1,4 +1,3 @@
-// The saved commands of a project, run by the agent of a chat.
 import type { Json } from '../../model.ts';
 import type { Ask, Scene, Step } from '../play.ts';
 
@@ -12,13 +11,12 @@ const call = (action: string, parameters: Record<string, Json> = {}, more: Recor
 const run = (name: string, more: Record<string, Json> = {}) => call('actions.run', { name }, more);
 const list = (more: Record<string, Json> = {}) => call('actions.list', {}, more);
 const act = (id: string, command: string, more: Record<string, Json> = {}) => ({ id, name: `${id[0]?.toUpperCase()}${id.slice(1)} it`, command, ...more });
-const saved = (own: Json[], shared: Json[] = []) => ({
-  [`data/projects/path_${Buffer.from('/p/project').toString('base64url')}.json`]: { version: 1, scheduledTasks: [], projectActions: own },
-  'project/.openchamber/project.json': { version: 1, projectActions: shared },
-});
+const saved = (own: Json[], shared: Json[] = []) => {
+  const ownFile: Json = { version: 1, scheduledTasks: [], projectActions: own };
+  const sharedFile: Json = { version: 1, projectActions: shared };
+  return { [`data/projects/path_${Buffer.from('/p/project').toString('base64url')}.json`]: ownFile, 'project/.openchamber/project.json': sharedFile };
+};
 const on = { agentActionsToolEnabled: true };
-// Ports stay under 32768: from there up Linux gives them to outgoing connections, and a busy machine takes one now and then.
-// The address is the line a dev server prints. The page is this folder.
 const serve = (port: number) => `python3 -u -m http.server ${port} --bind 127.0.0.1 2>/dev/null`;
 const scene = (id: string, own: Json[], steps: Step[], more: Partial<Scene> = {}): Scene => ({ id: `actions-${id}`, settings: on, files: saved(own), chats: [chat(), chat(T)], steps, ...more });
 const sessions: Ask = { path: '/api/terminal/sessions' };
@@ -46,23 +44,18 @@ export const scenes: Scene[] = [
   ]),
   scene('redirect', [act('serve', `mkdir -p deep && ${serve(27003)}`, { openUrl: '127.0.0.1:27003/deep' })], [run('serve'), call('actions.stop', { name: 'serve' })]),
   scene('self-signed', [act('serve', 'openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 2 -subj /CN=localhost 2>/dev/null; exec openssl s_server -quiet -www -accept 127.0.0.1:27004 -key k.pem -cert c.pem', { openUrl: 'https://127.0.0.1:27004/' })], [run('serve'), call('actions.stop', { name: 'serve' })]),
-  // A page that is not there yet is waited for, two minutes at most.
   scene('still-building', [act('serve', serve(27007), { openUrl: 'http://127.0.0.1:27007/later' })], [{ ...run('serve'), patience: 140_000 }, call('actions.stop', { name: 'serve' })]),
-  // A stopped turn waits no more. Its run goes on.
   ...[S, T].map((id) => scene(`turn-stopped-${id === S ? 'own' : 'other'}`, [act('wait', 'sleep 8; echo done')], [
     { opencode: { do: 'start', id } }, { ...run('wait'), later: 'run' }, { sleep: 1500 }, { opencode: { do: 'end', id, outcome: 'interrupted', reason: 'user' } }, { answer: 'run' }, list(),
   ])),
-  // The turn stops while the project's own environment command still runs, before there is anything to wait for.
   scene('turn-stopped-early', [act('wait', 'sleep 12; echo done')], [
     { opencode: { do: 'start', id: S } }, { ...run('wait'), later: 'run', patience: 9000 }, { sleep: 1000 }, { opencode: { do: 'end', id: S, outcome: 'interrupted', reason: 'user' } }, { answer: 'run' }, list(),
   ], { files: { ...saved([act('wait', 'sleep 12; echo done')]), 'data/environment.json': { version: 1, projects: { [`path_${Buffer.from('/p/project').toString('base64url')}`]: { command: 'sleep 4; export FROM=env' } } } } }),
-  // Many agents wait at once. Terminals still open, and a run can still be stopped.
   scene('crowd', Array.from({ length: 18 }, (_all, at) => act(`w${at}`, 'sleep 9')), [
     ...Array.from({ length: 18 }, (_all, at): Ask => ({ ...run(`w${at}`), later: `w${at}` })), { sleep: 2500 },
     { method: 'POST', path: '/api/terminal/create', body: { sessionId: 'mine', cwd: '/p/project', mode: 'command', command: 'sleep 60' }, patience: 3000 }, { ...call('actions.stop', { name: 'w3' }), patience: 3000 }, { ...call('actions.logs', { name: 'w4' }), patience: 3000 },
     ...Array.from({ length: 18 }, (_all, at): Step => ({ answer: `w${at}` })),
   ]),
-  // The user's own run stays theirs.
   scene('of-the-user', [act('wait', 'sleep 60')], [
     { method: 'POST', path: '/api/terminal/create', body: { sessionId: 'mine', cwd: '/p/project', mode: 'command', command: 'sleep 60', purpose: { type: 'project-action', actionId: 'wait', executionId: 'mine' } } },
     run('wait'), list(), call('actions.stop', { name: 'wait' }), call('actions.logs', { name: 'wait' }),
