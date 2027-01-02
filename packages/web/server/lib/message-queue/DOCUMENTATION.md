@@ -484,7 +484,7 @@ allowlists.
 | `DELETE .../sessions/:id/items/:itemId` | Remove; `409` while that item is in flight |
 | `DELETE .../sessions/:id/enqueues/:clientKey` | Cancel the enqueue sent with that key, before or after admission; `409` while its item is in flight or once it was sent |
 | `POST .../sessions/:id/items/:itemId/take` | Remove and return the full item (payloads included); `404`/`409`. An `unanswered` item is looked up first: `410` when OpenCode holds it, else `409` without `{ edit: true }` |
-| `POST .../sessions/:id/items/:itemId/send` | Send that item now; returns `{ revision, session }`. `410` when OpenCode already had it (the row is settled); `404`, also when it was removed before the send took it; `409` for an action, a scheduled item, or while one is in flight; `502` when it did not go out, and the row stays |
+| `POST .../sessions/:id/items/:itemId/send` | Send an unconfirmed item now; returns `{ revision, session }`. `410` when OpenCode already had it (the row is settled); `404` for any other item, an action and a scheduled one included, and when it was removed before the send took it; `409` while one is in flight; `502` when it did not go out, and the row stays |
 | `POST .../sessions/:id/take` | Remove and return every item not in flight and not `unanswered`, in order |
 | `PUT .../sessions/:id/order` | `{ itemIds }` must be a complete permutation |
 | `DELETE .../sessions/:id` | Clear; the in-flight item stays, because its send resolves later and must still find its entry |
