@@ -227,6 +227,8 @@ pub fn gerrit_status(session: Session, context: Context, branch: str, force: boo
     }
     obj(rows)
 }
+priv fn gerrit_page_start(page: u64) -> u64 { std.u64.saturating_mul(std.u64.saturating_sub(page, 1), 20) }
+
 pub fn gerrit_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
     let api = gerrit_api_of(session)
     let primary = gerrit_primary_project(session.clone(), context.directory.clone(), context.remote.clone())?
@@ -247,7 +249,7 @@ pub fn gerrit_pulls(session: Session, context: Context, ask: Listing) -> std.jso
     let q = std.text.join(parts, " ")
     let rows: Vec<(str, str)> = [("q", q)]
     for option in ["CURRENT_REVISION", "LABELS", "SUBMITTABLE", "DETAILED_ACCOUNTS"] { rows.push(("o", option.clone())) }
-    let page = gerrit_page(api.clone(), "/changes/", rows, std.u64.saturating_mul(std.u64.saturating_sub(ask.page, 1), 20), 20, true)?
+    let page = gerrit_page(api.clone(), "/changes/", rows, gerrit_page_start(ask.page), 20, true)?
     let items: Vec<std.json.Value> = []
     for raw in page.items { items.push(gerrit_require_change(raw, api.clone(), project.clone())?) }
     obj([("items", list(items)), ("page", n(ask.page)), ("hasMore", b(page.more))])

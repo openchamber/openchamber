@@ -632,7 +632,7 @@ priv fn web_body(mut req: http.Request, asked: bool = false, most: u64 = 0) -> O
     if !value.is_object() && !value.is_array() {
         let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
         if !raw.is_empty() && raw.byte(0) != 32 && raw.byte(0) != 9 && raw.byte(0) != 10 && raw.byte(0) != 13 {
-            let first = if raw.is_char_boundary(1) { raw[0..1].clone() } else { "" }
+            let first = raw[0..1].clone()
             return .Some(web_error_page(400, "SyntaxError: Unexpected token '$first', \"$raw\" is not valid JSON"))
         }
         return .Some(web_broken(400))

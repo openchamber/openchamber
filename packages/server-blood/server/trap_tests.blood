@@ -63,6 +63,7 @@ test "branch cleanup handles a final multi-byte character" {
 
 test "page links with multi-byte starts are refused without a boundary trap" {
     assert page_parse_link("🔥🔥🔥🔥").is_none()
+    assert page_parse_link("a🔥🔥🔥").is_none()
     let token = "a".repeat(22)
     let digest = "b".repeat(43)
     assert page_parse_link("https://example.com/p/$token#$digest") is .Some(_)
@@ -73,6 +74,8 @@ test "space success answers with short or multi-byte text stay answers" {
     assert short.status == 0 && short.body.is_empty()
     let split = space_inside_text("\x01éé")?
     assert split.status == 0 && split.body.is_empty()
+    let mid = space_inside_text("\x01é🔥")?
+    assert mid.status == 0 && mid.body.is_empty()
     let ok = space_inside_text("\x010200body")?
     assert ok.status == 200 && ok.body == "body"
 }
@@ -134,4 +137,6 @@ test "lead step token sum saturates instead of overflowing" {
     let payload = std.json.Value.parse(r#"{"type":"session.step.ended","data":{"sessionID":"ses_abc","tokens":{"input":18446744073709551615,"cache":{"read":1,"write":1}}}}"#) ?? .Null
     lead_sleep_event(mut s, payload, 0)
     assert s.steps.len() == 1
+    assert sleep_due(std.u64.MAX, std.u64.MAX) == std.u64.MAX
+    assert sleep_heavy(std.u64.MAX, 1)
 }

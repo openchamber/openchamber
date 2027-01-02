@@ -18,7 +18,7 @@ priv fn saved_recap(db: ocorchestrator.Db, owner: str) -> std.json.Value
 }
 
 priv fn running(saved: std.json.Value, now: u64) -> bool {
-    !field(saved,"flight").is_null() && now < count(saved,"flight") + 240000
+    !field(saved,"flight").is_null() && now < std.u64.saturating_add(count(saved,"flight"), 240000)
 }
 
 priv fn needs_repair(f: Filters, saved: std.json.Value) -> bool {

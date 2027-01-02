@@ -159,8 +159,12 @@ priv fn sleep_lifetime(model: Option<SleepModel>) -> u64 {
     m.lifetime ?? (if m.claude { 300000 } else { SLEEP_HOUR })
 }
 
+priv fn sleep_due(at: u64, lifetime: u64) -> u64 {
+    std.u64.saturating_add(std.u64.saturating_add(at, lifetime), SLEEP_AFTER_CACHE)
+}
+
 priv fn sleep_heavy(tokens: u64, window: u64) -> bool {
-    tokens >= SLEEP_TOKENS || (window != 0 && tokens * 4 >= window * 3)
+    tokens >= SLEEP_TOKENS || (window != 0 && std.u64.saturating_mul(tokens, 4) >= std.u64.saturating_mul(window, 3))
 }
 
 priv fn sleep_model_of(provider: str, id: str, models: std.json.Value, layers: std.json.Value) -> SleepModel {
@@ -318,7 +322,7 @@ priv fn sleep_arm(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
             at = sleep_latest(ended, pages.with_mutex({ mut p => p.lead_sleep.idles.lookup(arm.id) }))
         }
     }
-    let due = (at ?? machine_time()) + lifetime + SLEEP_AFTER_CACHE
+    let due = sleep_due(at ?? machine_time(), lifetime)
     pages.with_mutex { mut p =>
         if arm.line != 0 && (arm.line != p.lead_sleep.line || !p.connected) { return }
         sleep_schedule(mut p.lead_sleep, arm.id, scoped.root, arm.turn, due)
@@ -415,9 +419,9 @@ priv fn sleep_try(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     let now = machine_time()
     let ready = pages.with_mutex { mut p =>
         if sleep_turn_of(p.lead_sleep, id) != turn { return false }
-        if sleep_latest(ended, p.lead_sleep.idles.lookup(id)) is .Some(at) && at + lifetime + SLEEP_AFTER_CACHE > now {
+        if sleep_latest(ended, p.lead_sleep.idles.lookup(id)) is .Some(at) && sleep_due(at, lifetime) > now {
             // Another server on this profile may have run a turn since.
-            sleep_schedule(mut p.lead_sleep, id, config.root, turn, at + lifetime + SLEEP_AFTER_CACHE)
+            sleep_schedule(mut p.lead_sleep, id, config.root, turn, sleep_due(at, lifetime))
             return false
         }
         if p.warming.enabled && p.warming.scoped is .Some(owner) && owner.is_warm(id, lifetime, now) { return false }

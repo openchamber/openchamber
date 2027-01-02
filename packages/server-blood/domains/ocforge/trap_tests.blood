@@ -40,6 +40,13 @@ test "gitea page arithmetic saturates" {
 test "gitlab hunk numbers refuse integer overflow" {
     assert lab_parse_uint_at("99999999999999999999999999999", 0).is_none()
     assert lab_parse_uint_at("123", 0) == .Some((123, 3))
+    let patch = "@@ -18446744073709551615 +1 @@\n-a\n"
+    assert lab_paired_line(patch, "new", 1).is_none()
+}
+
+test "gerrit page start arithmetic saturates" {
+    assert gerrit_page_start(0) == 0
+    assert gerrit_page_start(std.u64.MAX) == std.u64.MAX
 }
 
 test "gitlab expiry difference saturates on a saved extreme value" {

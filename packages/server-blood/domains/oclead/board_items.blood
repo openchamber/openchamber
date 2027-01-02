@@ -76,7 +76,7 @@ priv fn idle_work(m: std.json.Value, now: u64, mut w: Work) {
         w.state = "planned"
         w.why = "created without a prompt"
         w.cause = because("notStarted")
-    } else if w.since > 0 && w.since + 120000 > now {
+    } else if w.since > 0 && std.u64.saturating_add(w.since, 120000) > now {
         w.state = "working"
         w.why = "between turns"
     } else {

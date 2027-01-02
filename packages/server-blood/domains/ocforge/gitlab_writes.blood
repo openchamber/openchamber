@@ -177,14 +177,14 @@ fn lab_paired_line(patch: str, side: str, line: u64) -> Option<LabPair> {
         let mut_pair: Option<(Option<u64>, Option<u64>)> = .None
         if row.starts_with("+") {
             mut_pair = .Some((.None, .Some(new_line)))
-            new_line += 1
+            new_line = std.u64.saturating_add(new_line, 1)
         } else if row.starts_with("-") {
             mut_pair = .Some((.Some(old_line), .None))
-            old_line += 1
+            old_line = std.u64.saturating_add(old_line, 1)
         } else if row.starts_with(" ") {
             mut_pair = .Some((.Some(old_line), .Some(new_line)))
-            old_line += 1
-            new_line += 1
+            old_line = std.u64.saturating_add(old_line, 1)
+            new_line = std.u64.saturating_add(new_line, 1)
         }
         if mut_pair is .Some(pair) {
             let hit = if side == "old" { pair.0 == .Some(line) } else { pair.1 == .Some(line) }
