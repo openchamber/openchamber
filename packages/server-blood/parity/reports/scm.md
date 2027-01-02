@@ -14,7 +14,7 @@ GitHub, GitLab, Gitea, Forgejo, Gerrit, Git hosts and trackers of extensions, Li
 | A start with a saved watch and with accounts that have no Git profile | 2 scenes | 0 |
 | Followed merges, worktrees of pull requests, watches | 17, 32 and 26 scenes | 0 |
 | `daily.sh scm` at `8f0e2dfb38` | 6843 requests in 1613 scenes, 4 servers side by side, 6 minutes on a busy machine | 0, no accepted differences |
-| Attached files | 25 scenes | 0 |
+| Attached files | 26 scenes | 0 |
 | The Source board after a turn | 9 scenes | 0 |
 | The scenes added and changed since | 953 requests in 131 scenes | 0 |
 
