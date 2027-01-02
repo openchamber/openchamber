@@ -97,21 +97,28 @@ if [[ $group == opencode ]]; then
   # opencode/, the answers of the old server in cases/. The list of accepted differences is empty and stays so.
   #   PARITY_RECORD=<old checkout> daily.sh opencode   compares both servers and writes the answers again
   export PARITY_VERSION=2.12.1
-  out=$(mktemp -d); stand=
-  trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
+  out=$(mktemp -d); stand= routes= life=
+  trap 'for one in $routes $life $stand; do kill "$one" 2>/dev/null || :; done; for one in $routes $life $stand; do wait "$one" 2>/dev/null || :; done; rm -rf -- "${out:?}"' EXIT
+  # A signal ends `wait` at once, so both halves go with this script.
+  trap 'exit 143' TERM; trap 'exit 130' INT
   place=$(cd ../../.. && pwd -P); servers=(--alone); mode=--replay
   server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
   [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
   if [[ -n ${PARITY_RECORD:-} ]]; then mode=--record; place=$PARITY_RECORD; servers=(); fi
+  # The life scenes have folders and servers of their own, so they are played beside the requests. Some of them
+  # start OpenCode on a fixed port, which no connection of the other half may take.
+  echo 45600-45799 2>/dev/null > /proc/sys/net/ipv4/ip_local_reserved_ports || :
+  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json ${PARITY_ONLY:+--only "$PARITY_ONLY"} > "$out/life.log" 2>&1 < /dev/null & life=$!
   bun stand.ts "$out/state.json" "$place" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
   rc=0
-  local rrc=0
-  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rrc=$?
-  if [[ -n ${PARITY_ONLY:-} && $rrc == 2 ]]; then rrc=0; fi
-  (( rrc == 0 )) || rc=$rrc
+  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} < /dev/null & routes=$!
+  wait "$routes" || rc=$?; routes=
+  # The filter may name scenes of the other half only.
+  if [[ -n ${PARITY_ONLY:-} && $rc == 2 ]]; then rc=0; fi
   kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
-  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
+  wait "$life" || rc=$?; life=
+  cat "$out/life.log"
   [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
   exit "$rc"
 fi

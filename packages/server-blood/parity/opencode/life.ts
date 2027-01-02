@@ -33,6 +33,12 @@ const [record, replay] = [option('--record'), option('--replay')];
 const saved = (replay ? JSON.parse(readFileSync(replay, 'utf8')) : {}) as Record<string, Record<string, unknown>>;
 const old = realpathSync(checkout);
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-life-'));
+// A stopped check leaves no server and no folder behind.
+const running = new Set<{ kill(signal: 'SIGKILL'): void }>();
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => {
+  for (const child of running) child.kill('SIGKILL');
+  try { rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); } finally { process.exit(code); }
+});
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 for (const [name, text] of Object.entries({ 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' })) writeFileSync(path.join(root, name), text, { mode: 0o644 });
 const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version: string }).version;
@@ -573,6 +579,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
     '--ro-bind', path.join(root, 'package'), path.join(root, 'package'), '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
+  running.add(child);
   const url = `http://127.0.0.1:${port}`;
   const inside = () => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).flatMap((pid) => { try {
     const line = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ');
@@ -622,7 +629,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
       up: async () => (await health()).openCodeRunning === true,
       kill: () => { Bun.spawnSync(['pkill', '-9', '-P', String(child.pid), '-f', 'x^']); const inside = Bun.spawnSync(['pgrep', '-f', 'tools/opencode serve']).stdout.toString().trim().split('\n').filter((pid) => { try { return realpathSync(`/proc/${pid}/root/p`) !== '' && readFileSync(`/proc/${pid}/mountinfo`, 'utf8').includes(path.basename(dir)); } catch { return false; } }); for (const pid of inside) process.kill(Number(pid), 'SIGKILL'); } });
   } catch (error) { notes.broke = String(error); }
-  finally { child.kill('SIGTERM'); await Promise.race([child.exited, Bun.sleep(8000)]); child.kill('SIGKILL'); await child.exited; }
+  finally { child.kill('SIGTERM'); await Promise.race([child.exited, Bun.sleep(8000)]); child.kill('SIGKILL'); await child.exited; running.delete(child); }
   return notes;
 }
 mkdirSync(path.join(root, 'package'), { recursive: true });
